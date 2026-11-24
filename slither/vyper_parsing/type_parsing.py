@@ -63,17 +63,14 @@ def _named_type(name: str, module: ContractVyper) -> Type:
     return user_type(declaration)
 
 
-def _constant_length(node: ASTNode, module: ContractVyper) -> int:
-    if isinstance(node, Int):
-        return node.value
-    expression = _length_expression(node, module)
+def _constant_length(expression: Expression, src: str) -> int:
     try:
         folded = ConstantFolding(expression, "uint256").result()
     except NotConstant as e:
-        raise ParsingError(f"Array length is not a constant at {node.src}") from e
+        raise ParsingError(f"Array length is not a constant at {src}") from e
     value = folded.converted_value
     if isinstance(value, bytes):
-        raise ParsingError(f"Array length is not an integer at {node.src}")
+        raise ParsingError(f"Array length is not an integer at {src}")
     return convert_string_to_int(value)
 
 
@@ -95,10 +92,12 @@ def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
         first, second = annotation.slice.elements
         if base.id == "HashMap":
             return MappingType(parse_annotation(first, module), parse_annotation(second, module))
-        bound = None if isinstance(second, Int) else _length_expression(second, module)
-        return BoundedArrayType(
-            parse_annotation(first, module), _constant_length(second, module), bound
-        )
+        element_type = parse_annotation(first, module)
+        if isinstance(second, Int):
+            return BoundedArrayType(element_type, second.value)
+        # The bound is lowered once: lowering adds a reference to the constants it reads
+        bound = _length_expression(second, module)
+        return BoundedArrayType(element_type, _constant_length(bound, second.src), bound)
     element = parse_annotation(base, module)
     return ArrayType(element, _length_expression(annotation.slice, module))
 
