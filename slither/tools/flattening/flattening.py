@@ -432,6 +432,13 @@ class Flattening:
             exports.append(Export(filename=path, content=content))
         return exports
 
+    def _export_strategy(self, strategy: Strategy) -> list[Export]:
+        if strategy == Strategy.MostDerived:
+            return self._export_most_derived()
+        if strategy == Strategy.OneFile:
+            return self._export_all()
+        return self._export_with_import()
+
     def export(
         self,
         strategy: Strategy,
@@ -443,22 +450,14 @@ class Flattening:
         if not self._export_path.exists():
             self._export_path.mkdir(parents=True)
 
-        exports: list[Export] = []
         if target is None:
-            if strategy == Strategy.MostDerived:
-                exports = self._export_most_derived()
-            elif strategy == Strategy.OneFile:
-                exports = self._export_all()
-            else:  # Strategy.LocalImport
-                exports = self._export_with_import()
+            exports = self._export_strategy(strategy)
         else:
             contracts = self._compilation_unit.get_contract_from_name(target)
             if len(contracts) == 0:
                 logger.error(f"{target} not found")
                 return
-            exports = []
-            for contract in contracts:
-                exports.append(self._export_contract_with_inheritance(contract))
+            exports = [self._export_contract_with_inheritance(c) for c in contracts]
 
         if json is not None and json != "":
             export_as_json(exports, json)

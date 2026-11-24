@@ -192,7 +192,7 @@ def _handle_function(
             codex.log_codex(logging_file, "A: " + str(answer))
 
         answer_processed = _handle_codex(answer, srcmap.starting_column, use_tab, force)
-        if answer_processed is not None and answer_processed != "":
+        if answer_processed is not None:
             break
 
         logger.info(
@@ -200,7 +200,7 @@ def _handle_function(
         )
         logger.info(answer)
 
-    if answer_processed is None or answer_processed == "":
+    if answer_processed is None:
         return overwrite
 
     create_patch(
