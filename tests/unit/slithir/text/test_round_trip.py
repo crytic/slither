@@ -12,11 +12,11 @@ from slither.slithir.text import (
     compare_compilation_units,
     print_compilation_unit,
 )
-from tests.unit.slithir.text.corpus import CORPUS, latest_corpus_zips
+from tests.unit.slithir.text.corpus import CORPUS, corpus_params, latest_corpus_zips
 
 
 @pytest.mark.parametrize("ssa", [False, True], ids=["irs", "ssa"])
-@pytest.mark.parametrize("zip_name", latest_corpus_zips())
+@pytest.mark.parametrize("zip_name", corpus_params(latest_corpus_zips()))
 def test_corpus_round_trip(zip_name: str, ssa: bool) -> None:
     compilation = load_from_zip(str(CORPUS / zip_name))[0]
     slither = Slither(compilation, solc_force_legacy_json="legacy" in zip_name)
