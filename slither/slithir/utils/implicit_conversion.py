@@ -35,6 +35,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.utils.utils import LVALUE, RVALUE
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable, TupleVariable
+from slither.slithir.variables.constant import fixed_bytes_size
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
@@ -82,6 +83,39 @@ def is_implicitly_convertible(source: Type, target: Type) -> bool:
     return False
 
 
+def _typed_integer_literal(constant: Constant, target: ElementaryType) -> Constant | None:
+    value = constant.value
+    # Integer types always have a maximum (only bytes types may not)
+    max_value = MaxValues[target.name]
+    if (
+        not isinstance(value, int)
+        or max_value is None
+        or not MinValues[target.name] <= value <= max_value
+    ):
+        return None
+    if constant.subdenomination is not None:
+        return Constant(constant.original_value, target, constant.subdenomination)
+    # The original value can be a folded expression (1 + 2): keep it as the source text
+    return Constant(str(value), target, original_value=constant.original_value)
+
+
+def _typed_string_literal(constant: Constant, target: ElementaryType) -> Constant | None:
+    value = constant.value
+    assert isinstance(value, str)
+    size = fixed_bytes_size(target)
+    if size is None:
+        return Constant(value, target, original_value=constant.original_value)
+    # A bytesN constant is stored in hex (a string of digits would be read as a number), and a
+    # string literal is left-aligned in its bytesN
+    data = constant.bytes_value()
+    if data is None:
+        data = value.encode("utf-8")
+    if len(data) > size:
+        return None
+    hex_value = "0x" + data.ljust(size, b"\0").hex()
+    return Constant(hex_value, target, original_value=constant.original_value)
+
+
 def _typed_literal(constant: Constant, target: Type) -> Constant | None:
     """The literal typed as target, or None if the literal cannot take that type"""
     source = constant.type
@@ -90,23 +124,9 @@ def _typed_literal(constant: Constant, target: Type) -> Constant | None:
     if source == target:
         return None
     if source.name in Int + Uint and target.name in Int + Uint:
-        value = constant.value
-        # Integer types always have a maximum (only bytes types may not)
-        max_value = MaxValues[target.name]
-        if (
-            not isinstance(value, int)
-            or max_value is None
-            or not MinValues[target.name] <= value <= max_value
-        ):
-            return None
-        if constant.subdenomination is not None:
-            return Constant(constant.original_value, target, constant.subdenomination)
-        # The original value can be a folded expression (1 + 2): keep it as the source text
-        return Constant(str(value), target, original_value=constant.original_value)
+        return _typed_integer_literal(constant, target)
     if source.name == "string" and (target.name == "bytes" or _is_fixed_bytes(target.name)):
-        value = constant.value
-        assert isinstance(value, str)
-        return Constant(value, target, original_value=constant.original_value)
+        return _typed_string_literal(constant, target)
     return None
 
 
