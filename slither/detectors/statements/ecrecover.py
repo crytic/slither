@@ -30,6 +30,7 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Call,
+    EventCall,
     Index,
     InternalCall,
     Member,
@@ -122,7 +123,7 @@ def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable
         if _nonzero(driver.value_before(node, ir, var)) or _nonzero(other_value):
             return False
         return not _checked_by_condition(driver, node, var)
-    if isinstance(ir, Call) and not isinstance(ir, SolidityCall):
+    if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
         return not _nonzero(driver.value_after(node, ir, var))
     if isinstance(ir, Assignment) and isinstance(ir.lvalue, (ReferenceVariable, StateIRVariable)):
         return not _nonzero(driver.value_before(node, ir, var))
@@ -181,33 +182,34 @@ def _depends_on_written_state(function: Function, digest: object) -> bool:
 
 def _records_signature(function: Function, contract: Contract, signature: list[object]) -> bool:
     """True if the function writes a state entry keyed by the digest or the signature."""
-    stored = {
-        ir.lvalue
+    return any(
+        key is part or _dependent(key, part, contract)
         for node in function.all_nodes()
+        for key in _written_state_keys(node)
+        for part in signature
+    )
+
+
+def _written_state_keys(node: Node) -> list[object]:
+    """Keys of the state entries the node writes: `m[a][b].f = x` gives b and a."""
+    paths: dict[object, list[object]] = {
+        ir.lvalue: []
         for ir in node.irs_ssa
         if isinstance(ir, OperationWithLValue)
         and not isinstance(ir, (Index, Member))
         and isinstance(ir.lvalue, ReferenceVariable)
     }
-    for node in function.all_nodes():
-        for ir in node.irs_ssa:
-            if not isinstance(ir, Index) or not isinstance(ir.variable_left, StateIRVariable):
-                continue
-            if not _reference_stored(ir.lvalue, stored, node):
-                continue
-            key = ir.variable_right
-            if any(key is part or _dependent(key, part, contract) for part in signature):
-                return True
-    return False
-
-
-def _reference_stored(ref: object, stored: set[ReferenceVariable], node: Node) -> bool:
-    if ref in stored:
-        return True
-    for ir in node.irs_ssa:
-        if isinstance(ir, Member) and ir.variable_left is ref and ir.lvalue in stored:
-            return True
-    return False
+    keys: list[object] = []
+    for ir in reversed(node.irs_ssa):
+        if not isinstance(ir, (Index, Member)) or ir.lvalue not in paths:
+            continue
+        path = paths[ir.lvalue] + ([ir.variable_right] if isinstance(ir, Index) else [])
+        base = ir.variable_left
+        if isinstance(base, ReferenceVariable):
+            paths[base] = path
+        elif isinstance(base, StateIRVariable):
+            keys += path
+    return keys
 
 
 def _dependent(var: object, source: object, contract: Contract) -> bool:
