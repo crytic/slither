@@ -1,8 +1,9 @@
 import logging
-from typing import Optional, Union, TYPE_CHECKING
+from typing import Any, Optional, Union, TYPE_CHECKING
 
 from slither.core.cfg.node import NodeType, link_nodes, insert_node, Node
 from slither.core.cfg.scope import Scope
+from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import (
     Function,
@@ -41,6 +42,12 @@ LOGGER = logging.getLogger("FunctionSolc")
 
 def link_underlying_nodes(node1: NodeSolc, node2: NodeSolc):
     link_nodes(node1.underlying_node, node2.underlying_node)
+
+
+_CATCH_KINDS = {
+    "Error": TryCatchClauseKind.ERROR,
+    "Panic": TryCatchClauseKind.PANIC,
+}
 
 
 class FunctionSolc(CallerContextExpression):
@@ -661,121 +668,95 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(node_condition, node_endDoWhile)
         return node_endDoWhile
 
-    def _construct_try_expression(self, externalCall: dict, parameters_list: dict) -> dict:
-        # if the parameters are more than 1 we make the leftHandSide of the Assignment node
-        # a TupleExpression otherwise an Identifier
-
-        # case when there isn't returns(...)
-        # e.g. external call that doesn't have any return variable
-        if not parameters_list:
-            return externalCall
-
-        ret: dict = {"nodeType": "Assignment", "operator": "=", "src": parameters_list["src"]}
-
-        parameters = parameters_list.get("parameters")
-
-        # if the name is "" it means the return variable is not used
-        if len(parameters) == 1:
-            if parameters[0]["name"] != "":
-                self._add_param(parameters[0])
-                ret["typeDescriptions"] = {
-                    "typeString": parameters[0]["typeName"]["typeDescriptions"]["typeString"]
-                }
-                leftHandSide = {
-                    "name": parameters[0]["name"],
-                    "nodeType": "Identifier",
-                    "src": parameters[0]["src"],
-                    "referencedDeclaration": parameters[0]["id"],
-                    "typeDescriptions": parameters[0]["typeDescriptions"],
-                }
-            else:
-                # we don't need an Assignment so we return only the external call
-                return externalCall
-        else:
-            ret["typeDescriptions"] = {"typeString": "tuple()"}
-            leftHandSide = {
-                "components": [],
-                "nodeType": "TupleExpression",
-                "src": parameters_list["src"],
-            }
-
-            for i, p in enumerate(parameters):
-                if p["name"] == "":
-                    continue
-
-                new_statement = {
-                    "nodeType": "VariableDefinitionStatement",
-                    "src": p["src"],
-                    "declarations": [p],
-                }
-                self._add_param_init_tuple(new_statement, i)
-
-                ident = {
-                    "name": p["name"],
-                    "nodeType": "Identifier",
-                    "src": p["src"],
-                    "referencedDeclaration": p["id"],
-                    "typeDescriptions": p["typeDescriptions"],
-                }
-                leftHandSide["components"].append(ident)
-
-        ret["leftHandSide"] = leftHandSide
-        ret["rightHandSide"] = externalCall
-
-        return ret
-
     def _parse_try_catch(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
-        externalCall = statement.get("externalCall")
+        """
+        Build the CFG of a try/catch statement:
 
-        if externalCall is None:
+            TRY (external call) -> CATCH_NORMAL -> success block -+
+                                -> CATCH_ERROR  -> catch block   -+-> ENDTRY
+                                -> CATCH_ERROR  -> catch block   -+
+
+        The external call is the only operation whose failure reaches the catch clauses.
+        The returns(...) variables are defined in the CATCH_NORMAL node, so they are only
+        defined on the success edge.
+        """
+        external_call = statement.get("externalCall")
+        clauses = statement.get("clauses")
+        if external_call is None or not clauses:
             raise ParsingError(f"Try/Catch not correctly parsed by Slither {statement}")
+
         catch_scope = Scope(scope.is_checked, False, scope)
-        new_node = self._new_node(NodeType.TRY, statement["src"], catch_scope)
-        clauses = statement.get("clauses", [])
-        # the first clause is the try scope
-        returned_variables = clauses[0].get("parameters", None)
-        constructed_try_expression = self._construct_try_expression(
-            externalCall, returned_variables
-        )
-        new_node.add_unparsed_expression(constructed_try_expression)
-        link_underlying_nodes(node, new_node)
-        node = new_node
-
-        for index, clause in enumerate(clauses):
-            # clauses after the first one are related to catch cases
-            # we set the parameters (e.g. data in this case. catch(string memory data) ...)
-            # to be initialized so they are not reported by the uninitialized-local-variables detector
-            if index >= 1:
-                self._parse_catch(clause, node, catch_scope, True)
-            else:
-                # the parameters for the try scope were already added in _construct_try_expression
-                self._parse_catch(clause, node, catch_scope, False)
-        return node
-
-    def _parse_catch(
-        self, statement: dict, node: NodeSolc, scope: Scope, add_param: bool
-    ) -> NodeSolc:
-        block = statement.get("block")
-
-        if block is None:
-            raise ParsingError(f"Catch not correctly parsed by Slither {statement}")
-        try_scope = Scope(scope.is_checked, False, scope)
-
-        try_node = self._new_node(NodeType.CATCH, statement["src"], try_scope)
+        try_node = self._new_node(NodeType.TRY, statement["src"], catch_scope)
+        try_node.add_unparsed_expression(external_call)
         link_underlying_nodes(node, try_node)
 
-        if add_param:
-            if self.is_compact_ast:
-                params = statement.get("parameters")
+        # The first clause is the success clause, the following ones are the catch clauses
+        last_nodes = [
+            self._parse_try_clause(clause, try_node, catch_scope, index == 0)
+            for index, clause in enumerate(clauses)
+        ]
+        end_try = self._new_node(NodeType.ENDTRY, statement["src"], scope)
+        for last_node in last_nodes:
+            link_underlying_nodes(last_node, end_try)
+        return end_try
+
+    def _parse_try_clause(
+        self, clause: dict[str, Any], try_node: NodeSolc, scope: Scope, is_success: bool
+    ) -> NodeSolc:
+        block = clause.get("block")
+        if block is None:
+            raise ParsingError(f"Catch not correctly parsed by Slither {clause}")
+        clause_scope = Scope(scope.is_checked, False, scope)
+
+        node_type = NodeType.CATCH_NORMAL if is_success else NodeType.CATCH_ERROR
+        clause_node = self._new_node(node_type, clause["src"], clause_scope)
+        link_underlying_nodes(try_node, clause_node)
+
+        if is_success:
+            kind = TryCatchClauseKind.SUCCESS
+        else:
+            kind = _CATCH_KINDS.get(clause.get("errorName", ""), TryCatchClauseKind.ANY)
+        # Catch parameters are marked as initialized so they are not reported by
+        # the uninitialized-local-variables detector
+        parameters = self._add_try_clause_parameters(clause, initialized=not is_success)
+        clause_node.underlying_node.set_try_catch_clause(TryCatchClause(kind, parameters))
+
+        return self._parse_statement(block, clause_node, clause_scope)
+
+    def _add_try_clause_parameters(
+        self, clause: dict[str, Any], initialized: bool
+    ) -> tuple[LocalVariable | None, ...]:
+        parameter_list = clause.get("parameters")
+        if not parameter_list:
+            return ()
+        declarations = parameter_list.get("parameters", [])
+        # returns(...) with several values: each variable is initialized from the call's tuple
+        from_tuple = len(declarations) > 1
+        parameters: list[LocalVariable | None] = []
+        for index, declaration in enumerate(declarations):
+            assert declaration[self.get_key()] == "VariableDeclaration"
+            if not declaration.get("name"):
+                parameters.append(None)
+            elif from_tuple:
+                parameters.append(self._add_param_init_tuple(declaration, index))
             else:
-                params = statement[self.get_children("children")]
+                parameters.append(self._add_param(declaration, initialized).underlying_variable)
+        return tuple(parameters)
 
-            if params:
-                for param in params.get("parameters", []):
-                    assert param[self.get_key()] == "VariableDeclaration"
-                    self._add_param(param, True)
+    def _add_param_init_tuple(
+        self, declaration: dict[str, Any], index: int
+    ) -> LocalVariableInitFromTuple:
+        local_var = LocalVariableInitFromTuple()
+        local_var.set_function(self._function)
+        local_var.set_offset(declaration["src"], self._function.compilation_unit)
 
-        return self._parse_statement(block, try_node, try_scope)
+        statement = {
+            "nodeType": "VariableDefinitionStatement",
+            "src": declaration["src"],
+            "declarations": [declaration],
+        }
+        self._add_local_variable(LocalVariableInitFromTupleSolc(local_var, statement, index))
+        return local_var
 
     def _parse_variable_definition(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
         try:
@@ -1261,31 +1242,6 @@ class FunctionSolc(CallerContextExpression):
     # endregion
     ###################################################################################
     ###################################################################################
-    # region Try-Catch
-    ###################################################################################
-    ###################################################################################
-
-    def _fix_try(self, node: Node) -> None:
-        end_node = next((son for son in node.sons if son.type != NodeType.CATCH), None)
-        if end_node:
-            for son in node.sons:
-                if son.type == NodeType.CATCH:
-                    self._fix_catch(son, end_node, set())
-
-    def _fix_catch(self, node: Node, end_node: Node, visited: set[Node]) -> None:
-        if not node.sons:
-            link_nodes(node, end_node)
-        else:
-            for son in node.sons:
-                # If the son is a TRY node it will be fixed later when _fix_try is called with that node
-                # otherwise we try to fix it multiple times. It can happen in the case of nested try-catch blocks.
-                if son != end_node and son not in visited and son.type != NodeType.TRY:
-                    visited.add(son)
-                    self._fix_catch(son, end_node, visited)
-
-    # endregion
-    ###################################################################################
-    ###################################################################################
     # region Params, Returns, Modifiers
     ###################################################################################
     ###################################################################################
@@ -1305,16 +1261,6 @@ class FunctionSolc(CallerContextExpression):
         # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
         if local_var.location == "default":
             local_var.set_location("memory")
-
-        self._add_local_variable(local_var_parser)
-        return local_var_parser
-
-    def _add_param_init_tuple(self, statement: dict, index: int) -> LocalVariableInitFromTupleSolc:
-        local_var = LocalVariableInitFromTuple()
-        local_var.set_function(self._function)
-        local_var.set_offset(statement["src"], self._function.compilation_unit)
-
-        local_var_parser = LocalVariableInitFromTupleSolc(local_var, statement, index)
 
         self._add_local_variable(local_var_parser)
         return local_var_parser
@@ -1547,8 +1493,6 @@ class FunctionSolc(CallerContextExpression):
                 self._fix_break_node(node)
             if node.type in [NodeType.CONTINUE]:
                 self._fix_continue_node(node)
-            if node.type in [NodeType.TRY]:
-                self._fix_try(node)
 
         # this step needs to happen after all of the break statements are fixed
         # really, we should be passing some sort of context down so the break statement doesn't
@@ -1594,7 +1538,7 @@ class FunctionSolc(CallerContextExpression):
             prev_nodes = self._node_to_nodesolc.keys()
             to_remove: list[Node] = []
             for node in self._node_to_nodesolc:
-                if node.type == NodeType.ENDIF and not node.fathers:
+                if node.type in (NodeType.ENDIF, NodeType.ENDTRY) and not node.fathers:
                     for son in node.sons:
                         son.remove_father(node)
                     node.set_sons([])
@@ -1640,6 +1584,10 @@ class FunctionSolc(CallerContextExpression):
         true_expr: "Expression",
         false_expr: "Expression",
     ):
+        if node.type is NodeType.TRY:
+            self._split_ternary_try_node(node, condition, true_expr, false_expr)
+            return
+
         condition_node = self._new_node(NodeType.IF, node.source_mapping, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
@@ -1689,6 +1637,58 @@ class FunctionSolc(CallerContextExpression):
             NodeType.RETURN,
         ]:
             link_underlying_nodes(false_node_parser, endif_node)
+
+        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
+        del self._node_to_nodesolc[node]
+
+    def _split_ternary_try_node(
+        self,
+        node: Node,
+        condition: "Expression",
+        true_expr: "Expression",
+        false_expr: "Expression",
+    ) -> None:
+        """
+        A conditional expression in the try call is evaluated before the call, so each branch
+        gets its own TRY node and success clause entry, both TRY nodes reaching the catch clauses:
+
+            IF -> TRY(true_expr)  -> CATCH_NORMAL -+-> ENDIF -> success block
+               -> TRY(false_expr) -> CATCH_NORMAL -+
+            (both TRY nodes) -> CATCH_ERROR clauses
+        """
+        source = node.source_mapping
+        success = node.son_try_success
+        assert source is not None and success is not None
+        success_source = success.source_mapping
+        assert success_source is not None and success.try_catch_clause is not None
+
+        condition_node = self._new_node(NodeType.IF, source, node.scope)
+        condition_node.underlying_node.add_expression(condition)
+        condition_node.analyze_expressions(self)
+        for father in node.fathers:
+            father.replace_son(node, condition_node.underlying_node)
+            condition_node.underlying_node.add_father(father)
+
+        catches = node.sons_try_catch
+        for son in node.sons:
+            son.remove_father(node)
+
+        for expression in (true_expr, false_expr):
+            try_node = self._new_node(NodeType.TRY, source, node.scope)
+            try_node.underlying_node.add_expression(expression)
+            try_node.analyze_expressions(self)
+            link_underlying_nodes(condition_node, try_node)
+
+            branch_success = self._new_node(NodeType.CATCH_NORMAL, success_source, success.scope)
+            branch_success.underlying_node.set_try_catch_clause(success.try_catch_clause)
+            link_underlying_nodes(try_node, branch_success)
+            link_nodes(branch_success.underlying_node, success)
+            for catch in catches:
+                link_nodes(try_node.underlying_node, catch)
+
+        # The original success clause entry now joins the two branches
+        success.type = NodeType.ENDIF
+        success.set_try_catch_clause(None)
 
         self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
         del self._node_to_nodesolc[node]

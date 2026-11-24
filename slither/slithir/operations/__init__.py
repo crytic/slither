@@ -1,6 +1,7 @@
 from .assignment import Assignment
 from .binary import Binary, BinaryType
 from .call import Call
+from .catch import Catch
 from .condition import Condition
 from .delete import Delete
 from .event_call import EventCall

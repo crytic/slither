@@ -725,6 +725,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.UnusedReturnValues,
+        "unused_return_try_catch.sol",
+        "0.8.15",
+    ),
+    Test(
         all_detectors.UncheckedTransfer,
         "unused_return_transfers.sol",
         "0.7.6",

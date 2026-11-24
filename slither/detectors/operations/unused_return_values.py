@@ -16,6 +16,13 @@ from slither.slithir.variables import TupleVariable
 from slither.utils.output import Output
 
 
+def _reported_node(node: Node) -> Node:
+    # The returns(...) variables of a try are defined in its success clause: report the try
+    if node.type is NodeType.CATCH_NORMAL and node.fathers:
+        return node.fathers[0]
+    return node
+
+
 class UnusedReturnValues(AbstractDetector):
     """
     If the return value of a function is never used, it's likely to be bug
@@ -59,7 +66,7 @@ contract MyConc{
                 )
                 or not isinstance(ir.function, Function)
             )
-        ) or (ir.node.type == NodeType.TRY and isinstance(ir, (Assignment, Unpack)))
+        ) or (ir.node.type is NodeType.CATCH_NORMAL and isinstance(ir, (Assignment, Unpack)))
 
     def detect_unused_return_values(self, f: FunctionContract) -> list[Node]:
         """
@@ -98,7 +105,7 @@ contract MyConc{
                                 tuple_elem = (read, index)
                                 if tuple_elem in values_returned:
                                     values_returned.remove(tuple_elem)
-        return [nodes_origin[value].node for (value, _) in values_returned]
+        return [_reported_node(nodes_origin[value].node) for (value, _) in values_returned]
 
     def _detect(self) -> list[Output]:
         """Detect high level calls which return a value that are never used"""
