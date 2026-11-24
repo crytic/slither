@@ -40,24 +40,10 @@ def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]
     return list(zip(target.ssa_block_params, args, strict=True))
 
 
-def block_arguments(node: Node, parameter: Variable) -> list[Variable]:
-    """Arguments the predecessors of `node` pass for one of its block parameters."""
-    params = node.ssa_block_params
-    position = next(i for i, param in enumerate(params) if param is parameter)
-    result: list[Variable] = []
-    for father in dict.fromkeys(node.fathers):
-        args = father.ssa_jump_args(node)
-        if args is not None:
-            result.append(args[position])
-    return result
-
-
 def phi_incoming(ir: Phi | PhiCallback) -> list[Variable | SolidityVariableComposed]:
     """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi."""
     if isinstance(ir, BlockArgumentPhi):
-        arguments: list[Variable | SolidityVariableComposed] = []
-        arguments += block_arguments(ir.block, ir.parameter)
-        return arguments
+        return [*ir.rvalues]
     return [v for v in ir.rvalues if not isinstance(v, Constant)]
 
 
