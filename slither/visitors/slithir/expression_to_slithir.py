@@ -221,6 +221,28 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def result(self) -> list[Operation]:
         return self._result
 
+    def _snapshot_tuple_components(
+        self, left: list[Any], right: list[Any], expression: AssignmentOperation
+    ) -> list[Any]:
+        """Copy right-hand components that an earlier component assignment could overwrite.
+
+        `(a, b) = (b, a)` evaluates every right-hand component before assigning, so the
+        assignment of `a` must not change the value later assigned to `b`.
+        """
+        values = list(right)
+        for idx in range(1, len(values)):
+            value = values[idx]
+            earlier = [target for target in left[:idx] if target is not None]
+            if not earlier or value is None:
+                continue
+            if isinstance(value, ReferenceVariable) or any(t is value for t in earlier):
+                snapshot = TemporaryVariable(self._node)
+                operation = Assignment(snapshot, value, value.type)
+                operation.set_expression(expression)
+                self._result.append(operation)
+                values[idx] = snapshot
+        return values
+
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
@@ -228,6 +250,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if isinstance(left, list):  # tuple expression:
             if isinstance(right, list):  # unbox assignment
                 assert len(left) == len(right)
+                right = self._snapshot_tuple_components(left, right, expression)
                 for idx, _ in enumerate(left):
                     if (
                         left[idx] is not None

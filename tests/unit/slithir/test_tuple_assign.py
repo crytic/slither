@@ -1,7 +1,9 @@
 from pathlib import Path
 
 from slither import Slither
+from slither.slithir.operations import Assignment
 from slither.slithir.operations.unpack import Unpack
+from slither.slithir.variables import ReferenceVariable, TemporaryVariable
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data" / "tuple_assign"
 
@@ -30,3 +32,26 @@ def test_tuple_reassign(solc_binary_path) -> None:
     assert len(unpacks) == 5
     assert unpacks[3].index == 0
     assert unpacks[4].index == 1
+
+
+def test_tuple_swap_reads_components_before_assigning(slither_from_solidity_source) -> None:
+    """`(a, m[k]) = (m[k], a)` must not read `a` after it was overwritten."""
+    source = """
+    contract Swap {
+        mapping(uint256 => uint256) m;
+        function f(uint256 a, uint256 k) external returns (uint256) {
+            (a, m[k]) = (m[k], a);
+            return a;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        function = slither.get_contract_from_name("Swap")[0].functions[0]
+        assignments = [ir for ir in function.slithir_operations if isinstance(ir, Assignment)]
+        to_a = next(ir for ir in assignments if str(ir.lvalue) == "a")
+        to_entry = assignments[-1]
+        assert isinstance(to_entry.lvalue, ReferenceVariable)
+        assert isinstance(to_entry.rvalue, TemporaryVariable)
+        snapshot = next(ir for ir in assignments if ir.lvalue is to_entry.rvalue)
+        assert str(snapshot.rvalue) == "a"
+        assert assignments.index(snapshot) < assignments.index(to_a)
