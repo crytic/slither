@@ -179,15 +179,16 @@ def _is_literal_expression(expression: Expression) -> bool:
     if isinstance(expression, BinaryOperation):
         return all(_is_literal_expression(e) for e in expression.expressions)
     if isinstance(expression, TupleExpression):
-        return len(expression.expressions) == 1 and _is_literal_expression(
-            expression.expressions[0]
-        )
+        if len(expression.expressions) != 1:
+            return False
+        first = expression.expressions[0]
+        return first is not None and _is_literal_expression(first)
     return False
 
 
 def _literal_subexpressions(expression: Expression) -> list[Expression]:
     """All the expressions of a literal-only expression tree."""
-    found = [expression]
+    found: list[Expression] = [expression]
     if isinstance(expression, UnaryOperation):
         found += _literal_subexpressions(expression.expression)
     elif isinstance(expression, BinaryOperation | TupleExpression):
@@ -221,7 +222,10 @@ def _literal_text(expression: Expression) -> str:
     """The literals of a literal-only expression as written (`1 ether + 10`)."""
     if isinstance(expression, Literal):
         value = str(expression.value)
-        return f"{value} {expression.subdenomination}" if expression.subdenomination else value
+        subdenomination = expression.subdenomination
+        if subdenomination is not None and subdenomination != "":
+            return f"{value} {subdenomination}"
+        return value
     if isinstance(expression, UnaryOperation):
         return f"{expression.type}{_literal_text(expression.expression)}"
     if isinstance(expression, BinaryOperation):
@@ -906,16 +910,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
-        elif expression.type in [UnaryOperationType.MINUS_PRE] and _is_literal_expression(
-            expression.expression
-        ):
+        # Only MINUS_PRE is left: the branches above handle every other unary operation
+        elif _is_literal_expression(expression.expression):
             self._drop_operations_of(expression.expression)
             set_val(expression, _fold_literal_expression(expression))
-        elif expression.type in [UnaryOperationType.MINUS_PRE]:
+        else:
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)
             operation.set_expression(expression)
             self._result.append(operation)
             set_val(expression, lvalue)
-        else:
-            raise SlithIRError(f"Unary operation to IR not supported {expression}")

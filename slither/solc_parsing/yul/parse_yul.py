@@ -782,7 +782,7 @@ def parse_yul_function_call(
     if isinstance(ident.value, Function):
         return CallExpression(ident, args, vars_to_typestr(ident.value.returns))
     if isinstance(ident.value, SolidityFunction):
-        return CallExpression(ident, args, vars_to_typestr(ident.value.return_type))
+        return CallExpression(ident, args, types_to_typestr(ident.value.return_type))
 
     raise SlitherException(f"unexpected function call target type {type(ident.value)!s}")
 
@@ -954,11 +954,15 @@ class _HasType(Protocol):
 
 
 def vars_to_typestr(rets: Sequence[_HasType]) -> str:
-    if len(rets) == 0:
+    return types_to_typestr([ret.type for ret in rets])
+
+
+def types_to_typestr(types: Sequence[object]) -> str:
+    if len(types) == 0:
         return ""
-    if len(rets) == 1:
-        return str(rets[0].type)
-    return f"tuple({','.join(str(ret.type) for ret in rets)})"
+    if len(types) == 1:
+        return str(types[0])
+    return f"tuple({','.join(str(t) for t in types)})"
 
 
 def vars_to_val(

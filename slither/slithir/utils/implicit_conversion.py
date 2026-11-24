@@ -34,7 +34,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.utils.utils import LVALUE, RVALUE
-from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
+from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable, TupleVariable
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
@@ -91,9 +91,12 @@ def _typed_literal(constant: Constant, target: Type) -> Constant | None:
         return None
     if source.name in Int + Uint and target.name in Int + Uint:
         value = constant.value
+        # Integer types always have a maximum (only bytes types may not)
+        max_value = MaxValues[target.name]
         if (
             not isinstance(value, int)
-            or not MinValues[target.name] <= value <= MaxValues[target.name]
+            or max_value is None
+            or not MinValues[target.name] <= value <= max_value
         ):
             return None
         if constant.subdenomination is not None:
@@ -229,7 +232,7 @@ def _convert_return(ir: Return, converter: _Converter, node: "Node") -> Operatio
     values = [value for value in ir.values if isinstance(value, RVALUE)]
     if len(values) != len(ir.values) or len(values) != len(returns):
         return ir
-    converted: list[RVALUE] = [
+    converted: list[RVALUE | TupleVariable | Function | None] = [
         converter.convert(value, var.type, trusted=True)
         for value, var in zip(values, returns, strict=True)
     ]

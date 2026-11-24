@@ -6,7 +6,7 @@ from slither.core.declarations import Function
 from slither.slithir.operations import Assignment, Return
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.utils.utils import RVALUE
-from slither.slithir.variables import LocalIRVariable
+from slither.slithir.variables import LocalIRVariable, TupleVariable
 
 SOURCE = """
 contract C {
@@ -39,7 +39,7 @@ def _return(function: Function) -> Return:
 
 def _replace_returned_value(function: Function, value: LocalIRVariable) -> None:
     ret = _return(function)
-    values: list[RVALUE] = [value]
+    values: list[RVALUE | TupleVariable | Function | None] = [value]
     replacement = Return(values)
     replacement.set_node(ret.node)
     ret.node.irs_ssa = [replacement if ir is ret else ir for ir in ret.node.irs_ssa]

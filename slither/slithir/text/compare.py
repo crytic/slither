@@ -188,7 +188,9 @@ def _describe_jump_args(node: Node) -> Description:
     return described
 
 
-def _describe_modifier_statement(statement: ModifierStatements) -> Description:
+def _describe_modifier_statement(
+    statement: ModifierStatements[Function] | ModifierStatements[Contract],
+) -> Description:
     return [
         _describe_value(statement.modifier),
         statement.entry_point.node_id,

@@ -81,7 +81,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         self._contracts_by_id: dict[int, Contract] = {}
         # For top level functions, there should only be one `Function` since they can't be virtual and therefore can't be overridden.
-        self._functions_by_id: dict[int, list[Function]] = defaultdict(list)
+        # Keyed by AST id, None for a function whose AST has no id
+        self._functions_by_id: dict[int | None, list[Function]] = defaultdict(list)
         self.imports_by_id: dict[int, Import] = {}
         self.top_level_events_by_id: dict[int, EventTopLevel] = {}
         self.top_level_errors_by_id: dict[int, CustomErrorTopLevel] = {}
@@ -130,7 +131,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         return self._contracts_by_id
 
     @property
-    def functions_by_id(self) -> dict[int, list[Function]]:
+    def functions_by_id(self) -> dict[int | None, list[Function]]:
         return self._functions_by_id
 
     ###################################################################################

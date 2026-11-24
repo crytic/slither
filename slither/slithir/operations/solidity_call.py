@@ -1,6 +1,7 @@
+from collections.abc import Sequence
+
 from slither.core.declarations.solidity_variables import SolidityFunction
-from slither.core.solidity_types.elementary_type import ElementaryType
-from slither.core.solidity_types.type_information import TypeInformation
+from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
@@ -13,7 +14,7 @@ class SolidityCall(Call, OperationWithLValue):
         function: SolidityFunction,
         nbr_arguments: int,
         result: LVALUE | None,
-        type_call: str | list[TypeInformation | ElementaryType],
+        type_call: str | Sequence[Type],
     ) -> None:
         assert isinstance(function, SolidityFunction)
         super().__init__()
@@ -35,7 +36,7 @@ class SolidityCall(Call, OperationWithLValue):
         return self._nbr_arguments
 
     @property
-    def type_call(self) -> str | list[TypeInformation | ElementaryType]:
+    def type_call(self) -> str | Sequence[Type]:
         return self._type_call
 
     def __str__(self) -> str:

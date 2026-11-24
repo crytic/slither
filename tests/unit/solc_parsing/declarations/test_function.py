@@ -65,8 +65,7 @@ def test_try_returns_with_unnamed_value(slither_from_solidity_source: SlitherFro
 
 
 def _calls(function: Function) -> list[CallExpression]:
-    calls = [c for node in function.nodes for c in node.calls_as_expression]
-    return [c for c in calls if isinstance(c, CallExpression)]
+    return [c for node in function.nodes for c in node.calls_as_expression]
 
 
 def test_legacy_named_arguments(slither_from_solidity_source: SlitherFromSource) -> None:

@@ -67,7 +67,7 @@ def valid_version(ver: str) -> bool:
         return False
 
 
-def _is_store(ir: Operation) -> bool:
+def _is_store(ir: OperationWithLValue) -> bool:
     """Writes through a reference reuse the reference defined by Index/Member/Length"""
     return isinstance(ir.lvalue, ReferenceVariable) and not isinstance(ir, (Index, Member, Length))
 

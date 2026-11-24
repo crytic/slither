@@ -336,7 +336,9 @@ class CompilationUnitBuilder:
             variable.is_immutable = "immutable" in declaration.flags
             # Vyper state variables have no location unless they are transient
             default_location = "default" if self.compilation_unit.is_solidity else None
-            variable.set_location(declaration.location or default_location)
+            location = declaration.location or default_location
+            if location is not None:
+                variable.set_location(location)
             self._locate(variable, declaration.line)
             key = self._key(contract, declaration.name)
             self.symbols.declare(self.symbols.state_variables, key, variable, declaration.line)

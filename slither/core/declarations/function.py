@@ -173,7 +173,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._parameters_ssa: list[LocalIRVariable] = []
         self._parameters_src: SourceMapping = SourceMapping()
         # This is used for vyper calls with default arguments: the parsed default values
-        self._default_args_as_expressions: list["Expression"] = []
+        self._default_args_as_expressions: list[Expression] = []
         self._returns: list[LocalVariable] = []
         self._returns_ssa: list[LocalIRVariable] = []
         self._returns_src: SourceMapping = SourceMapping()

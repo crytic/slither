@@ -2,6 +2,7 @@ import logging
 
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import Type
+from slither.core.variables import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, RVALUE, LVALUE
 from slither.slithir.variables import TupleVariable, ReferenceVariable
@@ -22,12 +23,12 @@ class Assignment(OperationWithLValue):
             right_variable, (Function, TupleVariable)
         )
         super().__init__()
-        self._lvalue: LVALUE = left_variable
+        self._lvalue = left_variable
         self._rvalue: RVALUE | Function | TupleVariable = right_variable
         self._variable_return_type = variable_return_type
 
     @property
-    def variables(self) -> list[LVALUE | RVALUE | Function | TupleVariable]:
+    def variables(self) -> list[Variable | RVALUE | Function | TupleVariable | None]:
         # Derived from the fields: the SSA conversion replaces the lvalue after construction
         return [self._lvalue, self._rvalue]
 

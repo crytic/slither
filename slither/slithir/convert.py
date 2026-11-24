@@ -1683,9 +1683,12 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     ret.append(ir_assign_element_to_delete)
 
     # Vyper's pop returns the removed element
-    if node.compilation_unit.is_vyper and ir.lvalue is not None:
-        ir.lvalue.set_type(element_to_delete.type)
-        ir_popped = Assignment(ir.lvalue, element_to_delete, element_to_delete.type)
+    popped = ir.lvalue
+    if node.compilation_unit.is_vyper and popped is not None:
+        # The call result is a temporary (or tuple) variable created by the IR generation
+        assert isinstance(popped, LVALUE)
+        popped.set_type(element_to_delete.type)
+        ir_popped = Assignment(popped, element_to_delete, element_to_delete.type)
         ir_popped.set_expression(ir.expression)
         ir_popped.set_node(ir.node)
         ret.append(ir_popped)

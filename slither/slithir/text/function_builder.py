@@ -74,7 +74,10 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.codesize import CodeSize
+from slither.slithir.operations.member import MemberLeft
+from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
+from slither.slithir.variables.variable import SlithIRVariable
 from slither.slithir.utils.utils import LVALUE, RVALUE
 from slither.slithir.text.syntax import (
     BuiltinVariable,
@@ -166,8 +169,16 @@ class FunctionBodyBuilder:
             self._ssa_locals[key] = variable
         variable = self._ssa_locals[key]
         if ref.refers_to is not None:
-            variable.refers_to = {self.operand(v) for v in ref.refers_to}
+            variable.refers_to = {self._refers_to_target(v, ref.line) for v in ref.refers_to}
         return variable
+
+    def _refers_to_target(self, syntax: Operand, line: int) -> SlithIRVariable | TemporaryVariable:
+        target = self.operand(syntax)
+        if not isinstance(target, (SlithIRVariable, TemporaryVariable)):
+            raise IRTextBuildError(
+                f"refers_to: expected an SSA variable, found {type(target).__name__}", line
+            )
+        return target
 
     def _state(self, ref: VariableRef) -> Variable:
         if "." not in ref.name:
@@ -464,14 +475,20 @@ class FunctionBodyBuilder:
             target = self._operand_of(
                 statement.target, (Function, Contract), "a modifier or contract"
             )
-            assert isinstance(target, (Function, Contract))
             entry = self.node(statement.entry, statement.line)
             nodes = [self.node(n, statement.line) for n in statement.nodes]
-            modifier_statement = ModifierStatements(target, entry, nodes)
             if statement.kind == "modifier_call":
-                self.function.add_modifier(modifier_statement)
+                if not isinstance(target, Function):
+                    raise IRTextBuildError("a modifier call needs a modifier", statement.line)
+                self.function.add_modifier(ModifierStatements(target, entry, nodes))
             else:
-                self.function.add_explicit_base_constructor_calls_statements(modifier_statement)
+                if not isinstance(target, Contract):
+                    raise IRTextBuildError(
+                        "a base constructor call needs a contract", statement.line
+                    )
+                self.function.add_explicit_base_constructor_calls_statements(
+                    ModifierStatements(target, entry, nodes)
+                )
 
     def build_irs(self, ssa: bool) -> bool:
         """Build the IR (or SSA IR) of every node. Return whether the text had any."""
@@ -517,12 +534,20 @@ class FunctionBodyBuilder:
 
 
 def set_variable_type(variable: Variable, variable_type: VariableType) -> None:
-    if isinstance(variable_type, (Type, list)) or variable_type is None:
+    if isinstance(variable_type, Type) or variable_type is None:
         variable.set_type(variable_type)
+    elif isinstance(variable_type, list):
+        variable.set_type([_tuple_element_type(variable, t) for t in variable_type])
     elif isinstance(variable_type, Function) and isinstance(variable, ReferenceVariable):
         variable.set_type(variable_type)
     else:
         raise IRTextBuildError(f"{variable} cannot have type {variable_type}")
+
+
+def _tuple_element_type(variable: Variable, element_type: object) -> Type:
+    if not isinstance(element_type, Type):
+        raise IRTextBuildError(f"{variable} cannot have a tuple element of type {element_type}")
+    return element_type
 
 
 ###################################################################################
@@ -601,7 +626,7 @@ def _assignment(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None
     if return_type is not None and not isinstance(return_type, (Type, str)):
         raise _fail(op, "a return type", return_type)
     # The Vyper frontend builds assignments without a return type
-    return Assignment(lvalue, rvalue, return_type)  # ty: ignore[invalid-argument-type]
+    return Assignment(lvalue, rvalue, return_type)
 
 
 def _binary_operand(op: OperationSyntax, value: object) -> RVALUE | Function:
@@ -625,7 +650,7 @@ def _unary(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> 
 
 def _member(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     left, right = _operands(b, op, 2)
-    if not isinstance(left, SourceMapping):
+    if not isinstance(left, MemberLeft):
         raise _fail(op, "a variable or declaration", left)
     if not isinstance(right, Constant):
         raise _fail(op, "a member name constant", right)
@@ -648,7 +673,9 @@ def _return_value(op: OperationSyntax, value: object) -> RVALUE | TupleVariable 
 
 
 def _return(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
-    values = [_return_value(op, b.operand(o)) for o in op.operands]
+    values: list[RVALUE | TupleVariable | Function | None] = [
+        _return_value(op, b.operand(o)) for o in op.operands
+    ]
     return Return(values if values else None)
 
 
@@ -709,11 +736,15 @@ def _solidity_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | N
             raise _fail(op, "a list of return types", return_type)
         function.return_type = [_return_type_item(op, t) for t in return_type]
     type_call = b.type_call(op)
+    solidity_type_call: str | list[TypeInformation | ElementaryType]
     if isinstance(type_call, list):
-        type_call = [_elementary(op, t) for t in type_call]
-    elif not isinstance(type_call, str):
+        solidity_type_call = [_elementary(op, t) for t in type_call]
+    elif isinstance(type_call, str):
+        solidity_type_call = type_call
+    else:
         raise _fail(op, "a type_call", type_call)
-    return SolidityCall(function, _nargs(op), lv, type_call)
+    result = None if lv is None else _lvalue(op, lv)
+    return SolidityCall(function, _nargs(op), result, solidity_type_call)
 
 
 def _return_type_item(op: OperationSyntax, value: object) -> TypeInformation | ElementaryType:
@@ -804,6 +835,12 @@ def _phi_variable(op: OperationSyntax, value: object) -> LocalIRVariable | State
     return value
 
 
+def _phi_rvalue(op: OperationSyntax, value: object) -> PhiRValue:
+    if not isinstance(value, PhiRValue):
+        raise _fail(op, "an SSA variable", value)
+    return value
+
+
 def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     nodes = {b.node(n, op.line) for n in op.nodes or []}
     rvalues = [b.operand(o) for o in op.operands]
@@ -812,9 +849,10 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
         value = rvalues[position]
         if isinstance(value, Variable) and value.type is None:
             set_variable_type(value, b.symbols.variable_type(operand_type))
+    phi_rvalues = [_phi_rvalue(op, v) for v in rvalues]
     if op.opcode == "PHI":
         phi = Phi(_phi_variable(op, lv), nodes)
-        phi.rvalues = rvalues
+        phi.rvalues = phi_rvalues
         return phi
     if (op.number is None and not op.no_callee) or b.current_node is None:
         raise IRTextBuildError("PHI_CALLBACK needs the index of its call", op.line)
@@ -827,7 +865,7 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
     if not isinstance(lvalue, StateIRVariable) or not isinstance(base, StateIRVariable):
         raise IRTextBuildError("PHI_CALLBACK merges state variables", op.line)
     phi_callback = PhiCallback(lvalue, nodes, callee, base)
-    phi_callback.rvalues = rvalues
+    phi_callback.rvalues = phi_rvalues
     return phi_callback
 
 

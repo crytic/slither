@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Any, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
 
 from slither.core.declarations import (
@@ -13,7 +13,7 @@ from slither.core.declarations import (
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.solidity_types import ElementaryType, TypeAliasContract
+from slither.core.solidity_types import ElementaryType, TypeAliasContract, UserDefinedType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.expressions.expression import Expression
 from slither.solc_parsing.ast import nodes as n
@@ -31,6 +31,11 @@ from slither.utils.using_for import USING_FOR_KEY
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 LOGGER = logging.getLogger("ContractSolcParsing")
+
+# The declaration (FunctionContract or Modifier) and parser (FunctionSolc or ModifierSolc)
+# created for each inherited function or modifier
+_ElemT = TypeVar("_ElemT", bound=FunctionContract)
+_ElemParserT = TypeVar("_ElemParserT", bound=FunctionSolc)
 
 if TYPE_CHECKING:
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
@@ -302,7 +307,7 @@ class ContractSolc(CallerContextExpression):
             var_parser = StateVariableSolc(var, varNotParsed)
             self._variables_parser.append(var_parser)
 
-            assert var.name
+            assert var.name is not None and var.name != ""
             if var_parser.reference_id is not None:
                 self._contract.state_variables_by_ref_id[var_parser.reference_id] = var
             self._contract.variables_as_dict[var.name] = var
@@ -361,11 +366,14 @@ class ContractSolc(CallerContextExpression):
     def analyze_storage_layout(self) -> None:
         if self._storage_layout_parsed_expression is not None:
             try:
-                self._contract.custom_storage_layout = (
+                slot = (
                     ConstantFolding(self._storage_layout_parsed_expression, "uint256")
                     .result()
                     .value
                 )
+                # Folded as uint256, so the value is an int
+                assert isinstance(slot, int)
+                self._contract.custom_storage_layout = slot
             except NotConstant as e:
                 self.log_incorrect_parsing(
                     f"Error when folding the custom storage layout value {e}"
@@ -400,8 +408,7 @@ class ContractSolc(CallerContextExpression):
                 Cls_parser,
                 self._modifiers_parser,
             )
-            # modifiers will be using Modifier so we can ignore the next type check
-            self._contract.set_modifiers(modifiers)  # type: ignore
+            self._contract.set_modifiers(modifiers)
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing params {e}")
         self._modifiers_no_params = []
@@ -421,20 +428,19 @@ class ContractSolc(CallerContextExpression):
                 Cls_parser,
                 self._functions_parser,
             )
-            # function will be using FunctionContract so we can ignore the next type check
-            self._contract.set_functions(functions)  # type: ignore
+            self._contract.set_functions(functions)
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing params {e}")
         self._functions_no_params = []
 
     def _analyze_params_element(
         self,
-        Cls: Callable,
-        Cls_parser: Callable,
-        element_parser: FunctionSolc,
-        explored_reference_id: set[str],
-        parser: list[FunctionSolc] | list[ModifierSolc],
-        all_elements: dict[str, Function],
+        Cls: type[_ElemT],
+        Cls_parser: type[_ElemParserT],
+        element_parser: _ElemParserT,
+        explored_reference_id: set[int],
+        parser: list[_ElemParserT],
+        all_elements: dict[str, _ElemT],
     ) -> None:
         elem = Cls(self._contract.compilation_unit)
         elem.set_contract(self._contract)
@@ -450,14 +456,13 @@ class ContractSolc(CallerContextExpression):
         elem_parser = Cls_parser(
             elem, element_parser.function_not_parsed, self, self.slither_parser
         )
-        if (
-            element_parser.underlying_function.id
-            and element_parser.underlying_function.id in explored_reference_id
-        ):
-            # Already added from other fathers
-            return
-        if element_parser.underlying_function.id:
-            explored_reference_id.add(element_parser.underlying_function.id)
+        reference_id = element_parser.underlying_function.id
+        # A missing (or 0) id is never deduplicated
+        if reference_id is not None and reference_id != 0:
+            if reference_id in explored_reference_id:
+                # Already added from other fathers
+                return
+            explored_reference_id.add(reference_id)
         elem_parser.analyze_params()
         if isinstance(elem, Modifier):
             self._contract.compilation_unit.add_modifier(elem)
@@ -471,13 +476,13 @@ class ContractSolc(CallerContextExpression):
 
     def _analyze_params_elements(
         self,
-        elements_no_params: Sequence[FunctionSolc],
-        getter: Callable[["ContractSolc"], list[FunctionSolc]],
+        elements_no_params: Sequence[_ElemParserT],
+        getter: Callable[["ContractSolc"], Sequence[_ElemParserT]],
         getter_available: Callable[[Contract], list[FunctionContract]],
-        Cls: Callable,
-        Cls_parser: Callable,
-        parser: list[FunctionSolc] | list[ModifierSolc],
-    ) -> dict[str, Function]:
+        Cls: type[_ElemT],
+        Cls_parser: type[_ElemParserT],
+        parser: list[_ElemParserT],
+    ) -> dict[str, _ElemT]:
         """
         Analyze the parameters of the given elements (Function or Modifier).
         The function iterates over the inheritance to create an instance or inherited elements (Function or Modifier)
@@ -489,9 +494,9 @@ class ContractSolc(CallerContextExpression):
         :param Cls: Class to create for collision
         :return:
         """
-        all_elements: dict[str, Function] = {}
+        all_elements: dict[str, _ElemT] = {}
 
-        explored_reference_id: set[str] = set()
+        explored_reference_id: set[int] = set()
         try:
             for father in self._contract.inheritance:
                 father_parser = self._slither_parser.underlying_contract_to_parser[father]
@@ -521,21 +526,20 @@ class ContractSolc(CallerContextExpression):
                 }
 
             for element_parser in elements_no_params:
-                accessible_elements[element_parser.underlying_function.full_name] = (
-                    element_parser.underlying_function
-                )
-                all_elements[element_parser.underlying_function.canonical_name] = (
-                    element_parser.underlying_function
-                )
+                element = element_parser.underlying_function
+                # The contract's own functions (modifiers) are FunctionContract (Modifier)
+                assert isinstance(element, Cls)
+                accessible_elements[element.full_name] = element
+                all_elements[element.canonical_name] = element
 
             for element in all_elements.values():
                 if accessible_elements[element.full_name] != all_elements[element.canonical_name]:
                     element.is_shadowed = True
                     accessible_elements[element.full_name].shadows = True
         except (VariableNotFound, KeyError) as e:
-            self.log_incorrect_parsing(
-                f"Missing params {e} {self._contract.source_mapping.to_detailed_str()}"
-            )
+            source_mapping = self._contract.source_mapping
+            assert source_mapping is not None
+            self.log_incorrect_parsing(f"Missing params {e} {source_mapping.to_detailed_str()}")
         return all_elements
 
     def analyze_constant_state_variables(self) -> None:
@@ -567,9 +571,10 @@ class ContractSolc(CallerContextExpression):
                     self._contract.using_for[type_name] = []
 
                 if using_for.library_name is not None:
-                    self._contract.using_for[type_name].append(
-                        parse_type(using_for.library_name, self)
-                    )
+                    library = parse_type(using_for.library_name, self)
+                    # A library name always resolves to the library's contract type
+                    assert isinstance(library, UserDefinedType)
+                    self._contract.using_for[type_name].append(library)
                 else:
                     # We have a list of functions. A function can be topLevel or a library function
                     self._analyze_function_list(using_for.function_list, type_name)

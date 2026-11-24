@@ -51,6 +51,7 @@ from slither.slithir.operations import (
     Phi,
     PhiCallback,
 )
+from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import copy_ir, local_key
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
@@ -58,15 +59,19 @@ from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
     StateIRVariable,
+    TemporaryVariable,
     TemporaryVariableSSA,
     TupleVariableSSA,
 )
 from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
+from slither.slithir.variables.variable import SlithIRVariable
 
 LocalKey = tuple[LocalVariable, str]
 # A local variable family is keyed by (non-SSA variable, name), a state one by canonical name
 Family = LocalKey | str
 SSAVariable = LocalIRVariable | StateIRVariable
+# What a storage pointer refers to (LocalIRVariable.refers_to)
+PointerTarget = SlithIRVariable | TemporaryVariable
 Temporaries = tuple[dict[int, TemporaryVariableSSA], dict[int, TupleVariableSSA]]
 AliasState = dict[LocalKey, frozenset[Family]]
 # (kind, family, operation index); kinds: use, kill, weak, call, decl
@@ -716,13 +721,13 @@ class SSABuilder:
     # endregion
 
 
-def _phi(lvalue: SSAVariable, node: Node, rvalues: list[SSAVariable]) -> Phi:
+def _phi(lvalue: SSAVariable, node: Node, rvalues: list[PhiRValue]) -> Phi:
     phi = Phi(lvalue, {node})
     phi.rvalues = rvalues
     return phi
 
 
-def _pointed_variables(value: object, fallback: bool) -> set[object]:
+def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     """Storage locations a value assigned to a storage pointer refers to
 
     A storage pointer refers to what its source refers to; with fallback, a
@@ -734,7 +739,8 @@ def _pointed_variables(value: object, fallback: bool) -> set[object]:
         if value.refers_to:
             return set(value.refers_to)
         return {value} if fallback else set()
-    if value is None or isinstance(value, (Constant, TopLevelVariable)):
+    if isinstance(value, Constant) or not isinstance(value, (SlithIRVariable, TemporaryVariable)):
+        # Constants, top level and Solidity variables are not storage locations
         return set()
     return {value}
 
@@ -770,7 +776,7 @@ def propagate_storage_references(nodes: list[Node]) -> None:
             for lvalue, sources in definitions:
                 if fallback and lvalue.refers_to:
                     continue
-                pointed: set[object] = set(lvalue.refers_to)
+                pointed: set[PointerTarget] = set(lvalue.refers_to)
                 for source in sources:
                     pointed |= _pointed_variables(source, fallback)
                 if pointed != set(lvalue.refers_to):

@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 from slither.slithir.exceptions import SlithIRError
-from slither.slithir.operations.phi import Phi
+from slither.slithir.operations.phi import Phi, PhiRValue
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.state_variable import StateIRVariable
 
@@ -32,11 +32,11 @@ class BlockArgumentPhi(Phi):
         return self._parameter
 
     @property
-    def rvalues(self) -> list[LocalIRVariable | StateIRVariable]:
+    def rvalues(self) -> list[PhiRValue]:
         position = next(
             i for i, param in enumerate(self._block.ssa_block_params) if param is self._parameter
         )
-        values: list[LocalIRVariable | StateIRVariable] = []
+        values: list[PhiRValue] = []
         seen: set[Node] = set()
         for father in self._block.fathers:
             if father in seen:
@@ -48,7 +48,7 @@ class BlockArgumentPhi(Phi):
         return values
 
     @rvalues.setter
-    def rvalues(self, vals: list[LocalIRVariable | StateIRVariable]) -> None:
+    def rvalues(self, vals: list[PhiRValue]) -> None:
         raise SlithIRError(
             f"{self.lvalue} is a block parameter: set the jump arguments of its predecessors"
         )

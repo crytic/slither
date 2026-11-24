@@ -1,5 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
 from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 
 
 LOGGER = logging.getLogger("FunctionSolc")
+
+# What a modifier invocation calls: a modifier, or a base constructor (its contract)
+_CalledT = TypeVar("_CalledT", Contract, Function)
 
 
 def link_underlying_nodes(node1: NodeSolc | YulNode, node2: NodeSolc | YulNode) -> None:
@@ -138,19 +141,20 @@ class FunctionSolc(CallerContextExpression):
         # This is done to prevent collision during SSA translation
         # Use of while in case of collision
         # In the worst case, the name will be really long
-        if local_var_parser.underlying_variable.name:
+        local_variable = local_var_parser.underlying_variable
+        name = local_variable.name
+        # Set from the declaration's name, which is "" for an unnamed variable
+        assert name is not None
+        if name != "":
             known_variables = [v.name for v in self._function.variables]
-            while local_var_parser.underlying_variable.name in known_variables:
-                local_var_parser.underlying_variable.name += (
-                    f"_scope_{self._counter_scope_local_variables}"
-                )
+            while name in known_variables:
+                name += f"_scope_{self._counter_scope_local_variables}"
+                local_variable.name = name
                 self._counter_scope_local_variables += 1
                 known_variables = [v.name for v in self._function.variables]
         if local_var_parser.reference_id is not None:
             self._variables_renamed[local_var_parser.reference_id] = local_var_parser
-        self._function.variables_as_dict[local_var_parser.underlying_variable.name] = (
-            local_var_parser.underlying_variable
-        )
+        self._function.variables_as_dict[name] = local_variable
         self._local_variables_parser.append(local_var_parser)
 
     # endregion
@@ -887,9 +891,9 @@ class FunctionSolc(CallerContextExpression):
     def _modifier_statements(
         self,
         modifier: n.ModifierInvocation,
-        called: Modifier | Contract,
-        previous_statements: list[ModifierStatements],
-    ) -> ModifierStatements:
+        called: _CalledT,
+        previous_statements: list[ModifierStatements[_CalledT]],
+    ) -> ModifierStatements[_CalledT]:
         """Insert the node of a modifier or base constructor call after the previous ones"""
         node_parser = self._new_node(NodeType.EXPRESSION, modifier.src, self.underlying_function)
         node_parser.add_unparsed_expression(modifier)
@@ -1058,9 +1062,9 @@ class FunctionSolc(CallerContextExpression):
         while ternary_found:
             ternary_found = False
             for node in self._node_to_nodesolc:
-                has_cond = HasConditional(node.expression)
-                if has_cond.result():
-                    st = SplitTernaryExpression(node.expression)
+                expression = node.expression
+                if expression is not None and HasConditional(expression).result():
+                    st = SplitTernaryExpression(expression)
                     condition = st.condition
                     if not condition:
                         raise ParsingError(
@@ -1088,14 +1092,18 @@ class FunctionSolc(CallerContextExpression):
             self._split_ternary_branching_node(node, condition, true_expr, false_expr)
             return
 
-        condition_node = self._new_node(NodeType.IF, node.source_mapping, node.scope)
+        source_mapping = node.source_mapping
+        assert source_mapping is not None
+        condition_node = self._new_node(NodeType.IF, source_mapping, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
 
         if node.type == NodeType.VARIABLE:
-            condition_node.underlying_node.add_variable_declaration(node.variable_declaration)
+            variable_declaration = node.variable_declaration
+            assert variable_declaration is not None
+            condition_node.underlying_node.add_variable_declaration(variable_declaration)
 
-        true_node_parser = self._new_node(NodeType.EXPRESSION, node.source_mapping, node.scope)
+        true_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
         if node.type == NodeType.VARIABLE:
             assert isinstance(true_expr, AssignmentOperation)
             # true_expr = true_expr.expression_right
@@ -1104,7 +1112,7 @@ class FunctionSolc(CallerContextExpression):
         true_node_parser.underlying_node.add_expression(true_expr)
         true_node_parser.analyze_expressions(self)
 
-        false_node_parser = self._new_node(NodeType.EXPRESSION, node.source_mapping, node.scope)
+        false_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
         if node.type == NodeType.VARIABLE:
             assert isinstance(false_expr, AssignmentOperation)
         elif node.type == NodeType.RETURN:
@@ -1113,7 +1121,7 @@ class FunctionSolc(CallerContextExpression):
         false_node_parser.underlying_node.add_expression(false_expr)
         false_node_parser.analyze_expressions(self)
 
-        endif_node = self._new_node(NodeType.ENDIF, node.source_mapping, node.scope)
+        endif_node = self._new_node(NodeType.ENDIF, source_mapping, node.scope)
 
         for father in node.fathers:
             father.replace_son(node, condition_node.underlying_node)

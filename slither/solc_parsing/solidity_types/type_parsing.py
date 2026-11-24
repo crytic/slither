@@ -4,7 +4,10 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Union
 
+from slither.core.declarations.contract import Contract
 from slither.core.declarations.custom_error_contract import CustomErrorContract
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.structure import Structure
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions.literal import Literal
@@ -25,8 +28,7 @@ from slither.solc_parsing.exceptions import ParsingError
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.core.declarations import Enum, Function, Structure
-    from slither.core.declarations.contract import Contract
+    from slither.core.declarations import Function
     from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
     from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
@@ -199,6 +201,8 @@ def _find_from_type_name(
 
     if not var_type:
         raise ParsingError("Type not found " + str(name))
+    # A function found by name is not a type (UserDefinedType asserts the same)
+    assert isinstance(var_type, (Contract, Enum, Structure))
     return UserDefinedType(var_type)
 
 

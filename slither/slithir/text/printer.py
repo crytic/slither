@@ -605,7 +605,7 @@ def _sons(node: Node, ssa: bool) -> str:
     for son in node.sons:
         text = str(son.node_id)
         args = node.ssa_jump_args(son) if ssa else None
-        if args:
+        if args is not None and len(args) > 0:
             text += " args(" + ", ".join(format_operand(a) for a in args) + ")"
         sons.append(text)
     return " -> " + ", ".join(sons)
@@ -632,7 +632,9 @@ def _node_header(node: Node, ssa: bool) -> str:
     return text
 
 
-def _modifier_statement(keyword: str, statement: ModifierStatements) -> str:
+def _modifier_statement(
+    keyword: str, statement: ModifierStatements[Function] | ModifierStatements[Contract]
+) -> str:
     nodes = ", ".join(str(n.node_id) for n in statement.nodes)
     target = format_operand(statement.modifier)
     return f"{keyword} {target} entry {statement.entry_point.node_id} nodes({nodes})"

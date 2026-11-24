@@ -7,7 +7,7 @@ objects shared by reference, as memory pointers are in the EVM.  Storage referen
 """
 
 from dataclasses import dataclass
-from typing import TypeAlias
+from typing import TypeAlias, final
 
 from slither.core.declarations.function import Function
 from slither.core.solidity_types.array_type import ArrayType
@@ -59,6 +59,7 @@ class StructValue:
         self.fields = fields
 
 
+@final
 @dataclass(frozen=True)
 class StorageRef:
     """Pointer to a storage location holding a value of `type`."""
@@ -68,6 +69,7 @@ class StorageRef:
     offset: int = 0
 
 
+@final
 @dataclass(frozen=True)
 class FunctionValue:
     """Function pointer; `function` is None for the zero-initialised pointer."""

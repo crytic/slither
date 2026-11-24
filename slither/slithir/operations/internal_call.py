@@ -35,7 +35,10 @@ class InternalCall(Call, OperationWithLValue):
                 self._contract_name = function.contract_declarer.name
         else:
             self._function = None
-            self._function_name, self._contract_name = function
+            function_name, self._contract_name = function
+            # The name can be the Constant of a member access (C.f); a Constant compares and
+            # hashes as its value
+            self._function_name = str(function_name)
         # self._contract = contract
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call

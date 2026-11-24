@@ -267,7 +267,7 @@ def get(
     return variable
 
 
-def get_variable(ir: Operation, f: Callable, *instances):
+def get_variable(ir: Operation, f: Callable[[Any], Any], *instances):
     variable = f(ir)
     variable = get(variable, *instances)
     return variable
@@ -291,9 +291,9 @@ def get_arguments(ir: Call, *instances) -> list[Any]:
 
 def get_rec_values(
     ir: InitArray | Return | NewArray,
-    f: Callable,
+    f: Callable[[Any], list[Any]],
     *instances,
-) -> list[Variable]:
+) -> list[Any]:
     # Use by InitArray and NewArray
     # Potential recursive array(s)
     ori_init_values = f(ir)
@@ -374,6 +374,9 @@ def copy_ir(ir: Operation, *instances) -> Operation:
         return InitArray(init_values, lvalue)
     if isinstance(ir, InternalCall):
         function = ir.function
+        if function is None:
+            # Unresolved target: keep its names
+            function = (ir.function_name, ir.contract_name)
         nbr_arguments = ir.nbr_arguments
         lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
         type_call = ir.type_call
