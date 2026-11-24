@@ -541,3 +541,15 @@ def test_only_a_payable_constructor_of_the_contract_accepts_value(
         for name, expected in accepts.items():
             assert Deployed(slither, name, value=1).deployment.success is expected, name
             assert Deployed(slither, name).deployment.success, name
+
+
+def test_delegatecall_keeps_writing_after_a_reverted_inner_call(
+    slither_from_solidity_source,
+) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        interpreter, at = _deploy_all(slither, "Reverter", "Logic", "Proxy")
+        args = [at["Logic"].to_bytes(20, "big"), at["Reverter"].to_bytes(20, "big")]
+        run = _call_at(interpreter, at["Proxy"], "run(address,address)", ["address"] * 2, args)
+        assert decode(["bool"], run.output) == (True,)
+        assert interpreter.storage_of(at["Proxy"]).load(0) == 42
+        assert interpreter.storage_of(at["Logic"]).load(0) == 0
