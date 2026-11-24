@@ -1,6 +1,6 @@
 import logging
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Union
 
@@ -121,49 +121,18 @@ def _find_from_type_name(
         var_type = next((f for f in functions_direct_access if f.name == name), None)
     if not var_type:
         if name.startswith("function "):
-            found = re.findall(
-                r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)((?: (?:payable|external|internal|pure|view))*)(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
+            return _function_type_from_name(
                 name,
+                lambda type_name: _find_from_type_name(
+                    type_name,
+                    functions_direct_access,
+                    contracts_direct_access,
+                    structures_direct_access,
+                    all_structures,
+                    enums_direct_access,
+                    all_enums,
+                ),
             )
-            assert len(found) == 1
-            params = [v for v in found[0][0].split(",") if v != ""]
-            visibility = "external" if "external" in found[0][1].split() else "internal"
-            return_values = [v for v in found[0][2].split(",") if v != ""]
-            params = [
-                _find_from_type_name(
-                    p,
-                    functions_direct_access,
-                    contracts_direct_access,
-                    structures_direct_access,
-                    all_structures,
-                    enums_direct_access,
-                    all_enums,
-                )
-                for p in params
-            ]
-            return_values = [
-                _find_from_type_name(
-                    r,
-                    functions_direct_access,
-                    contracts_direct_access,
-                    structures_direct_access,
-                    all_structures,
-                    enums_direct_access,
-                    all_enums,
-                )
-                for r in return_values
-            ]
-            params_vars = []
-            return_vars = []
-            for p in params:
-                var = FunctionTypeVariable()
-                var.set_type(p)
-                params_vars.append(var)
-            for r in return_values:
-                var = FunctionTypeVariable()
-                var.set_type(r)
-                return_vars.append(var)
-            return FunctionType(params_vars, return_vars, visibility)
     if not var_type:
         if name.startswith("mapping("):
             # nested mapping declared with var
@@ -204,6 +173,27 @@ def _find_from_type_name(
     # A function found by name is not a type (UserDefinedType asserts the same)
     assert isinstance(var_type, (Contract, Enum, Structure))
     return UserDefinedType(var_type)
+
+
+def _function_type_from_name(name: str, find: Callable[[str], Type]) -> FunctionType:
+    """The function type of a type string such as "function (uint256) external returns (bool)" """
+    found = re.findall(
+        r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)((?: (?:payable|external|internal|pure|view))*)(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
+        name,
+    )
+    assert len(found) == 1
+    visibility = "external" if "external" in found[0][1].split() else "internal"
+
+    def variables(type_names: str) -> list[FunctionTypeVariable]:
+        result = []
+        for type_name in type_names.split(","):
+            if type_name != "":
+                var = FunctionTypeVariable()
+                var.set_type(find(type_name))
+                result.append(var)
+        return result
+
+    return FunctionType(variables(found[0][0]), variables(found[0][2]), visibility)
 
 
 def _add_type_references(type_found: Type, src: str, sl: "SlitherCompilationUnit") -> None:
