@@ -391,49 +391,54 @@ def _chain(conditions: list[Expression], operator: BinaryOperationType) -> Expre
     return result
 
 
+def _flag_membership(node: Compare, lhs: Expression, ctx: ExpressionContext) -> Expression:
+    """``x in (F.A | F.B)`` checks that x shares a bit with the right side."""
+    mask = BinaryOperation(
+        TypeConversion(lhs, UINT256),
+        TypeConversion(parse_expression(node.right, ctx), UINT256),
+        BinaryOperationType.AND,
+    )
+    negated = node.op == "not in"
+    comparison = BinaryOperationType.EQUAL if negated else BinaryOperationType.NOT_EQUAL
+    return BinaryOperation(mask, uint_literal(0), comparison)
+
+
+def _contains(container: Expression, value: Expression, negated: bool) -> Expression:
+    """Membership test evaluating each side once (a chain of comparisons would not)."""
+    contains = builtin("vyper.contains()", [ElementaryType("bool")])
+    found: Expression = CallExpression(contains, [container, value], "bool")
+    return UnaryOperation(found, UnaryOperationType.BANG) if negated else found
+
+
+def _fixed_array_length(node: ASTNode, ctx: ExpressionContext) -> int | None:
+    array_type = value_type(node, ctx)
+    if isinstance(array_type, ArrayType) and array_type.is_fixed_array and array_type.length_value:
+        return int(str(array_type.length_value))
+    return None
+
+
 def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
     negated = node.op == "not in"
     lhs = parse_expression(node.left, ctx)
     right_type = node.right.vy_type
     if right_type is not None and right_type.typeclass == "flag":
-        # `x in (F.A | F.B)` checks that x shares a bit with the right side
-        mask = BinaryOperation(
-            TypeConversion(lhs, UINT256),
-            TypeConversion(parse_expression(node.right, ctx), UINT256),
-            BinaryOperationType.AND,
-        )
-        comparison = BinaryOperationType.EQUAL if negated else BinaryOperationType.NOT_EQUAL
-        return BinaryOperation(mask, uint_literal(0), comparison)
-
+        return _flag_membership(node, lhs, ctx)
     element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
-    chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
-    if isinstance(node.right, (Tuple, VyList)) and not cannot_revert(node.left):
-        # The value is evaluated once (a chain of comparisons would evaluate it again)
-        contained = CallExpression(
-            builtin("vyper.contains()", [ElementaryType("bool")]),
-            [parse_expression(node.right, ctx), lhs],
-            "bool",
-        )
-        return UnaryOperation(contained, UnaryOperationType.BANG) if negated else contained
-    if isinstance(node.right, (Tuple, VyList)):
+    if isinstance(node.right, (Tuple, VyList)) and cannot_revert(node.left):
         # Like ``x == a or x == b``, the elements after the first match are not evaluated
         operands = [
             (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
             for x in node.right.elements
         ]
         return _short_circuit(operands, negated, node.src, ctx)
-
     rhs = parse_expression(node.right, ctx)
-    rhs_type = value_type(node.right, ctx)
-    if isinstance(rhs_type, ArrayType) and rhs_type.is_fixed_array and rhs_type.length_value:
-        length = int(str(rhs_type.length_value))
+    length = _fixed_array_length(node.right, ctx)
+    if length is not None and cannot_revert(node.left) and cannot_revert(node.right):
+        # Both sides are evaluated once per element: neither may have side effects
+        chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
         elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
         return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
-    contains = builtin("vyper.contains()", [ElementaryType("bool")])
-    found: Expression = CallExpression(contains, [rhs, lhs], "bool")
-    if negated:
-        found = UnaryOperation(found, UnaryOperationType.BANG)
-    return found
+    return _contains(rhs, lhs, negated)
 
 
 def _parse_compare(node: Compare, ctx: ExpressionContext) -> Expression:
