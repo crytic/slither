@@ -271,3 +271,19 @@ def test_context_insensitive_contract_merges_functions(solc_binary_path, tmp_pat
         function = contract.get_function_from_signature(signature)
         assert function is not None and st is not None
         assert is_dependent(st, function.parameters[0], contract)
+
+
+TAINT = """
+contract T {
+    address owner;
+    function claim() public { owner = msg.sender; }
+}
+"""
+
+
+def test_is_tainted_keeps_generic_taint_out_of_inputs(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(TAINT) as slither:
+        contract = slither.get_contract_from_name("T")[0]
+        owner = contract.get_state_variable_from_name("owner")
+        assert is_tainted(owner, contract)
+        assert not is_tainted(owner, contract, ignore_generic_taint=True)

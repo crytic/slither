@@ -168,7 +168,7 @@ def is_tainted(
     compilation_unit = context.compilation_unit
     taints = compilation_unit.context[KEY_INPUT]
     if not ignore_generic_taint:
-        taints |= GENERIC_TAINT
+        taints = taints | GENERIC_TAINT
     return variable in taints or any(
         is_dependent(variable, t, context, only_unprotected) for t in taints
     )
@@ -201,7 +201,7 @@ def is_tainted_ssa(
     compilation_unit = context.compilation_unit
     taints = compilation_unit.context[KEY_INPUT_SSA]
     if not ignore_generic_taint:
-        taints |= GENERIC_TAINT
+        taints = taints | GENERIC_TAINT
     return variable in taints or any(
         is_dependent_ssa(variable, t, context, only_unprotected) for t in taints
     )
