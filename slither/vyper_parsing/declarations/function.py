@@ -61,7 +61,7 @@ def _interface_mutability(definition: FunctionDef) -> str | None:
     return None
 
 
-def _is_declaration_only(body: list[ASTNode]) -> bool:
+def _is_empty(body: list[ASTNode]) -> bool:
     for statement in body:
         if isinstance(statement, Pass):
             continue
@@ -182,12 +182,12 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
         from slither.vyper_parsing.cfg.builder import CFGBuilder
 
         body = self._definition.body
-        if _is_declaration_only(body):
-            self._function.is_implemented = False
-            self._function.is_empty = True
+        # Functions of modules are implemented, even when their body is only `pass` (a hook
+        # meant to be left empty); interface functions only declare a signature
+        self._function.is_empty = _is_empty(body)
+        self._function.is_implemented = self.module.is_module
+        if not self.module.is_module:
             return
-        self._function.is_implemented = True
-        self._function.is_empty = False
         CFGBuilder(self).build(body)
         if self.is_nonreentrant:
             self._add_lock_modifier()

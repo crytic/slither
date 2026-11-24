@@ -377,7 +377,8 @@ def __default__():
         assert not f.payable
         assert not f.view
         assert not f.pure
-        assert not f.is_implemented
+        # A body of only `pass` is an empty implementation, as in Solidity
+        assert f.is_implemented
         assert f.is_empty
 
         f = functions["__default__()"]
@@ -386,7 +387,8 @@ def __default__():
         assert f.payable
         assert not f.view
         assert not f.pure
-        assert not f.is_implemented
+        # A body of only `pass` is an empty implementation, as in Solidity
+        assert f.is_implemented
         assert f.is_empty
 
         f = functions["withdraw()"]
