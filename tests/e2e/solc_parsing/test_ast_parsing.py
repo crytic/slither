@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from typing import Any
 from pathlib import Path
 
 from crytic_compile import CryticCompile, save_to_zip
@@ -30,7 +31,7 @@ class Test:
         self.test_file = test_file
         self.disable_legacy = disable_legacy
 
-        versions_with_flavors: list[tuple[str, str, str]] = []
+        versions_with_flavors: list[tuple[str, str, str | None]] = []
         flavors = ["compact"]
         if not self.disable_legacy:
             flavors += ["legacy"]
@@ -615,9 +616,12 @@ def _generate_compile(test_item: Test, skip_existing=False):
 
         set_solc(version)
         print(f"Compiled to {expected_file}")
-        cc = CryticCompile(
-            test_file, solc_force_legacy_json=flavor == "legacy", solc_args=solc_args
-        )
+        # CryticCompile's **kwargs are annotated as str, but it reads typed options
+        cc_kwargs: dict[str, Any] = {
+            "solc_force_legacy_json": flavor == "legacy",
+            "solc_args": solc_args,
+        }
+        cc = CryticCompile(test_file, **cc_kwargs)
 
         Path(expected_file).parents[0].mkdir(parents=True, exist_ok=True)
 

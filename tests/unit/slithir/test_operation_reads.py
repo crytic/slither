@@ -6,7 +6,7 @@ from slither.slithir.operations import Operation, NewContract
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
 
-def check_num_local_vars_read(function, slithir_op: Operation, num_reads_expected: int):
+def check_num_local_vars_read(function, slithir_op: type[Operation], num_reads_expected: int):
     for node in function.nodes:
         for operation in node.irs:
             if isinstance(operation, slithir_op):
@@ -14,7 +14,7 @@ def check_num_local_vars_read(function, slithir_op: Operation, num_reads_expecte
                 assert len(node.local_variables_read) == num_reads_expected
 
 
-def check_num_states_vars_read(function, slithir_op: Operation, num_reads_expected: int):
+def check_num_states_vars_read(function, slithir_op: type[Operation], num_reads_expected: int):
     for node in function.nodes:
         for operation in node.irs:
             if isinstance(operation, slithir_op):

@@ -28,6 +28,7 @@ def _test_storage_layout(solc_binary_path, solc_version, test_file):
     sl = Slither(test_item, disallow_partial=True, solc=solc_path)
 
     with Popen([solc_path, test_item, "--storage-layout"], stdout=PIPE) as process:
+        assert process.stdout is not None
         for line in process.stdout:  # parse solc output
             if '{"storage":[{' in line.decode("utf-8"):  # find the storage layout
                 layout = iter(json.loads(line)["storage"])

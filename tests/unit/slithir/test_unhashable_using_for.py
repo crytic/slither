@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, Type
 from slither.slithir.convert import _type_in_using_for
+from slither.utils.using_for import USING_FOR
 
 
 # =============================================================================
@@ -26,7 +27,7 @@ from slither.slithir.convert import _type_in_using_for
 
 def test_unhashable_type_in_using_for():
     """Verify unhashable types don't crash the using_for lookup."""
-    using_for = {"some_type": []}
+    using_for: USING_FOR = {"some_type": []}
 
     # A list is unhashable and should return False, not raise TypeError
     unhashable_type = ["ElementaryType", "bool"]
@@ -37,7 +38,7 @@ def test_unhashable_type_in_using_for():
 
 def test_hashable_type_in_using_for():
     """Verify normal hashable types still work correctly."""
-    using_for = {"address": ["some_library"]}
+    using_for: USING_FOR = {"address": []}
 
     # String is hashable and present
     assert _type_in_using_for("address", using_for) is True
@@ -54,7 +55,7 @@ def test_hashable_type_in_using_for():
 def test_with_elementary_type_objects():
     """Use real slither ElementaryType objects."""
     addr_type = ElementaryType("address")
-    using_for = {addr_type: ["some_lib"]}
+    using_for: USING_FOR = {addr_type: []}
 
     assert _type_in_using_for(addr_type, using_for) is True
     # Different ElementaryType instance for uint256
@@ -69,9 +70,9 @@ def test_unhashable_type_list_of_elementary_types():
     """
     bool_type = ElementaryType("bool")
     bytes_type = ElementaryType("bytes")
-    tuple_return = [bool_type, bytes_type]  # Unhashable!
+    tuple_return: list[Type] = [bool_type, bytes_type]  # Unhashable!
 
-    using_for = {ElementaryType("address"): ["lib"]}
+    using_for: USING_FOR = {ElementaryType("address"): []}
     assert _type_in_using_for(tuple_return, using_for) is False
 
 
@@ -87,8 +88,8 @@ def test_return_true_mutation_would_fail():
     this test would fail. The tuple_return type is NOT in using_for,
     so returning True would be semantically wrong.
     """
-    tuple_return = [ElementaryType("bool"), ElementaryType("bytes")]
-    using_for = {ElementaryType("address"): ["lib"]}
+    tuple_return: list[Type] = [ElementaryType("bool"), ElementaryType("bytes")]
+    using_for: USING_FOR = {ElementaryType("address"): []}
 
     result = _type_in_using_for(tuple_return, using_for)
 
@@ -106,8 +107,8 @@ def test_unhashable_falls_through_to_wildcard():
     When t is unhashable, _type_in_using_for must return False so that
     the wildcard "*" check can still succeed.
     """
-    tuple_return = [ElementaryType("bool"), ElementaryType("bytes")]
-    using_for = {"*": ["global_lib"]}
+    tuple_return: list[Type] = [ElementaryType("bool"), ElementaryType("bytes")]
+    using_for: USING_FOR = {"*": []}
 
     # Helper returns False for unhashable type
     assert _type_in_using_for(tuple_return, using_for) is False
@@ -126,8 +127,8 @@ def test_unhashable_with_no_wildcard():
     When there's no wildcard "*" in using_for and the type is unhashable,
     the combined condition should be False.
     """
-    tuple_return = [ElementaryType("bool"), ElementaryType("bytes")]
-    using_for = {ElementaryType("address"): ["lib"]}  # No wildcard
+    tuple_return: list[Type] = [ElementaryType("bool"), ElementaryType("bytes")]
+    using_for: USING_FOR = {ElementaryType("address"): []}  # No wildcard
 
     # Helper returns False for unhashable type
     assert _type_in_using_for(tuple_return, using_for) is False
@@ -141,7 +142,7 @@ def test_unhashable_with_no_wildcard():
 
 def test_different_unhashable_types():
     """Test various unhashable types that could appear in slither."""
-    using_for = {ElementaryType("address"): ["lib"]}
+    using_for: USING_FOR = {ElementaryType("address"): []}
 
     # Lists (common for tuple types)
     assert _type_in_using_for([ElementaryType("bool")], using_for) is False
@@ -209,7 +210,8 @@ contract TestUnhashable {
 
 def test_none_type():
     """Verify None type is handled (hashable but falsy)."""
-    using_for = {None: ["lib"]}
+    # Deliberately not a valid USING_FOR key: checks the lookup tolerates it
+    using_for: dict[None, list[object]] = {None: []}
 
     assert _type_in_using_for(None, using_for) is True
     assert _type_in_using_for(ElementaryType("uint256"), using_for) is False
@@ -217,7 +219,7 @@ def test_none_type():
 
 def test_empty_using_for():
     """Verify empty using_for dict returns False for any type."""
-    using_for = {}
+    using_for: USING_FOR = {}
 
     assert _type_in_using_for(ElementaryType("address"), using_for) is False
     assert _type_in_using_for([ElementaryType("bool")], using_for) is False
@@ -229,7 +231,7 @@ def test_type_equality_semantics():
     ElementaryType uses value equality, so two instances with the same
     name are equal and should match in using_for.
     """
-    using_for = {ElementaryType("address"): ["lib"]}
+    using_for: USING_FOR = {ElementaryType("address"): []}
 
     # Same type name, different instance
     query_type = ElementaryType("address")

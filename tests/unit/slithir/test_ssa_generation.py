@@ -4,6 +4,7 @@ from argparse import ArgumentTypeError
 from collections import defaultdict
 from inspect import getsourcefile
 from collections.abc import Callable
+from typing import TypeVar
 
 import pytest
 from solc_select.solc_select import valid_version as solc_valid_version
@@ -32,13 +33,17 @@ from slither.slithir.utils.ssa import is_used_later
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
+    ReferenceVariableSSA,
     LocalIRVariable,
     StateIRVariable,
     TemporaryVariableSSA,
+    TupleVariableSSA,
 )
 
 # Directory of currently executing script. Will be used as basis for temporary file names.
-SCRIPT_DIR = pathlib.Path(getsourcefile(lambda: 0)).parent  # type:ignore
+_SCRIPT_FILE = getsourcefile(lambda: 0)
+assert _SCRIPT_FILE is not None
+SCRIPT_DIR = pathlib.Path(_SCRIPT_FILE).parent
 
 
 def valid_version(ver: str) -> bool:
@@ -110,6 +115,10 @@ def ssa_basic_properties(function: Function) -> None:
     undef_vars = set()
     for rvalue in ssa_rvalues:
         if rvalue not in ssa_lvalues:
+            assert isinstance(
+                rvalue,
+                (LocalIRVariable, ReferenceVariableSSA, TemporaryVariableSSA, TupleVariableSSA),
+            )
             assert rvalue.non_ssa_version not in undef_vars
             undef_vars.add(rvalue.non_ssa_version)
 
@@ -133,7 +142,10 @@ def ssa_basic_properties(function: Function) -> None:
             assert var.is_storage == ssa_var.is_storage
             if ssa_var.is_storage:
                 assert len(ssa_var.refers_to) == 1
-                assert ssa_var.refers_to[0].location == "reference_to_storage"
+                # refers_to is a set for parameters/returns: take its only element
+                refers_to = next(iter(ssa_var.refers_to))
+                assert isinstance(refers_to, LocalIRVariable)
+                assert refers_to.location == "reference_to_storage"
 
     # 5
     check_property_5_and_6(function.parameters, function.parameters_ssa)
@@ -266,6 +278,9 @@ def _dump_functions(c: Contract) -> None:
         _dump_function(f)
 
 
+OpT = TypeVar("OpT", bound=Operation)
+
+
 def get_filtered_ssa(f: Function | Node, flt: Callable) -> list[Operation]:
     """Returns a list of all ssanodes filtered by filter for all nodes in function f"""
     if isinstance(f, Function):
@@ -275,9 +290,13 @@ def get_filtered_ssa(f: Function | Node, flt: Callable) -> list[Operation]:
     return [ssanode for ssanode in f.irs_ssa if flt(ssanode)]
 
 
-def get_ssa_of_type(f: Function | Node, ssatype) -> list[Operation]:
+def get_ssa_of_type(f: Function | Node, ssatype: type[OpT]) -> list[OpT]:
     """Returns a list of all ssanodes of a specific type for all nodes in function f"""
-    return get_filtered_ssa(f, lambda ssanode: isinstance(ssanode, ssatype))
+    return [
+        x
+        for x in get_filtered_ssa(f, lambda ssanode: isinstance(ssanode, ssatype))
+        if isinstance(x, ssatype)
+    ]
 
 
 def test_multi_write(slither_from_solidity_source) -> None:
@@ -534,13 +553,14 @@ def test_storage_refers_to(slither_from_solidity_source):
         assert len(assigns) == 3
 
         # The IR variables have is_storage
-        assert all(x.lvalue.is_storage for x in assigns if isinstance(x, LocalIRVariable))
+        assert all(x.lvalue.is_storage for x in assigns if isinstance(x.lvalue, LocalIRVariable))
 
         # s.v ReferenceVariable points to one of the phi vars...
         ref0 = [x.lvalue for x in assigns if isinstance(x.lvalue, ReferenceVariable)][0]
         sphis = [x for x in phinodes if x.lvalue == ref0.points_to]
         assert len(sphis) == 1
         sphi = sphis[0]
+        assert isinstance(sphi.lvalue, LocalIRVariable)
 
         # ...and that phi refers to the two entry phi-values
         entryphi = [x for x in phinodes if x.lvalue in sphi.lvalue.refers_to]
@@ -581,11 +601,13 @@ def test_initial_version_exists_for_locals(slither_from_solidity_source):
         assert addition.type == BinaryType.ADDITION
         assert isinstance(addition.variable_right, Constant)
         a_0 = addition.variable_left
+        assert isinstance(a_0, LocalIRVariable)
         assert a_0.index == 0
         assert a_0.name == "a"
 
         assignment = get_ssa_of_type(f, Assignment)[0]
         a_1 = assignment.lvalue
+        assert isinstance(a_1, LocalIRVariable)
         assert a_1.index == 1
         assert a_1.name == "a"
         assert assignment.rvalue == addition.lvalue
@@ -696,11 +718,14 @@ def test_return_local_before_assign(slither_from_solidity_source):
 
         ret = get_ssa_of_type(f, Return)[0]
         assert len(ret.values) == 1
-        assert ret.values[0].index == 0
+        ret_value = ret.values[0]
+        assert isinstance(ret_value, LocalIRVariable)
+        assert ret_value.index == 0
 
         assign = get_ssa_of_type(f, Assignment)[0]
+        assert isinstance(assign.lvalue, LocalIRVariable)
         assert assign.lvalue.index == 1
-        assert assign.lvalue.non_ssa_version == ret.values[0].non_ssa_version
+        assert assign.lvalue.non_ssa_version == ret_value.non_ssa_version
 
 
 @pytest.mark.skipif(
@@ -727,7 +752,10 @@ def test_shadow_local(slither_from_solidity_source):
 
         # Ensure all assignments are to a variable of index 1
         # not using the same IR var.
-        assert all(x.lvalue.index == 1 for x in get_ssa_of_type(f, Assignment))
+        assert all(
+            isinstance(x.lvalue, LocalIRVariable) and x.lvalue.index == 1
+            for x in get_ssa_of_type(f, Assignment)
+        )
 
 
 @pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
@@ -752,7 +780,7 @@ def test_multiple_named_args_returns(slither_from_solidity_source):
 
         # Ensure all LocalIRVariables (not TemporaryVariables) have index 1
         assert all(
-            x.lvalue.index == 1 or not isinstance(x.lvalue, LocalIRVariable)
+            not isinstance(x.lvalue, LocalIRVariable) or x.lvalue.index == 1
             for x in get_ssa_of_type(f, OperationWithLValue)
         )
 
@@ -869,7 +897,11 @@ def test_storage_array(slither_from_solidity_source):
         assert len(get_ssa_of_type(ftest.entry_point, Phi)) == 0
 
         # Expect all references to start from index 0 (no writes)
-        assert all(x.variable_left.index == 0 for x in get_ssa_of_type(ftest, Index))
+        assert all(
+            isinstance(x.variable_left, (StateIRVariable, LocalIRVariable))
+            and x.variable_left.index == 0
+            for x in get_ssa_of_type(ftest, Index)
+        )
 
         [phi_entry_accept] = get_ssa_of_type(faccept.entry_point, Phi)
         assert len(phi_entry_accept.rvalues) == 3  # See comment in b above
@@ -971,6 +1003,8 @@ def test_issue_434(slither_from_solidity_source):
         sub_e = get_filtered_ssa(
             e, lambda x: isinstance(x, Binary) and x.type == BinaryType.SUBTRACTION
         )[0]
+        assert isinstance(add_f, Binary)
+        assert isinstance(sub_e, Binary)
         assert add_f.lvalue in phi_entry_f.rvalues
         assert add_f.lvalue in phi_entry_e.rvalues
         assert sub_e.lvalue in phi_entry_f.rvalues
