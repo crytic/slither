@@ -1,7 +1,6 @@
 import logging
 import re
 from functools import singledispatch
-from typing import TYPE_CHECKING
 
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
@@ -49,9 +48,6 @@ from slither.solc_parsing.declarations.caller_context import CallerContextExpres
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.expressions.find_variable import find_variable
 from slither.solc_parsing.solidity_types.type_parsing import UnknownType, parse_type
-
-if TYPE_CHECKING:
-    from slither.core.solidity_types.type import Type
 
 logger = logging.getLogger("ExpressionParsing")
 
@@ -342,8 +338,8 @@ def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
 
 
 def _own_effects_and_operands(
-    expression: "Expression", checked: bool
-) -> tuple[bool, list["Expression"]]:
+    expression: Expression, checked: bool
+) -> tuple[bool, list[Expression]]:
     """Whether the expression itself (not its operands) may revert or have effects,
     and its operands"""
     if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
@@ -360,7 +356,7 @@ def _own_effects_and_operands(
     return True, []
 
 
-def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool:
+def _may_revert_or_have_effects(expression: Expression, checked: bool) -> bool:
     """Conservative: False only for reads, comparisons and operations that cannot revert.
 
     `checked` tells whether arithmetic reverts on overflow (solc >= 0.8.0).
@@ -388,8 +384,8 @@ def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:
 
 
 def _short_circuit(
-    left: "Expression",
-    right: "Expression",
+    left: Expression,
+    right: Expression,
     operation_type: BinaryOperationType,
     src: str,
     caller_context: CallerContextExpression,

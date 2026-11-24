@@ -1,7 +1,7 @@
 import logging
 from dataclasses import replace
 import re
-from typing import Any, TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
 
 from slither.core.declarations import (
@@ -9,7 +9,6 @@ from slither.core.declarations import (
     EventContract,
     EnumContract,
     StructureContract,
-    Function,
 )
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.custom_error_contract import CustomErrorContract
