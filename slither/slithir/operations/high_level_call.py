@@ -151,25 +151,26 @@ class HighLevelCall(Call, OperationWithLValue):
         """
         if self.is_static_call():
             return False
-        # If there is a call to itself
-        # We can check that the function called is
-        # reentrancy-safe
         if self.destination == SolidityVariable("this"):
-            function = self.function
-            if isinstance(function, Variable):
-                return False
-            if isinstance(function, Function):
-                # In case of recursion, return False
-                callstack = [] if callstack is None else callstack
-                if function in callstack:
-                    return False
-                callstack = callstack + [function]
-                if function.can_reenter(callstack):
-                    return True
+            return self._this_call_can_reenter(callstack)
         if isinstance(self.destination, Variable):
             if not self.destination.is_reentrant:
                 return False
 
+        return True
+
+    def _this_call_can_reenter(self, callstack: list[Function | Variable] | None) -> bool:
+        """A call through `this` can reenter unless it calls a getter or recurses"""
+        function = self.function
+        if isinstance(function, Variable):
+            return False
+        if isinstance(function, Function):
+            callstack = [] if callstack is None else callstack
+            if function in callstack:
+                return False
+            # The answer does not depend on the callee, but this computes (and caches) whether
+            # the callee can reenter while the callstack still tells its recursion
+            function.can_reenter([*callstack, function])
         return True
 
     def can_send_eth(self) -> bool:
