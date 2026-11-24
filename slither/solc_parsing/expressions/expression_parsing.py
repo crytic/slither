@@ -341,26 +341,32 @@ def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
     )
 
 
+def _own_effects_and_operands(
+    expression: "Expression", checked: bool
+) -> tuple[bool, list["Expression"]]:
+    """Whether the expression itself (not its operands) may revert or have effects,
+    and its operands"""
+    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
+        return False, []
+    if isinstance(expression, UnaryOperation):
+        safe = (UnaryOperationType.BANG, UnaryOperationType.TILD)
+        return expression.type not in safe, [expression.expression]
+    if isinstance(expression, BinaryOperation):
+        return _binary_may_revert(expression, checked), expression.expressions
+    if isinstance(expression, MemberAccess):
+        return False, [expression.expression]
+    if isinstance(expression, TupleExpression):
+        return False, [e for e in expression.expressions if e]
+    return True, []
+
+
 def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool:
     """Conservative: False only for reads, comparisons and operations that cannot revert.
 
     `checked` tells whether arithmetic reverts on overflow (solc >= 0.8.0).
     """
-    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
-        return False
-    if isinstance(expression, UnaryOperation):
-        operands = [expression.expression]
-        reverts = expression.type not in (UnaryOperationType.BANG, UnaryOperationType.TILD)
-    elif isinstance(expression, BinaryOperation):
-        operands = expression.expressions
-        reverts = _binary_may_revert(expression, checked)
-    elif isinstance(expression, MemberAccess):
-        operands, reverts = [expression.expression], False
-    elif isinstance(expression, TupleExpression):
-        operands, reverts = [e for e in expression.expressions if e], False
-    else:
-        return True
-    return reverts or any(_may_revert_or_have_effects(e, checked) for e in operands)
+    has_effects, operands = _own_effects_and_operands(expression, checked)
+    return has_effects or any(_may_revert_or_have_effects(e, checked) for e in operands)
 
 
 def _has_control_flow(caller_context: CallerContextExpression) -> bool:
@@ -393,7 +399,7 @@ def _short_circuit(
     Used when `b` may revert or has side effects, so that SlithIR does not evaluate it
     unconditionally.
     """
-    is_and = operation_type == BinaryOperationType.ANDAND
+    is_and = operation_type is BinaryOperationType.ANDAND
     constant = Literal("false" if is_and else "true", ElementaryType("bool"))
     constant.set_offset(src, caller_context.compilation_unit)
     if is_and:
