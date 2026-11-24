@@ -91,12 +91,9 @@ ALL_TESTS = [
     Test("function-0.4.22.sol", ["0.4.22"]),
     Test("function-0.4.23.sol", make_version(4, 23, 26)),
     Test("function-0.5.0.sol", VERSIONS_05),
-    # TODO: legacy is failing
-    Test("function-0.6.0.sol", VERSIONS_06, disable_legacy=True),
-    # TODO: failing
-    # Test("function-0.7.0.sol", ["0.7.0"]),
-    # TODO: legacy failing with 0.7
-    Test("function-0.7.1.sol", make_version(7, 1, 6), disable_legacy=True),
+    Test("function-0.6.0.sol", VERSIONS_06),
+    Test("function-0.7.0.sol", ["0.7.0"]),
+    Test("function-0.7.1.sol", make_version(7, 1, 6)),
     Test("function-0.7.1.sol", VERSIONS_08),
     Test(
         "top-level-import-bis-0.4.0.sol",
@@ -118,7 +115,6 @@ ALL_TESTS = [
     Test(
         "variabledeclaration-0.5.0.sol",
         VERSIONS_05 + VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("functioncall-0.4.0.sol", VERSIONS_04),
     Test(
@@ -192,11 +188,9 @@ ALL_TESTS = [
         ALL_VERSIONS,
     ),
     Test("struct-0.4.0.sol", VERSIONS_04 + VERSIONS_05),
-    # TODO: legacy failing
     Test(
         "struct-0.6.0.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     # TODO: currently failing
     # Test("emit-0.4.0.sol", VERSIONS_04),
@@ -235,21 +229,17 @@ ALL_TESTS = [
         "memberaccess-0.5.3.sol",
         make_version(5, 3, 9),
     ),
-    # TODO:  Legacy failing from 0.6
     Test(
         "memberaccess-0.5.3.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test(
         "memberaccess-0.6.7.sol",
         ["0.6.7"],
-        disable_legacy=True,
     ),
     Test(
         "memberaccess-0.6.8.sol",
         ["0.6.8"] + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("throw-0.4.0.sol", VERSIONS_04),
     Test(
@@ -274,16 +264,13 @@ ALL_TESTS = [
         "event-all.sol",
         ALL_VERSIONS,
     ),
-    # TODO: legacy not working
     Test(
         "indexrangeaccess-0.4.0.sol",
         VERSIONS_04 + VERSIONS_05 + ["0.6.0"],
     ),
-    Test("indexrangeaccess-0.4.0.sol", ["0.6.0"], disable_legacy=True),
     Test(
         "indexrangeaccess-0.6.1.sol",
         make_version(6, 1, 12) + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("variable-0.4.0.sol", VERSIONS_04),
     Test("variable-0.4.5.sol", make_version(4, 5, 13)),
@@ -382,11 +369,9 @@ ALL_TESTS = [
         ALL_VERSIONS,
     ),
     Test("trycatch-0.4.0.sol", VERSIONS_04 + VERSIONS_05),
-    # TODO: legacy failing
     Test(
         "trycatch-0.6.0.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test(
         "unchecked-0.4.0.sol",

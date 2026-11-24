@@ -1,46 +1,56 @@
 import logging
-from typing import Optional, Union, TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional, Union
 
-from slither.core.cfg.node import NodeType, link_nodes, insert_node, Node
+from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import (
     Function,
-    ModifierStatements,
     FunctionType,
+    ModifierStatements,
 )
-from slither.core.declarations.modifier import Modifier
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.modifier import Modifier
 from slither.core.expressions import AssignmentOperation
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.cfg.node import NodeSolc
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError
-from slither.solc_parsing.expressions.expression_parsing import parse_expression
+from slither.solc_parsing.expressions.expression_parsing import parse_modifier_invocation
 from slither.solc_parsing.variables.local_variable import LocalVariableSolc
 from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
-from slither.solc_parsing.variables.variable_declaration import MultipleVariablesDeclaration
+from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
 from slither.utils.expression_manipulations import SplitTernaryExpression
 from slither.visitors.expression.export_values import ExportValues
 from slither.visitors.expression.has_conditional import HasConditional
-from slither.solc_parsing.yul.parse_yul import YulBlock
 
 if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.expressions.expression import Expression
     from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
-    from slither.core.compilation_unit import SlitherCompilationUnit
 
 
 LOGGER = logging.getLogger("FunctionSolc")
 
 
-def link_underlying_nodes(node1: NodeSolc, node2: NodeSolc):
+def link_underlying_nodes(node1: NodeSolc | YulNode, node2: NodeSolc | YulNode) -> None:
     link_nodes(node1.underlying_node, node2.underlying_node)
+
+
+def _reference_to(declaration: n.VariableDeclaration) -> n.Identifier:
+    """An identifier referring to declaration, for expressions synthesized by the parser"""
+    return n.Identifier(
+        src=declaration.src,
+        name=declaration.name,
+        referenced_declaration=declaration.id,
+        type_string=declaration.type_string,
+    )
 
 
 class FunctionSolc(CallerContextExpression):
@@ -49,7 +59,7 @@ class FunctionSolc(CallerContextExpression):
     def __init__(
         self,
         function: Function,
-        function_data: dict,
+        function_data: n.FunctionDefinition | n.ModifierDefinition,
         contract_parser: Optional["ContractSolc"],
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
@@ -57,23 +67,18 @@ class FunctionSolc(CallerContextExpression):
         self._contract_parser = contract_parser
         self._function = function
 
-        # Only present if compact AST
-        if self.is_compact_ast:
-            self._function.name = function_data["name"]
-        else:
-            self._function.name = function_data["attributes"][self.get_key()]
-
-        if "id" in function_data:
-            self._function.id = function_data["id"]
+        self._function.name = function_data.name
+        if function_data.id is not None:
+            self._function.id = function_data.id
 
         self._functionNotParsed = function_data
-        self._returnsNotParsed: list[dict] = []
+        self._returnsNotParsed: list[n.VariableDeclaration] = []
         self._params_was_analyzed = False
         self._content_was_analyzed = False
 
         self._counter_scope_local_variables = 0
         # variable renamed will map the solc id
-        # to the variable. It only works for compact format
+        # to the variable.
         # Later if an expression provides the referencedDeclaration attr
         # we can retrieve the variable
         # It only matters if two variables have the same name in the function
@@ -87,7 +92,7 @@ class FunctionSolc(CallerContextExpression):
 
         self._local_variables_parser: list[LocalVariableSolc | LocalVariableInitFromTupleSolc] = []
 
-        if "documentation" in function_data:
+        if function_data.documentation is not None:
             function.has_documentation = True
 
     @property
@@ -106,25 +111,6 @@ class FunctionSolc(CallerContextExpression):
     def compilation_unit(self) -> "SlitherCompilationUnit":
         return self._function.compilation_unit
 
-    ###################################################################################
-    ###################################################################################
-    # region AST format
-    ###################################################################################
-    ###################################################################################
-
-    def get_key(self) -> str:
-        return self._slither_parser.get_key()
-
-    def get_children(self, key: str) -> str:
-        if self.is_compact_ast:
-            return key
-        return "children"
-
-    @property
-    def is_compact_ast(self):
-        return self._slither_parser.is_compact_ast
-
-    # endregion
     ###################################################################################
     ###################################################################################
     # region Variables
@@ -168,7 +154,7 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
 
     @property
-    def function_not_parsed(self) -> dict:
+    def function_not_parsed(self) -> n.FunctionDefinition | n.ModifierDefinition:
         return self._functionNotParsed
 
     def _analyze_type(self) -> None:
@@ -178,18 +164,13 @@ class FunctionSolc(CallerContextExpression):
         For example both the fallback and the receiver will have an empty name
         :return:
         """
-        if self.is_compact_ast:
-            attributes = self._functionNotParsed
-        else:
-            attributes = self._functionNotParsed["attributes"]
-
-        if self._function.name == "":
+        data = self._functionNotParsed
+        if data.name == "":
             self._function.function_type = FunctionType.FALLBACK
             # 0.6.x introduced the receiver function
             # It has also an empty name, so we need to check the kind attribute
-            if "kind" in attributes:
-                if attributes["kind"] == "receive":
-                    self._function.function_type = FunctionType.RECEIVE
+            if isinstance(data, n.FunctionDefinition) and data.kind == "receive":
+                self._function.function_type = FunctionType.RECEIVE
         else:
             self._function.function_type = FunctionType.NORMAL
 
@@ -197,72 +178,54 @@ class FunctionSolc(CallerContextExpression):
             if self._function.name == self._function.contract_declarer.name:
                 self._function.function_type = FunctionType.CONSTRUCTOR
 
-    def _analyze_attributes(self) -> None:
-        if self.is_compact_ast:
-            attributes = self._functionNotParsed
-        else:
-            attributes = self._functionNotParsed["attributes"]
+    def _analyze_function_attributes(self, data: n.FunctionDefinition) -> None:
+        if data.state_mutability == "payable":
+            self._function.payable = True
+        elif data.state_mutability == "pure":
+            self._function.pure = True
+            self._function.view = True
+        elif data.state_mutability == "view":
+            self._function.view = True
 
-        if "stateMutability" in attributes:
-            if attributes["stateMutability"] == "payable":
-                self._function.payable = True
-            elif attributes["stateMutability"] == "pure":
-                self._function.pure = True
-                self._function.view = True
-            elif attributes["stateMutability"] == "view":
-                self._function.view = True
-
-        if "constant" in attributes:
-            self._function.view = attributes["constant"]
-
-        if attributes.get("isConstructor"):
+        if data.kind == "constructor":
             self._function.function_type = FunctionType.CONSTRUCTOR
 
-        if "kind" in attributes:
-            if attributes["kind"] == "constructor":
-                self._function.function_type = FunctionType.CONSTRUCTOR
+        self._add_overrides(data.base_functions)
 
-        if "visibility" in attributes:
-            self._function.visibility = attributes["visibility"]
-        # old solc
-        elif "public" in attributes:
-            if attributes["public"]:
-                self._function.visibility = "public"
-            else:
-                self._function.visibility = "private"
-        else:
-            self._function.visibility = "public"
+    def _add_overrides(self, base_functions: list[int]) -> None:
+        function = self._function
+        if not base_functions or not isinstance(function, FunctionContract):
+            return
+        for f_id in base_functions:
+            for f in self.slither_parser.functions_by_id[f_id]:
+                # Do not consider leaf contracts as overrides.
+                # B is A { function a() override {} } and C is A { function a() override {} } override A.a(), not each other.
+                if not isinstance(f, FunctionContract):
+                    continue
+                if f.contract == function.contract or f.contract in function.contract.inheritance:
+                    function.overrides.append(f)
+                    f.overridden_by.append(function)
 
-        if "payable" in attributes:
-            self._function.payable = attributes["payable"]
+    def _analyze_attributes(self) -> None:
+        data = self._functionNotParsed
+        if isinstance(data, n.FunctionDefinition):
+            self._analyze_function_attributes(data)
 
-        if "baseFunctions" in attributes:
-            overrides_ids = attributes["baseFunctions"]
-            if len(overrides_ids) > 0:
-                for f_id in overrides_ids:
-                    funcs = self.slither_parser.functions_by_id[f_id]
-                    for f in funcs:
-                        # Do not consider leaf contracts as overrides.
-                        # B is A { function a() override {} } and C is A { function a() override {} } override A.a(), not each other.
-                        if (
-                            f.contract == self._function.contract
-                            or f.contract in self._function.contract.inheritance
-                        ):
-                            self._function.overrides.append(f)
-                            f.overridden_by.append(self._function)
+        self._function.visibility = data.visibility
 
-        # Attaches reference to override specifier e.g. X is referenced by `function a() override(X)`
-        if "overrides" in attributes and isinstance(attributes["overrides"], dict):
-            for override in attributes["overrides"].get("overrides", []):
-                refId = override["referencedDeclaration"]
-                overridden_contract = self.slither_parser.contracts_by_id.get(refId, None)
-                if overridden_contract:
-                    overridden_contract.add_reference_from_raw_source(
-                        override["src"], self.compilation_unit
-                    )
+        # Attaches reference to override specifier e.g. X is referenced by "function a() override(X)"
+        for override in data.overrides:
+            if override.referenced_declaration is None:
+                continue
+            overridden_contract = self.slither_parser.contracts_by_id.get(
+                override.referenced_declaration, None
+            )
+            if overridden_contract:
+                overridden_contract.add_reference_from_raw_source(
+                    override.src, self.compilation_unit
+                )
 
-        if "virtual" in attributes:
-            self._function.is_virtual = attributes["virtual"]
+        self._function.is_virtual = data.virtual
 
     def analyze_params(self) -> None:
         # Can be re-analyzed due to inheritance
@@ -273,26 +236,9 @@ class FunctionSolc(CallerContextExpression):
 
         self._analyze_attributes()
 
-        if self.is_compact_ast:
-            params = self._functionNotParsed["parameters"]
-            returns = self._functionNotParsed["returnParameters"]
-        else:
-            children = self._functionNotParsed[self.get_children("children")]
-            # It uses to be
-            # params = children[0]
-            # returns = children[1]
-            # But from Solidity 0.6.3 to 0.6.10 (included)
-            # Comment above a function might be added in the children
-            child_iter = iter(
-                [child for child in children if child[self.get_key()] == "ParameterList"]
-            )
-            params = next(child_iter)
-            returns = next(child_iter)
-
-        if params:
-            self._parse_params(params)
-        if returns:
-            self._parse_returns(returns)
+        self._parse_params(self._functionNotParsed.parameters)
+        if isinstance(self._functionNotParsed, n.FunctionDefinition):
+            self._parse_returns(self._functionNotParsed.return_parameters)
 
     def analyze_content(self) -> None:
         if self._content_was_analyzed:
@@ -300,31 +246,17 @@ class FunctionSolc(CallerContextExpression):
 
         self._content_was_analyzed = True
 
-        if self.is_compact_ast:
-            body = self._functionNotParsed.get("body", None)
-            return_params = self._functionNotParsed.get("returnParameters", None)
+        data = self._functionNotParsed
+        assert isinstance(data, n.FunctionDefinition)
 
-            if body and body[self.get_key()] == "Block":
-                self._function.is_implemented = True
-                self._parse_cfg(body)
+        self._function.is_implemented = data.body is not None
+        if data.body is not None:
+            self._parse_cfg(data.body)
 
-            for modifier in self._functionNotParsed["modifiers"]:
-                self._parse_modifier(modifier)
-
-        else:
-            children = self._functionNotParsed[self.get_children("children")]
-            return_params = children[1]
-            self._function.is_implemented = False
-            for child in children[2:]:
-                if child[self.get_key()] == "Block":
-                    self._function.is_implemented = True
-                    self._parse_cfg(child)
-
-            # Parse modifier after parsing all the block
-            # In the case a local variable is used in the modifier
-            for child in children[2:]:
-                if child[self.get_key()] == "ModifierInvocation":
-                    self._parse_modifier(child)
+        # Parse modifier after parsing all the block
+        # In the case a local variable is used in the modifier
+        for modifier in data.modifiers:
+            self._parse_modifier(modifier)
 
         for local_var_parser in self._local_variables_parser:
             local_var_parser.analyze(self)
@@ -339,8 +271,7 @@ class FunctionSolc(CallerContextExpression):
 
         self._remove_alone_endif()
 
-        if return_params:
-            self._fix_implicit_return(return_params)
+        self._fix_implicit_return(data.return_parameters)
 
         if self._function.entry_point:
             self._update_reachability(self._function.entry_point)
@@ -360,7 +291,7 @@ class FunctionSolc(CallerContextExpression):
         self._node_to_nodesolc[node] = node_parser
         return node_parser
 
-    def _new_yul_block(self, src: str | dict, father_scope: Scope | Function) -> YulBlock:
+    def _new_yul_block(self, src: str, father_scope: Scope | Function) -> YulBlock:
         scope = Scope(False, True, father_scope)
         node = self._function.new_node(NodeType.ASSEMBLY, src, scope)
         contract = None
@@ -382,41 +313,26 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _parse_if(self, if_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_if(
+        self, if_statement: n.IfStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # IfStatement = 'if' '(' Expression ')' Statement ( 'else' Statement )?
+        condition = if_statement.condition
+        # Note: check if the expression could be directly
+        # parsed here
+        condition_node = self._new_node(NodeType.IF, condition.src, scope)
+        condition_node.add_unparsed_expression(condition)
+        link_underlying_nodes(node, condition_node)
+        true_scope = Scope(scope.is_checked, False, scope)
+        trueStatement = self._parse_statement(if_statement.true_body, condition_node, true_scope)
         falseStatement = None
-
-        if self.is_compact_ast:
-            condition = if_statement["condition"]
-            # Note: check if the expression could be directly
-            # parsed here
-            condition_node = self._new_node(NodeType.IF, condition["src"], scope)
-            condition_node.add_unparsed_expression(condition)
-            link_underlying_nodes(node, condition_node)
-            true_scope = Scope(scope.is_checked, False, scope)
-            trueStatement = self._parse_statement(
-                if_statement["trueBody"], condition_node, true_scope
+        if if_statement.false_body is not None:
+            false_scope = Scope(scope.is_checked, False, scope)
+            falseStatement = self._parse_statement(
+                if_statement.false_body, condition_node, false_scope
             )
-            if if_statement.get("falseBody"):
-                false_scope = Scope(scope.is_checked, False, scope)
-                falseStatement = self._parse_statement(
-                    if_statement["falseBody"], condition_node, false_scope
-                )
-        else:
-            children = if_statement[self.get_children("children")]
-            condition = children[0]
-            # Note: check if the expression could be directly
-            # parsed here
-            condition_node = self._new_node(NodeType.IF, condition["src"], scope)
-            condition_node.add_unparsed_expression(condition)
-            link_underlying_nodes(node, condition_node)
-            true_scope = Scope(scope.is_checked, False, scope)
-            trueStatement = self._parse_statement(children[1], condition_node, true_scope)
-            if len(children) == 3:
-                false_scope = Scope(scope.is_checked, False, scope)
-                falseStatement = self._parse_statement(children[2], condition_node, false_scope)
 
-        endIf_node = self._new_node(NodeType.ENDIF, if_statement["src"], scope)
+        endIf_node = self._new_node(NodeType.ENDIF, if_statement.src, scope)
         link_underlying_nodes(trueStatement, endIf_node)
 
         if falseStatement:
@@ -425,26 +341,20 @@ class FunctionSolc(CallerContextExpression):
             link_underlying_nodes(condition_node, endIf_node)
         return endIf_node
 
-    def _parse_while(self, whilte_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_while(
+        self, while_statement: n.WhileStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # WhileStatement = 'while' '(' Expression ')' Statement
 
-        node_startWhile = self._new_node(NodeType.STARTLOOP, whilte_statement["src"], scope)
+        node_startWhile = self._new_node(NodeType.STARTLOOP, while_statement.src, scope)
 
         body_scope = Scope(scope.is_checked, False, scope)
-        if self.is_compact_ast:
-            node_condition = self._new_node(
-                NodeType.IFLOOP, whilte_statement["condition"]["src"], scope
-            )
-            node_condition.add_unparsed_expression(whilte_statement["condition"])
-            statement = self._parse_statement(whilte_statement["body"], node_condition, body_scope)
-        else:
-            children = whilte_statement[self.get_children("children")]
-            expression = children[0]
-            node_condition = self._new_node(NodeType.IFLOOP, expression["src"], scope)
-            node_condition.add_unparsed_expression(expression)
-            statement = self._parse_statement(children[1], node_condition, body_scope)
+        condition = while_statement.condition
+        node_condition = self._new_node(NodeType.IFLOOP, condition.src, scope)
+        node_condition.add_unparsed_expression(condition)
+        statement = self._parse_statement(while_statement.body, node_condition, body_scope)
 
-        node_endWhile = self._new_node(NodeType.ENDLOOP, whilte_statement["src"], scope)
+        node_endWhile = self._new_node(NodeType.ENDLOOP, while_statement.src, scope)
 
         link_underlying_nodes(node, node_startWhile)
         link_underlying_nodes(node_startWhile, node_condition)
@@ -453,139 +363,20 @@ class FunctionSolc(CallerContextExpression):
 
         return node_endWhile
 
-    def _parse_for_compact_ast(
-        self, statement: dict
-    ) -> tuple[dict | None, dict | None, dict | None, dict]:
-        body = statement["body"]
-        init_expression = statement.get("initializationExpression")
-        condition = statement.get("condition")
-        loop_expression = statement.get("loopExpression")
-
-        return init_expression, condition, loop_expression, body
-
-    def _parse_for_legacy_ast(
-        self, statement: dict
-    ) -> tuple[dict | None, dict | None, dict | None, dict]:
-        # if we're using an old version of solc (anything below and including 0.4.11) or if the user
-        # explicitly enabled compact ast, we might need to make some best-effort guesses
-        children = statement[self.get_children("children")]
-
-        # there should always be at least one, and never more than 4, children
-        assert 1 <= len(children) <= 4
-
-        # the last element of the children array must be the body, since it's mandatory
-        # however, it might be a single expression
-        body = children[-1]
-
-        if len(children) == 4:
-            # handle the first trivial case - if there are four children we know exactly what they are
-            pre, cond, post = children[0], children[1], children[2]
-        elif len(children) == 1:
-            # handle the second trivial case - if there is only one child we know there are no expressions
-            pre, cond, post = None, None, None
-        else:
-            attributes = statement.get("attributes")
-
-            def has_hint(key):
-                return key in attributes and not attributes[key]
-
-            if attributes and any(
-                map(
-                    has_hint,
-                    ["condition", "initializationExpression", "loopExpression"],
-                )
-            ):
-                # if we have attribute hints, rely on those
-
-                if len(children) == 2:
-                    # we're missing two expressions, find the one we have
-                    if not has_hint("initializationExpression"):
-                        pre, cond, post = children[0], None, None
-                    elif not has_hint("condition"):
-                        pre, cond, post = None, children[0], None
-                    else:  # if not has_hint('loopExpression'):
-                        pre, cond, post = None, None, children[0]
-                else:  # len(children) == 3
-                    # we're missing one expression, figure out what it is
-                    if has_hint("initializationExpression"):
-                        pre, cond, post = None, children[0], children[1]
-                    elif has_hint("condition"):
-                        pre, cond, post = children[0], None, children[1]
-                    else:  # if has_hint('loopExpression'):
-                        pre, cond, post = children[0], children[1], None
-            else:
-                # we don't have attribute hints, and it's impossible to be 100% accurate here
-                # let's just try our best
-
-                first_type = children[0][self.get_key()]
-                second_type = children[1][self.get_key()]
-
-                # VariableDefinitionStatement is used by solc 0.4.0-0.4.6
-                # it's changed in 0.4.7 to VariableDeclarationStatement
-                if first_type in ["VariableDefinitionStatement", "VariableDeclarationStatement"]:
-                    # only the pre statement can be a variable declaration
-
-                    if len(children) == 2:
-                        # only one child apart from body, it must be pre
-                        pre, cond, post = children[0], None, None
-                    else:
-                        # more than one child, figure out which one is the cond
-                        if second_type == "ExpressionStatement":
-                            # only the post can be an expression statement
-                            pre, cond, post = children[0], None, children[1]
-                        else:
-                            # similarly, the post cannot be anything other than an expression statement
-                            pre, cond, post = children[0], children[1], None
-                elif first_type == "ExpressionStatement":
-                    # the first element can either be pre or post
-
-                    if len(children) == 2:
-                        # this is entirely ambiguous, so apply a very dumb heuristic:
-                        # if the statement is closer to the start of the body, it's probably the post
-                        # otherwise, it's probably the pre
-                        # this will work in all cases where the formatting isn't completely borked
-
-                        node_len = int(children[0]["src"].split(":")[1])
-
-                        node_start = int(children[0]["src"].split(":")[0])
-                        node_end = node_start + node_len
-
-                        for_start = int(statement["src"].split(":")[0]) + 3  # trim off the 'for'
-                        body_start = int(body["src"].split(":")[0])
-
-                        dist_start = node_start - for_start
-                        dist_end = body_start - node_end
-                        if dist_start > dist_end:
-                            pre, cond, post = None, None, children[0]
-                        else:
-                            pre, cond, post = children[0], None, None
-                    else:
-                        # more than one child, we must be the pre
-                        pre, cond, post = children[0], children[1], None
-                else:
-                    # the first element must be the cond
-
-                    if len(children) == 2:
-                        pre, cond, post = None, children[0], None
-                    else:
-                        pre, cond, post = None, children[0], children[1]
-
-        return pre, cond, post, body
-
-    def _parse_for(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_for(
+        self, statement: n.ForStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # ForStatement = 'for' '(' (SimpleStatement)? ';' (Expression)? ';' (ExpressionStatement)? ')' Statement
+        pre = statement.initialization_expression
+        cond = statement.condition
+        post = statement.loop_expression
 
-        if self.is_compact_ast:
-            pre, cond, post, body = self._parse_for_compact_ast(statement)
-        else:
-            pre, cond, post, body = self._parse_for_legacy_ast(statement)
-
-        node_startLoop = self._new_node(NodeType.STARTLOOP, statement["src"], scope)
-        node_endLoop = self._new_node(NodeType.ENDLOOP, statement["src"], scope)
+        node_startLoop = self._new_node(NodeType.STARTLOOP, statement.src, scope)
+        node_endLoop = self._new_node(NodeType.ENDLOOP, statement.src, scope)
 
         last_scope = scope
 
-        if pre:
+        if pre is not None:
             pre_scope = Scope(scope.is_checked, False, last_scope)
             last_scope = pre_scope
             node_init_expression = self._parse_statement(pre, node, pre_scope)
@@ -593,10 +384,10 @@ class FunctionSolc(CallerContextExpression):
         else:
             link_underlying_nodes(node, node_startLoop)
 
-        if cond:
+        if cond is not None:
             cond_scope = Scope(scope.is_checked, False, last_scope)
             last_scope = cond_scope
-            node_condition = self._new_node(NodeType.IFLOOP, cond["src"], cond_scope)
+            node_condition = self._new_node(NodeType.IFLOOP, cond.src, cond_scope)
             node_condition.add_unparsed_expression(cond)
             link_underlying_nodes(node_startLoop, node_condition)
 
@@ -607,13 +398,12 @@ class FunctionSolc(CallerContextExpression):
 
         body_scope = Scope(scope.is_checked, False, last_scope)
         last_scope = body_scope
-        node_body = self._parse_statement(body, node_beforeBody, body_scope)
+        node_body = self._parse_statement(statement.body, node_beforeBody, body_scope)
 
-        if post:
+        if post is not None:
             node_loopexpression = self._parse_statement(post, node_body, last_scope)
             link_underlying_nodes(node_loopexpression, node_beforeBody)
         else:
-            # node_loopexpression = None
             link_underlying_nodes(node_body, node_beforeBody)
 
         if node_condition:
@@ -625,28 +415,19 @@ class FunctionSolc(CallerContextExpression):
 
         return node_endLoop
 
-    def _parse_dowhile(self, do_while_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
-        node_startDoWhile = self._new_node(NodeType.STARTLOOP, do_while_statement["src"], scope)
+    def _parse_dowhile(
+        self, do_while_statement: n.DoWhileStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
+        node_startDoWhile = self._new_node(NodeType.STARTLOOP, do_while_statement.src, scope)
         condition_scope = Scope(scope.is_checked, False, scope)
 
-        if self.is_compact_ast:
-            node_condition = self._new_node(
-                NodeType.IFLOOP, do_while_statement["condition"]["src"], condition_scope
-            )
-            node_condition.add_unparsed_expression(do_while_statement["condition"])
-            statement = self._parse_statement(
-                do_while_statement["body"], node_condition, condition_scope
-            )
-        else:
-            children = do_while_statement[self.get_children("children")]
-            # same order in the AST as while
-            expression = children[0]
-            node_condition = self._new_node(NodeType.IFLOOP, expression["src"], condition_scope)
-            node_condition.add_unparsed_expression(expression)
-            statement = self._parse_statement(children[1], node_condition, condition_scope)
+        condition = do_while_statement.condition
+        node_condition = self._new_node(NodeType.IFLOOP, condition.src, condition_scope)
+        node_condition.add_unparsed_expression(condition)
+        statement = self._parse_statement(do_while_statement.body, node_condition, condition_scope)
 
         body_scope = Scope(scope.is_checked, False, condition_scope)
-        node_endDoWhile = self._new_node(NodeType.ENDLOOP, do_while_statement["src"], body_scope)
+        node_endDoWhile = self._new_node(NodeType.ENDLOOP, do_while_statement.src, body_scope)
 
         link_underlying_nodes(node, node_startDoWhile)
         # empty block, loop from the start to the condition
@@ -661,327 +442,220 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(node_condition, node_endDoWhile)
         return node_endDoWhile
 
-    def _construct_try_expression(self, externalCall: dict, parameters_list: dict) -> dict:
-        # if the parameters are more than 1 we make the leftHandSide of the Assignment node
-        # a TupleExpression otherwise an Identifier
-
+    def _construct_try_expression(
+        self, external_call: n.Expression, parameters_list: n.ParameterList | None
+    ) -> n.Expression:
+        """
+        Assign the values returned by the external call to the variables declared by the success
+        clause, as in "try c.f() returns (uint a, uint b)".
+        """
         # case when there isn't returns(...)
         # e.g. external call that doesn't have any return variable
-        if not parameters_list:
-            return externalCall
+        if parameters_list is None:
+            return external_call
 
-        ret: dict = {"nodeType": "Assignment", "operator": "=", "src": parameters_list["src"]}
-
-        parameters = parameters_list.get("parameters")
+        parameters = parameters_list.parameters
 
         # if the name is "" it means the return variable is not used
         if len(parameters) == 1:
-            if parameters[0]["name"] != "":
-                self._add_param(parameters[0])
-                ret["typeDescriptions"] = {
-                    "typeString": parameters[0]["typeName"]["typeDescriptions"]["typeString"]
-                }
-                leftHandSide = {
-                    "name": parameters[0]["name"],
-                    "nodeType": "Identifier",
-                    "src": parameters[0]["src"],
-                    "referencedDeclaration": parameters[0]["id"],
-                    "typeDescriptions": parameters[0]["typeDescriptions"],
-                }
-            else:
+            if parameters[0].name == "":
                 # we don't need an Assignment so we return only the external call
-                return externalCall
+                return external_call
+            self._add_param(parameters[0])
+            left_hand_side: n.Expression = _reference_to(parameters[0])
+            type_string = parameters[0].type_string
         else:
-            ret["typeDescriptions"] = {"typeString": "tuple()"}
-            leftHandSide = {
-                "components": [],
-                "nodeType": "TupleExpression",
-                "src": parameters_list["src"],
-            }
-
+            components: list[n.Expression | None] = []
             for i, p in enumerate(parameters):
-                if p["name"] == "":
+                if p.name == "":
+                    components.append(None)
                     continue
+                self._add_param_init_tuple(p, i)
+                components.append(_reference_to(p))
+            left_hand_side = n.TupleExpression(src=parameters_list.src, components=components)
+            type_string = "tuple()"
 
-                new_statement = {
-                    "nodeType": "VariableDefinitionStatement",
-                    "src": p["src"],
-                    "declarations": [p],
-                }
-                self._add_param_init_tuple(new_statement, i)
+        return n.Assignment(
+            src=parameters_list.src,
+            type_string=type_string,
+            operator="=",
+            left_hand_side=left_hand_side,
+            right_hand_side=external_call,
+        )
 
-                ident = {
-                    "name": p["name"],
-                    "nodeType": "Identifier",
-                    "src": p["src"],
-                    "referencedDeclaration": p["id"],
-                    "typeDescriptions": p["typeDescriptions"],
-                }
-                leftHandSide["components"].append(ident)
-
-        ret["leftHandSide"] = leftHandSide
-        ret["rightHandSide"] = externalCall
-
-        return ret
-
-    def _parse_try_catch(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
-        externalCall = statement.get("externalCall")
-
-        if externalCall is None:
-            raise ParsingError(f"Try/Catch not correctly parsed by Slither {statement}")
+    def _parse_try_catch(
+        self, statement: n.TryStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
+        if not statement.clauses:
+            raise ParsingError(f"Try/Catch without clauses at {statement.src}")
         catch_scope = Scope(scope.is_checked, False, scope)
-        new_node = self._new_node(NodeType.TRY, statement["src"], catch_scope)
-        clauses = statement.get("clauses", [])
+        new_node = self._new_node(NodeType.TRY, statement.src, catch_scope)
         # the first clause is the try scope
-        returned_variables = clauses[0].get("parameters", None)
+        returned_variables = statement.clauses[0].parameters
         constructed_try_expression = self._construct_try_expression(
-            externalCall, returned_variables
+            statement.external_call, returned_variables
         )
         new_node.add_unparsed_expression(constructed_try_expression)
         link_underlying_nodes(node, new_node)
         node = new_node
 
-        for index, clause in enumerate(clauses):
+        for index, clause in enumerate(statement.clauses):
             # clauses after the first one are related to catch cases
             # we set the parameters (e.g. data in this case. catch(string memory data) ...)
             # to be initialized so they are not reported by the uninitialized-local-variables detector
-            if index >= 1:
-                self._parse_catch(clause, node, catch_scope, True)
-            else:
-                # the parameters for the try scope were already added in _construct_try_expression
-                self._parse_catch(clause, node, catch_scope, False)
+            # the parameters for the try scope were already added in _construct_try_expression
+            self._parse_catch(clause, node, catch_scope, add_param=index >= 1)
         return node
 
     def _parse_catch(
-        self, statement: dict, node: NodeSolc, scope: Scope, add_param: bool
+        self, clause: n.TryCatchClause, node: NodeSolc, scope: Scope | Function, add_param: bool
     ) -> NodeSolc:
-        block = statement.get("block")
-
-        if block is None:
-            raise ParsingError(f"Catch not correctly parsed by Slither {statement}")
         try_scope = Scope(scope.is_checked, False, scope)
 
-        try_node = self._new_node(NodeType.CATCH, statement["src"], try_scope)
+        try_node = self._new_node(NodeType.CATCH, clause.src, try_scope)
         link_underlying_nodes(node, try_node)
 
-        if add_param:
-            if self.is_compact_ast:
-                params = statement.get("parameters")
-            else:
-                params = statement[self.get_children("children")]
+        if add_param and clause.parameters is not None:
+            for param in clause.parameters.parameters:
+                self._add_param(param, True)
 
-            if params:
-                for param in params.get("parameters", []):
-                    assert param[self.get_key()] == "VariableDeclaration"
-                    self._add_param(param, True)
+        return self._parse_statement(clause.block, try_node, try_scope)
 
-        return self._parse_statement(block, try_node, try_scope)
-
-    def _parse_variable_definition(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
-        try:
-            local_var = LocalVariable()
-            local_var.set_function(self._function)
-            local_var.set_offset(statement["src"], self._function.compilation_unit)
-
-            local_var_parser = LocalVariableSolc(local_var, statement)
-            self._add_local_variable(local_var_parser)
-            # local_var.analyze(self)
-
-            new_node = self._new_node(NodeType.VARIABLE, statement["src"], scope)
-            new_node.underlying_node.add_variable_declaration(local_var)
-            link_underlying_nodes(node, new_node)
-            return new_node
-        except MultipleVariablesDeclaration:
-            # Custom handling of var (a,b) = .. style declaration
-            if self.is_compact_ast:
-                variables = statement["declarations"]
-                count = len(variables)
-
-                if (
-                    statement["initialValue"]["nodeType"] == "TupleExpression"
-                    and len(statement["initialValue"]["components"]) == count
-                ):
-                    inits = statement["initialValue"]["components"]
-                    i = 0
-                    new_node = node
-                    for variable in variables:
-                        if variable is None:
-                            continue
-                        init = inits[i]
-                        src = variable["src"]
-                        i = i + 1
-
-                        new_statement = {
-                            "nodeType": "VariableDefinitionStatement",
-                            "src": src,
-                            "declarations": [variable],
-                            "initialValue": init,
-                        }
-                        new_node = self._parse_variable_definition(new_statement, new_node, scope)
-
-                else:
-                    # If we have
-                    # var (a, b) = f()
-                    # we can split in multiple declarations, without init
-                    # Then we craft one expression that does the assignment
-                    variables = []
-                    i = 0
-                    new_node = node
-                    for variable in statement["declarations"]:
-                        if variable:
-                            src = variable["src"]
-                            # Create a fake statement to be consistent
-                            new_statement = {
-                                "nodeType": "VariableDefinitionStatement",
-                                "src": src,
-                                "declarations": [variable],
-                            }
-                            variables.append(variable)
-
-                            new_node = self._parse_variable_definition_init_tuple(
-                                new_statement, i, new_node, scope
-                            )
-                        else:
-                            variables.append(None)
-                        i = i + 1
-
-                    var_identifiers = []
-                    # craft of the expression doing the assignement
-                    for v in variables:
-                        if v is not None:
-                            identifier = {
-                                "nodeType": "Identifier",
-                                "src": v["src"],
-                                "name": v["name"],
-                                "referencedDeclaration": v["id"],
-                                "typeDescriptions": {
-                                    "typeString": v["typeDescriptions"]["typeString"]
-                                },
-                            }
-                            var_identifiers.append(identifier)
-                        else:
-                            var_identifiers.append(None)
-
-                    tuple_expression = {
-                        "nodeType": "TupleExpression",
-                        "src": statement["src"],
-                        "components": var_identifiers,
-                    }
-
-                    expression = {
-                        "nodeType": "Assignment",
-                        "src": statement["src"],
-                        "operator": "=",
-                        "type": "tuple()",
-                        "leftHandSide": tuple_expression,
-                        "rightHandSide": statement["initialValue"],
-                        "typeDescriptions": {"typeString": "tuple()"},
-                    }
-                    node = new_node
-                    new_node = self._new_node(NodeType.EXPRESSION, statement["src"], scope)
-                    new_node.add_unparsed_expression(expression)
-                    link_underlying_nodes(node, new_node)
-
-            else:
-                count = 0
-                children = statement[self.get_children("children")]
-                child = children[0]
-                while child[self.get_key()] == "VariableDeclaration":
-                    count = count + 1
-                    child = children[count]
-
-                assert len(children) == (count + 1)
-                tuple_vars = children[count]
-
-                variables_declaration = children[0:count]
-                i = 0
-                new_node = node
-                if tuple_vars[self.get_key()] == "TupleExpression":
-                    assert len(tuple_vars[self.get_children("children")]) == count
-                    for variable in variables_declaration:
-                        init = tuple_vars[self.get_children("children")][i]
-                        src = variable["src"]
-                        i = i + 1
-                        # Create a fake statement to be consistent
-                        new_statement = {
-                            self.get_key(): "VariableDefinitionStatement",
-                            "src": src,
-                            self.get_children("children"): [variable, init],
-                        }
-
-                        new_node = self._parse_variable_definition(new_statement, new_node, scope)
-                else:
-                    # If we have
-                    # var (a, b) = f()
-                    # we can split in multiple declarations, without init
-                    # Then we craft one expression that does the assignment
-                    assert tuple_vars[self.get_key()] in ["FunctionCall", "Conditional"]
-                    variables = []
-                    for variable in variables_declaration:
-                        src = variable["src"]
-                        # Create a fake statement to be consistent
-                        new_statement = {
-                            self.get_key(): "VariableDefinitionStatement",
-                            "src": src,
-                            self.get_children("children"): [variable],
-                        }
-                        variables.append(variable)
-
-                        new_node = self._parse_variable_definition_init_tuple(
-                            new_statement, i, new_node, scope
-                        )
-                        i = i + 1
-                    var_identifiers = []
-                    # craft of the expression doing the assignement
-                    for v in variables:
-                        identifier = {
-                            self.get_key(): "Identifier",
-                            "src": v["src"],
-                            "attributes": {
-                                "value": v["attributes"][self.get_key()],
-                                "type": v["attributes"]["type"],
-                            },
-                        }
-                        var_identifiers.append(identifier)
-
-                    expression = {
-                        self.get_key(): "Assignment",
-                        "src": statement["src"],
-                        "attributes": {"operator": "=", "type": "tuple()"},
-                        self.get_children("children"): [
-                            {
-                                self.get_key(): "TupleExpression",
-                                "src": statement["src"],
-                                self.get_children("children"): var_identifiers,
-                            },
-                            tuple_vars,
-                        ],
-                    }
-                    node = new_node
-                    new_node = self._new_node(NodeType.EXPRESSION, statement["src"], scope)
-                    new_node.add_unparsed_expression(expression)
-                    link_underlying_nodes(node, new_node)
-
-            return new_node
-
-    def _parse_variable_definition_init_tuple(
-        self, statement: dict, index: int, node: NodeSolc, scope
+    def _parse_variable_definition(
+        self, statement: n.VariableDeclarationStatement, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
-        local_var = LocalVariableInitFromTuple()
+        declaration = statement.declarations[0] if len(statement.declarations) == 1 else None
+        if declaration is None:
+            # var (a, b) = ...
+            return self._parse_multiple_variable_definition(statement, node, scope)
+
+        local_var = LocalVariable()
         local_var.set_function(self._function)
-        local_var.set_offset(statement["src"], self._function.compilation_unit)
+        local_var.set_offset(statement.src, self._function.compilation_unit)
 
-        local_var_parser = LocalVariableInitFromTupleSolc(local_var, statement, index)
-
+        local_var_parser = LocalVariableSolc(local_var, declaration, statement.initial_value)
         self._add_local_variable(local_var_parser)
 
-        new_node = self._new_node(NodeType.VARIABLE, statement["src"], scope)
+        new_node = self._new_node(NodeType.VARIABLE, statement.src, scope)
         new_node.underlying_node.add_variable_declaration(local_var)
         link_underlying_nodes(node, new_node)
         return new_node
 
+    def _parse_multiple_variable_definition(
+        self, statement: n.VariableDeclarationStatement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
+        declarations = statement.declarations
+        init = statement.initial_value
+        if init is None:
+            raise ParsingError(f"Declaration of several variables without value at {statement.src}")
+
+        # var (a, b) = (1, 2) is split into one declaration per variable
+        if isinstance(init, n.TupleExpression) and len(init.components) == len(declarations):
+            new_node = node
+            for declaration, value in zip(declarations, init.components, strict=True):
+                if declaration is None:
+                    continue
+                new_statement = n.VariableDeclarationStatement(
+                    src=declaration.src, declarations=[declaration], initial_value=value
+                )
+                new_node = self._parse_variable_definition(new_statement, new_node, scope)
+            return new_node
+
+        # var (a, b) = f() is split into declarations without value,
+        # followed by an assignment of the tuple
+        new_node = node
+        for index, declaration in enumerate(declarations):
+            if declaration is not None:
+                new_node = self._parse_variable_definition_init_tuple(
+                    declaration, index, new_node, scope
+                )
+        assignment = n.Assignment(
+            src=statement.src,
+            type_string="tuple()",
+            operator="=",
+            left_hand_side=n.TupleExpression(
+                src=statement.src,
+                components=[None if d is None else _reference_to(d) for d in declarations],
+            ),
+            right_hand_side=init,
+        )
+        assignment_node = self._new_node(NodeType.EXPRESSION, statement.src, scope)
+        assignment_node.add_unparsed_expression(assignment)
+        link_underlying_nodes(new_node, assignment_node)
+        return assignment_node
+
+    def _parse_variable_definition_init_tuple(
+        self,
+        declaration: n.VariableDeclaration,
+        index: int,
+        node: NodeSolc,
+        scope: Scope | Function,
+    ) -> NodeSolc:
+        local_var_parser = self._add_param_init_tuple(declaration, index)
+
+        new_node = self._new_node(NodeType.VARIABLE, declaration.src, scope)
+        new_node.underlying_node.add_variable_declaration(local_var_parser.underlying_variable)
+        link_underlying_nodes(node, new_node)
+        return new_node
+
+    def _parse_inline_assembly(
+        self, statement: n.InlineAssembly, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
+        self._function.contains_assembly = True
+        # Added with solc 0.6 - the yul code is an AST
+        if statement.yul is not None and not self.compilation_unit.core.skip_assembly:
+            yul_object = self._new_yul_block(statement.src, scope)
+            entrypoint = yul_object.entrypoint
+            exitpoint = yul_object.convert(statement.yul)
+
+            # technically, entrypoint and exitpoint are YulNodes and we should be returning a NodeSolc here
+            # but they both expose an underlying_node so oh well
+            link_underlying_nodes(node, entrypoint)
+            end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement.src, scope)
+            link_underlying_nodes(exitpoint, end_assembly)
+            return end_assembly
+
+        asm_node = self._new_node(NodeType.ASSEMBLY, statement.src, scope)
+        # Added with solc 0.4.12
+        if statement.operations is not None:
+            asm_node.underlying_node.add_inline_asm(statement.operations)
+        link_underlying_nodes(node, asm_node)
+        end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement.src, scope)
+        link_underlying_nodes(asm_node, end_assembly)
+        return end_assembly
+
+    def _parse_simple_statement(
+        self, statement: n.Statement, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
+        """
+        Statements that become a single node.
+        The successors of Continue / Break / Return / Throw are fixed later
+        """
+        expression: n.Expression | None = None
+        if isinstance(statement, n.Continue):
+            node_type = NodeType.CONTINUE
+        elif isinstance(statement, n.Break):
+            node_type = NodeType.BREAK
+        elif isinstance(statement, n.Throw):
+            node_type = NodeType.THROW
+        elif isinstance(statement, n.Return):
+            node_type, expression = NodeType.RETURN, statement.expression
+        elif isinstance(statement, n.EmitStatement):
+            node_type, expression = NodeType.EXPRESSION, statement.event_call
+        elif isinstance(statement, n.RevertStatement):
+            node_type, expression = NodeType.EXPRESSION, statement.error_call
+        elif isinstance(statement, n.ExpressionStatement):
+            node_type, expression = NodeType.EXPRESSION, statement.expression
+        else:
+            raise ParsingError(f"Statement not parsed {type(statement).__name__}")
+        new_node = self._new_node(node_type, statement.src, scope)
+        if expression is not None:
+            new_node.add_unparsed_expression(expression)
+        link_underlying_nodes(node, new_node)
+        return new_node
+
     def _parse_statement(
-        self, statement: dict, node: NodeSolc, scope: Scope | Function
+        self, statement: n.Statement, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
         """
 
@@ -992,148 +666,48 @@ class FunctionSolc(CallerContextExpression):
         #            ( DoWhileStatement | PlaceholderStatement | Continue | Break | Return |
         #                          Throw | EmitStatement | SimpleStatement ) ';'
         # SimpleStatement = VariableDefinition | ExpressionStatement
+        match statement:
+            case n.IfStatement():
+                return self._parse_if(statement, node, scope)
+            case n.WhileStatement():
+                return self._parse_while(statement, node, scope)
+            case n.ForStatement():
+                return self._parse_for(statement, node, scope)
+            case n.DoWhileStatement():
+                return self._parse_dowhile(statement, node, scope)
+            case n.Block():
+                return self._parse_block(statement, node, scope)
+            case n.UncheckedBlock():
+                return self._parse_unchecked_block(statement, node, scope)
+            case n.InlineAssembly():
+                return self._parse_inline_assembly(statement, node, scope)
+            case n.VariableDeclarationStatement():
+                return self._parse_variable_definition(statement, node, scope)
+            case n.TryStatement():
+                return self._parse_try_catch(statement, node, scope)
+            case _:
+                return self._parse_simple_statement(statement, node, scope)
 
-        name = statement[self.get_key()]
-        # SimpleStatement = VariableDefinition | ExpressionStatement
-        if name == "IfStatement":
-            node = self._parse_if(statement, node, scope)
-        elif name == "WhileStatement":
-            node = self._parse_while(statement, node, scope)
-        elif name == "ForStatement":
-            node = self._parse_for(statement, node, scope)
-        elif name == "Block":
-            node = self._parse_block(statement, node, scope)
-        elif name == "UncheckedBlock":
-            node = self._parse_unchecked_block(statement, node, scope)
-        elif name == "InlineAssembly":
-            # Added with solc 0.6 - the yul code is an AST
-            if "AST" in statement and not self.compilation_unit.core.skip_assembly:
-                self._function.contains_assembly = True
-                yul_object = self._new_yul_block(statement["src"], scope)
-                entrypoint = yul_object.entrypoint
-                exitpoint = yul_object.convert(statement["AST"])
-
-                # technically, entrypoint and exitpoint are YulNodes and we should be returning a NodeSolc here
-                # but they both expose an underlying_node so oh well
-                link_underlying_nodes(node, entrypoint)
-                end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement["src"], scope)
-                link_underlying_nodes(exitpoint, end_assembly)
-                node = end_assembly
-            else:
-                asm_node = self._new_node(NodeType.ASSEMBLY, statement["src"], scope)
-                self._function.contains_assembly = True
-                # Added with solc 0.4.12
-                if "operations" in statement:
-                    asm_node.underlying_node.add_inline_asm(statement["operations"])
-                link_underlying_nodes(node, asm_node)
-                end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement["src"], scope)
-                link_underlying_nodes(asm_node, end_assembly)
-                node = end_assembly
-        elif name == "DoWhileStatement":
-            node = self._parse_dowhile(statement, node, scope)
-        # For Continue / Break / Return / Throw
-        # The is fixed later
-        elif name == "Continue":
-            continue_node = self._new_node(NodeType.CONTINUE, statement["src"], scope)
-            link_underlying_nodes(node, continue_node)
-            node = continue_node
-        elif name == "Break":
-            break_node = self._new_node(NodeType.BREAK, statement["src"], scope)
-            link_underlying_nodes(node, break_node)
-            node = break_node
-        elif name == "Return":
-            return_node = self._new_node(NodeType.RETURN, statement["src"], scope)
-            link_underlying_nodes(node, return_node)
-            if self.is_compact_ast:
-                if statement.get("expression"):
-                    return_node.add_unparsed_expression(statement["expression"])
-            else:
-                if (
-                    self.get_children("children") in statement
-                    and statement[self.get_children("children")]
-                ):
-                    assert len(statement[self.get_children("children")]) == 1
-                    expression = statement[self.get_children("children")][0]
-                    return_node.add_unparsed_expression(expression)
-            node = return_node
-        elif name == "Throw":
-            throw_node = self._new_node(NodeType.THROW, statement["src"], scope)
-            link_underlying_nodes(node, throw_node)
-            node = throw_node
-        elif name == "EmitStatement":
-            # expression = parse_expression(statement[self.get_children('children')][0], self)
-            if self.is_compact_ast:
-                expression = statement["eventCall"]
-            else:
-                expression = statement[self.get_children("children")][0]
-            new_node = self._new_node(NodeType.EXPRESSION, statement["src"], scope)
-            new_node.add_unparsed_expression(expression)
-            link_underlying_nodes(node, new_node)
-            node = new_node
-        elif name in ["VariableDefinitionStatement", "VariableDeclarationStatement"]:
-            node = self._parse_variable_definition(statement, node, scope)
-        elif name == "ExpressionStatement":
-            # assert len(statement[self.get_children('expression')]) == 1
-            # assert not 'attributes' in statement
-            # expression = parse_expression(statement[self.get_children('children')][0], self)
-            if self.is_compact_ast:
-                expression = statement[self.get_children("expression")]
-            else:
-                expression = statement[self.get_children("expression")][0]
-            new_node = self._new_node(NodeType.EXPRESSION, statement["src"], scope)
-            new_node.add_unparsed_expression(expression)
-            link_underlying_nodes(node, new_node)
-            node = new_node
-        elif name == "TryStatement":
-            node = self._parse_try_catch(statement, node, scope)
-        # elif name == 'TryCatchClause':
-        #     self._parse_catch(statement, node)
-        elif name == "RevertStatement":
-            if self.is_compact_ast:
-                expression = statement[self.get_children("errorCall")]
-            else:
-                expression = statement[self.get_children("errorCall")][0]
-            new_node = self._new_node(NodeType.EXPRESSION, statement["src"], scope)
-            new_node.add_unparsed_expression(expression)
-            link_underlying_nodes(node, new_node)
-            node = new_node
-        else:
-            raise ParsingError(f"Statement not parsed {name}")
-
-        return node
-
-    def _parse_block(self, block: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_block(self, block: n.Block, node: NodeSolc, scope: Scope | Function) -> NodeSolc:
         """
         Return:
             Node
         """
-        assert block[self.get_key()] == "Block"
-
-        if self.is_compact_ast:
-            statements = block["statements"]
-        else:
-            statements = block[self.get_children("children")]
-
         new_scope = Scope(scope.is_checked, False, scope)
-        for statement in statements:
+        for statement in block.statements:
             node = self._parse_statement(statement, node, new_scope)
         return node
 
-    def _parse_unchecked_block(self, block: dict, node: NodeSolc, scope):
+    def _parse_unchecked_block(
+        self, block: n.UncheckedBlock, node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         """
         Return:
             Node
         """
-        assert block[self.get_key()] == "UncheckedBlock"
-
-        if self.is_compact_ast:
-            statements = block["statements"]
-        else:
-            statements = block[self.get_children("children")]
-
         new_scope = Scope(False, False, scope)
 
-        for statement in statements:
+        for statement in block.statements:
             node = self._parse_statement(statement, node, new_scope)
         return node
 
@@ -1146,18 +720,11 @@ class FunctionSolc(CallerContextExpression):
                 current.set_is_reachable(True)
                 worklist.extend(current.sons)
 
-    def _parse_cfg(self, cfg: dict) -> None:
-        assert cfg[self.get_key()] == "Block"
-
-        node = self._new_node(NodeType.ENTRYPOINT, cfg["src"], self.underlying_function)
+    def _parse_cfg(self, cfg: n.Block) -> None:
+        node = self._new_node(NodeType.ENTRYPOINT, cfg.src, self.underlying_function)
         self._function.entry_point = node.underlying_node
 
-        if self.is_compact_ast:
-            statements = cfg["statements"]
-        else:
-            statements = cfg[self.get_children("children")]
-
-        if not statements:
+        if not cfg.statements:
             self._function.is_empty = True
         else:
             self._function.is_empty = False
@@ -1290,10 +857,12 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _add_param(self, param: dict, initialized: bool = False) -> LocalVariableSolc:
+    def _add_param(
+        self, param: n.VariableDeclaration, initialized: bool = False
+    ) -> LocalVariableSolc:
         local_var = LocalVariable()
         local_var.set_function(self._function)
-        local_var.set_offset(param["src"], self._function.compilation_unit)
+        local_var.set_offset(param.src, self._function.compilation_unit)
 
         local_var_parser = LocalVariableSolc(local_var, param)
 
@@ -1309,96 +878,75 @@ class FunctionSolc(CallerContextExpression):
         self._add_local_variable(local_var_parser)
         return local_var_parser
 
-    def _add_param_init_tuple(self, statement: dict, index: int) -> LocalVariableInitFromTupleSolc:
+    def _add_param_init_tuple(
+        self, declaration: n.VariableDeclaration, index: int
+    ) -> LocalVariableInitFromTupleSolc:
         local_var = LocalVariableInitFromTuple()
         local_var.set_function(self._function)
-        local_var.set_offset(statement["src"], self._function.compilation_unit)
+        local_var.set_offset(declaration.src, self._function.compilation_unit)
 
-        local_var_parser = LocalVariableInitFromTupleSolc(local_var, statement, index)
+        local_var_parser = LocalVariableInitFromTupleSolc(local_var, declaration, index)
 
         self._add_local_variable(local_var_parser)
         return local_var_parser
 
-    def _parse_params(self, params: dict):
-        assert params[self.get_key()] == "ParameterList"
+    def _parse_params(self, params: n.ParameterList) -> None:
+        self._function.parameters_src().set_offset(params.src, self._function.compilation_unit)
 
-        self._function.parameters_src().set_offset(params["src"], self._function.compilation_unit)
-
-        if self.is_compact_ast:
-            params = params["parameters"]
-        else:
-            params = params[self.get_children("children")]
-
-        for param in params:
-            assert param[self.get_key()] == "VariableDeclaration"
+        for param in params.parameters:
             local_var = self._add_param(param)
             self._function.add_parameters(local_var.underlying_variable)
 
-    def _parse_returns(self, returns: dict):
-        assert returns[self.get_key()] == "ParameterList"
+    def _parse_returns(self, returns: n.ParameterList) -> None:
+        self._function.returns_src().set_offset(returns.src, self._function.compilation_unit)
 
-        self._function.returns_src().set_offset(returns["src"], self._function.compilation_unit)
-
-        if self.is_compact_ast:
-            self._returnsNotParsed = returns["parameters"]
-        else:
-            self._returnsNotParsed = returns[self.get_children("children")]
+        self._returnsNotParsed = returns.parameters
 
         for ret in self._returnsNotParsed:
-            assert ret[self.get_key()] == "VariableDeclaration"
             local_var = self._add_param(ret)
             self._function.add_return(local_var.underlying_variable)
 
-    def _parse_modifier(self, modifier: dict):
-        m = parse_expression(modifier, self)
-        # self._expression_modifiers.append(m)
+    def _modifier_statements(
+        self,
+        modifier: n.ModifierInvocation,
+        called: Modifier | Contract,
+        previous_statements: list[ModifierStatements],
+    ) -> ModifierStatements:
+        """Insert the node of a modifier or base constructor call after the previous ones"""
+        node_parser = self._new_node(NodeType.EXPRESSION, modifier.src, self.underlying_function)
+        node_parser.add_unparsed_expression(modifier)
+        # The latest entry point is the entry point, or the latest modifier/constructor call
+        if previous_statements:
+            latest_entry_point = previous_statements[-1].nodes[-1]
+        else:
+            latest_entry_point = self._function.entry_point
+        assert latest_entry_point is not None
+        insert_node(latest_entry_point, node_parser.underlying_node)
+        return ModifierStatements(
+            modifier=called,
+            entry_point=latest_entry_point,
+            nodes=[latest_entry_point, node_parser.underlying_node],
+        )
+
+    def _parse_modifier(self, modifier: n.ModifierInvocation) -> None:
+        m = parse_modifier_invocation(modifier, self)
 
         # Do not parse modifier nodes for interfaces
         if not self._function.is_implemented:
             return
 
-        for m in ExportValues(m).result():
-            if isinstance(m, Modifier):
-                node_parser = self._new_node(
-                    NodeType.EXPRESSION, modifier["src"], self.underlying_function
-                )
-                node_parser.add_unparsed_expression(modifier)
-                # The latest entry point is the entry point, or the latest modifier call
-                if self._function.modifiers:
-                    latest_entry_point = self._function.modifiers_statements[-1].nodes[-1]
-                else:
-                    latest_entry_point = self._function.entry_point
-                insert_node(latest_entry_point, node_parser.underlying_node)
+        for value in ExportValues(m).result():
+            if isinstance(value, Modifier):
                 self._function.add_modifier(
-                    ModifierStatements(
-                        modifier=m,
-                        entry_point=latest_entry_point,
-                        nodes=[latest_entry_point, node_parser.underlying_node],
-                    )
+                    self._modifier_statements(modifier, value, self._function.modifiers_statements)
                 )
-
-            elif isinstance(m, Contract):
-                node_parser = self._new_node(
-                    NodeType.EXPRESSION, modifier["src"], self.underlying_function
-                )
-                node_parser.add_unparsed_expression(modifier)
-                # The latest entry point is the entry point, or the latest constructor call
-                if self._function.explicit_base_constructor_calls_statements:
-                    latest_entry_point = self._function.explicit_base_constructor_calls_statements[
-                        -1
-                    ].nodes[-1]
-                else:
-                    latest_entry_point = self._function.entry_point
-                insert_node(latest_entry_point, node_parser.underlying_node)
+            elif isinstance(value, Contract):
+                previous = self._function.explicit_base_constructor_calls_statements
                 self._function.add_explicit_base_constructor_calls_statements(
-                    ModifierStatements(
-                        modifier=m,
-                        entry_point=latest_entry_point,
-                        nodes=[latest_entry_point, node_parser.underlying_node],
-                    )
+                    self._modifier_statements(modifier, value, previous)
                 )
 
-    def _fix_implicit_return(self, return_params: dict) -> None:
+    def _fix_implicit_return(self, return_params: n.ParameterList) -> None:
         """
         Creates an artificial return node iff a function has a named return variable declared in its signature.
         Finds all leaf nodes in the CFG which are not return nodes, and links them to the artificial return node.
@@ -1412,9 +960,7 @@ class FunctionSolc(CallerContextExpression):
         if does_not_have_return_params or does_not_have_named_returns or not_implemented:
             return
 
-        return_node = self._new_node(
-            NodeType.RETURN, return_params["src"], self.underlying_function
-        )
+        return_node = self._new_node(NodeType.RETURN, return_params.src, self.underlying_function)
         for node, node_solc in self._node_to_nodesolc.items():
             if len(node.sons) == 0 and node.type not in [NodeType.RETURN, NodeType.THROW]:
                 link_underlying_nodes(node_solc, return_node)
@@ -1425,110 +971,29 @@ class FunctionSolc(CallerContextExpression):
                 if len(node.sons) == 0 and node.type not in [NodeType.RETURN, NodeType.THROW]:
                     link_underlying_nodes(yul_node, return_node)
 
-        if self.is_compact_ast:
-            self._add_return_exp_compact(return_node, return_params)
-        else:
-            self._add_return_exp_legacy(return_node, return_params)
-
+        return_node.add_unparsed_expression(self._implicit_return_value(return_params))
         return_node.analyze_expressions(self)
 
-    def _add_return_exp_compact(self, return_node: NodeSolc, return_params: dict) -> None:
-        if len(self.underlying_function.returns) == 1:
-            return_arg = self.underlying_function.returns[0]
-            if return_arg.name != "":
-                (refId, refSrc, refType) = next(
-                    (ret["id"], ret["src"], ret["typeDescriptions"])
-                    for ret in self._returnsNotParsed
-                    if ret["name"] == return_arg.name
-                )
-                return_node.add_unparsed_expression(
-                    {
-                        "name": return_arg.name,
-                        "nodeType": "Identifier",
-                        "overloadedDeclarations": [],
-                        "referencedDeclaration": refId,
-                        "src": refSrc,
-                        "typeDescriptions": refType,
-                    }
-                )
-        else:
-            expression = {
-                "components": [],
-                "isConstant": False,
-                "isInlineArray": False,
-                "isLValue": False,
-                "isPure": False,
-                "lValueRequested": False,
-                "nodeType": "TupleExpression",
-                "src": return_params["src"],
-                "typeDescriptions": {},
-            }
-            type_ids = []
-            type_strs = []
-            for return_arg in self.underlying_function.returns:
-                # For each named return variable, we add an identifier to the tuple.
-                if return_arg.name != "":
-                    (refId, refSrc, refType) = next(
-                        (ret["id"], ret["src"], ret["typeDescriptions"])
-                        for ret in self._returnsNotParsed
-                        if ret["name"] == return_arg.name
-                    )
-                    type_ids.append(refType["typeIdentifier"])
-                    type_strs.append(refType["typeString"])
-                    expression["components"].append(
-                        {
-                            "name": return_arg.name,
-                            "nodeType": "Identifier",
-                            "overloadedDeclarations": [],
-                            "referencedDeclaration": refId,
-                            "src": refSrc,
-                            "typeDescriptions": refType,
-                        }
-                    )
-            expression["typeDescriptions"]["typeIdentifier"] = (
-                "t_tuple$_" + "_$_".join(type_ids) + "_$"
-            )
-            expression["typeDescriptions"]["typeString"] = "tuple(" + ",".join(type_strs) + ")"
-            return_node.add_unparsed_expression(expression)
+    def _implicit_return_value(self, return_params: n.ParameterList) -> n.Expression:
+        """The named return variables, returned at the end of the function"""
 
-    def _add_return_exp_legacy(self, return_node: NodeSolc, return_params: dict) -> None:
-        if len(self.underlying_function.returns) == 1:
-            return_arg = self.underlying_function.returns[0]
-            if return_arg.name != "":
-                (refSrc, refType) = next(
-                    (ret["src"], ret["attributes"]["type"])
-                    for ret in self._returnsNotParsed
-                    if ret["attributes"]["name"] == return_arg.name
-                )
-                return_node.add_unparsed_expression(
-                    {
-                        "attributes": {"type": refType, "value": return_arg.name},
-                        "name": "Identifier",
-                        "src": refSrc,
-                    }
-                )
-        else:
-            expression = {
-                "children": [],
-                "name": "TupleExpression",
-                "src": return_params["src"],
-            }
-            for return_arg in self.underlying_function.returns:
-                # For each named return variable, we add an identifier to the tuple.
-                if return_arg.name != "":
-                    (refSrc, refType) = next(
-                        (ret["src"], ret["attributes"]["type"])
-                        for ret in self._returnsNotParsed
-                        if ret["attributes"]["name"] == return_arg.name
-                    )
-                    expression["children"].append(
-                        {
-                            "attributes": {"type": refType, "value": return_arg.name},
-                            "name": "Identifier",
-                            "src": refSrc,
-                        }
-                    )
-            return_node.add_unparsed_expression(expression)
+        def reference(name: str | None) -> n.Identifier:
+            declaration = next(ret for ret in self._returnsNotParsed if ret.name == name)
+            return _reference_to(declaration)
+
+        returns = self.underlying_function.returns
+        if len(returns) == 1:
+            return reference(returns[0].name)
+        # For each named return variable, we add an identifier to the tuple.
+        components: list[n.Expression | None] = [
+            reference(ret.name) for ret in returns if ret.name != ""
+        ]
+        type_strings = [str(c.type_string) for c in components if c is not None]
+        return n.TupleExpression(
+            src=return_params.src,
+            components=components,
+            type_string="tuple(" + ",".join(type_strings) + ")",
+        )
 
     # endregion
     ###################################################################################

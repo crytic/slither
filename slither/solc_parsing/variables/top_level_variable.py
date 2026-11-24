@@ -1,34 +1,28 @@
 from typing import TYPE_CHECKING
 
 from slither.core.variables.top_level_variable import TopLevelVariable
-from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
+from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
     from slither.core.compilation_unit import SlitherCompilationUnit
+    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
 
 
 class TopLevelVariableSolc(VariableDeclarationSolc, CallerContextExpression):
     def __init__(
         self,
         variable: TopLevelVariable,
-        variable_data: dict,
+        declaration: n.VariableDeclaration,
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
-        super().__init__(variable, variable_data)
+        super().__init__(variable, declaration)
         self._slither_parser = slither_parser
-
-    @property
-    def is_compact_ast(self) -> bool:
-        return self._slither_parser.is_compact_ast
 
     @property
     def compilation_unit(self) -> "SlitherCompilationUnit":
         return self._slither_parser.compilation_unit
-
-    def get_key(self) -> str:
-        return self._slither_parser.get_key()
 
     @property
     def slither_parser(self) -> "SlitherCompilationUnitSolc":

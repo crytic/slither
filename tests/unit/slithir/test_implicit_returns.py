@@ -44,6 +44,8 @@ def test_with_explicit_return(slither_from_solidity_source, legacy) -> None:
 @pytest.mark.parametrize("legacy", [True, False])
 def test_return_multiple_with_struct(slither_from_solidity_source, legacy) -> None:
     source = """
+        pragma abicoder v2;
+
         struct St {
             uint256 value;
         }

@@ -1,7 +1,8 @@
 import logging
 import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Union
-from collections.abc import ValuesView
 
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
@@ -18,15 +19,22 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.variables.function_type_variable import FunctionTypeVariable
-from slither.exceptions import SlitherError
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError
-from slither.solc_parsing.expressions.expression_parsing import CallerContextExpression
 
 if TYPE_CHECKING:
-    from slither.core.declarations import Structure, Enum, Function
-    from slither.core.declarations.contract import Contract
     from slither.core.compilation_unit import SlitherCompilationUnit
+    from slither.core.declarations import Enum, Function, Structure
+    from slither.core.declarations.contract import Contract
+    from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
+    from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
+    from slither.solc_parsing.declarations.function import FunctionSolc
+    from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
+    from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
 logger = logging.getLogger("TypeParsing")
 
@@ -42,12 +50,12 @@ class UnknownType:
 
 def _find_from_type_name(
     name: str,
-    functions_direct_access: list["Function"],
-    contracts_direct_access: list["Contract"],
-    structures_direct_access: list["Structure"],
-    all_structures: ValuesView["Structure"],
-    enums_direct_access: list["Enum"],
-    all_enums: ValuesView["Enum"],
+    functions_direct_access: Collection["Function"],
+    contracts_direct_access: Collection["Contract"],
+    structures_direct_access: Collection["Structure"],
+    all_structures: Collection["Structure"],
+    enums_direct_access: Collection["Enum"],
+    all_enums: Collection["Enum"],
 ) -> Type:
     name_elementary = name.split(" ")[0]
     if "[" in name_elementary:
@@ -202,292 +210,266 @@ def _add_type_references(type_found: Type, src: str, sl: "SlitherCompilationUnit
         type_found.add_reference_from_raw_source(src, sl)
 
 
-# TODO: since the add of FileScope, we can probably refactor this function and makes it a lot simpler
-def parse_type(
-    t: dict | UnknownType,
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
-) -> Type:
-    """
-    caller_context can be a SlitherCompilationUnitSolc because we recursively call the function
-    and go up in the context's scope. If we are really lost we just go over the SlitherCompilationUnitSolc
+@dataclass
+class _TypeScope:
+    """The declarations a type name can refer to from a given caller context."""
 
-    :param t:
-    :type t:
-    :param caller_context:
-    :type caller_context:
-    :return:
-    :rtype:
-    """
-    # local import to avoid circular dependency
+    compilation_unit: "SlitherCompilationUnit"
+    # Context used to parse the nested type names (array base, mapping key and value)
+    next_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"]
+    renaming: dict[str, str]
+    type_aliases: Mapping[str, TypeAlias]
+    functions: Collection["Function"]
+    contracts: Collection["Contract"]
+    structures_direct_access: Collection["Structure"]
+    all_structures: Collection["Structure"]
+    enums_direct_access: Collection["Enum"]
+    all_enums: Collection["Enum"]
 
-    from slither.solc_parsing.expressions.expression_parsing import parse_expression
-    from slither.solc_parsing.variables.function_type_variable import FunctionTypeVariableSolc
-    from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.declarations.function import FunctionSolc
-    from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
+    def find(self, name: str) -> Type:
+        return _find_from_type_name(
+            name,
+            self.functions,
+            self.contracts,
+            self.structures_direct_access,
+            self.all_structures,
+            self.enums_direct_access,
+            self.all_enums,
+        )
+
+    def resolve(self, name: str, reference_src: str | None, alias_reference: bool) -> Type:
+        """
+        Find the type named name, following the import renamings and the type aliases.
+        reference_src is the location of a reference to the type, if any.
+        """
+        name = self.renaming.get(name, name)
+        if name in self.type_aliases:
+            type_alias = self.type_aliases[name]
+            if reference_src is not None and alias_reference:
+                _add_type_references(type_alias, reference_src, self.compilation_unit)
+            return type_alias
+        type_found = self.find(name)
+        if reference_src is not None:
+            _add_type_references(type_found, reference_src, self.compilation_unit)
+        return type_found
+
+
+def _compilation_unit_scope(
+    caller_context: Union["SlitherCompilationUnitSolc", "FunctionSolc"],
+) -> _TypeScope:
+    """Scope of the compilation unit, or of a top level function"""
+    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+
+    if isinstance(caller_context, SlitherCompilationUnitSolc):
+        sl = caller_context.compilation_unit
+        next_context: CallerContextExpression | SlitherCompilationUnitSolc = caller_context
+        renaming: dict[str, str] = {}
+        type_aliases: Mapping[str, TypeAlias] = sl.type_aliases
+    else:
+        sl = caller_context.underlying_function.compilation_unit
+        next_context = caller_context.slither_parser
+        renaming = caller_context.underlying_function.file_scope.renaming
+        type_aliases = caller_context.underlying_function.file_scope.type_aliases
+    structures_direct_access: list[Structure] = list(sl.structures_top_level)
+    all_structures: list[Structure] = [st for c in sl.contracts for st in c.structures]
+    all_structures += structures_direct_access
+    enums_direct_access: list[Enum] = list(sl.enums_top_level)
+    all_enums: list[Enum] = [e for c in sl.contracts for e in c.enums]
+    all_enums += enums_direct_access
+    return _TypeScope(
+        compilation_unit=sl,
+        next_context=next_context,
+        renaming=renaming,
+        type_aliases=type_aliases,
+        functions=[],
+        contracts=sl.contracts,
+        structures_direct_access=structures_direct_access,
+        all_structures=all_structures,
+        enums_direct_access=enums_direct_access,
+        all_enums=all_enums,
+    )
+
+
+def _top_level_scope(
+    caller_context: Union[
+        "StructureTopLevelSolc",
+        "CustomErrorSolc",
+        "TopLevelVariableSolc",
+        "UsingForTopLevelSolc",
+        "EventTopLevelSolc",
+    ],
+) -> _TypeScope:
+    """Scope of a top level declaration, or of a custom error"""
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
+    from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
     from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
+    from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
+    from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
+
+    if isinstance(caller_context, StructureTopLevelSolc):
+        scope = caller_context.underlying_structure.file_scope
+    elif isinstance(caller_context, TopLevelVariableSolc):
+        scope = caller_context.underlying_variable.file_scope
+    elif isinstance(caller_context, UsingForTopLevelSolc):
+        scope = caller_context.underlying_using_for.file_scope
+    elif isinstance(caller_context, EventTopLevelSolc):
+        scope = caller_context.underlying_event.file_scope
+    else:
+        assert isinstance(caller_context, CustomErrorSolc)
+        custom_error = caller_context.underlying_custom_error
+        if isinstance(custom_error, CustomErrorTopLevel):
+            scope = custom_error.file_scope
+        else:
+            assert isinstance(custom_error, CustomErrorContract)
+            scope = custom_error.contract.file_scope
+
+    structures_direct_access: list[Structure] = list(scope.structures.values())
+    all_structures: list[Structure] = [st for c in scope.contracts.values() for st in c.structures]
+    all_structures += structures_direct_access
+    all_enums: list[Enum] = [e for c in scope.contracts.values() for e in c.enums]
+    all_enums += scope.enums.values()
+    return _TypeScope(
+        compilation_unit=caller_context.compilation_unit,
+        next_context=caller_context,
+        renaming=scope.renaming,
+        type_aliases=scope.type_aliases,
+        functions=list(scope.functions),
+        contracts=scope.contracts.values(),
+        structures_direct_access=structures_direct_access,
+        all_structures=all_structures,
+        enums_direct_access=[],
+        all_enums=all_enums,
+    )
+
+
+def _contract_scope(caller_context: Union["ContractSolc", "FunctionSolc"]) -> _TypeScope:
+    """Scope of a contract, or of one of its functions"""
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    if isinstance(caller_context, FunctionSolc):
+        underlying_func = caller_context.underlying_function
+        # If contract_parser is set to None, then underlying_function is a FunctionContract
+        assert isinstance(underlying_func, FunctionContract)
+        contract = underlying_func.contract
+        next_context = caller_context.contract_parser
+        assert next_context is not None
+        scope = underlying_func.file_scope
+    else:
+        contract = caller_context.underlying_contract
+        next_context = caller_context
+        scope = contract.file_scope
+
+    structures_direct_access: list[Structure] = list(contract.structures)
+    structures_direct_access += scope.structures.values()
+    all_structures: list[Structure] = [st for c in scope.contracts.values() for st in c.structures]
+    all_structures += scope.structures.values()
+    enums_direct_access: list[Enum] = list(contract.enums)
+    enums_direct_access += scope.enums.values()
+    all_enums: list[Enum] = [e for c in scope.contracts.values() for e in c.enums]
+    all_enums += scope.enums.values()
+    return _TypeScope(
+        compilation_unit=caller_context.compilation_unit,
+        next_context=next_context,
+        renaming=scope.renaming,
+        type_aliases=scope.type_aliases,
+        functions=contract.functions + contract.modifiers,
+        contracts=scope.contracts.values(),
+        structures_direct_access=structures_direct_access,
+        all_structures=all_structures,
+        enums_direct_access=enums_direct_access,
+        all_enums=all_enums,
+    )
+
+
+def _type_scope(
+    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+) -> _TypeScope:
+    # local import to avoid circular dependency
+    from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
+    from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
+    from slither.solc_parsing.declarations.function import FunctionSolc
+    from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
+    from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
     from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
-    from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
 
-    sl: SlitherCompilationUnit
-    renaming: dict[str, str]
-    type_aliases: dict[str, TypeAlias]
-    enums_direct_access: list[Enum] = []
     # Note: for convenience top level functions use the same parser as function in contract
     # but contract_parser is set to None
     if isinstance(caller_context, SlitherCompilationUnitSolc) or (
         isinstance(caller_context, FunctionSolc) and caller_context.contract_parser is None
     ):
-        structures_direct_access: list[Structure]
-        if isinstance(caller_context, SlitherCompilationUnitSolc):
-            sl = caller_context.compilation_unit
-            next_context = caller_context
-            renaming = {}
-            type_aliases = sl.type_aliases
-        else:
-            assert isinstance(caller_context, FunctionSolc)
-            sl = caller_context.underlying_function.compilation_unit
-            next_context = caller_context.slither_parser
-            renaming = caller_context.underlying_function.file_scope.renaming
-            type_aliases = caller_context.underlying_function.file_scope.type_aliases
-        structures_direct_access = sl.structures_top_level
-        all_structuress = [c.structures for c in sl.contracts]
-        all_structures = [item for sublist in all_structuress for item in sublist]
-        all_structures += structures_direct_access
-        enums_direct_access += sl.enums_top_level
-        all_enumss = [c.enums for c in sl.contracts]
-        all_enums = [item for sublist in all_enumss for item in sublist]
-        all_enums += enums_direct_access
-        contracts = sl.contracts
-        functions = []
-    elif isinstance(
-        caller_context,
-        (
-            StructureTopLevelSolc,
-            CustomErrorSolc,
-            TopLevelVariableSolc,
-            UsingForTopLevelSolc,
-            EventTopLevelSolc,
-        ),
-    ):
-        if isinstance(caller_context, StructureTopLevelSolc):
-            scope = caller_context.underlying_structure.file_scope
-        elif isinstance(caller_context, TopLevelVariableSolc):
-            scope = caller_context.underlying_variable.file_scope
-        elif isinstance(caller_context, UsingForTopLevelSolc):
-            scope = caller_context.underlying_using_for.file_scope
-        elif isinstance(caller_context, EventTopLevelSolc):
-            scope = caller_context.underlying_event.file_scope
-        else:
-            assert isinstance(caller_context, CustomErrorSolc)
-            custom_error = caller_context.underlying_custom_error
-            if isinstance(custom_error, CustomErrorTopLevel):
-                scope = custom_error.file_scope
-            else:
-                assert isinstance(custom_error, CustomErrorContract)
-                scope = custom_error.contract.file_scope
+        return _compilation_unit_scope(caller_context)
+    top_level_parsers = (
+        StructureTopLevelSolc,
+        CustomErrorSolc,
+        TopLevelVariableSolc,
+        UsingForTopLevelSolc,
+        EventTopLevelSolc,
+    )
+    if isinstance(caller_context, top_level_parsers):
+        return _top_level_scope(caller_context)
+    if isinstance(caller_context, (ContractSolc, FunctionSolc)):
+        return _contract_scope(caller_context)
+    raise ParsingError(f"Incorrect caller context: {type(caller_context)}")
 
-        sl = caller_context.compilation_unit
-        next_context = caller_context
-        structures_direct_access = list(scope.structures.values())
-        all_structuress = [c.structures for c in scope.contracts.values()]
-        all_structures = [item for sublist in all_structuress for item in sublist]
-        all_structures += structures_direct_access
 
-        enums_direct_access = []
-        all_enumss = [c.enums for c in scope.contracts.values()]
-        all_enums = [item for sublist in all_enumss for item in sublist]
-        all_enums += scope.enums.values()
+def _parse_function_type_name(
+    t: n.FunctionTypeName,
+    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+) -> FunctionType:
+    from slither.solc_parsing.variables.function_type_variable import FunctionTypeVariableSolc
 
-        contracts = scope.contracts.values()
-        functions = list(scope.functions)
+    def parse_variables(parameters: n.ParameterList) -> list[FunctionTypeVariable]:
+        variables: list[FunctionTypeVariable] = []
+        for parameter in parameters.parameters:
+            var = FunctionTypeVariable()
+            var.set_offset(parameter.src, caller_context.compilation_unit)
+            FunctionTypeVariableSolc(var, parameter).analyze(caller_context)
+            variables.append(var)
+        return variables
 
-        renaming = scope.renaming
-        type_aliases = scope.type_aliases
-    elif isinstance(caller_context, (ContractSolc, FunctionSolc)):
-        sl = caller_context.compilation_unit
-        if isinstance(caller_context, FunctionSolc):
-            underlying_func = caller_context.underlying_function
-            # If contract_parser is set to None, then underlying_function is a FunctionContract
-            # See note above
-            assert isinstance(underlying_func, FunctionContract)
-            contract = underlying_func.contract
-            next_context = caller_context.contract_parser
-            scope = underlying_func.file_scope
-        else:
-            contract = caller_context.underlying_contract
-            next_context = caller_context
-            scope = contract.file_scope
+    return FunctionType(
+        parse_variables(t.parameter_types), parse_variables(t.return_parameter_types)
+    )
 
-        structures_direct_access = contract.structures
-        structures_direct_access += scope.structures.values()
-        all_structuress = [c.structures for c in scope.contracts.values()]
-        all_structures = [item for sublist in all_structuress for item in sublist]
-        all_structures += scope.structures.values()
-        enums_direct_access += contract.enums
-        enums_direct_access += scope.enums.values()
-        all_enumss = [c.enums for c in scope.contracts.values()]
-        all_enums = [item for sublist in all_enumss for item in sublist]
-        all_enums += scope.enums.values()
-        contracts = scope.contracts.values()
-        functions = contract.functions + contract.modifiers
 
-        renaming = scope.renaming
-        type_aliases = scope.type_aliases
-    else:
-        raise ParsingError(f"Incorrect caller context: {type(caller_context)}")
+def parse_type(
+    t: n.TypeName | n.IdentifierPath | UnknownType,
+    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+) -> Type:
+    """
+    caller_context can be a SlitherCompilationUnitSolc because we recursively call the function
+    and go up in the context's scope. If we are really lost we just go over the SlitherCompilationUnitSolc
+    """
+    # local import to avoid circular dependency
+    from slither.solc_parsing.expressions.expression_parsing import parse_expression
 
-    is_compact_ast = caller_context.is_compact_ast
-    if is_compact_ast:
-        key = "nodeType"
-    else:
-        key = "name"
+    if isinstance(t, n.ElementaryTypeName):
+        return ElementaryType(t.name)
+
+    if isinstance(t, n.FunctionTypeName):
+        return _parse_function_type_name(t, caller_context)
+
+    scope = _type_scope(caller_context)
 
     if isinstance(t, UnknownType):
-        name = t.name
-        if name in renaming:
-            name = renaming[name]
-        if name in type_aliases:
-            return type_aliases[name]
-        return _find_from_type_name(
-            name,
-            functions,
-            contracts,
-            structures_direct_access,
-            all_structures,
-            enums_direct_access,
-            all_enums,
-        )
+        return scope.resolve(t.name, None, alias_reference=False)
 
-    if t[key] == "ElementaryTypeName":
-        if is_compact_ast:
-            return ElementaryType(t["name"])
-        return ElementaryType(t["attributes"][key])
-
-    if t[key] == "UserDefinedTypeName":
-        if is_compact_ast:
-            name = t["typeDescriptions"]["typeString"]
-            if name in renaming:
-                name = renaming[name]
-            if name in type_aliases:
-                _add_type_references(type_aliases[name], t["src"], sl)
-                return type_aliases[name]
-            type_found = _find_from_type_name(
-                name,
-                functions,
-                contracts,
-                structures_direct_access,
-                all_structures,
-                enums_direct_access,
-                all_enums,
-            )
-            _add_type_references(type_found, t["src"], sl)
-            return type_found
-
-        # Determine if we have a type node (otherwise we use the name node, as some older solc did not have 'type').
-        type_name_key = "type" if "type" in t["attributes"] else key
-
-        name = t["attributes"][type_name_key]
-        if name in renaming:
-            name = renaming[name]
-        if name in type_aliases:
-            _add_type_references(type_aliases[name], t["src"], sl)
-            return type_aliases[name]
-        type_found = _find_from_type_name(
-            name,
-            functions,
-            contracts,
-            structures_direct_access,
-            all_structures,
-            enums_direct_access,
-            all_enums,
-        )
-        _add_type_references(type_found, t["src"], sl)
-        return type_found
+    if isinstance(t, n.UserDefinedTypeName):
+        return scope.resolve(t.type_string, t.src, alias_reference=True)
 
     # Introduced with Solidity 0.8
-    if t[key] == "IdentifierPath":
-        if is_compact_ast:
-            name = t["name"]
-            if name in renaming:
-                name = renaming[name]
-            if name in type_aliases:
-                return type_aliases[name]
-            type_found = _find_from_type_name(
-                name,
-                functions,
-                contracts,
-                structures_direct_access,
-                all_structures,
-                enums_direct_access,
-                all_enums,
-            )
-            _add_type_references(type_found, t["src"], sl)
-            return type_found
+    if isinstance(t, n.IdentifierPath):
+        return scope.resolve(t.name, t.src, alias_reference=False)
 
-        raise SlitherError("Solidity 0.8 not supported with the legacy AST")
-
-    if t[key] == "ArrayTypeName":
+    if isinstance(t, n.ArrayTypeName):
         length = None
-        if is_compact_ast:
-            if t.get("length", None):
-                length = parse_expression(t["length"], caller_context)
-            array_type = parse_type(t["baseType"], next_context)
-        else:
-            if len(t["children"]) == 2:
-                length = parse_expression(t["children"][1], caller_context)
-            else:
-                assert len(t["children"]) == 1
-            array_type = parse_type(t["children"][0], next_context)
-        return ArrayType(array_type, length)
+        if t.length is not None:
+            assert isinstance(caller_context, CallerContextExpression)
+            length = parse_expression(t.length, caller_context)
+        return ArrayType(parse_type(t.base_type, scope.next_context), length)
 
-    if t[key] == "Mapping":
-        if is_compact_ast:
-            mappingFrom = parse_type(t["keyType"], next_context)
-            mappingTo = parse_type(t["valueType"], next_context)
-        else:
-            assert len(t["children"]) == 2
-
-            mappingFrom = parse_type(t["children"][0], next_context)
-            mappingTo = parse_type(t["children"][1], next_context)
-
-        return MappingType(mappingFrom, mappingTo)
-
-    if t[key] == "FunctionTypeName":
-        if is_compact_ast:
-            params = t["parameterTypes"]
-            return_values = t["returnParameterTypes"]
-            index = "parameters"
-        else:
-            assert len(t["children"]) == 2
-            params = t["children"][0]
-            return_values = t["children"][1]
-            index = "children"
-
-        assert params[key] == "ParameterList"
-        assert return_values[key] == "ParameterList"
-
-        params_vars: list[FunctionTypeVariable] = []
-        return_values_vars: list[FunctionTypeVariable] = []
-        for p in params[index]:
-            var = FunctionTypeVariable()
-            var.set_offset(p["src"], caller_context.compilation_unit)
-
-            var_parser = FunctionTypeVariableSolc(var, p)
-            var_parser.analyze(caller_context)
-
-            params_vars.append(var)
-        for p in return_values[index]:
-            var = FunctionTypeVariable()
-            var.set_offset(p["src"], caller_context.compilation_unit)
-
-            var_parser = FunctionTypeVariableSolc(var, p)
-            var_parser.analyze(caller_context)
-
-            return_values_vars.append(var)
-
-        return FunctionType(params_vars, return_values_vars)
-
-    raise ParsingError(f"Type name not found {(t)} in {scope.filename}")
+    return MappingType(
+        parse_type(t.key_type, scope.next_context), parse_type(t.value_type, scope.next_context)
+    )

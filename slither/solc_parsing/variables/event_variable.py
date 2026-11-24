@@ -1,10 +1,11 @@
-from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.event_variable import EventVariable
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 
 
 class EventVariableSolc(VariableDeclarationSolc):
-    def __init__(self, variable: EventVariable, variable_data: dict):
-        super().__init__(variable, variable_data)
+    def __init__(self, variable: EventVariable, declaration: n.VariableDeclaration):
+        super().__init__(variable, declaration)
 
     @property
     def underlying_variable(self) -> EventVariable:
@@ -12,15 +13,7 @@ class EventVariableSolc(VariableDeclarationSolc):
         assert isinstance(self._variable, EventVariable)
         return self._variable
 
-    def _analyze_variable_attributes(self, attributes: dict) -> None:
-        """
-        Analyze event variable attributes
-        :param attributes: The event variable attributes to parse.
-        :return: None
-        """
-
-        # Check for the indexed attribute
-        if "indexed" in attributes:
-            self.underlying_variable.indexed = attributes["indexed"]
-
-        super()._analyze_variable_attributes(attributes)
+    def _analyze_variable_attributes(self, declaration: n.VariableDeclaration) -> None:
+        if declaration.indexed is not None:
+            self.underlying_variable.indexed = declaration.indexed
+        super()._analyze_variable_attributes(declaration)
