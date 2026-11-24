@@ -142,6 +142,13 @@ def get_documentation(raw: JsonDict) -> str | None:
     return get_str(as_dict(documentation, describe(raw)), "text")
 
 
+def get_common_type(raw: JsonDict) -> str | None:
+    common_type = opt_dict(raw, "commonType")
+    if common_type is None:
+        return None
+    return opt_str(common_type, "typeString")
+
+
 def get_unit_alias(raw: JsonDict) -> str | None:
     """solc reports an import without alias with an empty unitAlias."""
     return opt_str(raw, "unitAlias") or None

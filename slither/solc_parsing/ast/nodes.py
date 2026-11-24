@@ -50,6 +50,8 @@ class BinaryOperation(ExpressionNode):
     operator: str
     left_expression: Expression
     right_expression: Expression
+    # Type both operands are converted to, as printed by solc (solc >= 0.4.12)
+    common_type: str | None = None
     # Id of the function implementing a user defined operator
     function: int | None = None
 

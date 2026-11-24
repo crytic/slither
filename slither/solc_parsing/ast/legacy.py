@@ -15,6 +15,7 @@ from slither.solc_parsing.ast.fields import (
     function_kind,
     function_visibility,
     get_bool,
+    get_common_type,
     get_dict,
     get_dicts,
     get_documentation,
@@ -161,6 +162,7 @@ def _binary_operation(raw: JsonDict) -> n.BinaryOperation:
         operator=get_str(attributes, "operator"),
         left_expression=convert_expression(_child(raw, 0)),
         right_expression=convert_expression(_child(raw, 1)),
+        common_type=get_common_type(attributes),
         function=opt_int(attributes, "function"),
     )
 

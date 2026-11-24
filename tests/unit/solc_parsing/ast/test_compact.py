@@ -104,6 +104,7 @@ def test_binary_operation_with_user_defined_operator() -> None:
         "id": 3,
         "operator": "+",
         "function": 42,
+        "commonType": {"typeIdentifier": "t_int256", "typeString": "int256"},
         "leftExpression": _identifier("a", 1),
         "rightExpression": _identifier("b", 2),
         "typeDescriptions": {"typeString": "Fixed"},
@@ -111,6 +112,7 @@ def test_binary_operation_with_user_defined_operator() -> None:
     expression = convert_expression(raw)
     assert isinstance(expression, n.BinaryOperation)
     assert expression.function == 42
+    assert expression.common_type == "int256"
     assert expression.type_string == "Fixed"
     assert isinstance(expression.left_expression, n.Identifier)
     assert expression.left_expression.referenced_declaration == 1
