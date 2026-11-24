@@ -1,30 +1,33 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from slither.core.declarations.structure import Structure
 from slither.core.variables.structure_variable import StructureVariable
-from slither.vyper_parsing.variables.structure_variable import StructureVariableVyper
-from slither.vyper_parsing.ast.types import StructDef, AnnAssign
+from slither.vyper_parsing.ast.types import AnnAssign, StructDef
+from slither.vyper_parsing.type_parsing import parse_annotation
+
+if TYPE_CHECKING:
+    from slither.vyper_parsing.declarations.contract import ContractVyper
 
 
 class StructVyper:
-    def __init__(
-        self,
-        st: Structure,
-        struct: StructDef,
-    ) -> None:
-        self._structure = st
-        st.name = struct.name
-        st.canonical_name = struct.name + self._structure.contract.name
+    def __init__(self, structure: Structure, struct: StructDef, module: ContractVyper) -> None:
+        self._structure = structure
+        self._module = module
+        structure.name = struct.name
+        structure.canonical_name = f"{module.underlying_contract.name}.{struct.name}"
+        self._fields = [x for x in struct.body if isinstance(x, AnnAssign)]
 
-        self._elemsNotParsed: list[AnnAssign] = struct.body
-
-    def analyze(self, contract) -> None:
-        for elem_to_parse in self._elemsNotParsed:
+    def analyze(self) -> None:
+        compilation_unit = self._module.underlying_contract.compilation_unit
+        for field in self._fields:
             elem = StructureVariable()
             elem.set_structure(self._structure)
-            elem.set_offset(elem_to_parse.src, self._structure.contract.compilation_unit)
-
-            elem_parser = StructureVariableVyper(elem, elem_to_parse)
-            elem_parser.analyze(contract)
-
-            self._structure.elems[elem.name] = elem
-            self._structure.add_elem_in_order(elem.name)
-        self._elemsNotParsed = []
+            elem.set_offset(field.src, compilation_unit)
+            name = field.target.id
+            elem.name = name
+            elem.type = parse_annotation(field.annotation, self._module)
+            self._structure.elems[name] = elem
+            self._structure.add_elem_in_order(name)
+        self._fields = []

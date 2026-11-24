@@ -9,9 +9,9 @@ from slither.detectors.abstract_detector import AbstractDetector, DetectorClassi
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 from slither.utils.output import Output
-from slither.vyper_parsing.ast.ast import parse
 
 logger = logging.getLogger("Slither")
 logging.basicConfig()
@@ -128,7 +128,9 @@ class Slither(SlitherCore):
             if isinstance(target, CryticCompile):
                 crytic_compile = target
             else:
-                crytic_compile = CryticCompile(target, **kwargs)
+                crytic_compile = CryticCompile(
+                    vyper_platform_for(target, kwargs) or target, **kwargs
+                )
             self._crytic_compile = crytic_compile
         except InvalidCompilation as e:
             raise SlitherError(f"Invalid compilation: \n{e!s}")
@@ -139,8 +141,7 @@ class Slither(SlitherCore):
             if compilation_unit_slither.is_vyper:
                 vyper_parser = VyperCompilationUnit(compilation_unit_slither)
                 for path, ast in compilation_unit.asts.items():
-                    ast_nodes = parse(ast["ast"])
-                    vyper_parser.parse_module(ast_nodes, path)
+                    vyper_parser.parse_module(ast["ast"], path)
                 self._parsers.append(vyper_parser)
             else:
                 # Solidity specific

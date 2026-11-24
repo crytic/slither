@@ -1315,8 +1315,15 @@ def convert_to_low_level(
         new_ir.call_gas = ir.call_gas
         new_ir.call_value = ir.call_value
         new_ir.arguments = ir.arguments
-        # TODO fix this for Vyper
-        if ir.node.compilation_unit.solc_version >= "0.5":
+        if ir.node.compilation_unit.is_vyper:
+            # The value of Vyper's raw_call depends on its options (see vyper_parsing)
+            vyper_types: dict[str, list[ElementaryType]] = {
+                "tuple(bool,bytes)": [ElementaryType("bool"), ElementaryType("bytes")],
+                "bytes": [ElementaryType("bytes")],
+            }
+            types = vyper_types.get(ir.type_call, [ElementaryType("bool")])
+            new_ir.lvalue.set_type(types if len(types) > 1 else types[0])
+        elif ir.node.compilation_unit.solc_version >= "0.5":
             new_ir.lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
         else:
             new_ir.lvalue.set_type(ElementaryType("bool"))

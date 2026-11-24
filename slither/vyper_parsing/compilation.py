@@ -1,0 +1,186 @@
+"""
+Compilation of Vyper targets for Slither.
+
+crytic-compile's Vyper platform only requests the untyped AST of the compilation target and
+fails on the object source map emitted by Vyper >= 0.4. This platform asks the compiler for the
+annotated (typed) AST of the target and of every module it imports, which the Vyper frontend
+relies on.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from crytic_compile.compilation_unit import CompilationUnit
+from crytic_compile.compiler.compiler import CompilerVersion
+from crytic_compile.platform.exceptions import InvalidCompilation
+from crytic_compile.platform.vyper import VyperStandardJson
+from crytic_compile.utils.naming import Filename, convert_filename
+from crytic_compile.utils.natspec import Natspec
+
+if TYPE_CHECKING:
+    from crytic_compile import CryticCompile
+
+MIN_VYPER_VERSION = (0, 4, 0)
+
+# One line of JSON (or hex) is printed per requested output, in this order
+_OUTPUT_FORMATS = (
+    "annotated_ast",
+    "abi",
+    "bytecode",
+    "bytecode_runtime",
+    "source_map_runtime",
+    "devdoc",
+    "userdoc",
+)
+
+_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)((?:a|b|rc)\d+)?")
+
+
+@dataclass(frozen=True)
+class VyperVersion:
+    major: int
+    minor: int
+    patch: int
+    pre_release: str | None
+    text: str
+
+    @property
+    def is_supported(self) -> bool:
+        return (self.major, self.minor, self.patch) >= MIN_VYPER_VERSION
+
+    def __str__(self) -> str:
+        return self.text
+
+
+def parse_vyper_version(text: str) -> VyperVersion:
+    match = _VERSION_RE.search(text)
+    if match is None:
+        raise InvalidCompilation(f"Could not read the Vyper version from {text!r}")
+    return VyperVersion(
+        major=int(match.group(1)),
+        minor=int(match.group(2)),
+        patch=int(match.group(3)),
+        pre_release=match.group(4),
+        text=match.group(0),
+    )
+
+
+def unsupported_version_message(version: VyperVersion, vyper_bin: str) -> str:
+    minimum = ".".join(str(x) for x in MIN_VYPER_VERSION)
+    return (
+        f"Vyper {version} ({vyper_bin}) is not supported: Slither requires Vyper >= {minimum}, "
+        "whose typed AST and module system the Vyper frontend relies on. "
+        "Install a newer compiler (pip install vyper) or pass its path with --vyper. "
+        "Slither 0.11.6 is the last release that analyzes Vyper 0.3.x."
+    )
+
+
+def _run(cmd: list[str], cwd: str | None = None) -> str:
+    executable = shutil.which(cmd[0])
+    if executable is None:
+        raise InvalidCompilation(f"Vyper compiler not found: {cmd[0]}")
+    process = subprocess.run(
+        [executable, *cmd[1:]], capture_output=True, text=True, check=False, cwd=cwd
+    )
+    if process.returncode != 0:
+        raise InvalidCompilation(
+            f"Vyper compilation failed ({' '.join(cmd)}):\n{process.stderr.strip()}"
+        )
+    return process.stdout
+
+
+def vyper_platform_for(target: str, kwargs: dict[str, Any]) -> VyperPlatform | None:
+    """The platform compiling target, when target is a Vyper file Slither compiles itself."""
+    if kwargs.get("vyper_ignore") or kwargs.get("compile_force_framework") not in (None, "vyper"):
+        return None
+    if not (target.endswith(".vy") and os.path.isfile(target)):
+        return None
+    return VyperPlatform(Path(target))
+
+
+def vyper_version(vyper_bin: str) -> VyperVersion:
+    return parse_vyper_version(_run([vyper_bin, "--version"]))
+
+
+def run_vyper(vyper_bin: str, target: str) -> dict[str, Any]:
+    """Return the requested outputs of compiling target, keyed by output name."""
+    # Decimals are opt-in; enabling them does not change the compilation of other code
+    stdout = _run([vyper_bin, "--enable-decimals", "-f", ",".join(_OUTPUT_FORMATS), target])
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if len(lines) != len(_OUTPUT_FORMATS):
+        raise InvalidCompilation(f"Unexpected output of {vyper_bin} for {target}")
+    outputs: dict[str, Any] = {}
+    for name, line in zip(_OUTPUT_FORMATS, lines, strict=True):
+        outputs[name] = line if name.startswith("bytecode") else json.loads(line)
+    return outputs
+
+
+def _strip_0x(value: str) -> str:
+    return value[2:] if value.startswith("0x") else value
+
+
+def _runtime_source_map(raw: Any) -> list[str]:
+    if isinstance(raw, dict):
+        raw = raw.get("pc_pos_map_compressed", "")
+    return str(raw).split(";") if raw else []
+
+
+class VyperPlatform(VyperStandardJson):
+    """Vyper (>= 0.4) platform producing the annotated AST of every compiled module."""
+
+    HIDE = True
+
+    def compile(self, crytic_compile: CryticCompile, **kwargs: str) -> None:
+        vyper_bin = kwargs.get("vyper") or "vyper"
+        version = vyper_version(vyper_bin)
+        if not version.is_supported:
+            raise InvalidCompilation(unsupported_version_message(version, vyper_bin))
+
+        outputs = run_vyper(vyper_bin, self._target)
+        compilation_unit = CompilationUnit(crytic_compile, self._target)
+        compilation_unit.compiler_version = CompilerVersion(
+            compiler="vyper", version=version.text, optimized=None, via_ir=False
+        )
+
+        annotated = outputs["annotated_ast"]
+        main_ast: dict[str, Any] = annotated["ast"]
+        filename = _register_module(compilation_unit, crytic_compile, main_ast)
+        for module_ast in annotated.get("imports", []):
+            _register_module(compilation_unit, crytic_compile, module_ast)
+
+        source_unit = compilation_unit.create_source_unit(filename)
+        name = Path(self._target).stem
+        source_unit.add_contract_name(name)
+        compilation_unit.filename_to_contracts[filename].add(name)
+        source_unit.abis[name] = outputs["abi"]
+        source_unit.bytecodes_init[name] = _strip_0x(outputs["bytecode"])
+        source_unit.bytecodes_runtime[name] = _strip_0x(outputs["bytecode_runtime"])
+        # Vyper does not provide the source mapping of the init bytecode
+        source_unit.srcmaps_init[name] = []
+        source_unit.srcmaps_runtime[name] = _runtime_source_map(outputs["source_map_runtime"])
+        source_unit.natspec[name] = Natspec(outputs["userdoc"], outputs["devdoc"])
+
+
+def _module_filename(crytic_compile: CryticCompile, module_ast: dict[str, Any]) -> Filename:
+    resolved = str(module_ast.get("resolved_path") or module_ast.get("path") or module_ast["name"])
+    if os.path.isfile(resolved):
+        return convert_filename(resolved, lambda p: p, crytic_compile)
+    # Interfaces bundled inside a compiled Vyper binary have no file on disk
+    return Filename(absolute=resolved, used=resolved, relative=resolved, short=resolved)
+
+
+def _register_module(
+    compilation_unit: CompilationUnit, crytic_compile: CryticCompile, module_ast: dict[str, Any]
+) -> Filename:
+    filename = _module_filename(crytic_compile, module_ast)
+    source_unit = compilation_unit.create_source_unit(filename)
+    source_unit.ast = {"ast": module_ast, "id": module_ast.get("source_id", 0)}
+    return filename

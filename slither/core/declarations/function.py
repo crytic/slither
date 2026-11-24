@@ -1559,7 +1559,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         reentrancy_modifier = "nonReentrant"
 
         if self.function_language == FunctionLanguage.Vyper:
-            reentrancy_modifier = "nonreentrant(lock)"
+            # Vyper >= 0.4: a single lock guards every @nonreentrant function
+            reentrancy_modifier = "nonreentrant"
 
         # TODO: compare with hash of known nonReentrant modifier instead of the name
         if reentrancy_modifier in [m.name for m in self.modifiers]:
