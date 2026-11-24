@@ -86,6 +86,7 @@ SymValue = Const | Sym | Top | CallSuccess | Stored | Unchanged | Derived
 
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
+THIS = Sym("this")
 
 
 def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
@@ -136,7 +137,7 @@ def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymVa
             return Sym("tx.origin")
         return TOP
     if variable.name == "this":
-        return Sym("this")
+        return THIS
     return TOP
 
 

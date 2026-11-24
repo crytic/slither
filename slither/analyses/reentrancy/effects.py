@@ -49,6 +49,7 @@ from slither.analyses.reentrancy.state import (
 )
 from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
+    THIS,
     CallSuccess,
     Stored,
     SymValue,
@@ -152,7 +153,7 @@ class Frame:
 
 OUTER = Frame(CALLER)
 # The code of another contract called by this one: msg.sender is this contract
-REMOTE = Frame(Sym("this"), "remote:")
+REMOTE = Frame(THIS, "remote:")
 
 
 @dataclass(frozen=True)
@@ -573,9 +574,9 @@ class NodeTransfer:
         elif isinstance(ir, InternalCall) and ir.is_modifier_call:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
-            self.internal_call(ir, ir.function)
+            self.internal_call(ir, ir.function, self.frame)
         elif isinstance(ir, HighLevelCall) and self._is_self_call(ir):
-            self.internal_call(ir, ir.function)
+            self.internal_call(ir, ir.function, replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
         elif isinstance(ir, EventCall):
@@ -704,7 +705,8 @@ class NodeTransfer:
                 self.state.facts = kill_facts(self.state.facts, access.path)
         self.state.add_accesses(remote, frozenset())
 
-    def internal_call(self, ir: InternalCall | HighLevelCall, callee: object) -> None:
+    def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
+        """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
         if not isinstance(callee, Function) or callee.entry_point is None:
             self.simple(ir)
             return
@@ -721,7 +723,7 @@ class NodeTransfer:
                 refs.append(None)
         self.reads(ir, tuple(pointers))
         facts = frozenset(self.state.facts.items())
-        entry = EffectEntry(self.frame, tuple(values), tuple(refs), facts)
+        entry = EffectEntry(frame, tuple(values), tuple(refs), facts)
         summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
         if self.state.reachable and ir.lvalue is not None:

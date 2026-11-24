@@ -133,6 +133,29 @@ contract Vault {
 }
 """
 
+SELF_CALL_LOCK = """
+pragma solidity 0.8.19;
+contract Vault {
+    mapping(address => uint256) balances;
+    mapping(address => bool) locked;
+    address owner = address(this);
+
+    function lock() external {
+        require(msg.sender == owner);
+        locked[msg.sender] = true;
+    }
+
+    function withdraw() external {
+        require(!locked[msg.sender]);
+        this.lock();
+        uint256 amount = balances[msg.sender];
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok);
+        balances[msg.sender] = 0;
+    }
+}
+"""
+
 
 def _stale_writes(slither: Slither) -> set[tuple[str, str]]:
     hazards = reentrancy_hazards(slither.compilation_units[0])
@@ -154,3 +177,12 @@ def test_a_slot_checked_unchanged_through_a_getter_is_verified(
     """
     with slither_from_solidity_source(CHECKED_THROUGH_GETTER) as slither:
         assert _stale_writes(slither) == set()
+
+
+def test_a_call_to_this_runs_with_this_as_msg_sender(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """this.lock() locks the contract's own address, not the caller's: withdraw can be
+    reentered by the same caller."""
+    with slither_from_solidity_source(SELF_CALL_LOCK) as slither:
+        assert _stale_writes(slither) == {("withdraw", "Vault.balances[msg.sender]")}
