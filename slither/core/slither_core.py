@@ -37,6 +37,19 @@ def _relative_path_format(path: str) -> str:
     return path.split("..")[-1].strip(".").strip("/")
 
 
+def _next_line_ignored_detectors(line_text: bytes | None) -> list[str]:
+    """The detectors a slither-disable-next-line comment on line_text ignores"""
+    if line_text is None or line_text == b"":
+        return []
+    match = re.findall(
+        r"^\s*//\s*slither-disable-next-line\s*([a-zA-Z0-9_,-]*)",
+        line_text.decode("utf8"),
+    )
+    if not match:
+        return []
+    return [d.strip() for d in match[0].split(",") if d.strip()]
+
+
 class SlitherCore(Context):
     """
     Slither static analyzer
@@ -488,17 +501,8 @@ class SlitherCore(Context):
     ) -> bool:
         """True if line_index holds a slither-disable-next-line comment ignoring check.
         Also tracks the detectors of the comment that were used."""
-        line_text = crytic_compile.get_code_from_line(file, line_index)
-        if line_text is None or line_text == b"":
-            return False
-        match = re.findall(
-            r"^\s*//\s*slither-disable-next-line\s*([a-zA-Z0-9_,-]*)",
-            line_text.decode("utf8"),
-        )
-        if not match:
-            return False
-        ignored = [d.strip() for d in match[0].split(",") if d.strip()]
-        if not ignored or ("all" not in ignored and all(check != c for c in ignored)):
+        ignored = _next_line_ignored_detectors(crytic_compile.get_code_from_line(file, line_index))
+        if "all" not in ignored and check not in ignored:
             return False
         # Mark this next-line comment as used
         for det in ignored:
