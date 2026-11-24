@@ -22,7 +22,18 @@ class ReentrancyEth(StaleStateReentrancy):
     # region wiki_description
     WIKI_DESCRIPTION = """
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
-Do not report reentrancies that don't involve Ether (see `reentrancy-no-eth`)"""
+Do not report reentrancies that don't involve Ether (see `reentrancy-no-eth`).
+
+A state variable is reported when the function reads it before an external call and writes
+it after the call, and an entry point that can be reentered during the call reads or writes
+it (the function itself, or another one in cross-function reentrancy). Internal calls,
+library calls and modifiers are followed. An entry point that cannot complete while the
+function holds a lock (a mutex, OpenZeppelin's ReentrancyGuard, a transient or assembly
+lock) is not a reentrancy target; locks are found by analysis, not by name. A slot read
+before and after the call to compute a payment, while a reentrant call can write it, is
+reported too. Not reported: writes made only when the call failed, a balance only checked
+to be large enough before the call and decreased with checked arithmetic after it, and
+reentrant calls that only add to the balance."""
     # endregion wiki_description
 
     # region wiki_exploit_scenario
