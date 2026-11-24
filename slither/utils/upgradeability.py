@@ -21,7 +21,9 @@ from slither.slithir.operations import (
     LowLevelCall,
 )
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
+from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
+from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 
 class TaintedExternalContract:
@@ -373,26 +375,24 @@ def get_proxy_implementation_slot(proxy: Contract) -> SlotInfo | None:
         if delegate.is_stored:
             srs = SlitherReadStorage([proxy], 20)
             return srs.get_storage_slot(delegate, proxy)
-        if (
-            delegate.is_constant
-            and isinstance(delegate.type, ElementaryType)
-            and delegate.type.name == "bytes32"
-            and delegate.name is not None
-        ):
-            slot_value = delegate.expression
-            # Only a literal slot can be read; a computed one (e.g. keccak256("...")) is not evaluated
-            if not isinstance(slot_value, Literal):
-                return None
-            return SlotInfo(
-                name=delegate.name,
-                type_string="address",
-                slot=slot_value.value
-                if isinstance(slot_value.value, int)
-                else int(slot_value.value, 16),
-                size=160,
-                offset=0,
-            )
+        if delegate.is_constant and str(delegate.type) == "bytes32":
+            return _constant_slot_info(delegate)
     return None
+
+
+def _constant_slot_info(slot_variable: StateVariable) -> SlotInfo | None:
+    """
+    Slot of the implementation address held by a bytes32 constant, folding a computed slot
+    such as bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1).
+    """
+    expression = slot_variable.expression
+    if expression is None or slot_variable.name is None:
+        return None
+    try:
+        slot = coerce_int(ConstantFolding(expression, "bytes32").result().value)
+    except NotConstant:
+        return None
+    return SlotInfo(name=slot_variable.name, type_string="address", slot=slot, size=160, offset=0)
 
 
 def get_proxy_implementation_var(proxy: Contract) -> Variable | SolidityVariable | None:
