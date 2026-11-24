@@ -866,5 +866,9 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         for contract in self._compilation_unit.contracts:
             contract.fix_phi()
             contract.update_read_write_using_ssa()
+        for func in self._compilation_unit.functions_top_level:
+            # Top level functions have no state variables
+            func.fix_phi({}, {})
+            func.update_read_write_using_ssa()
 
     # endregion

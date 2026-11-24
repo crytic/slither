@@ -1448,3 +1448,23 @@ def test_modifier_placeholder_may_modify_state(slither_from_solidity_source) -> 
         assert increment.lvalue in callback.rvalues
         [comparison] = get_ssa_of_type(modifier, Binary)
         assert comparison.variable_left is callback.lvalue
+
+
+def test_top_level_function_parameter_merges_callers(slither_from_solidity_source) -> None:
+    source = """
+    pragma solidity ^0.8.0;
+    function square(uint256 val) pure returns (uint256) {
+        return val * val;
+    }
+    contract A {
+        function f(uint256 x) external pure returns (uint256) {
+            return square(x);
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        [square] = slither.compilation_units[0].functions_top_level
+        [entry_phi] = get_ssa_of_type(_entry(square), Phi)
+        [call] = get_ssa_of_type(_function(slither, "A", "f"), InternalCall)
+        assert entry_phi.rvalues == call.arguments

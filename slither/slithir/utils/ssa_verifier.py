@@ -11,7 +11,8 @@ The verifier checks, for one function at a time:
   merge (missing-merge);
 - every merge receives exactly the versions that reach the ends of the
   predecessors of its node (block-argument);
-- locals belong to the function that uses them (foreign-local).
+- locals belong to the function that uses them (foreign-local);
+- every phi merges at least one value (empty-merge).
 
 Version 0 of a local or state variable denotes its initial value (parameter,
 zero value or storage at entry) and is available everywhere.
@@ -261,6 +262,8 @@ class _FunctionVerifier:
             elif not isinstance(ir, PhiCallback) and not self._is_entry_phi(ir, node):
                 for used in _flatten(ir.read):
                     self._check_use(node, position, used, state)
+            if isinstance(ir, Phi) and not isinstance(ir, BlockArgumentPhi) and not ir.rvalues:
+                self._report("empty-merge", node, f"{ir.lvalue} merges no value")
             defined = _defined_lvalue(ir)
             self._check_foreign_local(node, defined)
             version = _defined_version(ir)
