@@ -127,6 +127,11 @@ ALL_TESTS = [
         "0.8.10",
     ),
     Test(
+        all_detectors.ReadOnlyReentrancy,
+        "read_only_reentrancy.sol",
+        "0.8.10",
+    ),
+    Test(
         all_detectors.ReentrancyNoGas,
         "reentrancy_unlimited_gas.sol",
         "0.8.10",
