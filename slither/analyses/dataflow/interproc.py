@@ -16,6 +16,10 @@ final once it stabilizes (the scheme of Tarjan's SCC algorithm).
 A function is analysed in at most `max_contexts` distinct contexts; further calls,
 and calls that re-enter a function already being analysed, use its general context
 (empty call string, `None` entry), which the client must treat as "any caller".
+
+A client may also build contexts itself (`CallContext(entry=...)`) and cut recursion on
+its own, with `is_active` and `depth`, when its domain has no finite height under
+recursion: the engine then only memoizes, and never re-enters an active context.
 """
 
 from collections.abc import Hashable
@@ -98,6 +102,11 @@ class SummaryEngine(Generic[S]):
         known.add(context)
         return context
 
+    @property
+    def depth(self) -> int:
+        """Number of summaries being computed: the nesting of `summary` calls."""
+        return len(self._stack)
+
     def is_active(self, function: Function) -> bool:
         return any(frame.key[0] is function for frame in self._stack)
 
@@ -116,7 +125,9 @@ class SummaryEngine(Generic[S]):
             if frame.key == key:
                 self._reentered.add(key)
                 self._lower(frame.depth)
-                return self._approx.get(key, self.analysis.bottom_summary(function, context))
+                if key not in self._approx:
+                    self._approx[key] = self.analysis.bottom_summary(function, context)
+                return self._approx[key]
         return self._compute(key)
 
     def _lower(self, depth: int) -> None:
@@ -129,25 +140,27 @@ class SummaryEngine(Generic[S]):
         depth = len(self._stack)
         frame = _Frame(key, depth, depth)
         self._stack.append(frame)
-        current = self.analysis.bottom_summary(function, context)
         rounds = 0
         while True:
-            self._approx[key] = current
             self._reentered.discard(key)
             self.stats.summaries += 1
             result = self.analysis.summarize(self, function, context)
-            if key not in self._reentered or result == current:
-                current = result
+            if key not in self._reentered:
+                break
+            # The approximation the recursive calls of this round read (bottom at first)
+            used = self._approx[key]
+            if result == used:
                 break
             rounds += 1
             self.stats.recursive_rounds += 1
             self._drop_provisional(depth)
-            current = self.analysis.join_summaries(current, result, rounds >= self.widening_delay)
+            widen = rounds >= self.widening_delay
+            self._approx[key] = self.analysis.join_summaries(used, result, widen)
         self._stack.pop()
         self._approx.pop(key, None)
         self._reentered.discard(key)
-        self._settle(key, frame, current)
-        return current
+        self._settle(key, frame, result)
+        return result
 
     def _settle(self, key: tuple[Function, CallContext], frame: _Frame, value: S) -> None:
         if frame.low < frame.depth:

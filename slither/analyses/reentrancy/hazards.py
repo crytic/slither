@@ -25,7 +25,8 @@ state-based guards are proven by analysis rather than recognized by name.
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from slither.analyses.reentrancy.effects import SummaryEngine
+from slither.analyses.access_path import CALLER, OTHER_CALLER, AccessPath, StateRoot
+from slither.analyses.reentrancy.effects import OUTER, EffectSummaries, Frame
 from slither.analyses.reentrancy.state import (
     Access,
     AccessKind,
@@ -36,13 +37,6 @@ from slither.analyses.reentrancy.state import (
     EventAccess,
     Fact,
     Facts,
-)
-from slither.analyses.reentrancy.storage import (
-    OTHER_SENDER,
-    SENDER,
-    RootKind,
-    StoragePath,
-    paths_may_alias,
 )
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
@@ -62,7 +56,12 @@ _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
 _CONTEXT_KEY = "ReentrancyHazards"
 _ORDER_CONTEXT_KEY = "TransactionOrderDependencies"
 
-ClosureKey = tuple[frozenset[tuple[StoragePath, Fact]], frozenset[StoragePath]]
+# An attacker reentering as the same msg.sender, or from another address
+_REENTRANT = (Frame(CALLER, "re:"), Frame(OTHER_CALLER, "re:"))
+# Another user's transaction, ordered before the analyzed one
+_FRONT_RUNNER = Frame(OTHER_CALLER, "tx:")
+
+ClosureKey = tuple[frozenset[tuple[AccessPath, Fact]], frozenset[AccessPath]]
 
 
 @dataclass(frozen=True)
@@ -76,11 +75,11 @@ class Reentry:
     def changes_state(self) -> bool:
         return bool(self.state.writes or self.state.calls or self.state.events)
 
-    def accesses(self, path: StoragePath) -> list[Access]:
-        return [a for a in self.state.reads | self.state.writes if paths_may_alias(a.path, path)]
+    def accesses(self, path: AccessPath) -> list[Access]:
+        return [a for a in self.state.reads | self.state.writes if a.path.may_alias(path)]
 
-    def writes(self, path: StoragePath) -> bool:
-        return any(paths_may_alias(a.path, path) for a in self.state.writes)
+    def writes(self, path: AccessPath) -> bool:
+        return any(a.path.may_alias(path) for a in self.state.writes)
 
 
 @dataclass
@@ -114,10 +113,11 @@ class CallSiteHazards:
 
 
 def _variable_of(access: Access, contract: Contract) -> StateVariable | None:
-    if access.path.root.kind is not RootKind.VARIABLE:
+    root = access.path.root
+    if not isinstance(root, StateRoot):
         return None
     for variable in contract.state_variables:
-        if variable.canonical_name == access.path.root.name:
+        if variable.canonical_name == root.variable.canonical_name:
             return variable
     return None
 
@@ -146,7 +146,7 @@ class OrderDependence:
 
     function: FunctionContract
     call_id: CallSiteId
-    paths: dict[StoragePath, set[FunctionContract]] = field(default_factory=dict)
+    paths: dict[AccessPath, set[FunctionContract]] = field(default_factory=dict)
 
     def merge(self, other: "OrderDependence") -> None:
         for path, writers in other.paths.items():
@@ -163,29 +163,26 @@ class ContractReentrancy:
             for f in contract.functions_entry_points
             if f.entry_point is not None and not f.is_constructor
         ]
-        self._outer = SummaryEngine()
-        self._reentrant = [SummaryEngine(SENDER, "re:"), SummaryEngine(OTHER_SENDER, "re:")]
-        # Another user's transaction, ordered before the analyzed one
-        self._front_runner = SummaryEngine(OTHER_SENDER, "tx:")
+        self._summaries = EffectSummaries()
         self._closures: dict[ClosureKey, tuple[Facts, list[Reentry]]] = {}
 
     def entry_state(self, function: Function) -> EffectState:
-        return self._outer.entry_summary(function, {})
+        return self._summaries.entry_summary(function, {}, OUTER)
 
-    def reentries(self, facts: Facts, verified: frozenset[StoragePath]) -> list[Reentry]:
+    def reentries(self, facts: Facts, verified: frozenset[AccessPath]) -> list[Reentry]:
         """Entry points that complete when reentered, and whose writes are not reverted by a
         check of the reentered function that a slot is unchanged since before the call."""
         result = []
-        for engine in self._reentrant:
+        for frame in _REENTRANT:
             for function in self.entries:
-                state = engine.entry_summary(function, facts)
+                state = self._summaries.entry_summary(function, facts, frame)
                 reentry = Reentry(function, state)
                 if state.reachable and not any(reentry.writes(path) for path in verified):
                     result.append(reentry)
         return result
 
     def closure(
-        self, facts: Facts, verified: frozenset[StoragePath] = frozenset()
+        self, facts: Facts, verified: frozenset[AccessPath] = frozenset()
     ) -> tuple[Facts, list[Reentry]]:
         """Facts that survive any sequence of reentrant calls, and the entries that complete."""
         key = (frozenset(facts.items()), verified)
@@ -198,7 +195,7 @@ class ContractReentrancy:
                 path
                 for path in current
                 for reentry in reentries
-                if any(paths_may_alias(path, w.path) for w in reentry.state.writes)
+                if any(path.may_alias(w.path) for w in reentry.state.writes)
             }
             if not killed:
                 break
@@ -253,7 +250,7 @@ class ContractReentrancy:
         writers = [
             Reentry(f, s)
             for f in self.entries
-            if (s := self._front_runner.entry_summary(f, {})).reachable and s.writes
+            if (s := self._summaries.entry_summary(f, {}, _FRONT_RUNNER)).reachable and s.writes
         ]
         results = []
         for call_id, info in state.calls.items():
@@ -288,11 +285,11 @@ class ContractReentrancy:
         reentries: list[Reentry],
     ) -> None:
         for write in after.writes:
-            pre = [r for r in hazards.info.reads_before if paths_may_alias(r.path, write.path)]
+            pre = [r for r in hazards.info.reads_before if r.path.may_alias(write.path)]
             if not pre:
                 hazards.benign_writes.add(write)
                 continue
-            post = [w for w in after.writes if paths_may_alias(w.path, write.path)]
+            post = [w for w in after.writes if w.path.may_alias(write.path)]
             exploiting = [
                 r
                 for r in reentries
@@ -313,25 +310,25 @@ class ContractReentrancy:
     ) -> None:
         stale = list(hazards.stale_writes)
         for read in after.reads:
-            if not read.feeds_call or any(paths_may_alias(read.path, w.path) for w in stale):
+            if not read.feeds_call or any(read.path.may_alias(w.path) for w in stale):
                 continue
-            if not any(paths_may_alias(r.path, read.path) for r in hazards.info.reads_before):
+            if not any(r.path.may_alias(read.path) for r in hazards.info.reads_before):
                 continue
             writers: set[Target] = {r.function for r in reentries if r.writes(read.path)}
             if writers:
                 hazards.destructive_reads[read] = writers
 
 
-def _locks(info: CallInfo, after: AfterInfo) -> frozenset[StoragePath]:
+def _locks(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:
     """Slots set to a constant before the call and written again after it, as locks are."""
     return frozenset(
-        path for path in info.facts_at if any(paths_may_alias(path, w.path) for w in after.writes)
+        path for path in info.facts_at if any(path.may_alias(w.path) for w in after.writes)
     )
 
 
-def _changes(writer: Reentry, path: StoragePath) -> bool:
+def _changes(writer: Reentry, path: AccessPath) -> bool:
     """The writer may change the slot in a way that lowers or redirects a payment."""
-    writes = [a for a in writer.state.writes if paths_may_alias(a.path, path)]
+    writes = [a for a in writer.state.writes if a.path.may_alias(path)]
     return any(a.kind is not AccessKind.WRITE_INCREMENT for a in writes)
 
 

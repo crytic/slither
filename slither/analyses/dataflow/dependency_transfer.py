@@ -13,14 +13,21 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from slither.analyses.dataflow.access_path import (
+from slither.analyses.access_path import (
+    ANY_ELEMENT,
     AccessPath,
-    Formal,
+    Const,
+    Element,
+    Field,
+    LocalRoot,
     ParamRoot,
-    StorageRead,
-    field_step,
-    index_step,
+    StateRoot,
+    Step,
+    constant_key,
+    param_path,
+    state_path,
 )
+from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
 from slither.analyses.dataflow.ssa import (
@@ -339,7 +346,7 @@ class FunctionDependency:
         result: set[Dep] = set()
         for path in paths:
             for written, deps in work.paths.items():
-                if path.overlaps(written):
+                if path.may_alias(written):
                     result |= deps
             result |= _origin(path)
         return frozenset(result)
@@ -349,9 +356,9 @@ class FunctionDependency:
         if isinstance(var, ReferenceVariable):
             return self.ref_paths.get(var, ())
         if isinstance(var, StateIRVariable):
-            return (AccessPath(var.non_ssa_version),)
+            return (state_path(var.non_ssa_version),)
         if isinstance(var, TupleVariable):
-            return (AccessPath(var),)
+            return (AccessPath(LocalRoot(var)),)
         if isinstance(var, LocalIRVariable):
             return self._local_paths(var)
         return ()
@@ -362,15 +369,15 @@ class FunctionDependency:
             return ()
         if root in self.function.parameters and root not in self.reassigned:
             index = self.function.parameters.index(root)
-            return (AccessPath(ParamRoot(self.function, index)),)
+            return (param_path(self.function, index),)
         if var.is_storage:
             known = self.ptr_paths.get(var, ())
             if known or not self._fallback:
                 return known
             targets = [t.non_ssa_version for t in var.refers_to if isinstance(t, StateIRVariable)]
-            return tuple(AccessPath(t, (), True) for t in targets)
+            return tuple(AccessPath(StateRoot(t), (), True) for t in targets)
         if root not in self.untracked:
-            return (AccessPath(root),)
+            return (AccessPath(LocalRoot(root)),)
         return ()
 
     # endregion
@@ -402,14 +409,14 @@ class FunctionDependency:
         else:
             deps = self.operand(base, work)
         work.variables[lvalue] = deps
-        loaded = [w for w in work.paths for p in self.ref_paths.get(lvalue, ()) if p.overlaps(w)]
+        loaded = [w for w in work.paths for p in self.ref_paths.get(lvalue, ()) if p.may_alias(w)]
         self.record(ir, lvalue, work, [base, *self.ref_paths.get(lvalue, ()), *loaded])
 
     def _unpack(self, ir: Unpack, work: Work) -> None:
         lvalue = ir.lvalue
         if lvalue is None:
             return
-        path = AccessPath(ir.tuple).extend(index_step(ir.index))
+        path = AccessPath(LocalRoot(ir.tuple)).extend(Element(Const(ir.index)))
         written = work.paths.get(path)
         deps = self.operand(ir.tuple, work) if written is None else written | {ir.tuple}
         work.variables[lvalue] = deps
@@ -439,7 +446,7 @@ class FunctionDependency:
     def _assign_root(self, lvalue: Variable, deps: Deps, work: Work) -> None:
         if isinstance(lvalue, (StateIRVariable, LocalIRVariable)):
             paths = self.paths_of(lvalue)
-            if paths and len(paths) == 1 and not paths[0].elements:
+            if paths and len(paths) == 1 and not paths[0].steps:
                 self.write(paths, deps, work)
 
     def _store(self, ir: Operation, lvalue: ReferenceVariable, deps: Deps, work: Work) -> None:
@@ -492,7 +499,7 @@ class FunctionDependency:
         if replay is None:
             return
         for path, deps in work.paths.items():
-            if isinstance(path.root, (StateVariable, ParamRoot)):
+            if isinstance(path.root, (StateRoot, ParamRoot)):
                 replay.exit_paths[path] = replay.exit_paths.get(path, EMPTY) | deps
 
     # endregion
@@ -500,20 +507,20 @@ class FunctionDependency:
 
 def _origin(path: AccessPath) -> Deps:
     root = path.root
-    if isinstance(root, StateVariable):
+    if isinstance(root, StateRoot):
         return frozenset({StorageRead(path)})
     if isinstance(root, ParamRoot):
-        return frozenset({Formal(root.function, root.index, path.elements)})
+        return frozenset({Formal(root.function, root.index, path.steps)})
     return EMPTY
 
 
-def _step(ir: Index | Member) -> str:
+def _step(ir: Index | Member) -> Step:
     if isinstance(ir, Member):
-        return field_step(str(ir.variable_right))
+        return Field(str(ir.variable_right))
     index = ir.variable_right
     if isinstance(index, Constant):
-        return index_step(str(index.value))
-    return index_step(None)
+        return Element(constant_key(index.value))
+    return ANY_ELEMENT
 
 
 def _reassigned_parameters(function: Function) -> set[Variable]:

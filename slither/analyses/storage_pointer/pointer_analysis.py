@@ -4,9 +4,11 @@ Intraprocedural storage pointer analysis.
 A storage pointer is a storage-located local variable or parameter, a reference
 variable (REF_n) derived from one, or a temporary/tuple holding a storage reference
 returned by a call. Each pointer is mapped to the abstract storage locations it may
-refer to: state variables, or the storage passed through a storage parameter of the
-analyzed function (ParameterRoot). The analysis is flow-insensitive: a pointer may
-refer to any location assigned to it anywhere in the function.
+refer to, as access paths (slither.analyses.access_path) rooted at a state variable or
+at the storage passed through a storage parameter of the analyzed function (ParamRoot).
+The analysis is flow-insensitive and tracks whole roots: a pointer may refer to any
+location assigned to it anywhere in the function, and `p.a` and `p.b` both refer to
+the root of p.
 
 Calls to internal functions, modifiers and library functions (internal ones are
 inlined by solc, public/external ones are DELEGATECALLs that receive storage slots)
@@ -18,6 +20,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from slither.analyses.access_path import AccessPath, ParamRoot, param_path, state_path
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import ArrayType, MappingType, UserDefinedType
@@ -42,14 +45,8 @@ from slither.slithir.operations import (
 from slither.slithir.variables import ReferenceVariable, TemporaryVariable, TupleVariable
 
 
-@dataclass(frozen=True)
-class ParameterRoot:
-    """Storage reached through the storage parameter at index of the analyzed function"""
-
-    index: int
-
-
-StorageLocation = StateVariable | ParameterRoot
+# A state variable, or what a storage parameter of the analyzed function points to
+StorageLocation = AccessPath
 LocationSet = frozenset[StorageLocation]
 StorageCall = InternalCall | LibraryCall
 
@@ -68,7 +65,7 @@ class FunctionSummary:
     returns: tuple[LocationSet, ...] = ()
     writes: LocationSet = frozenset()
     reads: LocationSet = frozenset()
-    write_dependencies: Mapping[ParameterRoot, frozenset[int]] = field(default_factory=dict)
+    write_dependencies: Mapping[ParamRoot, frozenset[int]] = field(default_factory=dict)
 
 
 EMPTY_SUMMARY = FunctionSummary()
@@ -104,8 +101,9 @@ def substitute(
     """Replace the callee parameter roots in locations by the locations of the call arguments"""
     result: set[StorageLocation] = set()
     for location in locations:
-        if isinstance(location, ParameterRoot):
-            result |= set(arguments.get(location.index, ()))
+        root = location.root
+        if isinstance(root, ParamRoot):
+            result |= {location.rebase(argument) for argument in arguments.get(root.index, ())}
         else:
             result.add(location)
     return result
@@ -148,10 +146,10 @@ class PointerAnalysis:
         )
         # Indexes of the non-storage parameters each variable may depend on
         self._dependencies: dict[Variable, set[int]] = defaultdict(set)
-        self._write_dependencies: dict[ParameterRoot, set[int]] = defaultdict(set)
+        self._write_dependencies: dict[ParamRoot, set[int]] = defaultdict(set)
         for index, parameter in enumerate(function.parameters):
             if parameter.is_storage:
-                self._points_to[parameter].add(ParameterRoot(index))
+                self._points_to[parameter].add(param_path(function, index))
             else:
                 self._dependencies[parameter].add(index)
 
@@ -160,7 +158,7 @@ class PointerAnalysis:
         if isinstance(variable, StateVariable):
             if variable.is_constant or variable.is_immutable:
                 return set()
-            return {variable}
+            return {state_path(variable)}
         if isinstance(variable, Variable) and variable in self._points_to:
             return set(self._points_to[variable])
         return set()
@@ -282,8 +280,8 @@ class PointerAnalysis:
         if not dependencies:
             return
         for location in locations:
-            if isinstance(location, ParameterRoot):
-                self._write_dependencies[location] |= dependencies
+            if isinstance(location.root, ParamRoot):
+                self._write_dependencies[location.root] |= dependencies
 
     def _collect_read(self, info: FunctionPointerInfo, node: Node, ir: Operation) -> None:
         for candidate in self._read_candidates(ir):

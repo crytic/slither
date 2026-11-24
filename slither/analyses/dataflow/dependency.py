@@ -16,7 +16,7 @@ other functions wrote to the same location).
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
-from slither.analyses.dataflow.access_path import AccessPath, Formal, ParamRoot, StorageRead
+from slither.analyses.access_path import AccessPath, Const, Element, LocalRoot, ParamRoot, StateRoot
 from slither.analyses.dataflow.dependency_transfer import (
     EMPTY,
     CallSite,
@@ -30,7 +30,7 @@ from slither.analyses.dataflow.dependency_transfer import (
 from slither.analyses.dataflow.engine import SolverStats, Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
-from slither.analyses.dataflow.access_path import index_step
+from slither.analyses.dataflow.markers import Formal
 from slither.core.declarations.function import Function
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -147,7 +147,9 @@ class DependencyDriver:
             returns = [instance.subst(deps) for deps in summary.returns]
             if isinstance(lvalue, TupleVariable):
                 for position, deps in enumerate(returns):
-                    work.paths[AccessPath(lvalue).extend(index_step(position))] = deps
+                    work.paths[AccessPath(LocalRoot(lvalue)).extend(Element(Const(position)))] = (
+                        deps
+                    )
             deps = frozenset().union(*returns) if returns else EMPTY
         work.variables[lvalue] = deps
         caller.record(ir, lvalue, work)
@@ -161,7 +163,7 @@ class DependencyDriver:
         work: Work,
     ) -> None:
         root = path.root
-        if isinstance(root, StateVariable):
+        if isinstance(root, StateRoot):
             caller.write((path,), deps, work, weak=True)
             return
         if not isinstance(root, ParamRoot) or root.index >= len(args):
@@ -273,12 +275,12 @@ class _Instance:
         if formal.index >= len(self.args):
             return EMPTY
         arg = self.args[formal.index]
-        if not formal.elements:
+        if not formal.steps:
             return self.caller.operand(arg, self.work)
         bases = self.caller.paths_of(arg)
         if not bases:
             return self.caller.operand(arg, self.work)
-        paths = tuple(base.extend_all(formal.elements) for base in bases)
+        paths = tuple(base.extend_all(formal.steps) for base in bases)
         extra: Deps = frozenset({arg}) if isinstance(arg, Variable) else EMPTY
         return self.caller.read_paths(paths, self.work) | extra
 

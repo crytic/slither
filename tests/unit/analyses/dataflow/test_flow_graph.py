@@ -1,6 +1,6 @@
 """Data flow retained as a graph (crytic/slither#2563)."""
 
-from slither.analyses.dataflow.access_path import AccessPath
+from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow.flow_graph import data_flow_graph, non_ssa
 from slither.slithir.operations import Assignment
 

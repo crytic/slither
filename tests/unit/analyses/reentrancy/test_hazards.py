@@ -4,9 +4,9 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 
 from slither import Slither
-from slither.analyses.reentrancy.effects import SummaryEngine
+from slither.analyses.access_path import Const
+from slither.analyses.reentrancy.effects import EffectSummaries
 from slither.analyses.reentrancy.hazards import ContractReentrancy, reentrancy_hazards
-from slither.analyses.reentrancy.storage import Const
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
@@ -71,7 +71,7 @@ def test_the_lock_holds_during_the_call(slither_from_solidity_source: SlitherFro
         vault = slither.contracts[0]
         withdraw = vault.get_function_from_signature("withdraw()")
         assert withdraw is not None
-        state = SummaryEngine().entry_summary(withdraw, {})
+        state = EffectSummaries().entry_summary(withdraw, {})
         (info,) = [i for i in state.calls.values() if i.flags.callback]
         assert Const(2) in info.facts_at.values()
         analysis = _single_contract(slither)

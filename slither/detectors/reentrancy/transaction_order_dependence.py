@@ -5,7 +5,7 @@ see slither.analyses.reentrancy)
 """
 
 from slither.analyses.reentrancy.hazards import OrderDependence, order_dependencies
-from slither.analyses.reentrancy.storage import RootKind, StoragePath
+from slither.analyses.access_path import AccessPath, RemoteRoot, StateRoot
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
@@ -16,14 +16,15 @@ from slither.detectors.reentrancy.hazard_output import add_calls_to_result, grou
 from slither.utils.output import Output
 
 
-def _variable_name(path: StoragePath, function: FunctionContract) -> str:
-    if path.root.kind is RootKind.REMOTE:
-        return path.root.name.split(".")[-1]
-    if path.root.kind is RootKind.VARIABLE:
+def _variable_name(path: AccessPath, function: FunctionContract) -> str:
+    root = path.root
+    if isinstance(root, RemoteRoot):
+        return root.variable.canonical_name.split(".")[-1]
+    if isinstance(root, StateRoot):
         for variable in function.contract.state_variables:
-            if variable.canonical_name == path.root.name and variable.name is not None:
-                return variable.name
-    return str(path.root)
+            if variable.canonical_name == root.variable.canonical_name:
+                return variable.canonical_name.split(".")[-1]
+    return str(root)
 
 
 class TransactionOrderDependence(AbstractDetector):

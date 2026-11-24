@@ -1,23 +1,18 @@
 """Symbolic folding used to prune branches and recognize guards."""
 
-from slither.analyses.reentrancy.storage import (
-    OTHER_SENDER,
-    SENDER,
-    TOP,
+from slither.analyses.access_path import CALLER, OTHER_CALLER, TOP, Const, Sym, state_path
+from slither.analyses.reentrancy.values import (
     CallSuccess,
-    Const,
     Derived,
-    Root,
-    RootKind,
-    StoragePath,
     Stored,
-    Sym,
     Unchanged,
+    fold_binary,
+    negate,
 )
-from slither.analyses.reentrancy.values import fold_binary, negate
+from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import BinaryType
 
-OWNER = StoragePath(Root(RootKind.VARIABLE, "C.owner"))
+OWNER = state_path(StateVariable())
 
 
 def test_constants_fold() -> None:
@@ -33,15 +28,15 @@ def test_logical_operators_short_circuit_on_unknowns() -> None:
 
 
 def test_distinct_callers_are_unequal() -> None:
-    assert fold_binary(BinaryType.EQUAL, Sym(SENDER), Sym(OTHER_SENDER), False) == Const(False)
+    assert fold_binary(BinaryType.EQUAL, CALLER, OTHER_CALLER, False) == Const(False)
     assert fold_binary(BinaryType.EQUAL, Sym("this"), Sym("this"), False) == Const(True)
 
 
 def test_attackers_are_not_privileged() -> None:
     owner = Stored(OWNER, frozenset())
-    assert fold_binary(BinaryType.EQUAL, Sym(SENDER), owner, True) == Const(False)
-    assert fold_binary(BinaryType.NOT_EQUAL, owner, Sym(OTHER_SENDER), True) == Const(True)
-    assert isinstance(fold_binary(BinaryType.EQUAL, Sym(SENDER), owner, False), Derived)
+    assert fold_binary(BinaryType.EQUAL, CALLER, owner, True) == Const(False)
+    assert fold_binary(BinaryType.NOT_EQUAL, owner, OTHER_CALLER, True) == Const(True)
+    assert isinstance(fold_binary(BinaryType.EQUAL, CALLER, owner, False), Derived)
 
 
 def test_comparing_a_slot_with_an_earlier_copy() -> None:
