@@ -28,15 +28,19 @@ from slither.core.expressions.literal import Literal
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.binary import BinaryType
+from slither.slithir.operations.operation import Operation
 from slither.slithir.variables.constant import Constant
 from slither.utils.integer_conversion import convert_string_to_int
+
+# The operations leading to an external call: internal calls first, the external call last
+CallSiteId = tuple[Operation, ...]
 
 
 @dataclass(frozen=True)
 class CallSuccess:
     """The success flag returned by a low-level call or send, or its negation."""
 
-    call: object
+    call: Operation
     positive: bool = True
 
     def negated(self) -> "CallSuccess":
@@ -51,7 +55,7 @@ class Stored:
     """A value read from storage, with the external calls already made when it was read."""
 
     path: AccessPath
-    epoch: frozenset[object]
+    epoch: frozenset[CallSiteId]
 
     def __str__(self) -> str:
         return f"load({self.path})"
@@ -62,7 +66,7 @@ class Unchanged:
     """The result of comparing a slot with a copy of it read before some calls."""
 
     path: AccessPath
-    calls: frozenset[object]
+    calls: frozenset[CallSiteId]
 
     def __str__(self) -> str:
         return f"unchanged({self.path})"

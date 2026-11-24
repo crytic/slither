@@ -104,3 +104,53 @@ def test_reentrant_calls_can_unlock_each_other(
         (hazard,) = [h for h in hazards[cash_out[0]].values() if h.stale_writes]
         targets = {t.name for targets in hazard.stale_writes.values() for t in targets}
         assert "cashOut" in targets
+
+
+CHECKED_THROUGH_GETTER = """
+pragma solidity 0.8.19;
+contract Vault {
+    mapping(address => uint256) balances;
+    uint256 total;
+
+    function _total() internal view returns (uint256) {
+        return total;
+    }
+
+    function withdraw() external {
+        uint256 before = _total();
+        uint256 amount = balances[msg.sender];
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok);
+        require(_total() == before);
+        balances[msg.sender] = 0;
+        total = before - amount;
+    }
+
+    function set(uint256 x) external {
+        total = x;
+        balances[msg.sender] = x;
+    }
+}
+"""
+
+
+def _stale_writes(slither: Slither) -> set[tuple[str, str]]:
+    hazards = reentrancy_hazards(slither.compilation_units[0])
+    return {
+        (function.name, str(access.path))
+        for function, by_call in hazards.items()
+        for hazard in by_call.values()
+        for access in hazard.stale_writes
+    }
+
+
+def test_a_slot_checked_unchanged_through_a_getter_is_verified(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """A value a callee reads from storage carries the caller's calls made before it.
+
+    withdraw reverts unless total is unchanged since before the call, so set cannot be
+    reentered, as when total is read directly.
+    """
+    with slither_from_solidity_source(CHECKED_THROUGH_GETTER) as slither:
+        assert _stale_writes(slither) == set()

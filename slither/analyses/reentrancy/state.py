@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import TOP, AccessPath, Const, Sym
 from slither.analyses.reentrancy.framework import Domain
-from slither.analyses.reentrancy.values import SymValue, Unchanged
+from slither.analyses.reentrancy.values import CallSiteId, Stored, SymValue, Unchanged
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.event_call import EventCall
@@ -72,9 +72,6 @@ class EventAccess:
     def prefixed(self, node: Node) -> "EventAccess":
         return EventAccess(self.event, (node,) + self.chain)
 
-
-# The operations leading to the call: internal calls first, the external call last
-CallSiteId = tuple[Operation, ...]
 
 # A known value: a constant, or a symbol fixed for the transaction such as this
 Fact = Const | Sym
@@ -136,6 +133,20 @@ class AfterInfo:
             frozenset(a.prefixed(node) for a in self.writes),
             frozenset(e.prefixed(node) for e in self.events),
         )
+
+
+def _rebased(
+    value: SymValue | None,
+    rename: Callable[[CallSiteId], CallSiteId],
+    active: frozenset[CallSiteId],
+) -> SymValue | None:
+    """A callee's value in its caller: the calls it names get the caller's ids, and a value
+    read from storage also follows the caller's calls active when the callee was called."""
+    if isinstance(value, Stored):
+        return Stored(value.path, active | frozenset(rename(c) for c in value.epoch))
+    if isinstance(value, Unchanged):
+        return Unchanged(value.path, frozenset(rename(c) for c in value.calls))
+    return value
 
 
 def _join_values(left: SymValue | None, right: SymValue | None) -> SymValue | None:
@@ -265,6 +276,7 @@ class EffectState(Domain):
             self.reachable = False
             return None
         node = call.node if call is not None else None
+        active_at_call = self.active
 
         def access(a: Access) -> Access:
             return a if node is None else a.prefixed(node)
@@ -285,7 +297,7 @@ class EffectState(Domain):
             self.verified[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
         self.facts = dict(callee.facts)
-        return callee.returned
+        return _rebased(callee.returned, call_id, active_at_call)
 
     def _append_call(
         self,
