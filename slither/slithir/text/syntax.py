@@ -1,0 +1,356 @@
+"""Syntax tree of the SlithIR textual format.
+
+The parser produces these records; slither.slithir.text.builder resolves the names they hold
+into Slither core objects. Keeping the two stages apart lets the builder see every declaration
+before it resolves a reference, so a file may use a contract or function before declaring it.
+"""
+
+from dataclasses import dataclass, field
+
+###################################################################################
+# region Types
+###################################################################################
+
+
+@dataclass(frozen=True)
+class NamedType:
+    """An elementary type (uint256) or a user-defined type (C, C.S, S, C.Alias)."""
+
+    name: str
+    line: int
+
+
+@dataclass(frozen=True)
+class NoneType:
+    pass
+
+
+@dataclass(frozen=True)
+class RawType:
+    """A type kept as the compiler's type string."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class ArrayTypeSyntax:
+    base: "TypeSyntax"
+    length: int | None
+
+
+@dataclass(frozen=True)
+class MappingTypeSyntax:
+    key: "TypeSyntax"
+    value: "TypeSyntax"
+
+
+@dataclass(frozen=True)
+class FunctionTypeSyntax:
+    params: tuple["TypeSyntax", ...]
+    returns: tuple["TypeSyntax", ...]
+
+
+@dataclass(frozen=True)
+class TupleTypeSyntax:
+    items: tuple["TypeSyntax", ...]
+
+
+@dataclass(frozen=True)
+class TypeInformationSyntax:
+    inner: "TypeSyntax"
+
+
+@dataclass(frozen=True)
+class FunctionAsType:
+    ref: "FunctionRef"
+
+
+TypeSyntax = (
+    NamedType
+    | NoneType
+    | RawType
+    | ArrayTypeSyntax
+    | MappingTypeSyntax
+    | FunctionTypeSyntax
+    | TupleTypeSyntax
+    | TypeInformationSyntax
+    | FunctionAsType
+)
+
+# endregion
+###################################################################################
+# region References and operands
+###################################################################################
+
+
+@dataclass(frozen=True)
+class FunctionRef:
+    """[Contract[:Declarer].]scope*.name(param types); owner is None for top level functions."""
+
+    owner: str | None
+    declarer: str | None
+    path: tuple[str, ...]
+    params: tuple[TypeSyntax, ...]
+    line: int
+
+
+@dataclass(frozen=True)
+class SignatureRef:
+    """An event or custom error: [Contract.]name(param types)."""
+
+    owner: str | None
+    name: str
+    params: tuple[TypeSyntax, ...]
+    line: int
+
+
+@dataclass(frozen=True)
+class VariableRef:
+    """%local, @Contract.state, @top_level, $TMP_n / $REF_n / $TUPLE_n, with optional SSA index."""
+
+    sigil: str
+    name: str
+    index: int | None
+    refers_to: tuple["Operand", ...] | None
+    line: int
+
+
+@dataclass(frozen=True)
+class ConstantSyntax:
+    value: bool | int | str
+    type_name: str
+    original: str | None
+    subdenomination: str | None
+    line: int
+
+
+@dataclass(frozen=True)
+class BuiltinVariable:
+    """A Solidity variable such as msg.sender or this."""
+
+    name: str
+    line: int
+
+
+@dataclass(frozen=True)
+class DeclarationRef:
+    """contract C, struct C.S, enum C.E, solfn "name", import "alias"."""
+
+    kind: str
+    name: str
+    line: int
+
+
+@dataclass(frozen=True)
+class FunctionOperand:
+    ref: FunctionRef
+
+
+@dataclass(frozen=True)
+class SignatureOperand:
+    """event ..., error ... or revert ... (a call to a custom error)."""
+
+    kind: str
+    ref: SignatureRef
+
+
+@dataclass(frozen=True)
+class TypeOperand:
+    type: TypeSyntax
+
+
+@dataclass(frozen=True)
+class ListOperand:
+    items: tuple["Operand", ...]
+
+
+Operand = (
+    VariableRef
+    | ConstantSyntax
+    | BuiltinVariable
+    | DeclarationRef
+    | FunctionOperand
+    | SignatureOperand
+    | TypeOperand
+    | ListOperand
+)
+
+# endregion
+###################################################################################
+# region Operations
+###################################################################################
+
+
+@dataclass
+class LValueSyntax:
+    variable: VariableRef
+    type: TypeSyntax | None
+    points_to: Operand | None
+
+
+@dataclass
+class OperationSyntax:
+    """One operation line. Which fields are set depends on the opcode (see the grammar)."""
+
+    opcode: str
+    line: int
+    lvalue: LValueSyntax | None = None
+    operands: list[Operand] = field(default_factory=list)
+    arguments: list[Operand] | None = None
+    operator: str | None = None
+    name: str | None = None
+    type: TypeSyntax | None = None
+    options: dict[str, Operand] = field(default_factory=dict)
+    names: list[str] | None = None
+    type_call: TypeSyntax | None = None
+    nargs: int | None = None
+    number: int | None = None
+    nodes: list[int] | None = None
+    call_id: str | None = None
+
+
+# endregion
+###################################################################################
+# region Declarations
+###################################################################################
+
+
+@dataclass
+class VariableDeclaration:
+    name: str
+    type: TypeSyntax
+    location: str | None
+    line: int
+    indexed: bool = False
+    from_tuple: bool = False
+    tuple_index: int | None = None
+
+
+@dataclass
+class NodeSyntax:
+    node_id: int
+    node_type: str
+    line: int
+    checked: bool | None = None
+    yul: bool = False
+    dead: bool = False
+    declaration: VariableRef | None = None
+    inline_asm: str | None = None
+    inline_asm_json: str | None = None
+    sons: list[int] = field(default_factory=list)
+    irs: list[OperationSyntax] = field(default_factory=list)
+    irs_ssa: list[OperationSyntax] | None = None
+
+
+@dataclass
+class ModifierStatementSyntax:
+    kind: str
+    target: Operand
+    entry: int
+    nodes: list[int]
+    line: int
+
+
+@dataclass
+class FunctionSyntax:
+    keyword: str
+    name: str
+    parameters: list[VariableDeclaration]
+    returns: list[VariableDeclaration]
+    line: int
+    visibility: str | None = None
+    flags: set[str] = field(default_factory=set)
+    kind: str | None = None
+    language: str | None = None
+    internal_scope: list[str] = field(default_factory=list)
+    declarer: str | None = None
+    variables: list[VariableDeclaration] = field(default_factory=list)
+    unlisted_variables: list[VariableDeclaration] = field(default_factory=list)
+    modifier_statements: list[ModifierStatementSyntax] = field(default_factory=list)
+    ssa_parameters: list[VariableRef] | None = None
+    ssa_returns: list[VariableRef] | None = None
+    entry: int | None = None
+    nodes: list[NodeSyntax] = field(default_factory=list)
+
+
+@dataclass
+class StructSyntax:
+    name: str
+    fields: list[VariableDeclaration]
+    line: int
+
+
+@dataclass
+class EnumSyntax:
+    name: str
+    values: list[str]
+    line: int
+
+
+@dataclass
+class EventSyntax:
+    name: str
+    params: list[VariableDeclaration]
+    line: int
+
+
+@dataclass
+class ErrorSyntax:
+    name: str
+    params: list[VariableDeclaration]
+    line: int
+
+
+@dataclass
+class AliasSyntax:
+    name: str
+    underlying: TypeSyntax
+    line: int
+
+
+@dataclass
+class StateVariableSyntax:
+    name: str
+    type: TypeSyntax
+    visibility: str
+    flags: set[str]
+    location: str | None
+    line: int
+
+
+@dataclass
+class Declarations:
+    """Declarations shared by contracts and the top level."""
+
+    aliases: list[AliasSyntax] = field(default_factory=list)
+    structs: list[StructSyntax] = field(default_factory=list)
+    enums: list[EnumSyntax] = field(default_factory=list)
+    events: list[EventSyntax] = field(default_factory=list)
+    errors: list[ErrorSyntax] = field(default_factory=list)
+    functions: list[FunctionSyntax] = field(default_factory=list)
+
+
+@dataclass
+class ContractSyntax:
+    name: str
+    kind: str
+    line: int
+    real_name: str | None = None
+    abstract: bool = False
+    bases: list[str] = field(default_factory=list)
+    linearized: list[str] | None = None
+    base_constructors_called: list[str] = field(default_factory=list)
+    declarations: Declarations = field(default_factory=Declarations)
+    state_variables: list[StateVariableSyntax] = field(default_factory=list)
+    storage_layout: int | None = None
+
+
+@dataclass
+class FileSyntax:
+    version: int
+    language: str
+    compiler_version: str
+    ssa: bool = False
+    declarations: Declarations = field(default_factory=Declarations)
+    constants: list[VariableDeclaration] = field(default_factory=list)
+    contracts: list[ContractSyntax] = field(default_factory=list)
