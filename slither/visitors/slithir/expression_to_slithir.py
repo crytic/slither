@@ -240,6 +240,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._expression = expression
         self._node = node
         self._result: list[Operation] = []
+        # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
+        self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
             r = Return(get(self.expression))
@@ -383,7 +385,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
 
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
-        if expression.type in _FOLDED_LITERAL_OPERATIONS and _is_literal_expression(expression):
+        if (
+            self._folds_literal_arithmetic
+            and expression.type in _FOLDED_LITERAL_OPERATIONS
+            and _is_literal_expression(expression)
+        ):
             self._drop_operations_of(expression)
             set_val(expression, _fold_literal_expression(expression))
             return
