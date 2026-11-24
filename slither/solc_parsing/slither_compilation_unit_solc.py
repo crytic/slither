@@ -7,7 +7,6 @@ from typing import Any
 from pathlib import Path
 
 from slither.analyses.data_dependency.data_dependency import compute_dependency
-from slither.analyses.storage_pointer.storage_pointer import compute_storage_pointers
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
@@ -817,14 +816,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 )
                 raise e
 
-        self._compilation_unit.propagate_function_calls()
-        for contract in self._compilation_unit.contracts:
-            contract.fix_phi()
-            contract.update_read_write_using_ssa()
-        for func in self._compilation_unit.functions_top_level:
-            # Top level functions have no state variables
-            func.fix_phi({}, {})
-            func.update_read_write_using_ssa()
-        compute_storage_pointers(self._compilation_unit)
+        self._compilation_unit.finish_ssa()
 
     # endregion

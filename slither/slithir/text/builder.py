@@ -459,17 +459,12 @@ class CompilationUnitBuilder:
             for function in compilation_unit.functions_and_modifiers:
                 compute_dominators(function.nodes)
                 compute_dominance_frontier(function.nodes)
-            compilation_unit.propagate_function_calls()
         else:
             for contract in compilation_unit.contracts:
                 contract.convert_expression_to_slithir_ssa()
             for function in compilation_unit.functions_top_level:
                 function.generate_slithir_ssa({})
-            compilation_unit.propagate_function_calls()
-            for contract in compilation_unit.contracts:
-                contract.fix_phi()
-        for contract in compilation_unit.contracts:
-            contract.update_read_write_using_ssa()
+        compilation_unit.finish_ssa(fix_phi=not has_ssa)
         compute_dependency(compilation_unit)
         compilation_unit.compute_storage_layout()
 

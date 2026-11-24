@@ -237,6 +237,28 @@ class SlitherCompilationUnit(Context):
                         assert ir.function
                         ir.function.add_reachable_from_node(node, ir)
 
+    def finish_ssa(self, fix_phi: bool = True) -> None:
+        """Interprocedural steps once every function has its SSA, shared by the frontends.
+
+        Propagate the internal calls, give the phis of function entries and calls their
+        operands from the callers (fix_phi; skipped when the SSA was loaded as written),
+        compute the read/write sets from the SSA, then resolve storage pointers.
+        """
+        from slither.analyses.storage_pointer.storage_pointer import compute_storage_pointers
+
+        self.propagate_function_calls()
+        if fix_phi:
+            for contract in self.contracts:
+                contract.fix_phi()
+            for function in self.functions_top_level:
+                # Top level functions have no state variables
+                function.fix_phi({}, {})
+        for contract in self.contracts:
+            contract.update_read_write_using_ssa()
+        for function in self.functions_top_level:
+            function.update_read_write_using_ssa()
+        compute_storage_pointers(self)
+
     # endregion
     ###################################################################################
     ###################################################################################
