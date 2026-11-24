@@ -141,44 +141,56 @@ class SplitTernaryExpression:
         if isinstance(
             expression, (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess)
         ):
-            if not isinstance(
-                true_expression,
-                (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess),
-            ) or not isinstance(
-                false_expression,
-                (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess),
-            ):
-                raise _mismatch(expression)
-            true_expression._expressions = []
-            false_expression._expressions = []
-            self.convert_expressions(expression, true_expression, false_expression)
-
+            self._copy_operands(expression, true_expression, false_expression)
         elif isinstance(expression, CallExpression):
-            if not isinstance(true_expression, CallExpression) or not isinstance(
-                false_expression, CallExpression
-            ):
-                raise _mismatch(expression)
-            next_expr = expression.called
-            self.convert_call_expression(expression, next_expr, true_expression, false_expression)
-
+            self._copy_call(expression, true_expression, false_expression)
         elif isinstance(expression, (TypeConversion, UnaryOperation, MemberAccess)):
-            if not isinstance(
-                true_expression, (TypeConversion, UnaryOperation, MemberAccess)
-            ) or not isinstance(false_expression, (TypeConversion, UnaryOperation, MemberAccess)):
-                raise _mismatch(expression)
-            next_expr = expression.expression
-            if self.conditional_not_ahead(
-                next_expr, true_expression, false_expression, f_expression
-            ):
-                self.copy_expression(
-                    expression.expression,
-                    true_expression.expression,
-                    false_expression.expression,
-                )
-
+            self._copy_operand(expression, true_expression, false_expression)
         else:
             raise SlitherException(
                 f"Ternary operation not handled {expression}({type(expression)})"
+            )
+
+    def _copy_operands(
+        self,
+        expression: _ExpressionsHolder,
+        true_expression: Expression,
+        false_expression: Expression,
+    ) -> None:
+        holders = (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess)
+        if not isinstance(true_expression, holders) or not isinstance(false_expression, holders):
+            raise _mismatch(expression)
+        true_expression._expressions = []
+        false_expression._expressions = []
+        self.convert_expressions(expression, true_expression, false_expression)
+
+    def _copy_call(
+        self, expression: CallExpression, true_expression: Expression, false_expression: Expression
+    ) -> None:
+        if not isinstance(true_expression, CallExpression) or not isinstance(
+            false_expression, CallExpression
+        ):
+            raise _mismatch(expression)
+        self.convert_call_expression(
+            expression, expression.called, true_expression, false_expression
+        )
+
+    def _copy_operand(
+        self,
+        expression: _ExpressionHolder,
+        true_expression: Expression,
+        false_expression: Expression,
+    ) -> None:
+        holders = (TypeConversion, UnaryOperation, MemberAccess)
+        if not isinstance(true_expression, holders) or not isinstance(false_expression, holders):
+            raise _mismatch(expression)
+        if self.conditional_not_ahead(
+            expression.expression, true_expression, false_expression, f_expression
+        ):
+            self.copy_expression(
+                expression.expression,
+                true_expression.expression,
+                false_expression.expression,
             )
 
     def convert_expressions(
