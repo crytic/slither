@@ -265,10 +265,11 @@ class Interpreter:
         entry = self.entry_points(instance.contract).get(message.data[:4])
         if len(message.data) < 4 or entry is None:
             return self.fallback(instance, message)
+        if message.value and not (isinstance(entry, Function) and entry.payable):
+            # getters are view functions, which are not payable
+            raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
-        if message.value and not entry.payable:
-            raise Revert(b"", "non-payable function received value")
         try:
             args = abi_decode(message.data[4:], [_typed(p) for p in entry.parameters])
         except Unsupported:
