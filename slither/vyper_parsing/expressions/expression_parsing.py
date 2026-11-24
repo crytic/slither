@@ -142,9 +142,8 @@ TypeDeclaration = Structure | Enum | Contract | Event | CustomError
 
 def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration | None:
     """Declaration denoted by a type expression such as ``Point``, ``IERC20`` or ``lib.Point``."""
-    unit = ctx.module.unit
     if node.vy_type is not None and node.vy_type.decl is not None:
-        declared = unit.declaration(node.vy_type.decl)
+        declared = ctx.module.unit.declaration(node.vy_type.decl)
         if isinstance(declared, (Contract, Event)):
             return declared
     module: ContractVyper | None = None
@@ -153,8 +152,10 @@ def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration |
         module, name = ctx.module, node.id
     elif isinstance(node, Attribute) and isinstance(node.value, Name):
         module, name = ctx.module.find_module(node.value.id), node.attr
-    if module is None:
-        return None
+    return _find_type_declaration(module, name) if module is not None else None
+
+
+def _find_type_declaration(module: ContractVyper, name: str) -> TypeDeclaration | None:
     return module.find_type(name) or module.find_event(name) or module.find_error(name)
 
 
@@ -197,27 +198,30 @@ def _flag_member(node: Attribute, ctx: ExpressionContext) -> Expression | None:
 
 
 def _attribute_of_name(node: Attribute, base: Name, ctx: ExpressionContext) -> Expression | None:
-    if base.id == "self" and ctx.find_local("self", base.decl) is None:
+    """``self.x``, ``msg.sender`` and ``lib.x``, unless base is a local variable."""
+    if ctx.find_local(base.id, base.decl) is not None:
+        return None
+    if base.id == "self":
         if node.attr == "balance":
             return Identifier(SolidityVariableComposed("self.balance"))
         return SelfIdentifier(_module_variable(node.attr, node, ctx))
-    if base.id in _ENVIRONMENT and ctx.find_local(base.id, base.decl) is None:
-        name = f"{base.id}.{node.attr}"
-        if name not in SOLIDITY_VARIABLES_COMPOSED:
-            raise ParsingError(f"Unsupported environment variable {name}")
-        variable = Identifier(SolidityVariableComposed(name))
-        vyper_type = value_type(node, ctx)
-        if vyper_type is not None and str(vyper_type) != SOLIDITY_VARIABLES_COMPOSED[name]:
-            # Same name, different type than Solidity's (block.prevrandao is a bytes32)
-            variable.set_offset(node.src, ctx.compilation_unit)
-            return TypeConversion(variable, vyper_type)
-        return variable
+    if base.id in _ENVIRONMENT:
+        return _environment_variable(node, f"{base.id}.{node.attr}", ctx)
     module = ctx.module.find_module(base.id)
-    if module is not None and ctx.find_local(base.id, base.decl) is None:
-        variable = module.find_state_variable(node.attr)
-        if variable is not None:
-            return Identifier(variable)
-    return None
+    variable = module.find_state_variable(node.attr) if module is not None else None
+    return Identifier(variable) if variable is not None else None
+
+
+def _environment_variable(node: Attribute, name: str, ctx: ExpressionContext) -> Expression:
+    if name not in SOLIDITY_VARIABLES_COMPOSED:
+        raise ParsingError(f"Unsupported environment variable {name}")
+    variable = Identifier(SolidityVariableComposed(name))
+    vyper_type = value_type(node, ctx)
+    if vyper_type is not None and str(vyper_type) != SOLIDITY_VARIABLES_COMPOSED[name]:
+        # Same name, different type than Solidity's (block.prevrandao is a bytes32)
+        variable.set_offset(node.src, ctx.compilation_unit)
+        return TypeConversion(variable, vyper_type)
+    return variable
 
 
 _ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"}
@@ -246,15 +250,23 @@ def _parse_attribute(node: Attribute, ctx: ExpressionContext) -> Expression:
     if flag is not None:
         return flag
     receiver = parse_expression(node.value, ctx)
-    base_type = node.value.vy_type
-    if node.attr == "address" and base_type is not None and base_type.typeclass == "interface":
-        return TypeConversion(receiver, ElementaryType("address"))
-    if base_type is not None and base_type.name == "address":
-        lowered = _address_member(node.attr, receiver)
-        if lowered is not None:
-            return lowered
+    lowered = _builtin_member(node, receiver)
+    if lowered is not None:
+        return lowered
     member_type = value_type(node, ctx)
     return MemberAccess(node.attr, str(member_type) if member_type else "", receiver)
+
+
+def _builtin_member(node: Attribute, receiver: Expression) -> Expression | None:
+    """``interface.address`` and the members of an address."""
+    base_type = node.value.vy_type
+    if base_type is None:
+        return None
+    if node.attr == "address" and base_type.typeclass == "interface":
+        return TypeConversion(receiver, ElementaryType("address"))
+    if base_type.name == "address":
+        return _address_member(node.attr, receiver)
+    return None
 
 
 def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
@@ -431,27 +443,43 @@ def _fixed_array_length(node: ASTNode, ctx: ExpressionContext) -> int | None:
     return None
 
 
+def _literal_membership(
+    node: Compare, elements: Tuple | VyList, lhs: Expression, ctx: ExpressionContext
+) -> Expression:
+    """Like ``x == a or x == b``, the elements after the first match are not evaluated."""
+    negated = node.op == "not in"
+    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
+    operands = [
+        (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
+        for x in elements.elements
+    ]
+    return _short_circuit(operands, negated, node.src, ctx)
+
+
+def _fixed_array_membership(
+    lhs: Expression, rhs: Expression, length: int, negated: bool
+) -> Expression:
+    """One comparison per element: each side is evaluated once per element."""
+    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
+    chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
+    elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
+    return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
+
+
 def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
     negated = node.op == "not in"
     lhs = parse_expression(node.left, ctx)
     right_type = node.right.vy_type
     if right_type is not None and right_type.typeclass == "flag":
         return _flag_membership(node, lhs, ctx)
-    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
-    if isinstance(node.right, (Tuple, VyList)) and cannot_revert(node.left):
-        # Like ``x == a or x == b``, the elements after the first match are not evaluated
-        operands = [
-            (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
-            for x in node.right.elements
-        ]
-        return _short_circuit(operands, negated, node.src, ctx)
+    is_pure = cannot_revert(node.left)
+    if isinstance(node.right, (Tuple, VyList)) and is_pure:
+        return _literal_membership(node, node.right, lhs, ctx)
     rhs = parse_expression(node.right, ctx)
     length = _fixed_array_length(node.right, ctx)
-    if length is not None and cannot_revert(node.left) and cannot_revert(node.right):
-        # Both sides are evaluated once per element: neither may have side effects
-        chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
-        elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
-        return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
+    if length is not None and is_pure and cannot_revert(node.right):
+        # Neither side may have side effects: they are evaluated once per element
+        return _fixed_array_membership(lhs, rhs, length, negated)
     return _contains(rhs, lhs, negated)
 
 
