@@ -106,6 +106,27 @@ def vyper_platform_for(target: str, kwargs: dict[str, Any]) -> VyperPlatform | N
     return VyperPlatform(Path(target))
 
 
+def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
+    """
+    crytic-compile's compile_all, with the Vyper files compiled by VyperPlatform: a Vyper
+    file, or each Vyper file of a directory (each is a separate compilation target).
+    """
+    from crytic_compile import CryticCompile as CryticCompileClass, compile_all
+
+    platform = vyper_platform_for(target, kwargs)
+    if platform is not None:
+        return [CryticCompileClass(platform, **kwargs)]
+    vyper_files = sorted(Path(target).glob("*.vy")) if os.path.isdir(target) else []
+    if not vyper_files or kwargs.get("vyper_ignore"):
+        return compile_all(target, **kwargs)
+    compilations = [
+        CryticCompileClass(str(f), **kwargs) for f in sorted(Path(target).glob("*.sol"))
+    ]
+    for vyper_file in vyper_files:
+        compilations.append(CryticCompileClass(VyperPlatform(vyper_file), **kwargs))
+    return compilations
+
+
 def vyper_version(vyper_bin: str) -> VyperVersion:
     return parse_vyper_version(_run([vyper_bin, "--version"]))
 

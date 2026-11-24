@@ -14,7 +14,7 @@ from importlib import metadata
 from typing import Any
 from collections.abc import Sequence
 
-from crytic_compile import cryticparser, CryticCompile, compile_all, is_supported
+from crytic_compile import cryticparser, CryticCompile, is_supported
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
 from crytic_compile.platform.standard import generate_standard_export
 
@@ -49,6 +49,7 @@ from slither.utils.output import (
     set_exclude_location,
 )
 from slither.utils.output_capture import StandardOutputCapture
+from slither.vyper_parsing.compilation import compile_targets
 
 
 logging.basicConfig()
@@ -97,7 +98,7 @@ def process_all(
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
 ) -> tuple[list[Slither], list[dict], list[Output], int]:
-    compilations = compile_all(target, **vars(args))
+    compilations = compile_targets(target, vars(args))
     slither_instances = []
     results_detectors = []
     results_printers = []
