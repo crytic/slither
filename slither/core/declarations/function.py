@@ -110,6 +110,12 @@ class FunctionLanguage(Enum):
     Vyper = 2
 
 
+def _ordered_merge(values: list[Any]) -> list[Any]:
+    """Phi operands without duplicates, in a deterministic order (by SSA name)"""
+    unique = {id(value): value for value in values}
+    return sorted(unique.values(), key=str)
+
+
 class Function(SourceMapping, metaclass=ABCMeta):
     """
     Function class
@@ -1800,7 +1806,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             if isinstance(ir.lvalue, StateIRVariable):
                 additional = [initial_state_variables_instances[ir.lvalue.canonical_name]]
                 additional += last_state_variables_instances[ir.lvalue.canonical_name]
-                ir.rvalues = list(set(additional + ir.rvalues))
+                ir.rvalues = _ordered_merge(additional + ir.rvalues)
             elif isinstance(ir.lvalue, LocalIRVariable):
                 self._fix_parameter_phi(ir)
 
@@ -1832,7 +1838,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             return
         if self.visibility in ["public", "external"] or self.is_constructor:
             additional.append(initial)
-        ir.rvalues = list(set(additional + ir.rvalues))
+        ir.rvalues = _ordered_merge(additional + ir.rvalues)
 
         if lvalue.is_storage:
             # The storage pointer refers to its own placeholder and to the state
@@ -1866,10 +1872,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
                         # The callee may leave the variable unchanged on some paths
                         last_ssa = callee_ir.function.get_last_ssa_state_variables_instances()
                         written = last_ssa.get(ir.lvalue.canonical_name, set())
-                        ir.rvalues = [ir.rvalue_no_callback, *written]
+                        ir.rvalues = _ordered_merge([ir.rvalue_no_callback, *written])
                     else:
                         additional = last_state_variables_instances[ir.lvalue.canonical_name]
-                        ir.rvalues = list(set(additional + ir.rvalues))
+                        ir.rvalues = _ordered_merge(additional + ir.rvalues)
 
                 # Propage storage ref information if it does not exist
                 # This can happen if the refers_to variable was discovered through the phi operator on function parameter

@@ -7,6 +7,7 @@ import pytest
 from crytic_compile.utils.zip import load_from_zip
 
 from slither import Slither
+from slither.analyses.data_dependency.data_dependency import get_all_dependencies
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 
 E2E_ROOT = Path(__file__).resolve().parent
@@ -63,3 +64,27 @@ def test_ssa_is_well_formed(path: Path) -> None:
         for function in [*unit.functions_and_modifiers, *unit.functions_top_level]:
             violations += verify_function_ssa(function)
     assert not violations, "\n".join(str(violation) for violation in violations)
+
+
+def _ssa_fingerprint(path: Path) -> list[str]:
+    slither = Slither(load_from_zip(str(path))[0])
+    lines: list[str] = []
+    for unit in slither.compilation_units:
+        for contract in unit.contracts:
+            for function in contract.functions_and_modifiers:
+                lines.append(function.canonical_name)
+                lines += [str(ir) for node in function.nodes for ir in node.irs_ssa]
+                dependencies = get_all_dependencies(function)
+                lines += sorted(
+                    f"{var} <- {sorted(str(dep) for dep in deps)}"
+                    for var, deps in dependencies.items()
+                )
+    return lines
+
+
+def test_ssa_is_deterministic() -> None:
+    """Versions, phi operands and data dependencies do not depend on object hashes"""
+    path = PARSING_ROOT / "yul-solady.sol-0.8.27-compact.zip"
+    first = _ssa_fingerprint(path)
+    for _ in range(3):
+        assert _ssa_fingerprint(path) == first
