@@ -145,6 +145,34 @@ class Interpreter:
             self.world.restore(snapshot)
             return False, self.revert_data(error)
 
+    def delegate_call(
+        self, instance: ContractInstance, message: Message, to: int
+    ) -> tuple[bool, bytes]:
+        """Run the code at `to` on the storage of `instance`, keeping the message."""
+        code = self.world.instances.get(to)
+        if code is None:
+            return True, b""
+        view = ContractInstance(code.contract, instance.address, instance.storage, code.immutables)
+        snapshot = self.world.snapshot()
+        try:
+            return True, self.dispatch(view, message)
+        except (Revert, Panic) as error:
+            self.world.restore(snapshot)
+            return False, self.revert_data(error)
+
+    def runtime_code(self, address: int) -> bytes:
+        """Deployed code of an account (empty for accounts without code)."""
+        instance = self.world.instances.get(address)
+        if instance is None:
+            return b""
+        if any(v.is_immutable for v in instance.contract.state_variables):
+            raise Unsupported(f"code of {instance.contract.name}, which has immutables")
+        unit = instance.contract.compilation_unit.crytic_compile_compilation_unit
+        for source_unit in unit.source_units.values():
+            if instance.contract.name in source_unit.contracts_names:
+                return bytes.fromhex(source_unit.bytecode_runtime(instance.contract.name))
+        raise Unsupported(f"no runtime bytecode for {instance.contract.name}")
+
     def create(
         self, contract: Contract, args: list[Value], message: Message, address: int
     ) -> tuple[bool, bytes]:
@@ -416,7 +444,8 @@ class Interpreter:
         if var in self.constants:
             return self.constants[var]
         if not isinstance(var, StateVariable):
-            raise Unsupported(f"top-level constant {var.name}")
+            self.constants[var] = fold_constant(var)
+            return self.constants[var]
         initializer = var.contract.get_function_from_signature(
             "slitherConstructorConstantVariables()"
         )
@@ -464,6 +493,29 @@ class Interpreter:
 
     def panic(self, code: int) -> Panic:
         return Panic(code)
+
+
+def fold_constant(var: Variable) -> Value:
+    """Value of a constant without initializer IR (top-level constants), by constant folding."""
+    from slither.visitors.expression.constants_folding import (
+        CONSTANT_TYPES_OPERATIONS,
+        ConstantFolding,
+        NotConstant,
+    )
+
+    t = type_of(var)
+    expression = var.expression
+    if not isinstance(t, ElementaryType) or not isinstance(expression, CONSTANT_TYPES_OPERATIONS):
+        raise Unsupported(f"constant {var.name} of type {t}")
+    try:
+        value = ConstantFolding(expression, t).result().converted_value
+    except NotConstant:
+        raise Unsupported(f"constant {var.name} is not a literal expression")
+    if isinstance(value, str) and value.startswith("0x") and bytes_n(t) is not None:
+        return coerce(int(value, 16), t)
+    if isinstance(value, str):
+        return coerce(BytesValue(value.encode(), t.name == "string"), t)
+    return coerce(value, t)
 
 
 def _type_or_none(var: Variable) -> Type | None:

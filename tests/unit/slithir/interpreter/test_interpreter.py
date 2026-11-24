@@ -235,3 +235,63 @@ def test_inline_assembly_is_unsupported(slither_from_solidity_source) -> None:
         c = Deployed(slither, "Asm")
         with pytest.raises(Unsupported):
             c.call("f()")
+
+
+BUILTINS = """
+uint256 constant SCALE = 10**18 + 1;
+contract Logic {
+    uint256 public stored;
+    function set(uint256 v) external returns (uint256) { stored = v * 2; return stored; }
+}
+contract Builtins {
+    enum Level { Low, Mid, High }
+    uint256 public stored;
+    uint256[] values;
+    Logic logic = new Logic();
+    function hashes(bytes calldata data) external pure returns (bytes20, bytes32) {
+        return (ripemd160(data), sha256(data));
+    }
+    function recover(bytes32 h, uint8 v, bytes32 r, bytes32 s) external pure returns (address) {
+        return ecrecover(h, v, r, s);
+    }
+    function delegated(uint256 v) external returns (bool ok, uint256 result) {
+        bytes memory out;
+        (ok, out) = address(logic).delegatecall(abi.encodeWithSignature("set(uint256)", v));
+        result = abi.decode(out, (uint256));
+    }
+    function sizes() external view returns (bool, uint256) {
+        return (address(logic).code.length > 0, address(this).balance);
+    }
+    function constants() external pure returns (uint256, uint256) {
+        return (SCALE, uint256(type(Level).max));
+    }
+    function popUnchecked() external { unchecked { values.pop(); } }
+}
+"""
+
+
+def test_builtins_and_low_level_calls(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(BUILTINS, "0.8.19") as slither:
+        c = Deployed(slither, "Builtins")
+        assert c.deployment.success
+        ripemd, sha = c.returns("hashes(bytes)", ["bytes"], [b"abc"], ["bytes20", "bytes32"])
+        assert ripemd.hex() == "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"
+        assert sha.hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        # signature of keccak256("") by the private key 1 (address 0x7e5f...)
+        digest = keccak(b"")
+        from eth_keys import keys
+
+        signature = keys.PrivateKey(b"\x00" * 31 + b"\x01").sign_msg_hash(digest)
+        v, r, s = signature.v + 27, signature.r, signature.s
+        recover = "recover(bytes32,uint8,bytes32,bytes32)"
+        types = ["bytes32", "uint8", "bytes32", "bytes32"]
+        signer = c.returns(recover, types, [digest, v, word(r), word(s)], ["address"])
+        assert int(signer[0], 16) == 0x7E5F4552091A69125D5DFCB7B8C2659029395BDF
+        assert c.returns(recover, types, [digest, 30, word(r), word(s)], ["address"]) == (
+            "0x0000000000000000000000000000000000000000",
+        )
+        assert c.returns("delegated(uint256)", ["uint256"], [21], ["bool", "uint256"]) == (True, 42)
+        assert c.returns("stored()", [], [], ["uint256"]) == (42,)
+        assert c.returns("sizes()", [], [], ["bool", "uint256"]) == (True, 0)
+        assert c.returns("constants()", [], [], ["uint256", "uint256"]) == (10**18 + 1, 2)
+        assert c.call("popUnchecked()").output == panic_data(0x31)

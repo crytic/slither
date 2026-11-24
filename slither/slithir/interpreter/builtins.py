@@ -95,6 +95,46 @@ def _sha256(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
     return hashlib.sha256(_hash_input(ir, args)).digest()
 
 
+def _ripemd160(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    from Crypto.Hash import RIPEMD160
+
+    return RIPEMD160.new(_hash_input(ir, args)).digest()
+
+
+SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+
+
+def _word(value: Value) -> int:
+    if isinstance(value, bytes):
+        return int.from_bytes(value, "big")
+    return _int(value)
+
+
+def _ecrecover(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """The ecrecover precompile: the signer address, or 0 for an invalid signature."""
+    from eth_keys import KeyAPI
+
+    digest = args[0]
+    if not isinstance(digest, bytes):
+        raise Unsupported(f"ecrecover digest {digest!r}")
+    v_int, r_int, s_int = (_word(x) for x in args[1:])
+    if v_int not in (27, 28) or not 0 < r_int < SECP256K1_ORDER or not 0 < s_int < SECP256K1_ORDER:
+        return 0
+    try:
+        signature = KeyAPI.Signature(vrs=(v_int - 27, r_int, s_int))
+        public_key = signature.recover_public_key_from_msg_hash(digest)
+    except Exception:  # the precompile returns nothing for unrecoverable signatures
+        return 0
+    return int.from_bytes(public_key.to_canonical_address(), "big")
+
+
+def _type_information(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> Value | None:
+    """`type(T)`: SlithIR already folds the member that is read (`.max`, `.selector`...)."""
+    return None
+
+
 def _modular(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     a, b, modulus = (_int(v) for v in args)
     if modulus == 0:
@@ -159,6 +199,20 @@ def _balance(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[V
     return interp.world.balances.get(address, 0)
 
 
+def _code(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    return BytesValue(interp.runtime_code(_int(args[0])))
+
+
+def _code_hash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """keccak of the code; keccak("") for existing accounts without code, 0 for empty ones."""
+    address = _int(args[0])
+    code = interp.runtime_code(address)
+    world = interp.world
+    if not code and not world.balances.get(address) and not world.nonces.get(address):
+        return bytes(32)
+    return keccak(code)
+
+
 BUILTINS: dict[str, Builtin] = {
     "require(bool)": _require,
     "require(bool,string)": _require,
@@ -170,6 +224,11 @@ BUILTINS: dict[str, Builtin] = {
     "sha3()": _keccak,
     "sha256()": _sha256,
     "sha256(bytes)": _sha256,
+    "ripemd160()": _ripemd160,
+    "ripemd160(bytes)": _ripemd160,
+    "ecrecover(bytes32,uint8,bytes32,bytes32)": _ecrecover,
+    "type()": _type_information,
+    "type(address)": _type_information,
     "addmod(uint256,uint256,uint256)": _modular,
     "mulmod(uint256,uint256,uint256)": _modular,
     "abi.encode()": _abi_encode,
@@ -180,12 +239,18 @@ BUILTINS: dict[str, Builtin] = {
     "bytes.concat()": _concat,
     "string.concat()": _concat,
     "balance(address)": _balance,
+    "code(address)": _code,
+    "codehash(address)": _code_hash,
     "this.balance()": _balance,
 }
 
 
 def solidity_call(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> None:
-    arguments = ir.arguments[:1] if ir.function.name == "abi.decode()" else ir.arguments
+    arguments = ir.arguments
+    if ir.function.name == "abi.decode()":
+        arguments = arguments[:1]
+    elif ir.function.name in ("type()", "type(address)"):
+        arguments = []
     args = [interp.materialize(frame.storage, interp.read(frame, a)) for a in arguments]
     if isinstance(ir.function, SolidityCustomRevert):
         _custom_revert(interp, frame, ir, args)

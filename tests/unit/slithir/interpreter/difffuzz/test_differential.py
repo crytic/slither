@@ -33,3 +33,9 @@ def test_semantics_corpus_matches_evm(solc_binary_path) -> None:
     for report in reports:
         assert report.status == "ok", report
         assert report.transactions == 60
+
+
+def test_short_circuit_matches_evm(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    reports = run_file(TEST_DATA / "short_circuit.sol", "0.8.28", seed=3, transactions=40)
+    assert [r.status for r in reports] == ["ok"], reports

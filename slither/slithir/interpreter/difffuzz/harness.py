@@ -40,6 +40,10 @@ INITIAL_BALANCE = 10**24
 BLOCK = BlockEnv(prevrandao=12345)
 
 
+class EvmOutOfGas(Exception):
+    """The EVM ran out of gas, which the interpreter does not model."""
+
+
 @dataclass(frozen=True)
 class Mismatch:
     kind: str
@@ -160,7 +164,7 @@ class DifferentialRun:
         expected = create_address(SENDERS[0], self.evm.nonce(SENDERS[0]))
         evm_outcome, address = self.evm.deploy(SENDERS[0], code + args)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
-            raise InterpreterError(f"deployment ran out of gas: {evm_outcome.halt_reason}")
+            raise EvmOutOfGas(f"deployment ran out of gas: {evm_outcome.halt_reason}")
         if address is not None and address != expected:
             raise InterpreterError(f"EVM deployed at {address:#x}, expected {expected:#x}")
         result, _ = self.interpreter.deploy(self.contract, SENDERS[0], expected, args)
@@ -171,7 +175,7 @@ class DifferentialRun:
         assert self.address is not None
         evm_outcome = self.evm.transact(sender, self.address, data, value)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
-            raise InterpreterError(f"{label} ran out of gas in the EVM")
+            raise EvmOutOfGas(f"{label} ran out of gas in the EVM")
         result = self.interpreter.transact(sender, self.address, data, value)
         return _compare(label, evm_outcome.result, result)
 
@@ -270,7 +274,7 @@ def run_contract(
                 _run_transactions(run, rng, report, transactions)
     except Unsupported as error:
         report.status, report.reason = "unsupported", str(error)
-    except StepLimitExceeded as error:
+    except (StepLimitExceeded, EvmOutOfGas) as error:
         report.status, report.reason = "skipped", str(error)
     except InterpreterError as error:
         report.status, report.reason = "interpreter-error", str(error)

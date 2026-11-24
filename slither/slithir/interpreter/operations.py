@@ -289,13 +289,11 @@ def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
     )
     if op not in ARITHMETIC:
         return bitwise(op, a, b, kind, interp.version < (0, 5, 0))
+    if op == "-" and a == 0 and _is_pop_lowering(ir):
+        # pop() checks for an empty array even in unchecked blocks
+        raise Panic(PanicCodes.POP_EMPTY)
     checked = ir.node.scope.is_checked and interp.version >= (0, 8, 0)
-    try:
-        return arithmetic(op, a, b, kind, checked)
-    except Panic as panic:
-        if panic.code == PanicCodes.OVERFLOW and op == "-" and _is_pop_lowering(ir):
-            raise Panic(PanicCodes.POP_EMPTY)
-        raise
+    return arithmetic(op, a, b, kind, checked)
 
 
 def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:

@@ -206,19 +206,26 @@ def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None
 
 def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, LowLevelCall)
-    if str(ir.function_name) not in ("call", "staticcall"):
+    kind = str(ir.function_name)
+    if kind not in ("call", "staticcall", "delegatecall"):
         raise Unsupported(f"low-level {ir.function_name}")
     args = _arguments(interp, frame, ir)
     destination = interp.read(frame, ir.destination)
     if len(args) != 1 or not isinstance(args[0], BytesValue) or not isinstance(destination, int):
         raise Unsupported(f"low-level call {ir}")
-    message = Message(
-        frame.instance.address,
-        _value_of(interp, frame, ir.call_value),
-        bytes(args[0].data),
-        frame.message.origin,
-    )
-    success, output = interp.message_call(message, destination)
+    if kind == "delegatecall":
+        inner = Message(
+            frame.message.sender, frame.message.value, bytes(args[0].data), frame.message.origin
+        )
+        success, output = interp.delegate_call(frame.instance, inner, destination)
+    else:
+        message = Message(
+            frame.instance.address,
+            _value_of(interp, frame, ir.call_value),
+            bytes(args[0].data),
+            frame.message.origin,
+        )
+        success, output = interp.message_call(message, destination)
     if isinstance(ir.lvalue, TupleVariable):
         interp.write(frame, ir.lvalue, (success, BytesValue(output)))
     elif ir.lvalue is not None:
@@ -310,7 +317,11 @@ def _solidity_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 
 def _code_size(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
-    raise Unsupported("extcodesize (code.length) needs bytecode")
+    assert isinstance(ir, CodeSize)
+    address = interp.read(frame, ir.value)
+    if isinstance(address, bool) or not isinstance(address, int):
+        raise Unsupported(f"code size of {address!r}")
+    interp.write(frame, ir.lvalue, len(interp.runtime_code(address)))
 
 
 # try/catch ---------------------------------------------------------------------------------
