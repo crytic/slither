@@ -553,17 +553,20 @@ class Interpreter:
 
     def constant_value(self, constant: Constant) -> Value:
         value = constant.value
+        constant_type = constant.type if isinstance(constant.type, Type) else None
         if isinstance(value, bool):
             return value
         if isinstance(value, int):
-            constant_type = constant.type if isinstance(constant.type, Type) else None
             if constant_type is not None and int_info(constant_type) is not None:
                 # Literals are exact: the operation using them gives the result its type
                 return value
             return coerce(value, constant_type)
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
-        constant_type = constant.type if isinstance(constant.type, Type) else None
+        return self._text_constant(constant, value, constant_type)
+
+    def _text_constant(self, constant: Constant, value: str, constant_type: Type | None) -> Value:
+        """A constant written as text: a decimal, a string, or bytes in hex."""
         if constant_type is not None and is_decimal(constant_type):
             return int(Decimal(value) * DECIMAL_SCALE)
         string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"

@@ -10,7 +10,6 @@ from slither.core.declarations.enum import Enum
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
-    SolidityVariableComposed,
 )
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -151,17 +150,24 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return interp.constant_value(var)
     if isinstance(var, ReferenceVariable):
         return frame.location(var).load()
-    if isinstance(var, StateVariable):
-        return interp.read_state(frame, var)
-    if isinstance(var, TopLevelVariable):
-        return interp.constant_of(frame.instance, frame.message, var)
-    if isinstance(var, SolidityVariableComposed | SolidityVariable):
-        return environment(interp, frame, var.name)
+    if isinstance(var, StateVariable | TopLevelVariable | SolidityVariable):
+        return _read_global(interp, frame, var)
     if isinstance(var, list) and var:
         # An array literal passed to a call (Vyper's ``x in [a, b]``)
         items = [read_variable(interp, frame, item) for item in var]
         return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
+
+
+def _read_global(
+    interp: "Interpreter", frame: Frame, var: StateVariable | TopLevelVariable | SolidityVariable
+) -> Value:
+    """A variable outside the frame: state, top-level constant or environment variable."""
+    if isinstance(var, StateVariable):
+        return interp.read_state(frame, var)
+    if isinstance(var, TopLevelVariable):
+        return interp.constant_of(frame.instance, frame.message, var)
+    return environment(interp, frame, var.name)
 
 
 def _read_local(interp: "Interpreter", frame: Frame, var: object) -> Value:
