@@ -1,21 +1,24 @@
 # Slither
 
-Static analyzer for Solidity smart contracts. Detects vulnerabilities, prints contract information, and provides an intermediate representation (SlithIR) for analysis.
+Static analyzer for Solidity and Vyper (>= 0.4) smart contracts. Detects vulnerabilities, prints contract information, and provides an intermediate representation (SlithIR) for analysis.
 
 ## Architecture
 
 ```
 slither/
-├── analyses/      # Data dependency, dominators, control flow
-├── core/          # Core classes: SlitherCore, Contract, Function
-├── detectors/     # Security checks (subclass AbstractDetector)
-├── printers/      # Output formatters (subclass AbstractPrinter)
-├── slithir/       # Intermediate representation for analysis
-├── solc_parsing/  # Solidity AST parsing
-└── tools/         # CLI tools (slither-read-storage, slither-mutate, etc.)
+├── analyses/       # Dataflow framework, data dependency, access paths, storage pointers, reentrancy
+├── core/           # Core classes: SlitherCore, Contract, Function, Node
+├── detectors/      # Security checks (subclass AbstractDetector)
+├── printers/       # Output formatters (subclass AbstractPrinter)
+├── slithir/        # IR: lowering (convert.py), SSA (utils/ssa_builder.py), text format, interpreter
+├── solc_parsing/   # Solidity frontend; ast/ holds the typed AST of both solc JSON flavors
+├── vyper_parsing/  # Vyper >= 0.4 frontend (annotated AST, modules)
+└── tools/          # CLI tools (slither-read-storage, slither-mutate, etc.)
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed architecture and how to add detectors.
+Stages: compiler AST -> core model -> SlithIR -> SSA with block arguments -> analyses -> detectors.
+See [docs/src/api/Architecture.md](docs/src/api/Architecture.md) for the stages and
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to add detectors.
 
 ## Development
 
@@ -23,6 +26,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed architecture and how to add 
 |---------|---------------|
 | `uv`    | deps & venv   |
 | `ruff`  | lint & format |
+| `ty`    | type checking (every rule; 0 diagnostics) |
 | `prek`  | pre-commit hooks |
 | `pytest`| tests         |
 
@@ -30,6 +34,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed architecture and how to add 
 make dev                    # Setup dev environment + pre-commit hooks
 make lint                   # Run ruff check
 make reformat               # Run ruff format
+make typecheck              # Run ty (must report 0 diagnostics)
 make test                   # Run all tests
 pytest tests/unit/ -q       # Fast unit tests only
 ```
@@ -89,7 +94,8 @@ set -euo pipefail
 When modifying a file, improve what you touch. Don't refactor unrelated code—keep PRs focused.
 
 Modernization targets:
-- Type hints on function signatures (aspiration: `ty --strict`)
+- Type hints on function signatures: `make typecheck` runs ty with every rule enabled and must
+  report 0 diagnostics; suppress one only with a rule-specific `# ty: ignore[rule]`
 - `pathlib.Path` over `os.path` string manipulation
 - f-strings over `.format()` or `%` formatting
 - Context managers (`with`) for file/resource handling
