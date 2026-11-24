@@ -628,6 +628,14 @@ def propagate_types(ir: Operation, node: "Node"):
         using_for = node_function.using_for_complete
 
     if isinstance(ir, OperationWithLValue) and ir.lvalue:
+        if (
+            isinstance(ir, Binary)
+            and isinstance(ir.variable_left, Constant)
+            and not BinaryType.return_bool(ir.type)
+        ):
+            # The other operand (e.g. the reference of `-a[0]`) is only typed now
+            operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+            ir.lvalue.set_type(operand.type)
         # Force assignment in case of missing previous correct type
         if not ir.lvalue.type:
             if isinstance(ir, Assignment):

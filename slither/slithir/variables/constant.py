@@ -13,11 +13,13 @@ class Constant(SlithIRVariable):
         val: str,
         constant_type: ElementaryType | None = None,
         subdenomination: str | None = None,
+        original_value: str | None = None,
     ) -> None:
+        """`original_value` is the source text when it is not `val` (e.g. a folded expression)."""
         super().__init__()
         assert isinstance(val, str)
 
-        self._original_value = val
+        self._original_value = val if original_value is None else original_value
         self._subdenomination = subdenomination
 
         if subdenomination:
