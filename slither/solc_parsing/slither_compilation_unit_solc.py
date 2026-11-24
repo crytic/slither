@@ -646,6 +646,12 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
             else:
                 contracts_to_be_analyzed += [contract]
 
+        # Top level functions and errors are also analyzed with each contract above, so that they
+        # are available to the contracts' functions. A file without contracts still needs them.
+        self._analyze_params_top_level_function()
+        self._analyze_params_custom_error()
+        self._analyze_content_top_level_function()
+
     def _analyze_using_for(
         self, contracts_to_be_analyzed: list[ContractSolc], libraries: list[ContractSolc]
     ) -> None:
