@@ -9,8 +9,6 @@ from slither.core.declarations import (
     SolidityVariableComposed,
     SolidityFunction,
     Contract,
-    EnumContract,
-    EnumTopLevel,
     Enum,
     SolidityImportPlaceHolder,
     Import,
@@ -74,7 +72,7 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
-from slither.visitors.expression.constants_folding import ConstantFolding
+from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -688,21 +686,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
                     else:
                         # type(enum).max/min
                         # Case when enum is in another contract e.g. type(C.E).max
-                        type_found_in_expression: Enum | None = None
-                        if isinstance(type_expression_found, MemberAccess):
-                            contract_expression = type_expression_found.expression
-                            assert isinstance(contract_expression, Identifier)
-                            contract = contract_expression.value
-                            assert isinstance(contract, Contract)
-                            for enum in contract.enums:
-                                if enum.name == type_expression_found.member_name:
-                                    type_found_in_expression = enum
-                                    break
-                        else:
-                            assert isinstance(type_expression_found, Identifier)
-                            identifier_value = type_expression_found.value
-                            assert isinstance(identifier_value, (EnumContract, EnumTopLevel))
-                            type_found_in_expression = identifier_value
+                        type_found_in_expression = enum_of_type_argument(type_expression_found)
                         if type_found_in_expression is None:
                             raise SlithIRError(
                                 f"Enum not found for {type_expression_found} in {expression}"
