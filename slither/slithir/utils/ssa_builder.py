@@ -252,6 +252,8 @@ class SSABuilder:
         self._initial: dict[Family, SSAVariable] = {}
         self._counters: dict[LocalKey, int] = {}
         self._order: dict[Family, int] = {}
+        # Families read or written by the operations of the function
+        self._seen: set[Family] = set()
         self._events: dict[Node, list[Event]] = {}
         self._store_aliases: dict[tuple[Node, int], frozenset[Family]] = {}
         self._live_in: dict[Node, set[Family]] = {}
@@ -277,10 +279,14 @@ class SSABuilder:
             variable = variable.points_to_origin
         if isinstance(variable, StateVariable):
             name = variable.canonical_name
-            return name if name in self._all_state else None
+            if name not in self._all_state:
+                return None
+            self._seen.add(name)
+            return name
         if isinstance(variable, LocalVariable):
             key = local_key(variable)
             self._register(key)
+            self._seen.add(key)
             return key
         return None
 
@@ -529,8 +535,12 @@ class SSABuilder:
     # region Renaming
 
     def _rename(self) -> None:
+        locals_: dict[LocalKey, LocalIRVariable] = {}
+        states: dict[str, StateIRVariable] = {}
+        for family in self._seen:
+            self._current(family, locals_, states)
         stack: list[tuple[Node, dict[LocalKey, LocalIRVariable], dict[str, StateIRVariable]]]
-        stack = [(root, {}, {}) for root in reversed(self._graph.roots)]
+        stack = [(root, dict(locals_), dict(states)) for root in reversed(self._graph.roots)]
         while stack:
             node, locals_, states = stack.pop()
             self._rename_node(node, locals_, states)
@@ -558,8 +568,6 @@ class SSABuilder:
         references: dict[int, ReferenceVariableSSA] = {}
         tuples: dict[int, TupleVariableSSA] = {}
         for position, ir in enumerate(node.irs):
-            for family in self._used_families(ir):
-                self._current(family, locals_, states)
             new_ir = copy_ir(ir, locals_, states, temporaries, references, tuples, {})
             if ir.expression is not None:
                 new_ir.set_expression(ir.expression)
@@ -577,13 +585,6 @@ class SSABuilder:
             if self._params[son]:
                 args = [self._current(f, locals_, states) for f in self._params[son]]
                 node.set_ssa_jump_args(son, args)
-
-    def _used_families(self, ir: Operation) -> list[Family]:
-        values: list[object] = list(_flatten(ir.read))
-        if isinstance(ir, OperationWithLValue):
-            values.append(ir.lvalue)
-        families = [self._family(value) for value in values]
-        return [family for family in families if family is not None]
 
     def _add_entry_phis(
         self, locals_: dict[LocalKey, LocalIRVariable], states: dict[str, StateIRVariable]
