@@ -1640,7 +1640,7 @@ class FunctionSolc(CallerContextExpression):
         true_expr: "Expression",
         false_expr: "Expression",
     ):
-        if node.type in (NodeType.IF, NodeType.IFLOOP):
+        if node.type in (NodeType.IF, NodeType.IFLOOP, NodeType.TRY):
             self._split_ternary_branching_node(node, condition, true_expr, false_expr)
             return
 
@@ -1707,7 +1707,8 @@ class FunctionSolc(CallerContextExpression):
         """`if (c ? a : b)` becomes `if (c) { if (a) } else { if (b) }`.
 
         Both inner branching nodes keep the successors of the original node, so the
-        branch taken still depends on the value of the whole condition.
+        branch taken still depends on the value of the whole condition. A `try` whose call
+        contains a ternary becomes two `try` nodes with the same catch clauses.
         """
         source = node.source_mapping
         if source is None:
@@ -1715,6 +1716,9 @@ class FunctionSolc(CallerContextExpression):
         condition_node = self._new_node(NodeType.IF, source, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
+        if node.variable_declaration:
+            # e.g. the variables of `try f() returns (uint r)`
+            condition_node.underlying_node.add_variable_declaration(node.variable_declaration)
 
         branches = []
         for expression in (true_expr, false_expr):

@@ -94,3 +94,23 @@ def test_ternary_in_branch_condition_keeps_the_branch(slither_from_solidity_sour
             assert all(isinstance(n.irs[-1], Condition) for n in branches)
             assert branches[0].sons == branches[1].sons
             assert len(branches[0].sons) == 2
+
+
+def test_ternary_in_try_call_keeps_the_catch_clauses(slither_from_solidity_source) -> None:
+    source = """
+    contract TernaryTry {
+        function ext(uint256 x) external pure returns (uint256) { return x; }
+        function f(bool c, uint256 a) external returns (uint256 r) {
+            try this.ext(c ? a : 1) returns (uint256 v) { r = v; } catch { r = 7; }
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        function = slither.get_contract_from_name("TernaryTry")[0].get_function_from_signature(
+            "f(bool,uint256)"
+        )
+        tries = [n for n in function.nodes if n.type == NodeType.TRY]
+        assert len(tries) == 2
+        assert tries[0].sons == tries[1].sons
+        assert all(son.type == NodeType.CATCH for son in tries[0].sons)
+        assert function.slithir_ssa_operations
