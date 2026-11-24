@@ -23,6 +23,16 @@ def event_argument_type(argument: CallArgument) -> str:
     return str(argument)
 
 
+def _emits_event(function: Function, event: ERC_EVENT) -> bool:
+    """Whether function emits event with the arguments types of the ERC"""
+    return any(
+        isinstance(ir, EventCall)
+        and ir.name == event.name
+        and event.parameters == [event_argument_type(a) for a in ir.arguments]
+        for ir in function.all_slithir_operations()
+    )
+
+
 def _check_signature(
     erc_function: ERC, contract: Contract, ret: dict[str, list[dict[str, Any]]]
 ) -> None:
@@ -139,18 +149,8 @@ def _check_signature(
                 ret["missing_event_emmited"].append(missing_event_emmited.data)
 
             else:
-                event_found = False
                 # A public state variable getter (StateVariable) never emits events
-                if isinstance(function, Function):
-                    for ir in function.all_slithir_operations():
-                        if isinstance(ir, EventCall):
-                            if ir.name == event.name:
-                                if event.parameters == [
-                                    event_argument_type(a) for a in ir.arguments
-                                ]:
-                                    event_found = True
-                                    break
-                if event_found:
+                if isinstance(function, Function) and _emits_event(function, event):
                     txt = f"\t[✓] {event_sig} is emitted"
                     logger.info(txt)
                 else:
