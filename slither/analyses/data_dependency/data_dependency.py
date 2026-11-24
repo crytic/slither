@@ -359,7 +359,7 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
     compilation_unit.context[KEY_INPUT] = set()
     compilation_unit.context[KEY_INPUT_SSA] = set()
 
-    if getattr(compilation_unit.core, "context_insensitive_data_dependency", False):
+    if compilation_unit.core.context_insensitive_data_dependency:
         for contract in compilation_unit.contracts:
             compute_dependency_contract(contract, compilation_unit)
         return
@@ -467,10 +467,6 @@ def propagate_contract(contract: Contract, context_key: str, context_key_non_ssa
 
 
 def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_protected: bool) -> None:
-    if lvalue not in function.context[KEY_SSA]:
-        function.context[KEY_SSA][lvalue] = set()
-        if not is_protected:
-            function.context[KEY_SSA_UNPROTECTED][lvalue] = set()
     read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
@@ -478,13 +474,10 @@ def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_prote
         read = ir.function.return_values_ssa
     else:
         read = ir.read
-    for v in read:
-        if not isinstance(v, Constant):
-            function.context[KEY_SSA][lvalue].add(v)
+    values = {v for v in read if not isinstance(v, Constant)}
+    function.context[KEY_SSA].setdefault(lvalue, set()).update(values)
     if not is_protected:
-        for v in read:
-            if not isinstance(v, Constant):
-                function.context[KEY_SSA_UNPROTECTED][lvalue].add(v)
+        function.context[KEY_SSA_UNPROTECTED].setdefault(lvalue, set()).update(values)
 
 
 def compute_dependency_function(function: Function) -> None:
