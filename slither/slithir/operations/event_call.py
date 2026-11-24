@@ -1,4 +1,3 @@
-from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue
 from slither.slithir.variables.constant import Constant

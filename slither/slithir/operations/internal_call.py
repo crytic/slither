@@ -5,10 +5,6 @@ from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.variables.constant import Constant
-from slither.slithir.variables.temporary import TemporaryVariable
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
-from slither.slithir.variables.tuple import TupleVariable
-from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 
 
 class InternalCall(Call, OperationWithLValue):
@@ -39,7 +35,6 @@ class InternalCall(Call, OperationWithLValue):
             # The name can be the Constant of a member access (C.f); a Constant compares and
             # hashes as its value
             self._function_name = str(function_name)
-        # self._contract = contract
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result

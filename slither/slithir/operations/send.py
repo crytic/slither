@@ -3,7 +3,6 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
-from slither.slithir.variables.temporary import TemporaryVariable
 
 
 class Send(Call, OperationWithLValue):

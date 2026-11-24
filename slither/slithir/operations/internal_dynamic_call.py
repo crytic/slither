@@ -5,10 +5,6 @@ from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue
-from slither.core.variables.local_variable import LocalVariable
-from slither.slithir.variables.local_variable import LocalIRVariable
-from slither.slithir.variables.temporary import TemporaryVariable
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
 class InternalDynamicCall(Call, OperationWithLValue):

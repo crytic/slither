@@ -6,8 +6,6 @@ from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
 
 from slither.slithir.variables.constant import Constant
-from slither.slithir.variables.temporary import TemporaryVariable
-from slither.slithir.variables.tuple import TupleVariable
 
 
 class LowLevelCall(Call, OperationWithLValue):
