@@ -24,7 +24,8 @@ from slither.analyses.dataflow.ssa import (
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import SolidityFunction, SolidityVariable
+from slither.core.declarations import SolidityVariable
+from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.variable import Variable
@@ -47,10 +48,10 @@ from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant
 
 if TYPE_CHECKING:
-    from slither.analyses.dataflow.value_analysis import ValueDriver, ValueSummary
+    from slither.analyses.dataflow.value_analysis import ValueDriver
 
 NONZERO_SOURCES = {"msg.sender", "tx.origin", "this"}
-REVERTS = {"revert()", "revert(string)", "throw"}
+REVERTS = {"revert()", "revert(string)", "revert(uint256,uint256)", "throw"}
 CHECKS = {"require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"}
 NEGATED = {
     BinaryType.EQUAL: BinaryType.NOT_EQUAL,
@@ -284,7 +285,7 @@ class FunctionValues:
         self, ir: SolidityCall, values: dict[Variable, AbstractValue]
     ) -> dict[Variable, AbstractValue] | None:
         name = ir.function.name
-        if name in REVERTS:
+        if name in REVERTS or isinstance(ir.function, SolidityCustomRevert):
             return None
         if name in CHECKS and ir.arguments:
             return self.assume(values, ir.arguments[0], True, 0)

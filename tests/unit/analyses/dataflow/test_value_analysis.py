@@ -175,6 +175,13 @@ def _first_return(slither, signature: str):
     return _returned(ValueDriver(), contract.get_function_from_signature(signature))
 
 
+def test_custom_error_and_yul_reverts_end_the_path(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        for signature in ("customError(uint256)", "yulRevert(uint256)"):
+            value = _first_return(slither, signature)
+            assert value is not None and value.nullness is Nullness.NONZERO, signature
+
+
 def test_recursion_widened_above_its_fixpoint_terminates(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(REVERT_SOURCE) as slither:
         value = _first_return(slither, "widenedRecursion(uint256)")
