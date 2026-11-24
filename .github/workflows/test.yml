@@ -72,13 +72,19 @@ jobs:
             popd || exit
           fi
       - name: Install Vyper
+        env:
+          # Slither supports Vyper >= 0.4.0
+          VYPER_VERSION: "0.4.3"
+          VYPER_COMMIT: "bff19ea2"
         run: |
           INSTALLDIR="$RUNNER_TEMP/vyper-install"
+          RELEASE="$VYPER_VERSION+commit.$VYPER_COMMIT"
+          BASE_URL="https://github.com/vyperlang/vyper/releases/download/v$VYPER_VERSION"
           if [[ "$RUNNER_OS" = "Windows" ]]; then
-              URL="https://github.com/vyperlang/vyper/releases/download/v0.3.7/vyper.0.3.7+commit.6020b8bb.windows.exe"
+              URL="$BASE_URL/vyper.$RELEASE.windows.exe"
               FILENAME="vyper.exe"
           elif [[ "$RUNNER_OS" = "Linux" ]]; then
-              URL="https://github.com/vyperlang/vyper/releases/download/v0.3.7/vyper.0.3.7+commit.6020b8bb.linux"
+              URL="$BASE_URL/vyper.$RELEASE.linux"
               FILENAME="vyper"
           else
               echo "Unknown OS"
