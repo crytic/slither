@@ -139,3 +139,44 @@ def test_catch_clause_sees_state_before_try_call(slither_from_solidity_source) -
             if isinstance(ir, Return) and ir.values
         ]
         assert [r.singleton if r is not None else None for r in returned] == [0, 7]
+
+
+REVERT_SOURCE = """
+contract R {
+    error Zero();
+    function customError(uint a) public pure returns (uint) {
+        if (a == 0) revert Zero();
+        return a;
+    }
+    function yulRevert(uint a) public pure returns (uint) {
+        if (a == 0) { assembly { revert(0, 0) } }
+        return a;
+    }
+    function isZero(uint a) internal pure returns (bool) {
+        if (a != 0) { return false; }
+    }
+    function implicitReturn(uint x) public pure returns (uint) {
+        if (!isZero(x)) { return x; }
+        return 1;
+    }
+    function clamp(uint n) internal pure returns (uint) {
+        if (n == 0) return 0;
+        uint r = clamp(n - 1);
+        if (r >= 5) return 5;
+        return r + 1;
+    }
+    function widenedRecursion(uint n) public pure returns (uint) { return clamp(n); }
+}
+"""
+
+
+def _first_return(slither, signature: str):
+    contract = slither.get_contract_from_name("R")[0]
+    return _returned(ValueDriver(), contract.get_function_from_signature(signature))
+
+
+def test_recursion_widened_above_its_fixpoint_terminates(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        value = _first_return(slither, "widenedRecursion(uint256)")
+        assert value is not None and (value.low, value.high) == (0, 5)
+

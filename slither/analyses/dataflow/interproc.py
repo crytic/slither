@@ -149,7 +149,7 @@ class SummaryEngine(Generic[S]):
                 break
             # The approximation the recursive calls of this round read (bottom at first)
             used = self._approx[key]
-            if result == used:
+            if result == used or self.analysis.join_summaries(used, result, False) == used:
                 break
             rounds += 1
             self.stats.recursive_rounds += 1

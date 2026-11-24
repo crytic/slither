@@ -80,3 +80,32 @@ def test_bottom_is_only_built_for_recursive_calls(slither_from_solidity_source) 
         assert analysis.bottoms == 0
         engine.summary(contract.get_function_from_signature("c(uint256)"))
         assert analysis.bottoms == 1
+
+
+class Clamped:
+    """Summary F(x) = min(x + 1, 5) of a recursive function; widening jumps to 100.
+
+    The widened approximation is above the fixpoint, so the next round returns a
+    smaller summary than the one its recursive calls read.
+    """
+
+    def __init__(self) -> None:
+        self.rounds = 0
+
+    def bottom_summary(self, function: Function, context: CallContext) -> int:
+        return 0
+
+    def join_summaries(self, left: int, right: int, widen: bool) -> int:
+        return 100 if widen else max(left, right)
+
+    def summarize(self, engine, function: Function, context: CallContext) -> int:
+        self.rounds += 1
+        assert self.rounds < 20, "the recursive summary did not stabilize"
+        return min(engine.summary(function, context) + 1, 5)
+
+
+def test_recursion_stops_below_a_widened_approximation(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(CALLS) as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        engine = SummaryEngine(Clamped(), k=0)
+        assert engine.summary(contract.get_function_from_signature("a(uint256)")) == 5
