@@ -27,6 +27,10 @@ class EvmUnavailable(Exception):
     """pyrevm is not installed."""
 
 
+class EvmError(Exception):
+    """revm refused to run a transaction: a fault of the harness, not of the program."""
+
+
 @dataclass(frozen=True)
 class EvmOutcome:
     result: TxResult
@@ -109,8 +113,9 @@ class EvmBackend:
         if revert:
             return EvmOutcome(TxResult(False, bytes.fromhex(revert.group(1)), ()), None), b""
         halt = _HALT.search(failure)
-        reason = halt.group(1) if halt else failure
-        return EvmOutcome(TxResult(False, b"", ()), reason), b""
+        if halt is None:
+            raise EvmError(failure)
+        return EvmOutcome(TxResult(False, b"", ()), halt.group(1)), b""
 
     def deploy(self, sender: int, code: bytes, value: int = 0) -> tuple[EvmOutcome, int | None]:
         outcome, address = self._run(
