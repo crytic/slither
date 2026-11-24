@@ -47,6 +47,7 @@ T = TypeVar("T")
 
 LOCATIONS = {"memory", "storage", "calldata", "default", "transient", "reference_to_storage"}
 VISIBILITIES = {"public", "external", "internal", "private"}
+CONTRACT_KINDS = {"contract", "interface", "library"}
 FUNCTION_FLAGS = {
     "view",
     "pure",
@@ -134,6 +135,12 @@ class Parser:
         if self._current.kind is not kind:
             raise self._error(f"expected {what}")
         return self._advance()
+
+    def _expect_word(self, words: set[str], what: str) -> str:
+        token = self._current
+        if token.kind is not TokenKind.IDENT or token.text not in words:
+            raise self._error(f"expected {what} ({', '.join(sorted(words))})")
+        return self._advance().text
 
     def _expect_int(self) -> int:
         return int(self._expect_kind(TokenKind.NUMBER, "an integer").text)
@@ -679,7 +686,7 @@ class Parser:
         name = self._name()
         self._expect(":")
         var_type = self.parse_type()
-        visibility = self._expect_kind(TokenKind.IDENT, "a visibility").text
+        visibility = self._expect_word(VISIBILITIES, "a visibility")
         flags: set[str] = set()
         location: str | None = None
         while self._current.kind is TokenKind.IDENT:
@@ -702,7 +709,7 @@ class Parser:
     def _contract_header(self) -> ContractSyntax:
         start = self._current
         abstract = self._accept("abstract")
-        kind = self._expect_kind(TokenKind.IDENT, "contract, interface or library").text
+        kind = self._expect_word(CONTRACT_KINDS, "a contract kind")
         contract = ContractSyntax(self._name(), kind, start.line, abstract=abstract)
         if self._accept("named"):
             contract.real_name = self._expect_kind(TokenKind.STRING, "the contract's name").text
