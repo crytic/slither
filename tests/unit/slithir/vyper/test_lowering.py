@@ -463,3 +463,23 @@ def f():
         read = next(ir for ir in irs if isinstance(ir, Assignment) and ir.lvalue == stored.rvalue)
         assert irs.index(read) < next(i for i, ir in enumerate(irs) if isinstance(ir, Binary))
 
+
+def test_ternary_on_a_short_circuit_condition(slither_from_vyper_source: VyperSource) -> None:
+    # The condition is itself split (its right operand can revert): the value of the whole
+    # condition still decides between the two branches of the ternary
+    source = """
+items: DynArray[uint256, 3]
+s: int128
+
+@external
+def f(c: bool, x: uint256) -> int128:
+    v: int128 = (self.s // self.s) if (c and (x in self.items)) else self.s
+    return v
+"""
+    with slither_from_vyper_source(source) as sl:
+        function = _function(sl, "f(bool,uint256)")
+        branching = [n for n in function.nodes if n.type == NodeType.IF]
+        assert len(branching) == 3
+        inner = [n for n in branching if n.fathers and n.fathers[0].type == NodeType.IF]
+        assert len(inner) == 2
+        assert inner[0].sons == inner[1].sons and len(inner[0].sons) == 2

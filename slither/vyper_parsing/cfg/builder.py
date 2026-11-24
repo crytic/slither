@@ -523,6 +523,9 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         condition = self._function.new_node(NodeType.IF, src, node.scope)
         condition.add_expression(split.condition)
         finalize_node(condition)
+        if node.type in (NodeType.IF, NodeType.IFLOOP):
+            self._split_branching_node(node, condition, split, src)
+            return
         declaration = node.variable_declaration
         if node.type == NodeType.VARIABLE and declaration is not None:
             condition.add_variable_declaration(declaration)
@@ -532,6 +535,30 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             for e in (split.true_expression, split.false_expression)
         ]
         self._replace_node(node, condition, branches, src)
+
+    def _split_branching_node(
+        self, node: Node, condition: Node, split: SplitTernaryExpression, src: Source
+    ) -> None:
+        """``if (c ? a : b)`` becomes ``if c: (if a) else: (if b)``.
+
+        Both inner branching nodes keep the successors of the original node, so the branch taken
+        still depends on the value of the whole condition.
+        """
+        branches = [
+            self._ternary_branch(node.type, src, node.scope, e)
+            for e in (split.true_expression, split.false_expression)
+        ]
+        for branch in branches:
+            link_nodes(condition, branch)
+        for father in node.fathers:
+            father.replace_son(node, condition)
+            condition.add_father(father)
+        for son in node.sons:
+            son.remove_father(node)
+            for branch in branches:
+                son.add_father(branch)
+                branch.add_son(son)
+        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
 
     def _ternary_branch(
         self, node_type: NodeType, src: Source, scope: Scope | Function, expression: Expression
