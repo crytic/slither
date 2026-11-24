@@ -82,6 +82,104 @@ def _size_in_bits(type_: ElementaryType) -> int:
     return byte_size * 8
 
 
+def _elementary_storage_type(value: object) -> tuple[str, int] | None:
+    """Type name and size in bits of a variable of elementary type"""
+    if isinstance(value, Variable) and isinstance(value.type, ElementaryType):
+        size, _ = value.type.storage_size
+        return value.type.name, size * 8
+    return None
+
+
+def _slot_storage_type_in_expression(
+    exp: Expression | None, var: StateVariable, in_fallback: bool
+) -> tuple[str, int] | None:
+    """Type stored in the constant slot var, as exp reads or writes it, if it does"""
+    # Look for use of the common OpenZeppelin StorageSlot library
+    for getter, found in _STORAGE_SLOT_GETTERS.items():
+        if f"{getter}({var.name})" in str(exp):
+            return found
+    if isinstance(exp, AssignmentOperation):
+        return _sload_storage_type(exp, var, in_fallback)
+    if isinstance(exp, CallExpression):
+        return _sstore_storage_type(exp, var)
+    return None
+
+
+def _sload_storage_type(
+    exp: AssignmentOperation, var: StateVariable, in_fallback: bool
+) -> tuple[str, int] | None:
+    """Type of a variable assigned in assembly from the constant slot var"""
+    right = exp.expression_right
+    if not (
+        isinstance(exp.expression_left, Identifier)
+        and isinstance(right, CallExpression)
+        and "sload" in str(right.called)
+        and str(right.arguments[0]) == str(var.expression)
+    ):
+        return None
+    if in_fallback:
+        return "address", 160
+    return _elementary_storage_type(exp.expression_left.value)
+
+
+def _sstore_storage_type(exp: CallExpression, var: StateVariable) -> tuple[str, int] | None:
+    """Type of a variable stored in assembly to the constant slot var"""
+    if "sstore" not in str(exp.called) or len(exp.arguments) < 2:
+        return None
+    slot, stored = exp.arguments[0], exp.arguments[1]
+    if not (
+        isinstance(slot, Identifier)
+        and isinstance(stored, Identifier)
+        and isinstance(slot.value, Variable)
+        and str(slot.value.expression) == str(var.expression)
+    ):
+        return None
+    return _elementary_storage_type(stored.value)
+
+
+_STORAGE_SLOT_GETTERS: dict[str, tuple[str, int]] = {
+    "getAddressSlot": ("address", 160),
+    "getBooleanSlot": ("bool", 1),
+    "getBytes32Slot": ("bytes32", 256),
+    "getUint256Slot": ("uint256", 256),
+}
+
+
+def _literal_value_as(
+    value: int | str | bytes, type_name: str
+) -> int | bool | str | ChecksumAddress | None:
+    """Value of a folded constant literal, as read-storage reports a value of type_name"""
+    if "int" in type_name:
+        return _int_literal(value)
+    if type_name == "bool":
+        return value.lower() == "true" if isinstance(value, str) else bool(value)
+    if type_name == "address":
+        return _address_literal(value)
+    if "bytes" in type_name:
+        return _bytes_literal(value)
+    return str(value)
+
+
+def _int_literal(value: int | str | bytes) -> int:
+    if isinstance(value, bytes):
+        return int.from_bytes(value, "big")
+    return int(value) if isinstance(value, str) else value
+
+
+def _bytes_literal(value: int | str | bytes) -> str:
+    if isinstance(value, bytes):
+        return "0x" + value.hex()
+    return value if isinstance(value, str) else hex(value)
+
+
+def _address_literal(value: int | str | bytes) -> ChecksumAddress | None:
+    if not value:
+        return None
+    if isinstance(value, (str, bytes)):
+        return to_checksum_address(value)
+    return to_checksum_address(hex(value))
+
+
 class RpcInfo:
     def __init__(self, rpc_url: str, block: BlockIdentifier = "latest") -> None:
         assert isinstance(block, int) or block in [
@@ -359,28 +457,9 @@ class SlitherReadStorage:
                 exp = ConstantFolding(exp, type_str).result()
 
             if isinstance(exp, Literal):
-                value = exp.value
                 if isinstance(type_, ElementaryType):
-                    type_name = type_.name
-                    # Handle different types
-                    if "int" in type_name:
-                        if isinstance(value, bytes):
-                            return int.from_bytes(value, "big")
-                        return int(value) if isinstance(value, str) else value
-                    if type_name == "bool":
-                        return value.lower() == "true" if isinstance(value, str) else bool(value)
-                    if type_name == "address":
-                        if not value:
-                            return None
-                        if isinstance(value, (str, bytes)):
-                            return to_checksum_address(value)
-                        return to_checksum_address(hex(value))
-                    if "bytes" in type_name:
-                        if isinstance(value, bytes):
-                            return "0x" + value.hex()
-                        return value if isinstance(value, str) else hex(value)
-                    return str(value)
-                return str(value)
+                    return _literal_value_as(exp.value, type_.name)
+                return str(exp.value)
         except NotConstant:
             logger.debug(f"Could not fold constant {var.name}: expression is not constant")
         except (ValueError, TypeError, AttributeError) as e:
@@ -503,8 +582,6 @@ class SlitherReadStorage:
             size (int): The type's size in bits.
         """
         assert var.is_constant and var.type == ElementaryType("bytes32")
-        storage_type = None
-        size = None
         funcs = []
         for c in self.contracts:
             c_funcs = c.get_functions_reading_from_variable(var)
@@ -524,46 +601,10 @@ class SlitherReadStorage:
                 if size <= 32:
                     return str(ret), size * 8
             for node in func.all_nodes():
-                exp = node.expression
-                # Look for use of the common OpenZeppelin StorageSlot library
-                if f"getAddressSlot({var.name})" in str(exp):
-                    return "address", 160
-                if f"getBooleanSlot({var.name})" in str(exp):
-                    return "bool", 1
-                if f"getBytes32Slot({var.name})" in str(exp):
-                    return "bytes32", 256
-                if f"getUint256Slot({var.name})" in str(exp):
-                    return "uint256", 256
-                # Look for variable assignment in assembly loaded from a hardcoded slot
-                if (
-                    isinstance(exp, AssignmentOperation)
-                    and isinstance(exp.expression_left, Identifier)
-                    and isinstance(exp.expression_right, CallExpression)
-                    and "sload" in str(exp.expression_right.called)
-                    and str(exp.expression_right.arguments[0]) == str(var.expression)
-                ):
-                    if func.is_fallback:
-                        return "address", 160
-                    left = exp.expression_left.value
-                    if isinstance(left, Variable) and isinstance(left.type, ElementaryType):
-                        storage_type = left.type.name
-                        size, _ = left.type.storage_size
-                        return storage_type, size * 8
-                # Look for variable storage in assembly stored to a hardcoded slot
-                if (
-                    isinstance(exp, CallExpression)
-                    and "sstore" in str(exp.called)
-                    and isinstance(exp.arguments[0], Identifier)
-                    and isinstance(exp.arguments[1], Identifier)
-                    and isinstance(exp.arguments[0].value, Variable)
-                    and str(exp.arguments[0].value.expression) == str(var.expression)
-                ):
-                    stored = exp.arguments[1].value
-                    if isinstance(stored, Variable) and isinstance(stored.type, ElementaryType):
-                        storage_type = stored.type.name
-                        size, _ = stored.type.storage_size
-                        return storage_type, size * 8
-        return storage_type, size
+                found = _slot_storage_type_in_expression(node.expression, var, func.is_fallback)
+                if found is not None:
+                    return found
+        return None, None
 
     def walk_slot_info(self, func: Callable[[SlotInfo], None]) -> None:
         stack: list[SlotInfo | Elem] = list(self.slot_info.values())
