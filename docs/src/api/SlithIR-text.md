@@ -3,8 +3,10 @@
 SlithIR can be printed as text, parsed back, and loaded into Slither without a compiler:
 
 ```bash
-slither contract.sol --print slithir-text > contract.slithir   # dump the IR
-slither contract.slithir                                          # analyze IR, no solc involved
+# dump the IR (the printer writes to the log, so take its text from the JSON output)
+slither contract.sol --print slithir-text --json - \
+  | jq -r '.results.printers[0].description' > contract.slithir
+slither contract.slithir   # analyze the IR, no compiler involved
 ```
 
 ```python
@@ -14,12 +16,12 @@ text = print_compilation_unit(compilation_unit, ssa=False)  # ssa=True adds the 
 unit = build_compilation_unit(text)                          # a SlitherCompilationUnit
 ```
 
-The pipeline has explicit stages: source -> compiler AST -> (solc_parsing, lowering) -> SlithIR ->
-analyses. Loading text enters at the SlithIR stage: the builder creates the contracts, state
-variables, functions, CFG nodes and operations the text describes, then runs the same passes as the
-Solidity frontend (read/write sets, dominators, SSA unless the text provides it, data dependency).
-Objects get source mappings into the text, so detector results point at lines of the `.slithir`
-file. Nodes built from text have no expression (`node.expression` is `None`).
+The pipeline has explicit stages (see [Architecture](./Architecture.md)): source -> compiler AST
+-> (solc_parsing, lowering) -> SlithIR -> SSA -> analyses. Loading text enters at the SlithIR
+stage: the builder creates the contracts, state variables, functions, CFG nodes and operations the
+text describes, then runs the same passes as the Solidity frontend (read/write sets, dominators,
+SSA unless the text provides it, data dependency). Objects get source mappings into the text, so
+detector results point at lines of the `.slithir` file. Nodes built from text have no expression (`node.expression` is `None`).
 
 Printing and parsing are inverses: for every unit of the solc parsing test corpus,
 `print(build(print(unit))) == print(unit)` and the rebuilt IR is structurally equal to the
@@ -163,8 +165,8 @@ real name in the header (`contract Lib$1 named "Lib"`).
 | Catch | `[LV =] CATCH Error`, `CATCH Panic`, `CATCH any`: entry of a catch clause, LV receives the decoded revert data |
 | Nop | `NOP` |
 
-Optional fields (`nargs` when the argument count differs from the arguments, `call_id`,
-`names(...)` for named arguments) are printed only when set.
+Optional fields (`nargs` when the argument count differs from the arguments, `names(...)` for
+named arguments) are printed only when set.
 
 ## SSA
 

@@ -27,8 +27,9 @@ Slither allows printing contracts information through its printers.
 | 23  | `require`           | [Print the require and assert calls of each function](#require)                                                  |
 | 24  | `slithir`           | [Print the slithIR representation of the functions](#slithir)                                                    |
 | 25  | `slithir-ssa`       | [Print the slithIR representation of the functions](#slithir-ssa)                                                |
-| 26  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
-| 27  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
+| 26  | `slithir-text`      | [Print the SlithIR in the text format that Slither loads back](#slithir-text)                                    |
+| 27  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
+| 28  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
 
 Several printers require xdot installed for visualization:
 
@@ -472,6 +473,18 @@ Contract MyContract
 `slither file.sol --print slithir-ssa`
 
 Print the slithIR representation of the functions (SSA version)
+
+## SlithIR text
+
+`slither file.sol --print slithir-text`
+
+Print the SlithIR of the compilation units in the [SlithIR text format](../api/SlithIR-text.md),
+which `slither file.slithir` analyzes without a compiler. The text is in the printer's log
+message, and in its `description` in the JSON output:
+
+```
+slither file.sol --print slithir-text --json - | jq -r '.results.printers[0].description' > file.slithir
+```
 
 ## Variable order
 
