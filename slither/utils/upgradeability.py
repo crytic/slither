@@ -5,6 +5,7 @@ from slither.core.declarations import (
     Function,
     SolidityVariable,
 )
+from slither.core.expressions.expression import Expression
 from slither.core.expressions import (
     Literal,
     Identifier,
@@ -23,6 +24,7 @@ from slither.slithir.operations import (
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
 from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
+from slither.utils.source_mapping import source_of
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 
@@ -83,14 +85,9 @@ def compare(
 
     order_vars1 = v1.storage_variables_ordered + v1.transient_variables_ordered
     order_vars2 = v2.storage_variables_ordered + v2.transient_variables_ordered
-    func_sigs1 = [function.solidity_signature for function in v1.functions]
-    func_sigs2 = [function.solidity_signature for function in v2.functions]
-
     missing_vars_in_v2: list[StateVariable] = []
     new_variables: list[StateVariable] = []
     tainted_variables: list[StateVariable] = []
-    new_functions: list[Function] = []
-    modified_functions: list[Function] = []
     tainted_functions: list[Function] = []
 
     # Since this is not a detector, include any missing variables in the v2 contract
@@ -98,24 +95,11 @@ def compare(
         missing_vars_in_v2.extend(get_missing_vars(v1, v2))
 
     # Find all new and modified functions in the v2 contract
-    new_modified_functions: list[Function] = []
-    new_modified_function_vars: list[StateVariable] = []
-    for sig in func_sigs2:
-        function = v2.get_function_from_signature(sig)
-        orig_function = v1.get_function_from_signature(sig)
-        if function is None:
-            # sig comes from v2.functions
-            continue
-        if sig not in func_sigs1 or orig_function is None:
-            new_modified_functions.append(function)
-            new_functions.append(function)
-            new_modified_function_vars += function.all_state_variables_written()
-        elif not function.is_constructor_variables and is_function_modified(
-            orig_function, function
-        ):
-            new_modified_functions.append(function)
-            modified_functions.append(function)
-            new_modified_function_vars += function.all_state_variables_written()
+    new_functions, modified_functions = _new_and_modified_functions(v1, v2)
+    new_modified_functions = new_functions + modified_functions
+    new_modified_function_vars = [
+        var for function in new_modified_functions for var in function.all_state_variables_written()
+    ]
 
     # Find all unmodified functions that call a modified function or read/write the
     # same state variable(s) as a new/modified function, i.e., tainted functions
@@ -165,6 +149,29 @@ def compare(
         tainted_functions,
         tainted_contracts,
     )
+
+
+def _new_and_modified_functions(
+    v1: Contract, v2: Contract
+) -> tuple[list[Function], list[Function]]:
+    """Functions of v2 that are new, and that are modified since v1"""
+    func_sigs2 = [function.solidity_signature for function in v2.functions]
+    new_functions: list[Function] = []
+    modified_functions: list[Function] = []
+    for sig in func_sigs2:
+        function = v2.get_function_from_signature(sig)
+        orig_function = v1.get_function_from_signature(sig)
+        if function is None:
+            # sig comes from v2.functions
+            continue
+        # orig_function is None when v1 has no function with this signature
+        if orig_function is None:
+            new_functions.append(function)
+        elif not function.is_constructor_variables and is_function_modified(
+            orig_function, function
+        ):
+            modified_functions.append(function)
+    return new_functions, modified_functions
 
 
 def tainted_external_contracts(funcs: list[Function]) -> list[TaintedExternalContract]:
@@ -333,11 +340,7 @@ def is_function_modified(f1: Function, f2: Function) -> bool:
         True if the functions differ, otherwise False
     """
     # If the function content hashes are the same, no need to investigate the function further
-    if (
-        f1.source_mapping is not None
-        and f2.source_mapping is not None
-        and f1.source_mapping.content_hash == f2.source_mapping.content_hash
-    ):
+    if source_of(f1).content_hash == source_of(f2).content_hash:
         return False
     # If the hashes differ, it is possible a change in a name or in a comment could be the only difference
     # So we need to resort to walking through the CFG and comparing the IR operations
@@ -436,13 +439,9 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
     if fallback is None:
         return None
     for node in fallback.all_nodes():
-        for ir in node.irs:
-            if (
-                isinstance(ir, LowLevelCall)
-                and ir.function_name == "delegatecall"
-                and isinstance(ir.destination, Variable)
-            ):
-                delegate = ir.destination
+        ir_delegate = _delegatecall_destination_in_irs(node)
+        if ir_delegate is not None:
+            delegate = ir_delegate
         if delegate is not None:
             break
         if (
@@ -452,30 +451,47 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
         ):
             delegate = extract_delegate_from_asm(proxy, node)
         elif node.type == NodeType.EXPRESSION:
-            expression = node.expression
-            if isinstance(expression, AssignmentOperation):
-                expression = expression.expression_right
+            dest = _delegatecall_destination(node.expression)
+            if isinstance(dest, Identifier):
+                delegate = dest.value if isinstance(dest.value, Variable) else None
+                break
             if (
-                isinstance(expression, CallExpression)
-                and "delegatecall" in str(expression.called)
-                and len(expression.arguments) > 1
-            ):
-                dest = expression.arguments[1]
-                if isinstance(dest, CallExpression) and "sload" in str(dest.called):
-                    dest = dest.arguments[0]
-                if isinstance(dest, Identifier):
-                    delegate = dest.value if isinstance(dest.value, Variable) else None
-                    break
-                if (
-                    isinstance(dest, Literal)
-                    and isinstance(dest.value, str)
-                    and len(dest.value) == 66
-                ):  # 32 bytes = 64 chars + "0x" = 66 chars
-                    # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
-                    # so create a new StateVariable to represent it.
-                    delegate = create_state_variable_from_slot(dest.value)
-                    break
+                isinstance(dest, Literal) and isinstance(dest.value, str) and len(dest.value) == 66
+            ):  # 32 bytes = 64 chars + "0x" = 66 chars
+                # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
+                # so create a new StateVariable to represent it.
+                delegate = create_state_variable_from_slot(dest.value)
+                break
     return delegate
+
+
+def _delegatecall_destination_in_irs(node: Node) -> Variable | None:
+    """Variable passed as destination to the last delegatecall of the node's IR"""
+    delegate: Variable | None = None
+    for ir in node.irs:
+        if (
+            isinstance(ir, LowLevelCall)
+            and ir.function_name == "delegatecall"
+            and isinstance(ir.destination, Variable)
+        ):
+            delegate = ir.destination
+    return delegate
+
+
+def _delegatecall_destination(expression: Expression | None) -> Expression | None:
+    """Destination argument of a delegatecall expression (the slot when loaded with sload)"""
+    if isinstance(expression, AssignmentOperation):
+        expression = expression.expression_right
+    if not (
+        isinstance(expression, CallExpression)
+        and "delegatecall" in str(expression.called)
+        and len(expression.arguments) > 1
+    ):
+        return None
+    dest = expression.arguments[1]
+    if isinstance(dest, CallExpression) and "sload" in str(dest.called):
+        dest = dest.arguments[0]
+    return dest
 
 
 def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None:
