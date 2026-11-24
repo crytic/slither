@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType, link_nodes
 from slither.core.cfg.scope import Scope
+from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.expressions.assignment_operation import (
     AssignmentOperation,
@@ -530,7 +531,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         self._replace_node(node, condition, branches, src)
 
     def _ternary_branch(
-        self, node_type: NodeType, src: Source, scope: Scope, expression: Expression
+        self, node_type: NodeType, src: Source, scope: Scope | Function, expression: Expression
     ) -> Node:
         branch = self._function.new_node(node_type, src, scope)
         branch.add_expression(expression)
