@@ -7,6 +7,7 @@ def get(expression: Expression) -> str:
     val = expression.context["ExpressionPrinter"]
     # we delete the item to reduce memory use
     del expression.context["ExpressionPrinter"]
+    assert isinstance(val, str)
     return val
 
 
@@ -20,7 +21,7 @@ class ExpressionPrinter(ExpressionVisitor):
         super().__init__(expression)
 
     def result(self) -> str:
-        if not self._result:
+        if self._result is None or self._result == "":
             self._result = get(self.expression)
         return self._result
 

@@ -63,7 +63,7 @@ class ExpressionVisitor:
 
     # visit an expression
     # call pre_visit, visit_expression_name, post_visit
-    def _visit_expression(self, expression: Expression) -> None:
+    def _visit_expression(self, expression: Expression | None) -> None:
         self._pre_visit(expression)
 
         if expression is not None:
@@ -143,7 +143,7 @@ class ExpressionVisitor:
 
     # pre visit
 
-    def _pre_visit(self, expression: Expression) -> None:
+    def _pre_visit(self, expression: Expression | None) -> None:
         if isinstance(expression, AssignmentOperation):
             self._pre_assignement_operation(expression)
 
@@ -246,7 +246,7 @@ class ExpressionVisitor:
 
     # post visit
 
-    def _post_visit(self, expression: Expression) -> None:
+    def _post_visit(self, expression: Expression | None) -> None:
         if isinstance(expression, AssignmentOperation):
             self._post_assignement_operation(expression)
 
