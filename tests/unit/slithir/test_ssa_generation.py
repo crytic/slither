@@ -35,6 +35,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.utils.ssa import is_used_later
+from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -245,6 +246,8 @@ def verify_properties_hold(slither: Slither) -> None:
         ssa_basic_properties(func)
         ssa_phi_node_properties(func)
         dominance_properties(func)
+        violations = verify_function_ssa(func)
+        assert not violations, "\n".join(str(v) for v in violations)
 
     def verify(slither: Slither) -> None:
         for cu in slither.compilation_units:

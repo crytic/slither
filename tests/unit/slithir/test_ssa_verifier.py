@@ -1,0 +1,110 @@
+"""Tests for the SlithIR SSA verifier: it accepts well-formed SSA and reports each violation"""
+
+from slither import Slither
+from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations import Function
+from slither.slithir.operations import Assignment, Return
+from slither.slithir.utils.ssa_verifier import verify_function_ssa
+from slither.slithir.utils.utils import RVALUE
+from slither.slithir.variables import LocalIRVariable
+
+SOURCE = """
+contract C {
+    function f(uint n) public returns (uint) {
+        uint s = 0;
+        for (uint i = 0; i < n; i++) {
+            s += i;
+        }
+        return s;
+    }
+}
+"""
+
+
+def _function(slither: Slither) -> Function:
+    return slither.get_contract_from_name("C")[0].functions[0]
+
+
+def _node(function: Function, node_type: NodeType) -> Node:
+    return next(n for n in function.nodes if n.type == node_type)
+
+
+def _kinds(function: Function) -> set[str]:
+    return {violation.kind for violation in verify_function_ssa(function)}
+
+
+def _return(function: Function) -> Return:
+    return next(ir for n in function.nodes for ir in n.irs_ssa if isinstance(ir, Return))
+
+
+def _replace_returned_value(function: Function, value: LocalIRVariable) -> None:
+    ret = _return(function)
+    values: list[RVALUE] = [value]
+    replacement = Return(values)
+    replacement.set_node(ret.node)
+    ret.node.irs_ssa = [replacement if ir is ret else ir for ir in ret.node.irs_ssa]
+
+
+def _initial_version(function: Function) -> LocalIRVariable:
+    """The version of s assigned before the loop"""
+    node = _node(function, NodeType.VARIABLE)
+    assignment = next(ir for ir in node.irs_ssa if isinstance(ir, Assignment))
+    assert isinstance(assignment.lvalue, LocalIRVariable)
+    return assignment.lvalue
+
+
+def test_well_formed_ssa_has_no_violation(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        assert verify_function_ssa(_function(slither)) == []
+
+
+def test_stale_version_is_reported(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        _replace_returned_value(f, _initial_version(f))
+        assert _kinds(f) == {"stale-version"}
+
+
+def test_undefined_version_is_reported(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        [returned] = _return(f).values
+        assert isinstance(returned, LocalIRVariable)
+        missing = LocalIRVariable(returned)
+        missing.index = 99
+        _replace_returned_value(f, missing)
+        assert _kinds(f) == {"undefined-version"}
+
+
+def test_multiple_definitions_are_reported(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        node = _node(f, NodeType.VARIABLE)
+        assignment = next(ir for ir in node.irs_ssa if isinstance(ir, Assignment))
+        node.add_ssa_ir(assignment)
+        assert "multiple-definitions" in _kinds(f)
+
+
+def test_wrong_block_arguments_are_reported(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        header = _node(f, NodeType.IFLOOP)
+        entry_side = next(father for father in header.fathers if father.type != NodeType.EXPRESSION)
+        args = entry_side.ssa_jump_args(header)
+        assert args is not None
+        entry_side.set_ssa_jump_args(header, args[:-1])
+        assert "block-argument" in _kinds(f)
+
+
+def test_missing_merge_is_reported(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        end_loop = _node(f, NodeType.ENDLOOP)
+        header = _node(f, NodeType.IFLOOP)
+        # Read s at the loop exit as if no merge existed at the loop header
+        assert end_loop in header.sons
+        [s_param] = [p for p in header.ssa_block_params if p.name == "s"]
+        header.set_ssa_block_params([p for p in header.ssa_block_params if p is not s_param])
+        header.irs_ssa = [ir for ir in header.irs_ssa if getattr(ir, "lvalue", None) is not s_param]
+        _replace_returned_value(f, _initial_version(f))
+        assert "missing-merge" in _kinds(f)
