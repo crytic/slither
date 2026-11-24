@@ -198,6 +198,33 @@ def call_site_state_reads(ir: StorageCall) -> frozenset[StateVariable]:
     return _call_site_locations(ir, writes=False)
 
 
+def call_state_variable_nodes(
+    ir: StorageCall,
+) -> tuple[dict[StateVariable, set[Node]], dict[StateVariable, set[Node]]]:
+    """
+    (reads, writes): the state variables accessed by the callee of ir and its transitive
+    callees, with the nodes accessing them. Accesses through storage parameters are
+    limited to the state variables reachable from the arguments of this call site.
+    """
+    reads: dict[StateVariable, set[Node]] = defaultdict(set)
+    writes: dict[StateVariable, set[Node]] = defaultdict(set)
+    callee = storage_callee(ir)
+    if callee is None:
+        return reads, writes
+    nodes = callee.all_nodes()
+    allowed_reads = set(call_site_state_reads(ir))
+    allowed_writes = set(call_site_state_writes(ir))
+    for function in {node.function for node in nodes}:
+        allowed_reads |= set(context_free_state_variables_read(function))
+        allowed_writes |= set(context_free_state_variables_written(function))
+    for node in nodes:
+        for variable in set(node.state_variables_read) & allowed_reads:
+            reads[variable].add(node)
+        for variable in set(node.state_variables_written) & allowed_writes:
+            writes[variable].add(node)
+    return reads, writes
+
+
 def context_free_state_variables_written(function: Function) -> list[StateVariable]:
     """
     State variables written by function whatever the arguments of its storage parameters.

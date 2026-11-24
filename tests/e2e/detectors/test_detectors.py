@@ -92,6 +92,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.ReentrancyBenign,
+        "storage_pointer_library.sol",
+        "0.8.2",
+    ),
+    Test(
         all_detectors.ReentrancyReadBeforeWritten,
         "reentrancy-write.sol",
         "0.4.25",
@@ -119,6 +124,11 @@ ALL_TESTS = [
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
         "comment.sol",
+        "0.8.2",
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "storage_pointer_library.sol",
         "0.8.2",
     ),
     Test(
