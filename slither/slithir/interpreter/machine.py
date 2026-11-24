@@ -43,6 +43,8 @@ class ContractInstance:
     address: int
     storage: Storage = field(default_factory=Storage)
     immutables: dict[StateVariable, Value] = field(default_factory=dict)
+    # False while the constructor runs: the account has no code yet
+    deployed: bool = True
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,11 @@ def create_address(sender: int, nonce: int) -> int:
 
 class World:
     """Accounts known to the interpreter."""
+
+    def code_at(self, address: int) -> ContractInstance | None:
+        """The contract deployed at `address`, None for accounts without code."""
+        instance = self.instances.get(address)
+        return instance if instance is not None and instance.deployed else None
 
     def __init__(self) -> None:
         self.instances: dict[int, ContractInstance] = {}

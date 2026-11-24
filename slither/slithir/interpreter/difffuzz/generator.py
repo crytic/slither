@@ -37,7 +37,7 @@ class GeneratorOptions:
     """Knobs for the generated programs."""
 
     calls_in_expressions: bool = True
-    side_effects_in_short_circuit: bool = False
+    side_effects_in_short_circuit: bool = True
     max_depth: int = 3
 
 
@@ -240,7 +240,9 @@ class ProgramGenerator:
     def bool_expr(self, scope: Scope, depth: int) -> str:
         if depth <= 0:
             return self.leaf("bool", scope)
-        kind = self.rng.choice(["compare", "compare", "not", "and", "or", "leaf"])
+        kind = self.rng.choice(["compare", "compare", "not", "and", "or", "call", "leaf"])
+        if kind == "call":
+            return self.call_expr("bool", scope, depth)
         if kind == "compare":
             t = self.rng.choice(INTS + FIXED_BYTES)
             op = self.rng.choice(["<", ">", "<=", ">=", "==", "!="])
@@ -431,6 +433,41 @@ class ProgramGenerator:
         body = self.nested(scope, depth, self.rng.randint(1, 3), in_unchecked=True)
         return ["unchecked {", *body, "}"]
 
+    def memory_array(self, scope: Scope, depth: int) -> list[str]:
+        name = self.fresh("arr")
+        length = self.rng.randint(0, 3)
+        lines = [f"{self.dyn_elem}[] memory {name} = new {self.dyn_elem}[]({length});"]
+        if length:
+            index = self.rng.randrange(length)
+            lines.append(f"{name}[{index}] = {self.expr(self.dyn_elem, scope, depth)};")
+        lines.append(f"dyn = {name};" if self.rng.random() < 0.6 else f"{name} = dyn;")
+        return lines
+
+    def hashing(self, scope: Scope, depth: int) -> list[str]:
+        first, second = self.value_type(), self.value_type()
+        a = self.typed(self.expr(first, scope, 1), first)
+        b = self.typed(self.expr(second, scope, 1), second)
+        roll = self.rng.random()
+        if roll < 0.4:
+            return [f"trace ^= uint256(keccak256(abi.encodePacked({a}, {b})));"]
+        if roll < 0.7:
+            return [f"bs = abi.encode({a}, {b});"]
+        return [f'str = string(abi.encodePacked(str, "{self.rng.choice(["", "y", "yz"])}"));']
+
+    def external_call(self, scope: Scope, depth: int) -> list[str]:
+        argument = self.typed(self.expr("uint256", scope, 1), "uint256")
+        if self.version < (0, 6, 0) or self.rng.random() < 0.4:
+            return [f"trace += this.ext({argument});"]
+        return [
+            f"try this.ext({argument}) returns (uint256 r) {{",
+            "    trace ^= r;",
+            "} catch Error(string memory m) {",
+            "    str = m;",
+            "} catch (bytes memory d) {",
+            "    bs = d;",
+            "}",
+        ]
+
     def call_statement(self, scope: Scope, depth: int) -> list[str]:
         if not self.helpers:
             return []
@@ -452,6 +489,9 @@ class ProgramGenerator:
             (self.struct_ops, 2),
             (self.unchecked_block, 2),
             (self.call_statement, 1),
+            (self.memory_array, 1),
+            (self.hashing, 1),
+            (self.external_call, 1),
         ]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
@@ -561,6 +601,18 @@ class ProgramGenerator:
             ]
         for index in range(self.rng.randint(1, 3)):
             members += self.helper(index)
+        members += [
+            "function hb(uint8 a) internal returns (bool) {",
+            "    trace = trace * 11 + a;",
+            "    return a % 2 == 0;",
+            "}",
+            "function ext(uint256 x) external returns (uint256) {",
+            '    require(x % 5 != 0, "ext");',
+            "    trace = trace * 13 + 1;",
+            "    return x * 2;",
+            "}",
+        ]
+        self.helpers.append(("hb", "uint8", "bool"))
         constructor_scope = Scope()
         visibility = " public" if self.version < (0, 7, 0) else ""
         members.append(f"constructor(){visibility} {{")

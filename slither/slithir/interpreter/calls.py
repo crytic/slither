@@ -179,7 +179,7 @@ def _external_call(
     name, params, returns = _signature_types(target)
     args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
     data = selector_of(name, params) + abi_encode(args, params)
-    if destination not in interp.world.instances:
+    if interp.world.code_at(destination) is None:
         raise Revert(b"", "call to an account without code")
     message = Message(
         frame.instance.address, _value_of(interp, frame, ir.call_value), data, frame.message.origin
@@ -237,7 +237,7 @@ def _send(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     destination = interp.read(frame, ir.destination)
     if not isinstance(destination, int):
         raise Unsupported(f"send to {destination!r}")
-    if destination in interp.world.instances:
+    if interp.world.code_at(destination) is not None:
         raise Unsupported("send/transfer to a contract (2300 gas stipend is not modelled)")
     value = _value_of(interp, frame, ir.call_value)
     message = Message(frame.instance.address, value, b"", frame.message.origin)

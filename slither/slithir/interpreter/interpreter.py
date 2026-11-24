@@ -136,7 +136,7 @@ class Interpreter:
         snapshot = self.world.snapshot()
         if not self.world.transfer(message.sender, to, message.value):
             return False, b""
-        instance = self.world.instances.get(to)
+        instance = self.world.code_at(to)
         if instance is None:
             return True, b""
         try:
@@ -149,7 +149,7 @@ class Interpreter:
         self, instance: ContractInstance, message: Message, to: int
     ) -> tuple[bool, bytes]:
         """Run the code at `to` on the storage of `instance`, keeping the message."""
-        code = self.world.instances.get(to)
+        code = self.world.code_at(to)
         if code is None:
             return True, b""
         view = ContractInstance(code.contract, instance.address, instance.storage, code.immutables)
@@ -162,7 +162,7 @@ class Interpreter:
 
     def runtime_code(self, address: int) -> bytes:
         """Deployed code of an account (empty for accounts without code)."""
-        instance = self.world.instances.get(address)
+        instance = self.world.code_at(address)
         if instance is None:
             return b""
         if any(v.is_immutable for v in instance.contract.state_variables):
@@ -177,13 +177,14 @@ class Interpreter:
         self, contract: Contract, args: list[Value], message: Message, address: int
     ) -> tuple[bool, bytes]:
         snapshot = self.world.snapshot()
-        instance = ContractInstance(contract, address)
+        instance = ContractInstance(contract, address, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1
         try:
             if not self.world.transfer(message.sender, address, message.value):
                 raise Revert(b"", "insufficient balance")
             self.construct(instance, args, message)
+            instance.deployed = True
             return True, b""
         except (Revert, Panic) as error:
             self.world.restore(snapshot)

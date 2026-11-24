@@ -208,7 +208,8 @@ def _code_hash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     address = _int(args[0])
     code = interp.runtime_code(address)
     world = interp.world
-    if not code and not world.balances.get(address) and not world.nonces.get(address):
+    exists = world.balances.get(address, 0) > 0 or world.nonces.get(address, 0) > 0
+    if not code and not exists:
         return bytes(32)
     return keccak(code)
 

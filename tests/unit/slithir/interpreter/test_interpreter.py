@@ -295,3 +295,29 @@ def test_builtins_and_low_level_calls(slither_from_solidity_source) -> None:
         assert c.returns("sizes()", [], [], ["bool", "uint256"]) == (True, 0)
         assert c.returns("constants()", [], [], ["uint256", "uint256"]) == (10**18 + 1, 2)
         assert c.call("popUnchecked()").output == panic_data(0x31)
+
+
+CONSTRUCTION = """
+contract Building {
+    uint256 public sizeInConstructor = 7;
+    bool public lowLevelOk;
+    constructor() {
+        sizeInConstructor = address(this).code.length;
+        (lowLevelOk, ) = address(this).call(abi.encodeWithSignature("ping()"));
+    }
+    function ping() external pure returns (uint256) { return 1; }
+}
+contract SelfCall {
+    constructor() { this.ping(); }
+    function ping() external pure returns (uint256) { return 1; }
+}
+"""
+
+
+def test_contract_has_no_code_during_construction(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(CONSTRUCTION, "0.8.19") as slither:
+        building = Deployed(slither, "Building")
+        assert building.deployment.success
+        assert building.returns("sizeInConstructor()", [], [], ["uint256"]) == (0,)
+        assert building.returns("lowLevelOk()", [], [], ["bool"]) == (True,)
+        assert not Deployed(slither, "SelfCall").deployment.success
