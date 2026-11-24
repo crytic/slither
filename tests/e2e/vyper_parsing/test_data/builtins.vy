@@ -1,16 +1,16 @@
+# pragma version ^0.4.0
 
 @payable
 @external
 def test_builtins():
     a: address = block.coinbase
-    b: uint256 = block.difficulty
-    c: uint256 = block.prevrandao
+    c: bytes32 = block.prevrandao
     d: uint256 = block.number
     e: bytes32 = block.prevhash
     f: uint256 = block.timestamp
     h: bytes32 = convert(chain.id, bytes32)
     i: Bytes[32] = slice(msg.data, 0, 32)
-    j: uint256 = msg.gas
+    j: uint256 = msg.gas + msg.mana + block.gaslimit + block.basefee + block.blobbasefee
     k: address = msg.sender
     l: uint256 = msg.value
     m: address = tx.origin

@@ -1,32 +1,28 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
-from slither.vyper_parsing.ast.types import Arg, Name, AnnAssign, Subscript, Call, Tuple
-from slither.vyper_parsing.type_parsing import parse_type
+from slither.vyper_parsing.ast.types import ASTNode
+from slither.vyper_parsing.type_parsing import parse_annotation
+
+if TYPE_CHECKING:
+    from slither.vyper_parsing.declarations.contract import ContractVyper
 
 
-class LocalVariableVyper:
-    def __init__(self, variable: LocalVariable, variable_data: Arg | AnnAssign | Name) -> None:
-        self._variable: LocalVariable = variable
-
-        if isinstance(variable_data, Arg):
-            self._variable.name = variable_data.arg
-            self._elem_to_parse = variable_data.annotation
-        elif isinstance(variable_data, AnnAssign):
-            self._variable.name = variable_data.target.id
-            self._elem_to_parse = variable_data.annotation
-        else:
-            assert isinstance(variable_data, Name)
-            self._variable.name = variable_data.id
-            self._elem_to_parse = variable_data
-
-        assert isinstance(self._elem_to_parse, (Name, Subscript, Call, Tuple))
-
-        # Vyper does not have data locations or storage pointers.
-        # If this was left as default, reference types would be considered storage by `LocalVariable.is_storage`
-        self._variable.set_location("memory")
-
-    @property
-    def underlying_variable(self) -> LocalVariable:
-        return self._variable
-
-    def analyze(self, contract) -> None:
-        self._variable.type = parse_type(self._elem_to_parse, contract)
+def new_local_variable(
+    name: str, annotation: ASTNode | Type, module: ContractVyper, src: str
+) -> LocalVariable:
+    """
+    Create a typed local variable. Vyper has no storage pointers: locals and arguments are
+    always in memory (``LocalVariable.is_storage`` must be False).
+    """
+    variable = LocalVariable()
+    variable.name = name
+    variable.type = (
+        annotation if isinstance(annotation, Type) else parse_annotation(annotation, module)
+    )
+    variable.set_location("memory")
+    variable.set_offset(src, module.underlying_contract.compilation_unit)
+    return variable

@@ -2,7 +2,8 @@
 from typing import Any
 
 from slither.core.declarations.custom_error import CustomError
-from slither.core.solidity_types import ElementaryType, TypeInformation
+from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types.type import Type
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.exceptions import SlitherException
 
@@ -41,6 +42,7 @@ SOLIDITY_VARIABLES_COMPOSED = {
     # Vyper
     "chain.id": "uint256",
     "block.prevhash": "bytes32",
+    "msg.mana": "uint256",
     "self.balance": "uint256",
 }
 
@@ -97,9 +99,6 @@ SOLIDITY_FUNCTIONS: dict[str, list[str]] = {
     "create_from_blueprint()": [],
     "create_minimal_proxy_to()": [],
     "empty()": [],
-    "convert()": [],
-    "len()": ["uint256"],
-    "method_id()": [],
     "unsafe_sub()": [],
     "unsafe_add()": [],
     "unsafe_div()": [],
@@ -108,18 +107,27 @@ SOLIDITY_FUNCTIONS: dict[str, list[str]] = {
     "max_value()": [],
     "min_value()": [],
     "concat()": [],
-    "ecrecover()": [],
     "isqrt()": [],
-    "range()": [],
     "min()": [],
     "max()": [],
-    "shift()": [],
     "abs()": [],
-    "raw_call()": ["bool", "bytes32"],
-    "_abi_encode()": [],
     "slice()": [],
     "uint2str()": ["string"],
-    "send()": [],
+    "floor()": [],
+    "ceil()": [],
+    "sqrt()": [],
+    "epsilon()": [],
+    "extract32()": [],
+    "ecadd()": [],
+    "ecmul()": [],
+    "raw_revert(bytes)": [],
+    "raw_log()": [],
+    "raw_create()": ["address"],
+    "create_copy_of()": ["address"],
+    "breakpoint()": [],
+    "print()": [],
+    # `x in xs` on a dynamic array
+    "vyper.contains()": ["bool"],
 }
 
 
@@ -206,9 +214,7 @@ class SolidityFunction(SourceMapping):
         assert name in SOLIDITY_FUNCTIONS
         self._name = name
         # Can be TypeInformation if type(address) is used
-        self._return_type: list[TypeInformation | ElementaryType] = [
-            ElementaryType(x) for x in SOLIDITY_FUNCTIONS[self.name]
-        ]
+        self._return_type: list[Type] = [ElementaryType(x) for x in SOLIDITY_FUNCTIONS[self.name]]
 
     @property
     def name(self) -> str:
@@ -219,11 +225,11 @@ class SolidityFunction(SourceMapping):
         return self.name
 
     @property
-    def return_type(self) -> list[TypeInformation | ElementaryType]:
+    def return_type(self) -> list[Type]:
         return self._return_type
 
     @return_type.setter
-    def return_type(self, r: list[TypeInformation | ElementaryType]) -> None:
+    def return_type(self, r: list[Type]) -> None:
         self._return_type = r
 
     def __str__(self) -> str:
@@ -240,7 +246,7 @@ class SolidityCustomRevert(SolidityFunction):
     def __init__(self, custom_error: CustomError) -> None:
         self._name = "revert " + custom_error.solidity_signature
         self._custom_error = custom_error
-        self._return_type: list[TypeInformation | ElementaryType] = []
+        self._return_type: list[Type] = []
 
     @property
     def custom_error(self) -> CustomError:

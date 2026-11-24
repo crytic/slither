@@ -1,0 +1,20 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+self.check_owner()
+
+IRs:
+INTERNAL_CALL, ownable.check_owner()()"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+self._transfer_ownership(new_owner)
+
+IRs:
+INTERNAL_CALL, ownable._transfer_ownership(address)(new_owner)"];
+}

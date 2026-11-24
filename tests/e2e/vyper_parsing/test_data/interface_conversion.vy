@@ -1,3 +1,5 @@
+# pragma version ^0.4.0
+
 interface Test:
     def foo() -> (int128, uint256): nonpayable
 
@@ -15,7 +17,7 @@ def bar():
 
     x: address = 0x0000000000000000000000000000000000000000
     c: uint256 = 0
-    a, c = Test(x).foo()
+    a, c = extcall Test(x).foo()
 
 @external
 def baz():
@@ -25,5 +27,4 @@ def baz():
 
     x: address = 0x0000000000000000000000000000000000000000
     c: uint256 = 0
-    a, c = self.tester.foo()
-
+    a, c = extcall self.tester.foo()

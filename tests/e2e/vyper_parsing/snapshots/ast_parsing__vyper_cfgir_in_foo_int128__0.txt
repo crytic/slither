@@ -1,0 +1,72 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+a = 0
+
+IRs:
+a(int128) := 0(int128)"];
+1->2;
+2[label="Node Type: NEW VARIABLE 2
+
+EXPRESSION:
+b = 0
+
+IRs:
+b(int128) := 0(int128)"];
+2->3;
+3[label="Node Type: IF 3
+
+EXPRESSION:
+x == a || x == b
+
+IRs:
+TMP_22(bool) = x == a
+TMP_23(bool) = x == b
+TMP_24(bool) = TMP_22 || TMP_23
+CONDITION TMP_24"];
+3->5[label="True"];
+3->4[label="False"];
+4[label="Node Type: END_IF 4
+"];
+4->6;
+5[label="Node Type: RETURN 5
+
+EXPRESSION:
+true
+
+IRs:
+RETURN True"];
+6[label="Node Type: IF 6
+
+EXPRESSION:
+x != a && x != b
+
+IRs:
+TMP_25(bool) = x != a
+TMP_26(bool) = x != b
+TMP_27(bool) = TMP_25 && TMP_26
+CONDITION TMP_27"];
+6->8[label="True"];
+6->7[label="False"];
+7[label="Node Type: END_IF 7
+"];
+7->9;
+8[label="Node Type: EXPRESSION 8
+
+EXPRESSION:
+revert(string)(nope)
+
+IRs:
+TMP_28(None) = SOLIDITY_CALL revert(string)(nope)"];
+9[label="Node Type: RETURN 9
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+}

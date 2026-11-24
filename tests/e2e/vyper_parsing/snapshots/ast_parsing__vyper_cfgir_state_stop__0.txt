@@ -1,0 +1,21 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+require(bool)(msg.sender == OWNER)
+
+IRs:
+TMP_7(bool) = msg.sender == OWNER
+TMP_8(None) = SOLIDITY_CALL require(bool)(TMP_7)"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+selfdestruct(address)(OWNER)
+
+IRs:
+TMP_9(None) = SOLIDITY_CALL selfdestruct(address)(OWNER)"];
+}

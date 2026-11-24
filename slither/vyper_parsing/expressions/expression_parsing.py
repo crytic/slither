@@ -1,473 +1,488 @@
-from typing import TYPE_CHECKING
-from collections import deque
+"""
+Lowering of Vyper expressions to Slither expressions.
+
+Types come from the annotations of the Vyper compiler (``ASTNode.vy_type``), and names are
+resolved through the declarations the compiler attached to them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.event import Event
 from slither.core.declarations.solidity_variables import (
+    SOLIDITY_FUNCTIONS,
     SOLIDITY_VARIABLES_COMPOSED,
+    SolidityFunction,
+    SolidityVariable,
     SolidityVariableComposed,
 )
-from slither.core.declarations import SolidityFunction, FunctionContract
+from slither.core.declarations.structure import Structure
+from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
+from slither.core.expressions.conditional_expression import ConditionalExpression
+from slither.core.expressions.expression import Expression
+from slither.core.expressions.identifier import Identifier
+from slither.core.expressions.index_access import IndexAccess
+from slither.core.expressions.literal import Literal
+from slither.core.expressions.member_access import MemberAccess
+from slither.core.expressions.self_identifier import SelfIdentifier
+from slither.core.expressions.tuple_expression import TupleExpression
+from slither.core.expressions.type_conversion import TypeConversion
+from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
+from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
-from slither.core.expressions import (
-    CallExpression,
-    ElementaryTypeNameExpression,
-    Identifier,
-    IndexAccess,
-    Literal,
-    MemberAccess,
-    SelfIdentifier,
-    TupleExpression,
-    TypeConversion,
-    UnaryOperation,
-    UnaryOperationType,
-)
-from slither.core.expressions.assignment_operation import (
-    AssignmentOperation,
-    AssignmentOperationType,
-)
-from slither.core.expressions.binary_operation import (
-    BinaryOperation,
-    BinaryOperationType,
-)
-from slither.core.solidity_types import (
-    ArrayType,
-    ElementaryType,
-    UserDefinedType,
-)
-from slither.core.declarations.contract import Contract
-from slither.vyper_parsing.expressions.find_variable import find_variable
-from slither.vyper_parsing.type_parsing import parse_type
-from slither.all_exceptions import ParsingError
+from slither.core.variables.variable import Variable
+from slither.solc_parsing.exceptions import ParsingError
 from slither.vyper_parsing.ast.types import (
-    Int,
-    Call,
-    Attribute,
-    Name,
-    Tuple,
-    Hex,
-    BinOp,
-    Str,
-    Assert,
-    Compare,
-    UnaryOp,
-    Subscript,
-    NameConstant,
-    VyDict,
-    Bytes,
-    BoolOp,
-    Assign,
-    AugAssign,
-    VyList,
-    Raise,
     ASTNode,
+    Attribute,
+    BinOp,
+    BoolOp,
+    Bytes,
+    Call,
+    Compare,
+    Decimal,
+    ExtCall,
+    Hex,
+    IfExp,
+    Int,
+    Name,
+    NameConstant,
+    Str,
+    Subscript,
+    Tuple,
+    UnaryOp,
+    VyList,
 )
+from slither.vyper_parsing.expressions.context import ExpressionContext
 
 if TYPE_CHECKING:
-    from slither.core.expressions.expression import Expression
+    from slither.vyper_parsing.declarations.contract import ContractVyper
+from slither.vyper_parsing.type_parsing import (
+    DECIMAL_TYPE,
+    is_tuple_structure,
+    type_from_vy,
+    user_type,
+)
+
+_ENVIRONMENT = ("msg", "block", "tx", "chain")
+
+UINT256 = ElementaryType("uint256")
 
 
-def vars_to_typestr(rets: list["Expression"] | None) -> str:
-    if rets is None:
+def uint_literal(value: int) -> Literal:
+    return Literal(str(value), ElementaryType("uint256"))
+
+
+def value_type(node: ASTNode, ctx: ExpressionContext) -> Type | None:
+    if node.vy_type is None:
+        return None
+    return type_from_vy(node.vy_type, ctx.module)
+
+
+def builtin(name: str, return_types: list[Type] | None = None) -> Identifier:
+    """Identifier of a Vyper builtin, typed with the return types the compiler inferred."""
+    function = SolidityFunction(name)
+    if return_types is not None:
+        # Each identifier owns its SolidityFunction, so the types are local to this call
+        function.return_type = return_types
+    return Identifier(function)
+
+
+def type_string(types: list[Type]) -> str:
+    if not types:
         return "tuple()"
-    if len(rets) == 1:
-        return str(rets[0].type)
-    return f"tuple({','.join(str(ret.type) for ret in rets)})"
+    if len(types) == 1:
+        return str(types[0])
+    return f"tuple({','.join(str(t) for t in types)})"
 
 
-def parse_expression(
-    expression: ASTNode, caller_context: FunctionContract | Contract
-) -> "Expression":
-    if isinstance(expression, Int):
-        literal = Literal(str(expression.value), ElementaryType("uint256"))
-        literal.set_offset(expression.src, caller_context.compilation_unit)
-        return literal
+# region Literals
 
-    if isinstance(expression, Hex):
-        # TODO this is an implicit conversion and could potentially be bytes20 or other? https://github.com/vyperlang/vyper/issues/3580
-        literal = Literal(str(expression.value), ElementaryType("address"))
-        literal.set_offset(expression.src, caller_context.compilation_unit)
-        return literal
 
-    if isinstance(expression, Str):
-        literal = Literal(str(expression.value), ElementaryType("string"))
-        literal.set_offset(expression.src, caller_context.compilation_unit)
-        return literal
+def _parse_int(node: Int, ctx: ExpressionContext) -> Expression:
+    return Literal(str(node.value), value_type(node, ctx) or UINT256)
 
-    if isinstance(expression, Bytes):
-        literal = Literal(str(expression.value), ElementaryType("bytes"))
-        literal.set_offset(expression.src, caller_context.compilation_unit)
-        return literal
 
-    if isinstance(expression, NameConstant):
-        assert str(expression.value) in ["True", "False"]
-        literal = Literal(str(expression.value), ElementaryType("bool"))
-        literal.set_offset(expression.src, caller_context.compilation_unit)
-        return literal
+def _parse_decimal(node: Decimal, _ctx: ExpressionContext) -> Expression:
+    return Literal(node.value, ElementaryType(DECIMAL_TYPE))
 
-    if isinstance(expression, Call):
-        called = parse_expression(expression.func, caller_context)
-        if isinstance(called, Identifier) and isinstance(called.value, SolidityFunction):
-            if called.value.name == "empty()":
-                type_to = parse_type(expression.args[0], caller_context)
-                # TODO figure out how to represent this type argument
-                parsed_expr = CallExpression(called, [], str(type_to))
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
 
-            if called.value.name == "convert()":
-                arg = parse_expression(expression.args[0], caller_context)
-                type_to = parse_type(expression.args[1], caller_context)
-                parsed_expr = TypeConversion(arg, type_to)
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
+def _parse_hex(node: Hex, ctx: ExpressionContext) -> Expression:
+    return Literal(node.value, value_type(node, ctx) or ElementaryType("address"))
 
-            if called.value.name == "min_value()":
-                type_to = parse_type(expression.args[0], caller_context)
-                member_type = str(type_to)
-                # TODO return Literal
-                parsed_expr = MemberAccess(
-                    "min",
-                    member_type,
-                    CallExpression(
-                        Identifier(SolidityFunction("type()")),
-                        [ElementaryTypeNameExpression(type_to)],
-                        member_type,
-                    ),
-                )
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
 
-            if called.value.name == "max_value()":
-                type_to = parse_type(expression.args[0], caller_context)
-                member_type = str(type_to)
-                # TODO return Literal
-                parsed_expr = MemberAccess(
-                    "max",
-                    member_type,
-                    CallExpression(
-                        Identifier(SolidityFunction("type()")),
-                        [ElementaryTypeNameExpression(type_to)],
-                        member_type,
-                    ),
-                )
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
+def _parse_str(node: Str, _ctx: ExpressionContext) -> Expression:
+    return Literal(node.value, ElementaryType("string"))
 
-            # `raw_call` and `send` are treated specially in order to force `extract_tmp_call` to treat this as a `HighLevelCall` which will be converted
-            # to a `LowLevelCall` by `convert_to_low_level`. This is an artifact of the late conversion of Solidity...
-            if called.value.name == "raw_call()":
-                args = [parse_expression(a, caller_context) for a in expression.args]
-                call = CallExpression(
-                    MemberAccess("raw_call", "tuple(bool,bytes32)", args[0]),
-                    args[1:],
-                    "tuple(bool,bytes32)",
-                )
-                call.set_offset(expression.src, caller_context.compilation_unit)
-                call.call_value = next(
-                    iter(
-                        parse_expression(x.value, caller_context)
-                        for x in expression.keywords
-                        if x.arg == "value"
-                    ),
-                    None,
-                )
-                call.call_gas = next(
-                    iter(
-                        parse_expression(x.value, caller_context)
-                        for x in expression.keywords
-                        if x.arg == "gas"
-                    ),
-                    None,
-                )
-                # TODO handle `max_outsize` keyword
 
-                return call
+def _parse_bytes(node: Bytes, _ctx: ExpressionContext) -> Expression:
+    return Literal(node.value, ElementaryType("bytes"))
 
-            if called.value.name == "send()":
-                args = [parse_expression(a, caller_context) for a in expression.args]
-                call = CallExpression(
-                    MemberAccess("send", "tuple()", args[0]),
-                    args[1:],
-                    "tuple()",
-                )
-                call.set_offset(expression.src, caller_context.compilation_unit)
 
-                return call
+def _parse_name_constant(node: NameConstant, _ctx: ExpressionContext) -> Expression:
+    return Literal("true" if node.value else "false", ElementaryType("bool"))
 
-        if expression.args and isinstance(expression.args[0], VyDict):
-            arguments = []
-            for val in expression.args[0].values:
-                arguments.append(parse_expression(val, caller_context))
+
+# endregion
+# region Names
+
+
+TypeDeclaration = Structure | Enum | Contract | Event | CustomError
+
+
+def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration | None:
+    """Declaration denoted by a type expression such as ``Point``, ``IERC20`` or ``lib.Point``."""
+    unit = ctx.module.unit
+    if node.vy_type is not None and node.vy_type.decl is not None:
+        declared = unit.declaration(node.vy_type.decl)
+        if isinstance(declared, (Contract, Event)):
+            return declared
+    module: ContractVyper | None = None
+    name = ""
+    if isinstance(node, Name):
+        module, name = ctx.module, node.id
+    elif isinstance(node, Attribute) and isinstance(node.value, Name):
+        module, name = ctx.module.find_module(node.value.id), node.attr
+    if module is None:
+        return None
+    return module.find_type(name) or module.find_event(name) or module.find_error(name)
+
+
+def _module_variable(name: str, node: Name | Attribute, ctx: ExpressionContext) -> StateVariable:
+    if node.decl is not None:
+        declared = ctx.module.unit.declaration(node.decl)
+        if isinstance(declared, StateVariable):
+            return declared
+    found = ctx.module.find_state_variable(name)
+    if found is None:
+        raise ParsingError(f"Variable not found: {name} in {ctx.module.underlying_contract.name}")
+    return found
+
+
+def _parse_name(node: Name, ctx: ExpressionContext) -> Expression:
+    local = ctx.find_local(node.id, node.decl)
+    if local is not None:
+        return Identifier(local)
+    if node.id == "self":
+        return Identifier(SolidityVariable("self"))
+    if ctx.module.find_state_variable(node.id) is not None or node.decl is not None:
+        return Identifier(_module_variable(node.id, node, ctx))
+    declaration = type_declaration(node, ctx)
+    if declaration is not None:
+        return Identifier(declaration)
+    if f"{node.id}()" in SOLIDITY_FUNCTIONS:
+        return builtin(f"{node.id}()")
+    raise ParsingError(f"Name not found: {node.id} in {ctx.module.underlying_contract.name}")
+
+
+def _flag_member(node: Attribute, ctx: ExpressionContext) -> Expression | None:
+    """``Flag.MEMBER`` is the constant 2**index, of the flag type."""
+    if node.vy_type is None or node.vy_type.typeclass != "flag":
+        return None
+    declaration = type_declaration(node.value, ctx)
+    if not isinstance(declaration, Enum) or node.attr not in declaration.values:
+        return None
+    value = 1 << declaration.values.index(node.attr)
+    return TypeConversion(uint_literal(value), user_type(declaration))
+
+
+def _attribute_of_name(node: Attribute, base: Name, ctx: ExpressionContext) -> Expression | None:
+    if base.id == "self" and ctx.find_local("self", base.decl) is None:
+        if node.attr == "balance":
+            return Identifier(SolidityVariableComposed("self.balance"))
+        return SelfIdentifier(_module_variable(node.attr, node, ctx))
+    if base.id in _ENVIRONMENT and ctx.find_local(base.id, base.decl) is None:
+        name = f"{base.id}.{node.attr}"
+        if name not in SOLIDITY_VARIABLES_COMPOSED:
+            raise ParsingError(f"Unsupported environment variable {name}")
+        variable = Identifier(SolidityVariableComposed(name))
+        vyper_type = value_type(node, ctx)
+        if vyper_type is not None and str(vyper_type) != SOLIDITY_VARIABLES_COMPOSED[name]:
+            # Same name, different type than Solidity's (block.prevrandao is a bytes32)
+            variable.set_offset(node.src, ctx.compilation_unit)
+            return TypeConversion(variable, vyper_type)
+        return variable
+    module = ctx.module.find_module(base.id)
+    if module is not None and ctx.find_local(base.id, base.decl) is None:
+        variable = module.find_state_variable(node.attr)
+        if variable is not None:
+            return Identifier(variable)
+    return None
+
+
+_ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"}
+
+
+def _address_member(attr: str, receiver: Expression) -> Expression | None:
+    """``x.balance``, ``x.code``, ``x.codehash``, ``x.codesize`` and ``x.is_contract``."""
+    from slither.core.expressions.call_expression import CallExpression
+
+    if attr in _ADDRESS_MEMBERS:
+        return_type = _ADDRESS_MEMBERS[attr]
+        return CallExpression(builtin(f"{attr}(address)"), [receiver], return_type)
+    if attr in ("codesize", "is_contract"):
+        code = CallExpression(builtin("code(address)"), [receiver], "bytes")
+        code_size = MemberAccess("length", "uint256", code)
+        if attr == "codesize":
+            return code_size
+        return BinaryOperation(code_size, uint_literal(0), BinaryOperationType.GREATER)
+    return None
+
+
+def _parse_attribute(node: Attribute, ctx: ExpressionContext) -> Expression:
+    if isinstance(node.value, Name):
+        found = _attribute_of_name(node, node.value, ctx)
+        if found is not None:
+            return found
+    flag = _flag_member(node, ctx)
+    if flag is not None:
+        return flag
+    receiver = parse_expression(node.value, ctx)
+    base_type = node.value.vy_type
+    if node.attr == "address" and base_type is not None and base_type.typeclass == "interface":
+        return TypeConversion(receiver, ElementaryType("address"))
+    if base_type is not None and base_type.name == "address":
+        lowered = _address_member(node.attr, receiver)
+        if lowered is not None:
+            return lowered
+    member_type = value_type(node, ctx)
+    return MemberAccess(node.attr, str(member_type) if member_type else "", receiver)
+
+
+def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
+    base = parse_expression(node.value, ctx)
+    base_variable = base.value if isinstance(base, Identifier) else None
+    base_type = base_variable.type if isinstance(base_variable, Variable) else None
+    if isinstance(base_type, UserDefinedType) and is_tuple_structure(base_type.type):
+        if not isinstance(node.slice, Int):
+            raise ParsingError(f"Tuple index must be a literal at {node.src}")
+        field = base_type.type.elems_ordered[node.slice.value]
+        return MemberAccess(f"_{node.slice.value}", str(field.type), base)
+    return IndexAccess(base, parse_expression(node.slice, ctx))
+
+
+def _parse_tuple(node: Tuple | VyList, ctx: ExpressionContext) -> Expression:
+    return TupleExpression([parse_expression(x, ctx) for x in node.elements])
+
+
+# endregion
+# region Operators
+
+
+def _parse_unary(node: UnaryOp, ctx: ExpressionContext) -> Expression:
+    operand = parse_expression(node.operand, ctx)
+    return UnaryOperation(operand, UnaryOperationType.get_type(node.op, isprefix=True))
+
+
+def _parse_binary(node: BinOp, ctx: ExpressionContext) -> Expression:
+    lhs = parse_expression(node.left, ctx)
+    rhs = parse_expression(node.right, ctx)
+    return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op))
+
+
+# Builtins that neither revert nor have side effects
+_SAFE_BUILTINS = (
+    "empty",
+    "len",
+    "min",
+    "max",
+    "min_value",
+    "max_value",
+    "epsilon",
+    "keccak256",
+    "sha256",
+    "concat",
+    "method_id",
+    "abi_encode",
+    "unsafe_add",
+    "unsafe_sub",
+    "unsafe_mul",
+    "unsafe_div",
+)
+
+
+def _call_cannot_revert(node: Call) -> bool:
+    if not isinstance(node.func, Name) or node.func.id not in _SAFE_BUILTINS:
+        return False
+    # Type arguments (``empty(uint256)``) are names
+    return all(cannot_revert(a) for a in node.args)
+
+
+def _subscript_cannot_revert(node: Subscript) -> bool:
+    # Reading a HashMap never reverts, indexing an array past its length does
+    is_mapping = node.value.vy_type is not None and node.value.vy_type.typeclass == "hashmap"
+    return is_mapping and cannot_revert(node.value) and cannot_revert(node.slice)
+
+
+_CANNOT_REVERT: dict[type[ASTNode], Callable[[Any], bool]] = {
+    Name: lambda _: True,
+    Int: lambda _: True,
+    NameConstant: lambda _: True,
+    Str: lambda _: True,
+    Hex: lambda _: True,
+    Bytes: lambda _: True,
+    Decimal: lambda _: True,
+    Attribute: lambda n: cannot_revert(n.value),
+    Compare: lambda n: n.op not in ("in", "not in")
+    and cannot_revert(n.left)
+    and cannot_revert(n.right),
+    BoolOp: lambda n: all(cannot_revert(x) for x in n.values),
+    UnaryOp: lambda n: n.op == "!" and cannot_revert(n.operand),
+    Subscript: _subscript_cannot_revert,
+    Call: _call_cannot_revert,
+}
+
+
+def cannot_revert(node: ASTNode) -> bool:
+    """True when evaluating node has no side effect and cannot revert."""
+    predicate = _CANNOT_REVERT.get(type(node))
+    return predicate is not None and predicate(node)
+
+
+def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
+    """
+    ``and`` and ``or`` short-circuit: when the right operand can revert or has side effects,
+    it is lowered to a conditional (split into branches), ``b if a else False`` for ``a and b``.
+    """
+    # Folded from the right (``a or (b or c)``): once an operand needs branches, the
+    # operands after it are only evaluated in the branch that needs them
+    is_and = node.op == "&&"
+    operator = BinaryOperationType.get_type(node.op)
+    result = parse_expression(node.values[-1], ctx)
+    right_is_safe = cannot_revert(node.values[-1])
+    for value in reversed(node.values[:-1]):
+        left = parse_expression(value, ctx)
+        if right_is_safe:
+            result = BinaryOperation(left, result, operator)
         else:
-            arguments = [parse_expression(a, caller_context) for a in expression.args]
+            constant = Literal("false" if is_and else "true", ElementaryType("bool"))
+            constant.set_offset(value.src, ctx.compilation_unit)
+            then, otherwise = (result, constant) if is_and else (constant, result)
+            result = ConditionalExpression(left, then, otherwise)
+        result.set_offset(node.src, ctx.compilation_unit)
+        right_is_safe = right_is_safe and cannot_revert(value)
+    return result
 
-        rets = None
-        # Since the AST lacks the type of the return values, we recover it. https://github.com/vyperlang/vyper/issues/3581
-        if isinstance(called, Identifier):
-            if isinstance(called.value, FunctionContract):
-                rets = called.value.returns
-                # Default arguments are not represented in the AST, so we recover them as well.
 
-                if called.value._default_args_as_expressions and len(arguments) < len(
-                    called.value.parameters
-                ):
-                    arguments.extend(
-                        [
-                            parse_expression(x, caller_context)
-                            for x in called.value._default_args_as_expressions
-                        ]
-                    )
+def _chain(conditions: list[Expression], operator: BinaryOperationType) -> Expression:
+    result = conditions[0]
+    for condition in conditions[1:]:
+        result = BinaryOperation(result, condition, operator)
+    return result
 
-            elif isinstance(called.value, SolidityFunction):
-                rets = called.value.return_type
 
-            elif isinstance(called.value, Contract):
-                # Type conversions are not explicitly represented in the AST e.g. converting address to contract/ interface,
-                # so we infer that a type conversion is occurring if `called` is a `Contract` type. https://github.com/vyperlang/vyper/issues/3580
-                type_to = parse_type(expression.func, caller_context)
-                parsed_expr = TypeConversion(arguments[0], type_to)
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
-
-        elif isinstance(called, MemberAccess) and called.type is not None:
-            # (recover_type_2) Propagate the type collected to the `CallExpression`
-            # see recover_type_1
-            rets = [called]
-
-        type_str = vars_to_typestr(rets)
-        parsed_expr = CallExpression(called, arguments, type_str)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Attribute):
-        member_name = expression.attr
-        if isinstance(expression.value, Name):
-            # TODO this is ambiguous because it could be a state variable or a call to balance https://github.com/vyperlang/vyper/issues/3582
-            if expression.value.id == "self" and member_name != "balance":
-                var = find_variable(member_name, caller_context, is_self=True)
-                parsed_expr = SelfIdentifier(var)
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                var.references.append(parsed_expr.source_mapping)
-                return parsed_expr
-
-            expr = parse_expression(expression.value, caller_context)
-            # TODO this is ambiguous because it could be a type conversion of an interface or a member access
-            # see https://github.com/vyperlang/vyper/issues/3580 and ttps://github.com/vyperlang/vyper/issues/3582
-            if expression.attr == "address":
-                parsed_expr = TypeConversion(expr, ElementaryType("address"))
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
-
-            member_access = MemberAccess(member_name, None, expr)
-
-            if str(member_access) in SOLIDITY_VARIABLES_COMPOSED:
-                parsed_expr = Identifier(SolidityVariableComposed(str(member_access)))
-                parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                return parsed_expr
-
-        else:
-            expr = parse_expression(expression.value, caller_context)
-            member_name_ret_type = None
-            # (recover_type_1) This may be a call to an interface and we don't have the return types,
-            # so we see if there's a function identifier with `member_name` and propagate the type to
-            # its enclosing `CallExpression`. https://github.com/vyperlang/vyper/issues/3581
-            if (
-                isinstance(expr, Identifier)
-                and isinstance(expr.value, StateVariable)
-                and isinstance(expr.value.type, UserDefinedType)
-                and isinstance(expr.value.type.type, Contract)
-            ):
-                # If we access a member of an interface, needs to be interface instead of self namespace
-                var = find_variable(member_name, expr.value.type.type)
-                if isinstance(var, FunctionContract):
-                    rets = var.returns
-                    member_name_ret_type = vars_to_typestr(rets)
-
-            if (
-                isinstance(expr, TypeConversion)
-                and isinstance(expr.type, UserDefinedType)
-                and isinstance(expr.type.type, Contract)
-            ):
-                # If we access a member of an interface, needs to be interface instead of self namespace
-                var = find_variable(member_name, expr.type.type)
-                if isinstance(var, FunctionContract):
-                    rets = var.returns
-                    member_name_ret_type = vars_to_typestr(rets)
-
-            member_access = MemberAccess(member_name, member_name_ret_type, expr)
-
-        member_access.set_offset(expression.src, caller_context.compilation_unit)
-        return member_access
-
-    if isinstance(expression, Name):
-        var = find_variable(expression.id, caller_context)
-        parsed_expr = Identifier(var)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Assign):
-        lhs = parse_expression(expression.target, caller_context)
-        rhs = parse_expression(expression.value, caller_context)
-        parsed_expr = AssignmentOperation(lhs, rhs, AssignmentOperationType.ASSIGN, None)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, AugAssign):
-        lhs = parse_expression(expression.target, caller_context)
-        rhs = parse_expression(expression.value, caller_context)
-
-        op = AssignmentOperationType.get_type(expression.op)
-        parsed_expr = AssignmentOperation(lhs, rhs, op, None)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, (Tuple, VyList)):
-        tuple_vars = [parse_expression(x, caller_context) for x in expression.elements]
-        parsed_expr = TupleExpression(tuple_vars)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, UnaryOp):
-        operand = parse_expression(expression.operand, caller_context)
-        op = UnaryOperationType.get_type(
-            expression.op, isprefix=True
-        )  # TODO does vyper have postfix?
-
-        parsed_expr = UnaryOperation(operand, op)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Compare):
-        lhs = parse_expression(expression.left, caller_context)
-
-        # We assume left operand in membership comparison cannot be Array type
-        if expression.op in ["In", "NotIn"]:
-            # If we see a membership operator e.g. x in [foo(), bar()], we convert it to logical operations
-            # like (x == foo() || x == bar()) or (x != foo() && x != bar()) for "not in"
-            # TODO consider rewriting as if-else to accurately represent the precedence of potential side-effects
-
-            conditions = deque()
-            rhs = parse_expression(expression.right, caller_context)
-            is_tuple = isinstance(rhs, TupleExpression)
-            is_array = isinstance(rhs, Identifier) and isinstance(rhs.value.type, ArrayType)
-            if is_array:
-                assert rhs.value.type.is_fixed_array, (
-                    "Dynamic arrays are not supported in comparison operators"
-                )
-            if is_tuple or is_array:
-                length = len(rhs.expressions) if is_tuple else rhs.value.type.length_value.value
-                inner_op = (
-                    BinaryOperationType.get_type("!=")
-                    if expression.op == "NotIn"
-                    else BinaryOperationType.get_type("==")
-                )
-                for i in range(length):
-                    elem_expr = (
-                        rhs.expressions[i]
-                        if is_tuple
-                        else IndexAccess(rhs, Literal(str(i), ElementaryType("uint256")))
-                    )
-                    elem_expr.set_offset(rhs.source_mapping, caller_context.compilation_unit)
-                    parsed_expr = BinaryOperation(lhs, elem_expr, inner_op)
-                    parsed_expr.set_offset(lhs.source_mapping, caller_context.compilation_unit)
-                    conditions.append(parsed_expr)
-
-                outer_op = (
-                    BinaryOperationType.get_type("&&")
-                    if expression.op == "NotIn"
-                    else BinaryOperationType.get_type("||")
-                )
-                while len(conditions) > 1:
-                    lhs = conditions.pop()
-                    rhs = conditions.pop()
-
-                    conditions.appendleft(BinaryOperation(lhs, rhs, outer_op))
-
-                return conditions.pop()
-
-            # enum type membership check https://docs.vyperlang.org/en/stable/types.html?h#id18
-            is_member_op = (
-                BinaryOperationType.get_type("==")
-                if expression.op == "NotIn"
-                else BinaryOperationType.get_type("!=")
-            )
-            # If all bits are cleared, then the lhs is not a member of the enum
-            # This allows representing membership in multiple enum members
-            # For example, if enum Foo has members A (1), B (2), and C (4), then
-            # (x in [Foo.A, Foo.B]) is equivalent to (x & (Foo.A | Foo.B) != 0),
-            # where (Foo.A | Foo.B) evaluates to 3.
-            # Thus, when x is 3, (x & (Foo.A | Foo.B) != 0) is true.
-            enum_bit_mask = BinaryOperation(
-                TypeConversion(lhs, ElementaryType("uint256")),
-                TypeConversion(rhs, ElementaryType("uint256")),
-                BinaryOperationType.get_type("&"),
-            )
-            membership_check = BinaryOperation(
-                enum_bit_mask, Literal("0", ElementaryType("uint256")), is_member_op
-            )
-            membership_check.set_offset(lhs.source_mapping, caller_context.compilation_unit)
-            return membership_check
-
-        # a regular logical operator
-        rhs = parse_expression(expression.right, caller_context)
-        op = BinaryOperationType.get_type(expression.op)
-
-        parsed_expr = BinaryOperation(lhs, rhs, op)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, BinOp):
-        lhs = parse_expression(expression.left, caller_context)
-        rhs = parse_expression(expression.right, caller_context)
-
-        op = BinaryOperationType.get_type(expression.op)
-        parsed_expr = BinaryOperation(lhs, rhs, op)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Assert):
-        # Treat assert the same as a Solidity `require`.
-        # TODO rename from `SolidityFunction` to `Builtin`?
-        type_str = "tuple()"
-        if expression.msg is None:
-            func = SolidityFunction("require(bool)")
-            args = [parse_expression(expression.test, caller_context)]
-        else:
-            func = SolidityFunction("require(bool,string)")
-            args = [
-                parse_expression(expression.test, caller_context),
-                parse_expression(expression.msg, caller_context),
-            ]
-
-        parsed_expr = CallExpression(Identifier(func), args, type_str)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Subscript):
-        left_expression = parse_expression(expression.value, caller_context)
-        right_expression = parse_expression(expression.slice.value, caller_context)
-        parsed_expr = IndexAccess(left_expression, right_expression)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, BoolOp):
-        lhs = parse_expression(expression.values[0], caller_context)
-        rhs = parse_expression(expression.values[1], caller_context)
-
-        op = BinaryOperationType.get_type(expression.op)
-        parsed_expr = BinaryOperation(lhs, rhs, op)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
-
-    if isinstance(expression, Raise):
-        type_str = "tuple()"
-        func = (
-            SolidityFunction("revert()")
-            if expression.exc is None
-            else SolidityFunction("revert(string)")
+def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
+    negated = node.op == "not in"
+    lhs = parse_expression(node.left, ctx)
+    right_type = node.right.vy_type
+    if right_type is not None and right_type.typeclass == "flag":
+        # `x in (F.A | F.B)` checks that x shares a bit with the right side
+        mask = BinaryOperation(
+            TypeConversion(lhs, UINT256),
+            TypeConversion(parse_expression(node.right, ctx), UINT256),
+            BinaryOperationType.AND,
         )
-        args = [] if expression.exc is None else [parse_expression(expression.exc, caller_context)]
+        comparison = BinaryOperationType.EQUAL if negated else BinaryOperationType.NOT_EQUAL
+        return BinaryOperation(mask, uint_literal(0), comparison)
 
-        parsed_expr = CallExpression(Identifier(func), args, type_str)
-        parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-        return parsed_expr
+    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
+    chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
+    if isinstance(node.right, (Tuple, VyList)):
+        elements = [parse_expression(x, ctx) for x in node.right.elements]
+        return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
 
-    raise ParsingError(f"Expression not parsed {expression}")
+    rhs = parse_expression(node.right, ctx)
+    rhs_type = value_type(node.right, ctx)
+    if isinstance(rhs_type, ArrayType) and rhs_type.is_fixed_array and rhs_type.length_value:
+        length = int(str(rhs_type.length_value))
+        elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
+        return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
+    contains = builtin("vyper.contains()", [ElementaryType("bool")])
+    from slither.core.expressions.call_expression import CallExpression
+
+    found: Expression = CallExpression(contains, [rhs, lhs], "bool")
+    if negated:
+        found = UnaryOperation(found, UnaryOperationType.BANG)
+    return found
+
+
+def _parse_compare(node: Compare, ctx: ExpressionContext) -> Expression:
+    if node.op in ("in", "not in"):
+        return _membership(node, ctx)
+    lhs = parse_expression(node.left, ctx)
+    rhs = parse_expression(node.right, ctx)
+    return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op))
+
+
+def _parse_if_exp(node: IfExp, ctx: ExpressionContext) -> Expression:
+    return ConditionalExpression(
+        parse_expression(node.test, ctx),
+        parse_expression(node.body, ctx),
+        parse_expression(node.orelse, ctx),
+    )
+
+
+# endregion
+
+
+def _parse_call(node: Call, ctx: ExpressionContext) -> Expression:
+    from slither.vyper_parsing.expressions.calls import parse_call
+
+    return parse_call(node, ctx)
+
+
+def _parse_ext_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
+    from slither.vyper_parsing.expressions.calls import parse_external_call
+
+    return parse_external_call(node, ctx)
+
+
+_HANDLERS: dict[type[ASTNode], Callable[[Any, ExpressionContext], Expression]] = {
+    Int: _parse_int,
+    Decimal: _parse_decimal,
+    Hex: _parse_hex,
+    Str: _parse_str,
+    Bytes: _parse_bytes,
+    NameConstant: _parse_name_constant,
+    Name: _parse_name,
+    Attribute: _parse_attribute,
+    Subscript: _parse_subscript,
+    Tuple: _parse_tuple,
+    VyList: _parse_tuple,
+    UnaryOp: _parse_unary,
+    BinOp: _parse_binary,
+    BoolOp: _parse_bool_op,
+    Compare: _parse_compare,
+    IfExp: _parse_if_exp,
+    Call: _parse_call,
+    ExtCall: _parse_ext_call,
+}
+
+
+def parse_expression(node: ASTNode, ctx: ExpressionContext) -> Expression:
+    handler = _HANDLERS.get(type(node))
+    if handler is None:
+        raise ParsingError(f"Unsupported Vyper expression {type(node).__name__} at {node.src}")
+    expression = handler(node, ctx)
+    expression.set_offset(node.src, ctx.compilation_unit)
+    if isinstance(expression, Identifier):
+        _add_reference(expression)
+    return expression
+
+
+def _add_reference(identifier: Identifier) -> None:
+    value = identifier.value
+    source = identifier.source_mapping
+    if source is None or isinstance(value, (SolidityVariable, SolidityFunction)):
+        return
+    if isinstance(value, SourceMapping):
+        value.references.append(source)

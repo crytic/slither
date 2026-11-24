@@ -6,6 +6,7 @@ from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types import ArrayType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.variables import Variable
 from slither.core.variables.state_variable import StateVariable
 from slither.detectors.abstract_detector import (
@@ -34,9 +35,16 @@ def detect_unused(contract: Contract) -> list[StateVariable] | None:
     array_candidates_ = [x.variables for x in all_functions]
     array_candidates: list[Variable] = [i for sl in array_candidates_ for i in sl]
     array_candidates += contract.state_variables
-    array_candidates = [
+    array_lengths = [
         x.type.length for x in array_candidates if isinstance(x.type, ArrayType) and x.type.length
     ]
+    # Vyper's DynArray[T, N]: N can be a constant
+    array_lengths += [
+        x.type.max_length_expression
+        for x in array_candidates
+        if isinstance(x.type, BoundedArrayType) and x.type.max_length_expression
+    ]
+    array_candidates = array_lengths
     array_candidates = [ExportValues(x).result() for x in array_candidates]
     array_candidates = [i for sl in array_candidates for i in sl]
     array_candidates = [v for v in array_candidates if isinstance(v, StateVariable)]

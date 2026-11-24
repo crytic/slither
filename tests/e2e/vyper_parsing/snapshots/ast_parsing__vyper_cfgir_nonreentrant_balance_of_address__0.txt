@@ -1,0 +1,13 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+self.balances[user]
+
+IRs:
+REF_3(uint256) -> balances[user]
+RETURN REF_3"];
+}

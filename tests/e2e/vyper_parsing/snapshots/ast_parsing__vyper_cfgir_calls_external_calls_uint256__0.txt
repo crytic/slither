@@ -1,0 +1,66 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+p = self.pool.price()
+
+IRs:
+TMP_0(uint256) = HIGH_LEVEL_CALL, dest:pool(Pool), function:price, arguments:[]  
+p(uint256) := TMP_0(uint256)"];
+1->2;
+2[label="Node Type: NEW VARIABLE 2
+
+EXPRESSION:
+q = self.pool.price(a)
+
+IRs:
+TMP_1(uint256) = HIGH_LEVEL_CALL, dest:pool(Pool), function:price, arguments:['a']  
+q(uint256) := TMP_1(uint256)"];
+2->3;
+3[label="Node Type: NEW VARIABLE 3
+
+EXPRESSION:
+x = 0
+
+IRs:
+x(uint256) := 0(uint256)"];
+3->4;
+4[label="Node Type: NEW VARIABLE 4
+
+EXPRESSION:
+ok = false
+
+IRs:
+ok(bool) := False(bool)"];
+4->5;
+5[label="Node Type: EXPRESSION 5
+
+EXPRESSION:
+(x,ok) = self.pool.swap(a,3)
+
+IRs:
+TUPLE_0(uint256,bool) = HIGH_LEVEL_CALL, dest:pool(Pool), function:swap, arguments:['a', '3']  
+x(uint256)= UNPACK TUPLE_0 index: 0 
+ok(bool)= UNPACK TUPLE_0 index: 1 "];
+5->6;
+6[label="Node Type: EXPRESSION 6
+
+EXPRESSION:
+self.pool.fund{gas: 50000,value: msg.value}()
+
+IRs:
+HIGH_LEVEL_CALL, dest:pool(Pool), function:fund, arguments:[] value:msg.value gas:50000"];
+6->7;
+7[label="Node Type: RETURN 7
+
+EXPRESSION:
+p + q + x
+
+IRs:
+TMP_3(uint256) = p (c)+ q
+TMP_4(uint256) = TMP_3 (c)+ x
+RETURN TMP_4"];
+}

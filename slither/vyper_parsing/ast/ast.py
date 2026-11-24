@@ -1,47 +1,60 @@
+"""
+Conversion of the JSON annotated AST emitted by ``vyper -f annotated_ast`` into typed nodes.
+"""
+
 from collections.abc import Callable
+
 from slither.vyper_parsing.ast.types import (
-    ASTNode,
-    Module,
-    ImportFrom,
-    EventDef,
     AnnAssign,
-    Name,
-    Call,
-    StructDef,
-    VariableDecl,
-    Subscript,
-    Index,
-    Hex,
-    Int,
-    Str,
-    Tuple,
-    FunctionDef,
-    Assign,
-    Raise,
-    Attribute,
-    Assert,
-    Keyword,
-    Arguments,
     Arg,
-    UnaryOp,
-    BinOp,
-    Expr,
-    Log,
-    Return,
-    VyDict,
-    VyList,
-    NameConstant,
-    If,
-    Compare,
-    For,
-    Break,
-    Continue,
-    Pass,
-    InterfaceDef,
-    EnumDef,
-    Bytes,
+    Arguments,
+    Assert,
+    Assign,
+    ASTNode,
+    Attribute,
     AugAssign,
+    BinOp,
     BoolOp,
+    Break,
+    Bytes,
+    Call,
+    Compare,
+    Continue,
+    Decimal,
+    DeclRef,
+    EllipsisNode,
+    ErrorDef,
+    EventDef,
+    Expr,
+    ExtCall,
+    FlagDef,
+    For,
+    FunctionDef,
+    Hex,
+    If,
+    IfExp,
+    ImportDecl,
+    Int,
+    InterfaceDef,
+    JsonDict,
+    Keyword,
+    Log,
+    Module,
+    ModuleDirective,
+    Name,
+    NameConstant,
+    NamedExpr,
+    Pass,
+    Raise,
+    Return,
+    Str,
+    StructDef,
+    Subscript,
+    Tuple,
+    UnaryOp,
+    VariableDecl,
+    VyList,
+    vy_type_from_json,
 )
 
 
@@ -49,418 +62,463 @@ class ParsingError(Exception):
     pass
 
 
-def _extract_base_props(raw: dict) -> dict:
-    return {
-        "src": raw["src"],
-        "node_id": raw["node_id"],
-    }
-
-
-def _extract_decl_props(raw: dict) -> dict:
-    return {
-        "doc_string": parse_doc_str(raw["doc_string"]) if raw["doc_string"] else None,
-        **_extract_base_props(raw),
-    }
-
-
-def parse_module(raw: dict) -> Module:
-    nodes_parsed: list[ASTNode] = []
-
-    for node in raw["body"]:
-        nodes_parsed.append(parse(node))
-
-    return Module(name=raw["name"], body=nodes_parsed, **_extract_decl_props(raw))
-
-
-def parse_import_from(raw: dict) -> ImportFrom:
-    return ImportFrom(
-        module=raw["module"],
-        name=raw["name"],
-        alias=raw["alias"],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_event_def(raw: dict) -> EventDef:
-    body_parsed: list[ASTNode] = []
-    for node in raw["body"]:
-        body_parsed.append(parse(node))
-
-    return EventDef(
-        name=raw["name"],
-        body=body_parsed,
-        *_extract_base_props(raw),
-    )
-
-
-def parse_ann_assign(raw: dict) -> AnnAssign:
-    return AnnAssign(
-        target=parse(raw["target"]),
-        annotation=parse(raw["annotation"]),
-        value=parse(raw["value"]) if raw["value"] else None,
-        **_extract_base_props(raw),
-    )
-
-
-def parse_name(raw: dict) -> Name:
-    return Name(
-        id=raw["id"],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_call(raw: dict) -> Call:
-    return Call(
-        func=parse(raw["func"]),
-        args=[parse(arg) for arg in raw["args"]],
-        keyword=parse(raw["keyword"]) if raw["keyword"] else None,
-        keywords=[parse(keyword) for keyword in raw["keywords"]],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_struct_def(raw: dict) -> StructDef:
-    body_parsed: list[ASTNode] = []
-    for node in raw["body"]:
-        body_parsed.append(parse(node))
-
-    return StructDef(
-        name=raw["name"],
-        body=body_parsed,
-        **_extract_base_props(raw),
-    )
-
-
-def parse_variable_decl(raw: dict) -> VariableDecl:
-    return VariableDecl(
-        annotation=parse(raw["annotation"]),
-        value=parse(raw["value"]) if raw["value"] else None,
-        target=parse(raw["target"]),
-        is_constant=raw["is_constant"],
-        is_immutable=raw["is_immutable"],
-        is_public=raw["is_public"],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_subscript(raw: dict) -> Subscript:
-    return Subscript(
-        value=parse(raw["value"]),
-        slice=parse(raw["slice"]),
-        **_extract_base_props(raw),
-    )
-
-
-def parse_index(raw: dict) -> Index:
-    return Index(value=parse(raw["value"]), **_extract_base_props(raw))
-
-
-def parse_bytes(raw: dict) -> Bytes:
-    return Bytes(value=raw["value"], **_extract_base_props(raw))
-
-
-def parse_hex(raw: dict) -> Hex:
-    return Hex(value=raw["value"], **_extract_base_props(raw))
-
-
-def parse_int(raw: dict) -> Int:
-    return Int(value=raw["value"], **_extract_base_props(raw))
-
-
-def parse_str(raw: dict) -> Str:
-    return Str(value=raw["value"], **_extract_base_props(raw))
-
-
-def parse_tuple(raw: dict) -> ASTNode:
-    return Tuple(elements=[parse(elem) for elem in raw["elements"]], **_extract_base_props(raw))
-
-
-def parse_function_def(raw: dict) -> FunctionDef:
-    body_parsed: list[ASTNode] = []
-    for node in raw["body"]:
-        body_parsed.append(parse(node))
-
-    decorators_parsed: list[ASTNode] = []
-    for node in raw["decorator_list"]:
-        decorators_parsed.append(parse(node))
-
-    return FunctionDef(
-        name=raw["name"],
-        args=parse_arguments(raw["args"]),
-        returns=parse(raw["returns"]) if raw["returns"] else None,
-        body=body_parsed,
-        pos=raw["pos"],
-        decorators=decorators_parsed,
-        **_extract_decl_props(raw),
-    )
-
-
-def parse_assign(raw: dict) -> Assign:
-    return Assign(
-        target=parse(raw["target"]),
-        value=parse(raw["value"]),
-        **_extract_base_props(raw),
-    )
-
-
-def parse_attribute(raw: dict) -> Attribute:
-    return Attribute(
-        value=parse(raw["value"]),
-        attr=raw["attr"],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_arguments(raw: dict) -> Arguments:
-    return Arguments(
-        args=[parse_arg(arg) for arg in raw["args"]],
-        default=parse(raw["default"]) if raw["default"] else None,
-        defaults=[parse(x) for x in raw["defaults"]],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_arg(raw: dict) -> Arg:
-    return Arg(arg=raw["arg"], annotation=parse(raw["annotation"]), **_extract_base_props(raw))
-
-
-def parse_assert(raw: dict) -> Assert:
-    return Assert(
-        test=parse(raw["test"]),
-        msg=parse(raw["msg"]) if raw["msg"] else None,
-        **_extract_base_props(raw),
-    )
-
-
-def parse_raise(raw: dict) -> Raise:
-    return Raise(exc=parse(raw["exc"]) if raw["exc"] else None, **_extract_base_props(raw))
-
-
-def parse_expr(raw: dict) -> Expr:
-    return Expr(value=parse(raw["value"]), **_extract_base_props(raw))
-
-
-# This is done for convenience so we can call `UnaryOperationType.get_type` during expression parsing.
-unop_ast_type_to_op_symbol = {"Not": "!", "USub": "-"}
-
-
-def parse_unary_op(raw: dict) -> UnaryOp:
-    unop_str = unop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
-    return UnaryOp(op=unop_str, operand=parse(raw["operand"]), **_extract_base_props(raw))
-
-
-# This is done for convenience so we can call `BinaryOperationType.get_type` during expression parsing.
-binop_ast_type_to_op_symbol = {
+BINOP_SYMBOLS: dict[str, str] = {
     "Add": "+",
-    "Mult": "*",
     "Sub": "-",
+    "Mult": "*",
+    # `/` only applies to decimals, `//` is the integer division. Both truncate toward zero,
+    # which is the semantics of SlithIR's division.
     "Div": "/",
-    "Pow": "**",
+    "FloorDiv": "/",
     "Mod": "%",
+    "Pow": "**",
     "BitAnd": "&",
     "BitOr": "|",
-    "Shr": "<<",
-    "Shl": ">>",
-    "NotEq": "!=",
+    "BitXor": "^",
+    "LShift": "<<",
+    "RShift": ">>",
+}
+
+COMPARE_SYMBOLS: dict[str, str] = {
     "Eq": "==",
-    "LtE": "<=",
-    "GtE": ">=",
+    "NotEq": "!=",
     "Lt": "<",
+    "LtE": "<=",
     "Gt": ">",
-    "In": "In",
-    "NotIn": "NotIn",
+    "GtE": ">=",
+    "In": "in",
+    "NotIn": "not in",
+}
+
+BOOLOP_SYMBOLS: dict[str, str] = {"And": "&&", "Or": "||"}
+
+UNARY_SYMBOLS: dict[str, str] = {"Not": "!", "USub": "-", "Invert": "~"}
+
+DIRECTIVES: dict[str, str] = {
+    "ImplementsDecl": "implements",
+    "InitializesDecl": "initializes",
+    "UsesDecl": "uses",
+    "ExportsDecl": "exports",
 }
 
 
-def parse_bin_op(raw: dict) -> BinOp:
-    arith_op_str = binop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
-    return BinOp(
-        left=parse(raw["left"]),
-        op=arith_op_str,
-        right=parse(raw["right"]),
-        **_extract_base_props(raw),
-    )
+def _base(raw: JsonDict) -> JsonDict:
+    raw_type = raw.get("type")
+    return {
+        "src": str(raw["src"]),
+        "node_id": int(raw["node_id"]),
+        "vy_type": vy_type_from_json(raw_type) if isinstance(raw_type, dict) else None,
+    }
 
 
-def parse_compare(raw: dict) -> Compare:
-    logical_op_str = binop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
-    return Compare(
-        left=parse(raw["left"]),
-        op=logical_op_str,
-        right=parse(raw["right"]),
-        **_extract_base_props(raw),
-    )
+def _op(raw: JsonDict, table: dict[str, str]) -> str:
+    name = str(raw["op"]["ast_type"])
+    if name not in table:
+        raise ParsingError(f"Unsupported Vyper operator {name} at {raw['src']}")
+    return table[name]
 
 
-def parse_keyword(raw: dict) -> Keyword:
-    return Keyword(arg=raw["arg"], value=parse(raw["value"]), **_extract_base_props(raw))
+def _doc_string(raw: JsonDict) -> str | None:
+    doc = raw.get("doc_string")
+    if isinstance(doc, dict):
+        return str(doc["value"])
+    return None
 
 
-def parse_log(raw: dict) -> Log:
-    return Log(value=parse(raw["value"]), **_extract_base_props(raw))
+def _body(raw: JsonDict, key: str = "body") -> list[ASTNode]:
+    return [parse(x) for x in raw[key]]
 
 
-def parse_return(raw: dict) -> Return:
-    return Return(value=parse(raw["value"]) if raw["value"] else None, **_extract_base_props(raw))
+def _optional(raw: JsonDict, key: str) -> ASTNode | None:
+    value = raw.get(key)
+    return parse(value) if isinstance(value, dict) else None
 
 
-def parse_dict(raw: dict) -> ASTNode:
-    return VyDict(
-        keys=[parse(x) for x in raw["keys"]],
-        values=[parse(x) for x in raw["values"]],
-        **_extract_base_props(raw),
-    )
+def _name(raw: JsonDict) -> Name:
+    node = parse(raw)
+    if not isinstance(node, Name):
+        raise ParsingError(f"Expected a name at {raw['src']}, found {raw['ast_type']}")
+    return node
 
 
-def parse_list(raw: dict) -> VyList:
-    return VyList(elements=[parse(x) for x in raw["elements"]], **_extract_base_props(raw))
-
-
-def parse_name_constant(raw: dict) -> NameConstant:
-    return NameConstant(value=raw["value"], **_extract_base_props(raw))
-
-
-def parse_doc_str(raw: dict) -> str:
-    assert isinstance(raw["value"], str)
-    return raw["value"]
-
-
-def parse_if(raw: dict) -> ASTNode:
-    return If(
-        test=parse(raw["test"]),
-        body=[parse(x) for x in raw["body"]],
-        orelse=[parse(x) for x in raw["orelse"]],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_for(raw: dict) -> For:
-    return For(
-        target=parse(raw["target"]),
-        iter=parse(raw["iter"]),
-        body=[parse(x) for x in raw["body"]],
-        **_extract_base_props(raw),
-    )
-
-
-def parse_break(raw: dict) -> Break:
-    return Break(**_extract_base_props(raw))
-
-
-def parse_continue(raw: dict) -> Continue:
-    return Continue(**_extract_base_props(raw))
-
-
-def parse_pass(raw: dict) -> Pass:
-    return Pass(
-        **_extract_base_props(raw),
-    )
-
-
-def parse_interface_def(raw: dict) -> InterfaceDef:
-    nodes_parsed: list[ASTNode] = []
-
+def parse_module(raw: JsonDict) -> Module:
+    body: list[ASTNode] = []
     for node in raw["body"]:
-        nodes_parsed.append(parse(node))
-    return InterfaceDef(name=raw["name"], body=nodes_parsed, **_extract_base_props(raw))
+        if node["ast_type"] in ("Import", "ImportFrom"):
+            body.extend(parse_imports(node))
+        else:
+            body.append(parse(node))
+    path = str(raw.get("path", raw["name"]))
+    settings = raw.get("settings")
+    nonreentrancy = isinstance(settings, dict) and settings.get("nonreentrancy_by_default") is True
+    return Module(
+        name=str(raw["name"]),
+        path=path,
+        resolved_path=str(raw.get("resolved_path", path)),
+        source_id=int(raw.get("source_id", 0)),
+        is_interface=bool(raw.get("is_interface", path.endswith(".vyi"))),
+        nonreentrancy_by_default=nonreentrancy,
+        doc_string=_doc_string(raw),
+        body=body,
+        **_base(raw),
+    )
 
 
-def parse_enum_def(raw: dict) -> EnumDef:
-    nodes_parsed: list[ASTNode] = []
+def parse_imports(raw: JsonDict) -> list[ImportDecl]:
+    """Parse an import statement; Vyper 0.5 allows several names per statement."""
+    infos: list[JsonDict] = []
+    if isinstance(raw.get("import_infos"), list):
+        infos = list(raw["import_infos"])
+    elif isinstance(raw.get("import_info"), dict):
+        infos = [raw["import_info"]]
+    if not infos:
+        raise ParsingError(f"Unresolved import at {raw['src']}")
+    imports: list[ImportDecl] = []
+    for info in infos:
+        source_id = info.get("source_id")
+        imports.append(
+            ImportDecl(
+                alias=str(info["alias"]),
+                qualified_name=str(info["qualified_module_name"]),
+                import_source_id=int(source_id) if isinstance(source_id, int) else None,
+                resolved_path=str(info["resolved_path"]) if "resolved_path" in info else None,
+                **_base(raw),
+            )
+        )
+    return imports
 
-    for node in raw["body"]:
-        nodes_parsed.append(parse(node))
 
-    return EnumDef(name=raw["name"], body=nodes_parsed, **_extract_base_props(raw))
-
-
-aug_assign_ast_type_to_op_symbol = {
-    "Add": "+=",
-    "Mult": "*=",
-    "Sub": "-=",
-    "Div": "-=",
-    "Pow": "**=",
-    "Mod": "%=",
-    "BitAnd": "&=",
-    "BitOr": "|=",
-    "Shr": "<<=",
-    "Shl": ">>=",
-}
+def parse_directive(raw: JsonDict) -> ModuleDirective:
+    annotation = raw.get("annotation")
+    if not isinstance(annotation, dict):
+        # Vyper 0.5 lists the implemented interfaces as children
+        children = raw.get("children") or []
+        annotation = children[0] if len(children) == 1 else {**raw, "ast_type": "Tuple"}
+        if len(children) != 1:
+            annotation["elements"] = children
+    return ModuleDirective(
+        kind=DIRECTIVES[str(raw["ast_type"])], annotation=parse(annotation), **_base(raw)
+    )
 
 
-def parse_aug_assign(raw: dict) -> AugAssign:
-    op_str = aug_assign_ast_type_to_op_symbol[raw["op"]["ast_type"]]
+def parse_event_def(raw: JsonDict) -> EventDef:
+    return EventDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+    )
+
+
+def parse_error_def(raw: JsonDict) -> ErrorDef:
+    return ErrorDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+    )
+
+
+def parse_struct_def(raw: JsonDict) -> StructDef:
+    return StructDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+    )
+
+
+def parse_flag_def(raw: JsonDict) -> FlagDef:
+    members = [str(item["value"]["id"]) for item in raw["body"] if item["ast_type"] == "Expr"]
+    return FlagDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), members=members, **_base(raw)
+    )
+
+
+def parse_interface_def(raw: JsonDict) -> InterfaceDef:
+    return InterfaceDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+    )
+
+
+def parse_variable_decl(raw: JsonDict) -> VariableDecl:
+    return VariableDecl(
+        target=_name(raw["target"]),
+        annotation=parse(raw["annotation"]),
+        value=_optional(raw, "value"),
+        is_constant=bool(raw["is_constant"]),
+        is_immutable=bool(raw["is_immutable"]),
+        is_public=bool(raw["is_public"]),
+        is_transient=bool(raw.get("is_transient", False)),
+        is_reentrant=bool(raw.get("is_reentrant", False)),
+        **_base(raw),
+    )
+
+
+def parse_arg(raw: JsonDict) -> Arg:
+    return Arg(arg=str(raw["arg"]), annotation=parse(raw["annotation"]), **_base(raw))
+
+
+def parse_arguments(raw: JsonDict) -> Arguments:
+    return Arguments(
+        args=[parse_arg(x) for x in raw["args"]], defaults=_body(raw, "defaults"), **_base(raw)
+    )
+
+
+def parse_function_def(raw: JsonDict) -> FunctionDef:
+    return FunctionDef(
+        name=str(raw["name"]),
+        doc_string=_doc_string(raw),
+        args=parse_arguments(raw["args"]),
+        returns=_optional(raw, "returns"),
+        decorators=_body(raw, "decorator_list"),
+        body=_body(raw),
+        **_base(raw),
+    )
+
+
+def parse_ann_assign(raw: JsonDict) -> AnnAssign:
+    return AnnAssign(
+        target=_name(raw["target"]),
+        annotation=parse(raw["annotation"]),
+        value=_optional(raw, "value"),
+        **_base(raw),
+    )
+
+
+def parse_assign(raw: JsonDict) -> Assign:
+    return Assign(target=parse(raw["target"]), value=parse(raw["value"]), **_base(raw))
+
+
+def parse_aug_assign(raw: JsonDict) -> AugAssign:
     return AugAssign(
         target=parse(raw["target"]),
-        op=op_str,
+        op=_op(raw, BINOP_SYMBOLS),
         value=parse(raw["value"]),
-        **_extract_base_props(raw),
+        **_base(raw),
     )
 
 
-def parse_unsupported(raw: dict) -> ASTNode:
-    raise ParsingError("unsupported Vyper node", raw["ast_type"], raw.keys(), raw)
+def parse_expr(raw: JsonDict) -> Expr:
+    return Expr(value=parse(raw["value"]), **_base(raw))
 
 
-bool_op_ast_type_to_op_symbol = {"And": "&&", "Or": "||"}
+def parse_log(raw: JsonDict) -> Log:
+    return Log(value=parse(raw["value"]), **_base(raw))
 
 
-def parse_bool_op(raw: dict) -> BoolOp:
-    op_str = bool_op_ast_type_to_op_symbol[raw["op"]["ast_type"]]
-    return BoolOp(op=op_str, values=[parse(x) for x in raw["values"]], **_extract_base_props(raw))
+def parse_return(raw: JsonDict) -> Return:
+    return Return(value=_optional(raw, "value"), **_base(raw))
 
 
-def parse(raw: dict) -> ASTNode:
-    try:
-        return PARSERS.get(raw["ast_type"], parse_unsupported)(raw)
-    except ParsingError as e:
-        raise e
-    except Exception as e:
-        raise e
-        # raise ParsingError("failed to parse Vyper node", raw["ast_type"], e, raw.keys(), raw)
+def parse_if(raw: JsonDict) -> If:
+    return If(test=parse(raw["test"]), body=_body(raw), orelse=_body(raw, "orelse"), **_base(raw))
 
 
-PARSERS: dict[str, Callable[[dict], ASTNode]] = {
+def parse_for(raw: JsonDict) -> For:
+    target = parse(raw["target"])
+    if not isinstance(target, AnnAssign):
+        raise ParsingError(f"Untyped loop variable at {raw['src']}: Vyper >= 0.4 is required")
+    return For(target=target, iter=parse(raw["iter"]), body=_body(raw), **_base(raw))
+
+
+def parse_break(raw: JsonDict) -> Break:
+    return Break(**_base(raw))
+
+
+def parse_continue(raw: JsonDict) -> Continue:
+    return Continue(**_base(raw))
+
+
+def parse_pass(raw: JsonDict) -> Pass:
+    return Pass(**_base(raw))
+
+
+def parse_assert(raw: JsonDict) -> Assert:
+    return Assert(test=parse(raw["test"]), msg=_optional(raw, "msg"), **_base(raw))
+
+
+def parse_raise(raw: JsonDict) -> Raise:
+    return Raise(exc=_optional(raw, "exc"), **_base(raw))
+
+
+def _variable_decl(raw: JsonDict, name: str) -> DeclRef | None:
+    """Declaration of the variable that the node reads or writes directly."""
+    for key in ("variable_reads", "variable_writes"):
+        for access in raw.get(key) or []:
+            if access.get("name") == name and not access.get("access_path"):
+                decl = access["decl_node"]
+                return DeclRef(source_id=int(decl["source_id"]), node_id=int(decl["node_id"]))
+    return None
+
+
+def parse_name(raw: JsonDict) -> Name:
+    name = str(raw["id"])
+    return Name(id=name, decl=_variable_decl(raw, name), **_base(raw))
+
+
+def parse_attribute(raw: JsonDict) -> Attribute:
+    attr = str(raw["attr"])
+    return Attribute(
+        value=parse(raw["value"]), attr=attr, decl=_variable_decl(raw, attr), **_base(raw)
+    )
+
+
+def parse_keyword(raw: JsonDict) -> Keyword:
+    return Keyword(arg=str(raw["arg"]), value=parse(raw["value"]), **_base(raw))
+
+
+def parse_call(raw: JsonDict) -> Call:
+    return Call(
+        func=parse(raw["func"]),
+        args=_body(raw, "args"),
+        keywords=[parse_keyword(x) for x in raw["keywords"]],
+        **_base(raw),
+    )
+
+
+def _parse_ext_call(raw: JsonDict, is_static: bool) -> ExtCall:
+    call = parse(raw["value"])
+    if not isinstance(call, Call):
+        raise ParsingError(f"Expected a call after extcall/staticcall at {raw['src']}")
+    return ExtCall(call=call, is_static=is_static, **_base(raw))
+
+
+def parse_ext_call(raw: JsonDict) -> ExtCall:
+    return _parse_ext_call(raw, is_static=False)
+
+
+def parse_static_call(raw: JsonDict) -> ExtCall:
+    return _parse_ext_call(raw, is_static=True)
+
+
+def parse_subscript(raw: JsonDict) -> Subscript:
+    return Subscript(value=parse(raw["value"]), slice=parse(raw["slice"]), **_base(raw))
+
+
+def parse_tuple(raw: JsonDict) -> Tuple:
+    return Tuple(elements=_body(raw, "elements"), **_base(raw))
+
+
+def parse_list(raw: JsonDict) -> VyList:
+    return VyList(elements=_body(raw, "elements"), **_base(raw))
+
+
+def parse_bin_op(raw: JsonDict) -> BinOp:
+    return BinOp(
+        left=parse(raw["left"]),
+        op=_op(raw, BINOP_SYMBOLS),
+        right=parse(raw["right"]),
+        **_base(raw),
+    )
+
+
+def parse_compare(raw: JsonDict) -> Compare:
+    return Compare(
+        left=parse(raw["left"]),
+        op=_op(raw, COMPARE_SYMBOLS),
+        right=parse(raw["right"]),
+        **_base(raw),
+    )
+
+
+def parse_bool_op(raw: JsonDict) -> BoolOp:
+    return BoolOp(op=_op(raw, BOOLOP_SYMBOLS), values=_body(raw, "values"), **_base(raw))
+
+
+def parse_unary_op(raw: JsonDict) -> UnaryOp:
+    return UnaryOp(op=_op(raw, UNARY_SYMBOLS), operand=parse(raw["operand"]), **_base(raw))
+
+
+def parse_if_exp(raw: JsonDict) -> IfExp:
+    return IfExp(
+        test=parse(raw["test"]),
+        body=parse(raw["body"]),
+        orelse=parse(raw["orelse"]),
+        **_base(raw),
+    )
+
+
+def parse_int(raw: JsonDict) -> Int:
+    return Int(value=int(raw["value"]), **_base(raw))
+
+
+def parse_decimal(raw: JsonDict) -> Decimal:
+    return Decimal(value=str(raw["value"]), **_base(raw))
+
+
+def parse_hex(raw: JsonDict) -> Hex:
+    return Hex(value=str(raw["value"]), **_base(raw))
+
+
+def parse_str(raw: JsonDict) -> Str:
+    return Str(value=str(raw["value"]), **_base(raw))
+
+
+def parse_bytes(raw: JsonDict) -> Bytes:
+    return Bytes(value=str(raw["value"]), **_base(raw))
+
+
+def parse_name_constant(raw: JsonDict) -> NameConstant:
+    return NameConstant(value=bool(raw["value"]), **_base(raw))
+
+
+def parse_named_expr(raw: JsonDict) -> NamedExpr:
+    return NamedExpr(target=parse(raw["target"]), value=parse(raw["value"]), **_base(raw))
+
+
+def parse_ellipsis(raw: JsonDict) -> EllipsisNode:
+    return EllipsisNode(**_base(raw))
+
+
+def parse(raw: JsonDict) -> ASTNode:
+    ast_type = str(raw["ast_type"])
+    parser = PARSERS.get(ast_type)
+    if parser is None:
+        raise ParsingError(f"Unsupported Vyper node {ast_type} at {raw.get('src')}")
+    return parser(raw)
+
+
+PARSERS: dict[str, Callable[[JsonDict], ASTNode]] = {
     "Module": parse_module,
-    "ImportFrom": parse_import_from,
+    "ImplementsDecl": parse_directive,
+    "InitializesDecl": parse_directive,
+    "UsesDecl": parse_directive,
+    "ExportsDecl": parse_directive,
     "EventDef": parse_event_def,
-    "AnnAssign": parse_ann_assign,
-    "Name": parse_name,
-    "Call": parse_call,
-    "Pass": parse_pass,
+    "ErrorDef": parse_error_def,
     "StructDef": parse_struct_def,
+    "FlagDef": parse_flag_def,
+    "InterfaceDef": parse_interface_def,
     "VariableDecl": parse_variable_decl,
-    "Subscript": parse_subscript,
-    "Index": parse_index,
-    "Hex": parse_hex,
-    "Int": parse_int,
-    "Str": parse_str,
-    "DocStr": parse_doc_str,
-    "Tuple": parse_tuple,
     "FunctionDef": parse_function_def,
-    "Assign": parse_assign,
-    "Raise": parse_raise,
-    "Attribute": parse_attribute,
-    "Assert": parse_assert,
-    "keyword": parse_keyword,
     "arguments": parse_arguments,
     "arg": parse_arg,
-    "UnaryOp": parse_unary_op,
-    "BinOp": parse_bin_op,
+    "AnnAssign": parse_ann_assign,
+    "Assign": parse_assign,
+    "AugAssign": parse_aug_assign,
     "Expr": parse_expr,
     "Log": parse_log,
     "Return": parse_return,
     "If": parse_if,
-    "Dict": parse_dict,
-    "List": parse_list,
-    "Compare": parse_compare,
-    "NameConstant": parse_name_constant,
     "For": parse_for,
     "Break": parse_break,
     "Continue": parse_continue,
-    "InterfaceDef": parse_interface_def,
-    "EnumDef": parse_enum_def,
-    "Bytes": parse_bytes,
-    "AugAssign": parse_aug_assign,
+    "Pass": parse_pass,
+    "Assert": parse_assert,
+    "Raise": parse_raise,
+    "Name": parse_name,
+    "Attribute": parse_attribute,
+    "keyword": parse_keyword,
+    "Call": parse_call,
+    "ExtCall": parse_ext_call,
+    "StaticCall": parse_static_call,
+    "Subscript": parse_subscript,
+    "Tuple": parse_tuple,
+    "List": parse_list,
+    "BinOp": parse_bin_op,
+    "Compare": parse_compare,
     "BoolOp": parse_bool_op,
+    "UnaryOp": parse_unary_op,
+    "IfExp": parse_if_exp,
+    "Int": parse_int,
+    "Decimal": parse_decimal,
+    "Hex": parse_hex,
+    "Str": parse_str,
+    "Bytes": parse_bytes,
+    "HexBytes": parse_bytes,
+    "NameConstant": parse_name_constant,
+    "Ellipsis": parse_ellipsis,
+    "NamedExpr": parse_named_expr,
 }

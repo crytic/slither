@@ -40,6 +40,8 @@ class StateShadowing(AbstractDetector):
     HELP = "State variables shadowing"
     IMPACT = DetectorClassification.HIGH
     CONFIDENCE = DetectorClassification.HIGH
+    # The state variables of Vyper modules are namespaced (`module.x`): they cannot shadow
+    LANGUAGE = "solidity"
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#state-variable-shadowing"
 

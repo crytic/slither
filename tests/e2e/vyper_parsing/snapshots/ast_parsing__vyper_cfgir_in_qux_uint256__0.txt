@@ -1,0 +1,13 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+vyper.contains()(self.members,x)
+
+IRs:
+TMP_29(bool) = SOLIDITY_CALL vyper.contains()(members,x)
+RETURN TMP_29"];
+}

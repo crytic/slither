@@ -1,0 +1,30 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+self.allowance[msg.sender][spender] = amount
+
+IRs:
+REF_6(mapping(address => uint256)) -> allowance[msg.sender]
+REF_7(uint256) -> REF_6[spender]
+REF_7(uint256) (->allowance) := amount(uint256)"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+Approval(msg.sender,spender,amount)
+
+IRs:
+Emit Approval(msg.sender,spender,amount)"];
+2->3;
+3[label="Node Type: RETURN 3
+
+EXPRESSION:
+true
+
+IRs:
+RETURN True"];
+}

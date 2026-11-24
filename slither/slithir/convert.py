@@ -1318,8 +1318,15 @@ def convert_to_low_level(
         new_ir.call_gas = ir.call_gas
         new_ir.call_value = ir.call_value
         new_ir.arguments = ir.arguments
-        # TODO fix this for Vyper
-        if ir.node.compilation_unit.solc_version >= "0.5":
+        if ir.node.compilation_unit.is_vyper:
+            # The value of Vyper's raw_call depends on its options (see vyper_parsing)
+            vyper_types: dict[str, list[ElementaryType]] = {
+                "tuple(bool,bytes)": [ElementaryType("bool"), ElementaryType("bytes")],
+                "bytes": [ElementaryType("bytes")],
+            }
+            types = vyper_types.get(ir.type_call, [ElementaryType("bool")])
+            new_ir.lvalue.set_type(types if len(types) > 1 else types[0])
+        elif ir.node.compilation_unit.solc_version >= "0.5":
             new_ir.lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
         else:
             new_ir.lvalue.set_type(ElementaryType("bool"))
@@ -1530,6 +1537,14 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     ir_assign_element_to_delete.set_expression(ir.expression)
     ir_assign_element_to_delete.set_node(ir.node)
     ret.append(ir_assign_element_to_delete)
+
+    # Vyper's pop returns the removed element
+    if node.compilation_unit.is_vyper and ir.lvalue is not None:
+        ir.lvalue.set_type(element_to_delete.type)
+        ir_popped = Assignment(ir.lvalue, element_to_delete, element_to_delete.type)
+        ir_popped.set_expression(ir.expression)
+        ir_popped.set_node(ir.node)
+        ret.append(ir_popped)
 
     ir_delete = Delete(element_to_delete, element_to_delete)
     ir_delete.set_expression(ir.expression)

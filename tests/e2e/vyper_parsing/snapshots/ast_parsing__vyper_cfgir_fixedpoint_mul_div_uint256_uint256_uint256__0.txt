@@ -1,0 +1,14 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+a * b / d
+
+IRs:
+TMP_31(uint256) = a (c)* b
+TMP_32(uint256) = TMP_31 (c)/ d
+RETURN TMP_32"];
+}

@@ -1,0 +1,83 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+require(bool)(! self.lock)
+
+IRs:
+TMP_0 = UnaryType.BANG lock 
+TMP_1(None) = SOLIDITY_CALL require(bool)(TMP_0)"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+self.lock = true
+
+IRs:
+lock(bool) := True(bool)"];
+2->3;
+3[label="Node Type: EXPRESSION 3
+
+EXPRESSION:
+self.counter += x
+
+IRs:
+counter(uint256) = counter (c)+ x"];
+3->4;
+4[label="Node Type: EXPRESSION 4
+
+EXPRESSION:
+self.counter = self.counter ** 2
+
+IRs:
+TMP_2(uint256) = counter (c)** 2
+counter(uint256) := TMP_2(uint256)"];
+4->5;
+5[label="Node Type: EXPRESSION 5
+
+EXPRESSION:
+assert(bool)(self.counter <= LIMIT)
+
+IRs:
+TMP_3(bool) = counter <= LIMIT
+TMP_4(None) = SOLIDITY_CALL assert(bool)(TMP_3)"];
+5->6;
+6[label="Node Type: EXPRESSION 6
+
+EXPRESSION:
+self.lock = false
+
+IRs:
+lock(bool) := False(bool)"];
+6->7;
+7[label="Node Type: IF 7
+
+EXPRESSION:
+x == 0
+
+IRs:
+TMP_5(bool) = x == 0
+CONDITION TMP_5"];
+7->9[label="True"];
+7->8[label="False"];
+8[label="Node Type: END_IF 8
+"];
+8->10;
+9[label="Node Type: EXPRESSION 9
+
+EXPRESSION:
+assert(bool)(false)
+
+IRs:
+TMP_6(None) = SOLIDITY_CALL assert(bool)(False)"];
+10[label="Node Type: RETURN 10
+
+EXPRESSION:
+self.counter
+
+IRs:
+RETURN counter"];
+}

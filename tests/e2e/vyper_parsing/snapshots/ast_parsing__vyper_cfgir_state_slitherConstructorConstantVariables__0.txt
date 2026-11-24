@@ -1,0 +1,9 @@
+digraph{
+0[label="Node Type: OTHER_ENTRYPOINT 0
+
+EXPRESSION:
+LIMIT = 100
+
+IRs:
+LIMIT(uint256) := 100(uint256)"];
+}

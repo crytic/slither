@@ -5,9 +5,9 @@ digraph{
 1[label="Node Type: RETURN 1
 
 EXPRESSION:
-X(1)
+X(1,msg.sender)
 
 IRs:
-TMP_0(struct.X) = new X(1)
+TMP_0(struct.X) = new X(1,msg.sender)
 RETURN TMP_0"];
 }

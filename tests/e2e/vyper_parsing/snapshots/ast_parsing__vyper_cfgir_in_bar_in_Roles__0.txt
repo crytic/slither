@@ -1,0 +1,60 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: IF 1
+
+EXPRESSION:
+uint256(x) & uint256(self.roles[self]) != 0
+
+IRs:
+TMP_14 = CONVERT x to uint256
+REF_0(in.Roles) -> roles[self]
+TMP_15 = CONVERT REF_0 to uint256
+TMP_16(uint256) = TMP_14 & TMP_15
+TMP_17(bool) = TMP_16 != 0
+CONDITION TMP_17"];
+1->3[label="True"];
+1->2[label="False"];
+2[label="Node Type: END_IF 2
+"];
+2->4;
+3[label="Node Type: RETURN 3
+
+EXPRESSION:
+true
+
+IRs:
+RETURN True"];
+4[label="Node Type: IF 4
+
+EXPRESSION:
+uint256(x) & uint256(self.roles[self]) == 0
+
+IRs:
+TMP_18 = CONVERT x to uint256
+REF_1(in.Roles) -> roles[self]
+TMP_19 = CONVERT REF_1 to uint256
+TMP_20(uint256) = TMP_18 & TMP_19
+TMP_21(bool) = TMP_20 == 0
+CONDITION TMP_21"];
+4->6[label="True"];
+4->5[label="False"];
+5[label="Node Type: END_IF 5
+"];
+5->7;
+6[label="Node Type: RETURN 6
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+7[label="Node Type: RETURN 7
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+}
