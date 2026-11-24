@@ -1,4 +1,5 @@
 from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations import Function
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -26,6 +27,44 @@ def _remove_states(written: dict[Variable, Node]) -> None:
             del written[key]
 
 
+def _forget_if_read(var: object, written: dict[Variable, Node]) -> None:
+    if (
+        isinstance(var, Variable)
+        and isinstance(var.type, ElementaryType)
+        and not isinstance(var, SlithIRVariable)
+        and var in written
+    ):
+        del written[var]
+
+
+def _handle_internal_call(function: Function, written: dict[Variable, Node]) -> None:
+    if function.all_high_level_calls() or function.all_library_calls():
+        _remove_states(written)
+
+    for read in function.all_state_variables_read():
+        _forget_if_read(read, written)
+
+
+def _record_write(
+    ir: OperationWithLValue,
+    written: dict[Variable, Node],
+    ret: list[tuple[Variable, Node, Node]],
+) -> None:
+    lvalue = ir.lvalue
+    # Until we have a better handling of mapping/array we only look for simple types
+    if not (
+        lvalue
+        and isinstance(lvalue.type, ElementaryType)
+        and not isinstance(lvalue, (ReferenceVariable, TemporaryVariable, TupleVariable))
+    ):
+        return
+    if lvalue.name == "_":
+        return
+    if lvalue in written:
+        ret.append((lvalue, written[lvalue], ir.node))
+    written[lvalue] = ir.node
+
+
 def _handle_ir(
     ir: Operation,
     written: dict[Variable, Node],
@@ -37,39 +76,13 @@ def _handle_ir(
     if isinstance(ir, InternalCall):
         if not ir.function:
             return
-        if ir.function.all_high_level_calls() or ir.function.all_library_calls():
-            _remove_states(written)
-
-        all_read = ir.function.all_state_variables_read()
-        for read in all_read:
-            if (
-                isinstance(read.type, ElementaryType)
-                and not isinstance(read, SlithIRVariable)
-                and read in written
-            ):
-                del written[read]
+        _handle_internal_call(ir.function, written)
 
     for read in ir.read:
-        if (
-            isinstance(read, Variable)
-            and isinstance(read.type, ElementaryType)
-            and not isinstance(read, SlithIRVariable)
-            and read in written
-        ):
-            del written[read]
+        _forget_if_read(read, written)
 
     if isinstance(ir, OperationWithLValue):
-        # Until we have a better handling of mapping/array we only look for simple types
-        if (
-            ir.lvalue
-            and isinstance(ir.lvalue.type, ElementaryType)
-            and not isinstance(ir.lvalue, (ReferenceVariable, TemporaryVariable, TupleVariable))
-        ):
-            if ir.lvalue.name == "_":
-                return
-            if ir.lvalue in written:
-                ret.append((ir.lvalue, written[ir.lvalue], ir.node))
-            written[ir.lvalue] = ir.node
+        _record_write(ir, written, ret)
 
 
 def _detect_write_after_write(
