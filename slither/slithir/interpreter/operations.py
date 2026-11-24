@@ -147,7 +147,7 @@ def static_type(var: object, value: Value) -> Type:
     """The Solidity type of an IR argument, inferred from its value if SlithIR lost it."""
     from slither.core.solidity_types.elementary_type import ElementaryType
 
-    if isinstance(var, Variable | Constant) and isinstance(var.type, Type):
+    if isinstance(var, Variable | Constant | SolidityVariable) and isinstance(var.type, Type):
         return var.type
     if isinstance(value, bool):
         return ElementaryType("bool")

@@ -266,6 +266,9 @@ contract Builtins {
         return (SCALE, uint256(type(Level).max));
     }
     function popUnchecked() external { unchecked { values.pop(); } }
+    function packed(uint16 x) external view returns (bytes memory) {
+        return abi.encodePacked(x, msg.sender, true);
+    }
 }
 """
 
@@ -295,6 +298,8 @@ def test_builtins_and_low_level_calls(slither_from_solidity_source) -> None:
         assert c.returns("sizes()", [], [], ["bool", "uint256"]) == (True, 0)
         assert c.returns("constants()", [], [], ["uint256", "uint256"]) == (10**18 + 1, 2)
         assert c.call("popUnchecked()").output == panic_data(0x31)
+        packed = c.returns("packed(uint16)", ["uint16"], [0x1234], ["bytes"])[0]
+        assert packed == b"\x12\x34" + SENDER.to_bytes(20, "big") + b"\x01"
 
 
 CONSTRUCTION = """
