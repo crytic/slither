@@ -1,6 +1,5 @@
 """Regression tests for bugs found while strictly typing slither/solc_parsing (expressions, types)"""
 
-
 import pytest
 
 from slither import Slither
