@@ -1,6 +1,9 @@
 from pathlib import Path
+
+import pytest
+
 from slither import Slither
-from slither.visitors.expression.constants_folding import ConstantFolding
+from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 CONSTANT_FOLDING_TEST_ROOT = Path(TEST_DATA_DIR, "constant_folding")
@@ -147,3 +150,26 @@ def test_constant_folding_binary_expressions(solc_binary_path):
     assert str(variable_m.type) == "bytes2"
     assert variable_m.expression is not None
     assert ConstantFolding(variable_m.expression, "bytes2").result().value == "ab"
+
+
+NON_NUMERIC_COMPARISONS = """
+contract C {
+    bytes32 constant A = keccak256("a");
+    bool constant T = true;
+    bool constant SAME_HASH = A == A;
+    bool constant SAME_BOOL = T == T;
+}
+"""
+
+
+def test_constant_folding_non_numeric_constants(slither_from_solidity_source) -> None:
+    """A constant holding a hash is folded; comparing bool constants is not (NotConstant)"""
+    with slither_from_solidity_source(NON_NUMERIC_COMPARISONS, "0.8.28") as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        same_hash = contract.get_state_variable_from_name("SAME_HASH")
+        assert same_hash is not None and same_hash.expression is not None
+        assert ConstantFolding(same_hash.expression, "bool").result().value is True
+        same_bool = contract.get_state_variable_from_name("SAME_BOOL")
+        assert same_bool is not None and same_bool.expression is not None
+        with pytest.raises(NotConstant):
+            ConstantFolding(same_bool.expression, "bool").result()

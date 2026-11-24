@@ -76,7 +76,10 @@ def _literal_value_to_int(value: int | str | bytes) -> int:
 
 def _to_int(value: Operand) -> int:
     """The integer operand of a bitwise operation or a comparison (bool is an int)"""
-    return int(value)
+    if isinstance(value, (int, Fraction, float)):
+        return int(value)
+    # Ex: a bool literal ("true") or a hash (bytes)
+    raise NotConstant
 
 
 def _divide(left: int | Fraction, right: int | Fraction) -> int | Fraction:
@@ -230,26 +233,18 @@ class ConstantFolding(ExpressionVisitor):
         if isinstance(expression.value, Variable):
             if expression.value.is_constant:
                 expr = expression.value.expression
+                if expr is None:
+                    raise NotConstant
                 # assumption that we won't have infinite loop
                 # Everything outside of literal
-                if isinstance(
-                    expr,
-                    (
-                        BinaryOperation,
-                        UnaryOperation,
-                        Identifier,
-                        TupleExpression,
-                        TypeConversion,
-                        MemberAccess,
-                    ),
-                ):
-                    cf = ConstantFolding(expr, self._type)
-                    expr = cf.result()
-                assert isinstance(expr, Literal)
-                if str(expr.type) == "string":
-                    set_val(expression, expr.converted_value)
+                if not isinstance(expr, Literal):
+                    expr = ConstantFolding(expr, self._type).result()
+                value = expr.converted_value
+                # Boolean literals are kept as strings, as in _post_literal
+                if isinstance(value, str) and str(expr.type) in ("string", "bool"):
+                    set_val(expression, value)
                 else:
-                    set_val(expression, _literal_value_to_int(expr.converted_value))
+                    set_val(expression, _literal_value_to_int(value))
             else:
                 raise NotConstant
         elif isinstance(expression.value, SolidityFunction):
