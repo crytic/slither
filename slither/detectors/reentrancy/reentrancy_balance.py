@@ -10,7 +10,7 @@ from collections import namedtuple, defaultdict
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import DetectorClassification, DETECTOR_INFO
-from slither.detectors.reentrancy.reentrancy import Reentrancy
+from slither.detectors.reentrancy.reentrancy import CustomCall, Reentrancy
 from slither.utils.output import Output
 from slither.slithir.operations import Binary, SolidityCall, HighLevelCall
 from slither.core.declarations.function import Function
@@ -25,6 +25,21 @@ FindingKey = namedtuple("FindingKey", ["function", "call_node", "external_calls"
 # variable: the variable in the guard that depends on stale balanceOf
 # guard_node: the guard node using the stale value (after the external call)
 FindingValue = namedtuple("FindingValue", ["variable", "guard_node"])
+
+
+def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | SolidityVariable | None:
+    """The first variable read by a binary operation of node that depends on the result of
+    the balance call."""
+    balance = balance_call.lvalue
+    if balance is None:
+        return None
+    for ir in node.irs:
+        if not isinstance(ir, Binary):
+            continue
+        for v in ir.read:
+            if isinstance(v, (Variable, SolidityVariable)) and is_dependent(v, balance, node):
+                return v
+    return None
 
 
 class ReentrancyBalance(Reentrancy):
@@ -99,44 +114,30 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
                         continue
                     if not node.context[self.KEY].high_level_custom_calls_prior_calls:
                         continue
-                    if not self._is_guard_node(node):
-                        continue
-
-                    # Check for external calls that could allow reentrancy
-                    for call_node, external_call_nodes in node.context[self.KEY].calls.items():
-                        prior_calls = node.context[
-                            self.KEY
-                        ].high_level_custom_calls_prior_calls.get(call_node, set())
-                        for prior_ir in prior_calls:
-                            found = False
-                            for ir in node.irs:
-                                if isinstance(ir, Binary):
-                                    for v in ir.read:
-                                        if (
-                                            isinstance(v, (Variable, SolidityVariable))
-                                            and prior_ir.lvalue is not None
-                                            and is_dependent(v, prior_ir.lvalue, node)
-                                        ):
-                                            # Sort external calls by node_id for deterministic output
-                                            sorted_ext_calls = tuple(
-                                                sorted(external_call_nodes, key=lambda x: x.node_id)
-                                            )
-                                            finding_key = FindingKey(
-                                                function=f,
-                                                call_node=call_node,
-                                                external_calls=sorted_ext_calls,
-                                                balance_node=prior_ir.node,
-                                            )
-                                            finding_value = FindingValue(
-                                                variable=v,
-                                                guard_node=node,
-                                            )
-                                            result[finding_key].add(finding_value)
-                                            found = True
-                                            break
-                                    if found:
-                                        break
+                    if self._is_guard_node(node):
+                        self._add_guard_findings(f, node, result)
         return result
+
+    def _add_guard_findings(
+        self, f: Function, node: Node, result: defaultdict[FindingKey, set[FindingValue]]
+    ) -> None:
+        """Add the external calls that could allow reentrancy before the guard node."""
+        context = node.context[self.KEY]
+        for call_node, external_call_nodes in context.calls.items():
+            prior_calls = context.high_level_custom_calls_prior_calls.get(call_node, set())
+            for prior_ir in prior_calls:
+                variable = _dependent_read(node, prior_ir)
+                if variable is None:
+                    continue
+                # Sort external calls by node_id for deterministic output
+                sorted_ext_calls = tuple(sorted(external_call_nodes, key=lambda x: x.node_id))
+                finding_key = FindingKey(
+                    function=f,
+                    call_node=call_node,
+                    external_calls=sorted_ext_calls,
+                    balance_node=prior_ir.node,
+                )
+                result[finding_key].add(FindingValue(variable=variable, guard_node=node))
 
     @staticmethod
     def custom_read_high_level_call(ir: HighLevelCall) -> bool:
