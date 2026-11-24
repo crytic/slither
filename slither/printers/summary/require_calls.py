@@ -4,6 +4,7 @@ Module printing summary of the contract
 
 from slither.core.declarations import SolidityFunction
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.slithir.operations import SolidityCall
 from slither.utils.myprettytable import MyPrettyTable
 
@@ -25,11 +26,11 @@ class RequireOrAssert(AbstractPrinter):
     def _convert(l):
         return "\n".join(l)
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         all_tables = []

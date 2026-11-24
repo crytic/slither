@@ -11,7 +11,7 @@ from slither.utils.myprettytable import MyPrettyTable
 
 def _use_modifier(function: Function, modifier_name: str = "whenNotPaused") -> bool:
     for ir in function.all_internal_calls():
-        if isinstance(ir, function, SolidityFunction):
+        if isinstance(ir.function, SolidityFunction):
             continue
         if any(modifier.name == modifier_name for modifier in function.modifiers):
             return True
@@ -24,11 +24,11 @@ class PrinterWhenNotPaused(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#when-not-paused"
 
-    def output(self, _filename: str) -> output.Output:
+    def output(self, filename: str) -> output.Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         modifier_name: str = "whenNotPaused"

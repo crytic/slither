@@ -33,23 +33,25 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
         ]
         return all_conditional_nodes_on_msg_sender
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""
         all_tables = []
-        for contract in self.contracts:  # type: ignore
+        for contract in self.contracts:
             txt += f"\nContract {contract.name}\n"
             table = MyPrettyTable(
                 ["Function", "State variables written", "Conditions on msg.sender"]
             )
             for function in contract.functions:
                 state_variables_written = [
-                    v.name for v in function.all_state_variables_written() if v.name
+                    v.name
+                    for v in function.all_state_variables_written()
+                    if v.name is not None and v.name != ""
                 ]
                 msg_sender_condition = self.get_msg_sender_checks(function)
                 table.add_row(

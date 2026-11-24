@@ -8,6 +8,7 @@ The C3 linearization shows the method resolution order (MRO) which determines:
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.utils.colors import blue, green, yellow
 
 
@@ -17,7 +18,7 @@ class PrinterC3Linearization(AbstractPrinter):
 
     WIKI = "https://github.com/crytic/slither/wiki/Printer-documentation#c3-linearization"
 
-    def output(self, filename):
+    def output(self, filename: str) -> Output:
         """
         Output the C3 linearization order for all contracts.
 

@@ -3,6 +3,7 @@ Module printing summary of the contract
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.utils.myprettytable import MyPrettyTable
 
 
@@ -21,11 +22,11 @@ class FunctionSummary(AbstractPrinter):
             return "\n".join(l)
         return str(l)
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         all_tables = []

@@ -3,6 +3,7 @@ Module printing summary of the contract
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.utils.function import get_function_id
 from slither.utils.myprettytable import MyPrettyTable
 
@@ -13,11 +14,11 @@ class FunctionIds(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#function-id"
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""

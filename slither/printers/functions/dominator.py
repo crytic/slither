@@ -10,9 +10,9 @@ class Dominator(AbstractPrinter):
 
     def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         info = ""

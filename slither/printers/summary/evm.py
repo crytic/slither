@@ -3,11 +3,9 @@ Module printing evm mapping of the contract
 """
 
 import logging
-from typing import Union
-
-from slither.printers.abstract_printer import AbstractPrinter
-from slither.core.declarations.function import Function
-from slither.core.declarations.modifier import Modifier
+from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.utils.output import Output
+from slither.core.declarations.function_contract import FunctionContract
 from slither.analyses.evm import (
     generate_source_to_evm_ins_mapping,
     load_evm_cfg_builder,
@@ -82,18 +80,18 @@ class PrinterEVM(AbstractPrinter):
 
     def build_element_node_str(
         self,
-        element: Union["Modifier", "Function"],
+        element: FunctionContract,
         contract_pcs: dict[int, list[int]],
         contract_cfg,
     ) -> str:
         element_file = self.slither.source_code[
-            element.contract_declarer.source_mapping.filename.absolute
+            source_of(element.contract_declarer).filename.absolute
         ].splitlines()
 
         return_string = ""
         for node in element.nodes:
             return_string += green(f"\t\tNode: {node}\n")
-            node_source_line = node.source_mapping.lines[0]
+            node_source_line = source_of(node).lines[0]
             return_string += green(
                 f"\t\tSource line {node_source_line}: {element_file[node_source_line - 1].rstrip()}\n"
             )
@@ -107,11 +105,11 @@ class PrinterEVM(AbstractPrinter):
 
         return return_string
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""

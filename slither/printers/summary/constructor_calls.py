@@ -4,13 +4,13 @@ Module printing summary of the contract
 
 from slither.core.declarations import Function
 from slither.core.source_mapping.source_mapping import Source
-from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.abstract_printer import AbstractPrinter, source_of
 from slither.utils import output
 from slither.utils.output import Output
 
 
 def _get_source_code(cst: Function) -> str:
-    src_mapping: Source = cst.source_mapping
+    src_mapping: Source = source_of(cst)
     return " " * src_mapping.starting_column + src_mapping.content
 
 
@@ -19,7 +19,7 @@ class ConstructorPrinter(AbstractPrinter):
     ARGUMENT = "constructor-calls"
     HELP = "Print the constructors executed"
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         info = ""
         for contract in self.slither.contracts_derived:
             stack_name = []

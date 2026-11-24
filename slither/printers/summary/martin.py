@@ -21,7 +21,7 @@ class Martin(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#martin"
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         if len(self.contracts) == 0:
             return self.generate_output("No contract found")
 

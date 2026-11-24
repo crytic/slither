@@ -9,6 +9,7 @@ The output is a dot file named filename.dot
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.utils.inheritance_analysis import (
     detect_c3_function_shadowing,
     detect_state_variable_shadowing,
@@ -187,7 +188,7 @@ class PrinterInheritanceGraph(AbstractPrinter):
 
         return ret
 
-    def output(self, filename):
+    def output(self, filename: str) -> Output:
         """
         Output the graph in filename
         Args:
