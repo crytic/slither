@@ -9,7 +9,7 @@ while ``i < b`` (with Vyper's run time bound checks when ``bound=`` is given), a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType, link_nodes
@@ -57,10 +57,12 @@ from slither.vyper_parsing.ast.types import (
     Pass,
     Raise,
     Return,
+    Subscript,
 )
 from slither.vyper_parsing.cfg.node import finalize_node
 from slither.vyper_parsing.expressions.calls import lower_raw_call, raw_call_reverts_on_failure
 from slither.vyper_parsing.expressions.expression_parsing import (
+    cannot_revert,
     parse_expression,
     uint_literal,
     value_type,
@@ -247,17 +249,46 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                 self._parse(statement.target), self._parse(statement.value), statement.src
             )
         else:
-            expression = self._aug_assignment(statement)
+            target = statement.target
+            # ``**=`` evaluates its target twice
+            if statement.op == "**" or not cannot_revert(statement.value):
+                target, current = self._hoist_indices(current, target)
+            expression = self._aug_assignment(statement, target)
         node = self._new_node(NodeType.EXPRESSION, statement.src, expression)
         _link(current, node)
         return node
 
-    def _aug_assignment(self, statement: AugAssign) -> Expression:
+    def _hoist_indices(self, current: Node | None, target: ASTNode) -> tuple[ASTNode, Node | None]:
+        """
+        Vyper evaluates the target of ``t[i()] += v()`` before the value, SlithIR evaluates
+        the value of an assignment first: the indices of the target that have side effects are
+        evaluated first, into variables.
+        """
+        if isinstance(target, Attribute):
+            value, current = self._hoist_indices(current, target.value)
+            return replace(target, value=value), current
+        if not isinstance(target, Subscript):
+            return target, current
+        value, current = self._hoist_indices(current, target.value)
+        index = target.slice
+        if cannot_revert(index):
+            return replace(target, value=value), current
+        index_type = value_type(index, self._ctx)
+        if index_type is None:
+            raise ParsingError(f"Unknown type of the index at {index.src}")
+        name = f"index_{index.node_id}"
+        variable = self._declare(name, index_type, index.src)
+        node = self._variable_node(variable, self._parse(index), index.src)
+        _link(current, node)
+        hoisted = Name(id=name, src=index.src, node_id=index.node_id, vy_type=index.vy_type)
+        return replace(target, value=value, slice=hoisted), node
+
+    def _aug_assignment(self, statement: AugAssign, target: ASTNode) -> Expression:
         operator = f"{statement.op}="
-        left = self._parse(statement.target)
+        left = self._parse(target)
         right = self._parse(statement.value)
         if operator == "**=":
-            power = BinaryOperation(self._parse(statement.target), right, BinaryOperationType.POWER)
+            power = BinaryOperation(self._parse(target), right, BinaryOperationType.POWER)
             power.set_offset(statement.src, self._compilation_unit)
             return self._assignment(left, power, statement.src)
         expression = AssignmentOperation(
