@@ -240,3 +240,50 @@ def test_for_statement_condition_followed_by_the_loop_expression() -> None:
     assert statement.initialization_expression is None
     assert isinstance(statement.condition, n.Identifier)
     assert isinstance(statement.loop_expression, n.ExpressionStatement)
+
+
+def _tuple(attributes: JsonDict, children: list[JsonDict] | None = None) -> n.TupleExpression:
+    raw: JsonDict = {"name": "TupleExpression", "src": "0:9:0", "id": 5, "attributes": attributes}
+    if children is not None:
+        raw["children"] = children
+    expression = convert_expression(raw)
+    assert isinstance(expression, n.TupleExpression)
+    return expression
+
+
+def test_tuple_with_omitted_first_component_lists_it_in_the_attributes() -> None:
+    # (, b) = f(): solc lists the components, holes included, in the attributes
+    attributes: JsonDict = {"type": "tuple(,uint256)", "components": [None, _identifier("b")]}
+    components = _tuple(attributes).components
+    assert [type(c) for c in components] == [type(None), n.Identifier]
+
+
+def test_empty_tuple_in_old_solc() -> None:
+    # solc 0.4 reports the components of "()" as [null]
+    assert _tuple({"type": "tuple()", "components": [None]}).components == []
+
+
+def test_tuple_omitted_component_after_a_nested_tuple() -> None:
+    # ((a, b), , c) = ...
+    nested: JsonDict = {
+        "name": "TupleExpression",
+        "src": "1:6:0",
+        "id": 6,
+        "attributes": {"type": "tuple(uint256,uint256)"},
+        "children": [_identifier("a"), _identifier("b")],
+    }
+    attributes: JsonDict = {"type": "tuple(tuple(uint256,uint256),,uint256)"}
+    components = _tuple(attributes, [nested, _identifier("c")]).components
+    assert [type(c) for c in components] == [n.TupleExpression, type(None), n.Identifier]
+
+
+def test_tuple_string_literal_with_commas_is_not_a_hole() -> None:
+    literal: JsonDict = {
+        "name": "Literal",
+        "src": "1:6:0",
+        "id": 7,
+        "attributes": {"token": "string", "value": "a,,b", "type": 'literal_string "a,,b"'},
+    }
+    attributes: JsonDict = {"type": 'tuple(literal_string "a,,b",uint256)'}
+    components = _tuple(attributes, [literal, _identifier("c")]).components
+    assert [type(c) for c in components] == [n.Literal, n.Identifier]

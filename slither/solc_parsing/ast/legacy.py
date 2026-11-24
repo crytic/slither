@@ -202,23 +202,58 @@ def _conditional(raw: JsonDict) -> n.Conditional:
     )
 
 
+def _tuple_type_elements(type_string: str) -> list[str]:
+    """
+    The element types of "tuple(T1,T2,...)", where an element can be a tuple itself or a string
+    literal type with commas, as in 'literal_string "a,b"'.
+    """
+    elements: list[str] = []
+    depth, quoted, start = 0, False, len("tuple(")
+    for index in range(start, len(type_string) - 1):
+        char = type_string[index]
+        if char == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            elements.append(type_string[start:index])
+            start = index + 1
+    elements.append(type_string[start:-1])
+    return elements
+
+
+def _with_omitted_components(
+    raw: JsonDict, expressions: list[n.Expression]
+) -> list[n.Expression | None]:
+    """
+    Omitted components, as in "(a, , c) = f()", are not in the children but are the empty
+    elements of the tuple type: "tuple(uint256,,uint256)".
+    """
+    type_string = _type_string(raw) or ""
+    if not type_string.startswith("tuple(") or type_string == "tuple()":
+        return list(expressions)
+    elements = _tuple_type_elements(type_string)
+    if "" not in elements:
+        return list(expressions)
+    if len(elements) - elements.count("") != len(expressions):
+        raise unexpected(_attributes(raw), "type", f"a tuple of {len(expressions)} components")
+    remaining = iter(expressions)
+    return [None if element == "" else next(remaining) for element in elements]
+
+
 def _tuple_components(raw: JsonDict) -> list[n.Expression | None]:
     if "children" in raw:
-        components: list[n.Expression | None] = [
-            convert_expression(child) for child in _children(raw)
-        ]
-    else:
-        raw_components = get_optional_dicts(_attributes(raw), "components")
-        components = [_opt_expression(component) for component in raw_components]
-    # Omitted components, as in "(a, , c) = f()", are not listed in the AST but appear as empty
-    # elements in the tuple type: "tuple(uint256,,uint256)"
-    type_string = _type_string(raw) or ""
-    if ",," in type_string or "(," in type_string or ",)" in type_string:
-        elements = type_string[len("tuple(") : -1].split(",")
-        for index, element in enumerate(elements):
-            if element == "":
-                components.insert(index, None)
-    return components
+        return _with_omitted_components(raw, [convert_expression(c) for c in _children(raw)])
+    # solc lists the components in the attributes, omitted ones included, when the first one is
+    # omitted, as in "(, b) = f()". It reports the empty tuple "()" with the components [null].
+    components = get_optional_dicts(_attributes(raw), "components")
+    if components == [None]:
+        return []
+    return [_opt_expression(component) for component in components]
 
 
 def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
