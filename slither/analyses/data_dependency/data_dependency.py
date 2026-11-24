@@ -418,7 +418,7 @@ def propagate_function(
         if key not in contract.context[context_key]:
             contract.context[context_key][key] = set(values)
         else:
-            contract.context[context_key][key].union(values)
+            contract.context[context_key][key].update(values)
 
 
 def _compute_transitive_closure(deps: dict[object, set[object]]) -> None:

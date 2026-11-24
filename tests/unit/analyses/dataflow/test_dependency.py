@@ -253,3 +253,21 @@ def test_call_through_storage_pointer_writes_state_variable(slither_from_solidit
         _, pa, pb = pointer.parameters
         assert is_dependent(st, pa, pointer)
         assert is_dependent(st, pb, pointer)
+
+
+def test_context_insensitive_contract_merges_functions(solc_binary_path, tmp_path) -> None:
+    from slither import Slither
+
+    source = tmp_path / "p.sol"
+    source.write_text(STORAGE_CALLS)
+    slither = Slither(
+        source.as_posix(),
+        solc=solc_binary_path("0.8.19"),
+        context_insensitive_data_dependency=True,
+    )
+    contract = slither.get_contract_from_name("P")[0]
+    st = contract.get_state_variable_from_name("st")
+    for signature in ("first(uint256)", "second(uint256)"):
+        function = contract.get_function_from_signature(signature)
+        assert function is not None and st is not None
+        assert is_dependent(st, function.parameters[0], contract)
