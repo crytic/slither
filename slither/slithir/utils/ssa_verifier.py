@@ -8,7 +8,8 @@ The verifier checks, for one function at a time:
   to a version that exists (undefined-version);
 - every use of a local or state variable reads the version that reaches it
   (stale-version) and never a point where several versions reach without a
-  merge (missing-merge);
+  merge (missing-merge); a PhiCallback uses the version before the call
+  (rvalue_no_callback), and an entry phi uses no version of the function;
 - every merge receives exactly the versions that reach the ends of the
   predecessors of its node (block-argument);
 - locals belong to the function that uses them (foreign-local);
@@ -296,9 +297,8 @@ class _FunctionVerifier:
             if is_join_phi(ir, node):
                 if arguments_well_formed or not isinstance(ir, BlockArgumentPhi):
                     self._check_join_phi(node, ir)
-            elif not isinstance(ir, PhiCallback) and not self._is_entry_phi(ir, node):
-                for used in _flatten(ir.read):
-                    self._check_use(node, position, used, state)
+            else:
+                self._check_uses(node, position, ir, state)
             if isinstance(ir, Phi) and not isinstance(ir, BlockArgumentPhi) and not ir.rvalues:
                 self._report("empty-merge", node, f"{ir.lvalue} merges no value")
             defined = _defined_lvalue(ir)
@@ -306,6 +306,14 @@ class _FunctionVerifier:
             version = _defined_version(ir)
             if version is not None:
                 state[version[0]] = frozenset({version[1]})
+
+    def _check_uses(self, node: Node, position: int, ir: Operation, state: ReachState) -> None:
+        if isinstance(ir, PhiCallback):
+            # The other rvalues are versions of other functions (see Function.fix_phi)
+            self._check_use(node, position, ir.rvalue_no_callback, state)
+        elif not self._is_entry_phi(ir, node):
+            for used in _flatten(ir.read):
+                self._check_use(node, position, used, state)
 
     def _is_entry_phi(self, ir: Operation, node: Node) -> bool:
         return isinstance(ir, Phi) and node is self._function.entry_point
