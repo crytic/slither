@@ -215,13 +215,20 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                 current, self._new_node(NodeType.EXPRESSION, statement.src, self._raise(statement))
             )
             return None
-        if isinstance(statement, (Break, Continue)) and loop is not None:
-            is_break = isinstance(statement, Break)
-            node = self._new_node(NodeType.BREAK if is_break else NodeType.CONTINUE, statement.src)
-            _link(current, node)
-            link_nodes(node, loop.break_to if is_break else loop.continue_to)
+        if isinstance(statement, (Break, Continue)):
+            self._loop_jump(current, statement, loop)
             return None
         raise ParsingError(f"Unsupported Vyper statement {type(statement).__name__}")
+
+    def _loop_jump(
+        self, current: Node | None, statement: Break | Continue, loop: _Loop | None
+    ) -> None:
+        if loop is None:
+            raise ParsingError(f"{type(statement).__name__} outside of a loop at {statement.src}")
+        is_break = isinstance(statement, Break)
+        node = self._new_node(NodeType.BREAK if is_break else NodeType.CONTINUE, statement.src)
+        _link(current, node)
+        link_nodes(node, loop.break_to if is_break else loop.continue_to)
 
     def _ann_assign(self, current: Node | None, statement: AnnAssign) -> Node | None:
         value = statement.value
@@ -556,7 +563,13 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         finalize_node(condition)
         if node.type in (NodeType.IF, NodeType.IFLOOP):
             self._split_branching_node(node, condition, split, src)
-            return
+        else:
+            self._split_statement(node, condition, split, src)
+
+    def _split_statement(
+        self, node: Node, condition: Node, split: SplitTernaryExpression, src: Source
+    ) -> None:
+        """``x = c ? a : b`` becomes IF(c) -> {x = a, x = b} -> END_IF."""
         declaration = node.variable_declaration
         if node.type is NodeType.VARIABLE and declaration is not None:
             condition.add_variable_declaration(declaration)

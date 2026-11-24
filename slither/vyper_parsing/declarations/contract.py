@@ -290,13 +290,16 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         if self._included is None:
             self._included = []
             if self.is_module:
-                for module in self._imported.values():
-                    if not module.is_module or module is self:
-                        continue
-                    for included in [module, *module.included_modules()]:
-                        if included is not self and included not in self._included:
-                            self._included.append(included)
+                self._include_imports(self._included)
         return self._included
+
+    def _include_imports(self, included: list[ContractVyper]) -> None:
+        for module in self._imported.values():
+            if not module.is_module or module is self:
+                continue
+            for candidate in [module, *module.included_modules()]:
+                if candidate is not self and candidate not in included:
+                    included.append(candidate)
 
     def storage_layout(self) -> list[StateVariable]:
         """State variables in allocation order: ``initializes: lib`` allocates lib's storage."""
@@ -391,6 +394,9 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         for definition in self._function_defs:
             ref = DeclRef(source_id=self.source_id, node_id=definition.node_id)
             self.unit.register_function(self._contract, ref, self._new_function(definition, self))
+        self._declare_included_functions()
+
+    def _declare_included_functions(self) -> None:
         exported = self._exported_functions()
         for module in self.included_modules():
             for definition in module.function_defs:

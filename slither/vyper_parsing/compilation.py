@@ -120,26 +120,37 @@ def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
     compilation target).
     """
     from crytic_compile import CryticCompile as CryticCompileClass, compile_all
-    from crytic_compile.crytic_compile import is_supported
 
     platform = vyper_platform_for(target, kwargs)
     if platform is not None:
         return [CryticCompileClass(platform, **kwargs)]
-    if kwargs.get("vyper_ignore") or not os.path.isdir(target) or is_supported(target):
-        return compile_all(target, **kwargs)
-    vyper_files = sorted(Path(target).glob("*.vy"))
+    vyper_files = _vyper_files_of_directory(target, kwargs)
     if not vyper_files:
         return compile_all(target, **kwargs)
     solidity_files = sorted(str(f) for f in Path(target).glob("*.sol"))
-    if kwargs.get("solc_standard_json") and solidity_files:
-        standard_json = SolcStandardJson()
-        standard_json.add_source_files(solidity_files)
-        compilations = [CryticCompileClass(standard_json, **kwargs)]
-    else:
-        compilations = [CryticCompileClass(f, **kwargs) for f in solidity_files]
+    compilations = _solidity_compilations(solidity_files, kwargs)
     for vyper_file in vyper_files:
         compilations.append(CryticCompileClass(VyperPlatform(vyper_file), **kwargs))
     return compilations
+
+
+def _vyper_files_of_directory(target: str, kwargs: dict[str, Any]) -> list[Path]:
+    """The Vyper files of target when it is a directory that no framework supports."""
+    from crytic_compile.crytic_compile import is_supported
+
+    if kwargs.get("vyper_ignore") or not os.path.isdir(target) or is_supported(target):
+        return []
+    return sorted(Path(target).glob("*.vy"))
+
+
+def _solidity_compilations(files: list[str], kwargs: dict[str, Any]) -> list[CryticCompile]:
+    from crytic_compile import CryticCompile as CryticCompileClass
+
+    if kwargs.get("solc_standard_json") and files:
+        standard_json = SolcStandardJson()
+        standard_json.add_source_files(files)
+        return [CryticCompileClass(standard_json, **kwargs)]
+    return [CryticCompileClass(f, **kwargs) for f in files]
 
 
 def vyper_version(vyper_bin: str) -> VyperVersion:

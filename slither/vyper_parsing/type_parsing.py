@@ -92,14 +92,31 @@ def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
         first, second = annotation.slice.elements
         if base.id == "HashMap":
             return MappingType(parse_annotation(first, module), parse_annotation(second, module))
-        element_type = parse_annotation(first, module)
-        if isinstance(second, Int):
-            return BoundedArrayType(element_type, second.value)
-        # The bound is lowered once: lowering adds a reference to the constants it reads
-        bound = _length_expression(second, module)
-        return BoundedArrayType(element_type, _constant_length(bound, second.src), bound)
+        return _dynamic_array(parse_annotation(first, module), second, module)
     element = parse_annotation(base, module)
     return ArrayType(element, _length_expression(annotation.slice, module))
+
+
+def _dynamic_array(element_type: Type, bound: ASTNode, module: ContractVyper) -> Type:
+    if isinstance(bound, Int):
+        return BoundedArrayType(element_type, bound.value)
+    # The bound is lowered once: lowering adds a reference to the constants it reads
+    expression = _length_expression(bound, module)
+    return BoundedArrayType(element_type, _constant_length(expression, bound.src), expression)
+
+
+def _imported_module(alias: Name, module: ContractVyper) -> ContractVyper:
+    imported = module.find_module(alias.id)
+    if imported is None:
+        raise ParsingError(f"Unknown module {alias.id} at {alias.src}")
+    return imported
+
+
+def _indexed_type(annotation: Call, module: ContractVyper) -> Type:
+    """The type of an event field ``indexed(T)``."""
+    if len(annotation.args) != 1:
+        raise ParsingError(f"Unsupported type annotation at {annotation.src}")
+    return parse_annotation(annotation.args[0], module)
 
 
 def parse_annotation(annotation: ASTNode, module: ContractVyper) -> Type:
@@ -107,15 +124,11 @@ def parse_annotation(annotation: ASTNode, module: ContractVyper) -> Type:
     if isinstance(annotation, Name):
         return _named_type(annotation.id, module)
     if isinstance(annotation, Attribute) and isinstance(annotation.value, Name):
-        imported = module.find_module(annotation.value.id)
-        if imported is None:
-            raise ParsingError(f"Unknown module {annotation.value.id} at {annotation.src}")
-        return _named_type(annotation.attr, imported)
+        return _named_type(annotation.attr, _imported_module(annotation.value, module))
     if isinstance(annotation, Subscript):
         return _parse_subscript(annotation, module)
-    if isinstance(annotation, Call) and len(annotation.args) == 1:
-        # Event fields: `indexed(T)`
-        return parse_annotation(annotation.args[0], module)
+    if isinstance(annotation, Call):
+        return _indexed_type(annotation, module)
     if isinstance(annotation, Tuple):
         return _tuple_type([parse_annotation(x, module) for x in annotation.elements], module)
     raise ParsingError(f"Unsupported type annotation at {annotation.src}")
@@ -176,6 +189,16 @@ def _container_type(vy_type: VyType, module: ContractVyper) -> Type | None:
     return None
 
 
+def _interface(vy_type: VyType, module: ContractVyper) -> Contract | None:
+    decl = vy_type.decl
+    contract = module.unit.contract_from_decl(decl) if decl is not None else None
+    if contract is not None:
+        return contract
+    # Interfaces bundled with the compiler are named by their path
+    interface = module.unit.module_from_path(vy_type.name)
+    return interface.underlying_contract if interface is not None else None
+
+
 def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     """
     Return the Slither type of a type inferred by the Vyper compiler, or None when the
@@ -187,12 +210,7 @@ def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     if typeclass in ("hashmap", "static_array", "dynamic_array"):
         return _container_type(vy_type, module)
     if typeclass == "interface":
-        decl = vy_type.decl
-        contract = module.unit.contract_from_decl(decl) if decl is not None else None
-        if contract is None:
-            # Interfaces bundled with the compiler are named by their path
-            interface = module.unit.module_from_path(vy_type.name)
-            contract = interface.underlying_contract if interface is not None else None
+        contract = _interface(vy_type, module)
         return user_type(contract) if contract is not None else None
     if typeclass in ("struct", "flag"):
         declaration = module.find_type(vy_type.name) or module.unit.find_type_anywhere(vy_type.name)
