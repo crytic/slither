@@ -1,0 +1,3 @@
+RoleManager._minters (tests/e2e/detectors/test_data/uninitialized-state/0.8.0/storage_pointer_library.sol#22) is never initialized. It is used in:
+	- RoleManager.isMinter(address) (tests/e2e/detectors/test_data/uninitialized-state/0.8.0/storage_pointer_library.sol#34-36)
+

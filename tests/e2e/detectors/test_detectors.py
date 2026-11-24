@@ -286,6 +286,11 @@ ALL_TESTS = [
         "uninitialized.sol",
         "0.7.6",
     ),
+    Test(
+        all_detectors.UninitializedStateVarsDetection,
+        "storage_pointer_library.sol",
+        "0.8.0",
+    ),
     Test(all_detectors.Backdoor, "backdoor.sol", "0.4.25"),
     Test(all_detectors.Backdoor, "backdoor.sol", "0.5.16"),
     Test(all_detectors.Backdoor, "backdoor.sol", "0.6.11"),
@@ -522,6 +527,11 @@ ALL_TESTS = [
     Test(
         all_detectors.CouldBeConstant,
         "unused_yul.sol",
+        "0.8.0",
+    ),
+    Test(
+        all_detectors.CouldBeConstant,
+        "storage_pointer_library.sol",
         "0.8.0",
     ),
     Test(
