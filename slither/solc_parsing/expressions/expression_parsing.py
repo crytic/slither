@@ -363,6 +363,16 @@ def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool
     return reverts or any(_may_revert_or_have_effects(e, checked) for e in operands)
 
 
+def _has_control_flow(caller_context: CallerContextExpression) -> bool:
+    """Whether the expression is in a function body, whose CFG can branch on a conditional.
+
+    State and top level variable initializers are evaluated as a single expression.
+    """
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    return isinstance(caller_context, FunctionSolc)
+
+
 def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:
     version = caller_context.compilation_unit.solc_version
     if not version:
@@ -404,8 +414,11 @@ def _parse_binary_operation(
         return _user_defined_op_call(caller_context, expression, expression.function, [left, right])
 
     operation_type = BinaryOperationType.get_type(expression.operator)
-    checked = _has_checked_arithmetic(caller_context)
-    if operation_type in _SHORT_CIRCUIT and _may_revert_or_have_effects(right, checked):
+    if (
+        operation_type in _SHORT_CIRCUIT
+        and _has_control_flow(caller_context)
+        and _may_revert_or_have_effects(right, _has_checked_arithmetic(caller_context))
+    ):
         return _short_circuit(left, right, operation_type, expression.src, caller_context)
     binary_op = BinaryOperation(left, right, operation_type)
     binary_op.common_type = _elementary_common_type(expression.common_type)
