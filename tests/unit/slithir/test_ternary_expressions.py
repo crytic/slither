@@ -1,7 +1,7 @@
 from pathlib import Path
 from slither import Slither
 from slither.core.cfg.node import NodeType
-from slither.slithir.operations import Assignment, Unpack
+from slither.slithir.operations import Assignment, Condition, Unpack
 from slither.core.expressions import (
     AssignmentOperation,
     TupleExpression,
@@ -68,3 +68,29 @@ def test_ternary_tuple(solc_binary_path) -> None:
         len([ir for ir in if_node.son_false.all_slithir_operations() if isinstance(ir, Unpack)])
         == 1
     )
+
+
+def test_ternary_in_branch_condition_keeps_the_branch(slither_from_solidity_source) -> None:
+    """The value of `(c ? a : b) == x` must still decide which branch runs."""
+    source = """
+    contract TernaryCondition {
+        function f(bool c, uint256 a, uint256 b, uint256 x) external pure returns (uint256 r) {
+            if ((c ? a : b) == x) {
+                r = 1;
+            }
+            while ((c ? a : b) > r) {
+                r += 1;
+            }
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        function = slither.get_contract_from_name("TernaryCondition")[0].functions[0]
+        for branch_type, operator in ((NodeType.IF, "=="), (NodeType.IFLOOP, ">")):
+            branches = [
+                n for n in function.nodes if n.type == branch_type and operator in str(n.expression)
+            ]
+            assert len(branches) == 2
+            assert all(isinstance(n.irs[-1], Condition) for n in branches)
+            assert branches[0].sons == branches[1].sons
+            assert len(branches[0].sons) == 2

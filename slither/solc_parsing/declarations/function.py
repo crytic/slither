@@ -1640,6 +1640,10 @@ class FunctionSolc(CallerContextExpression):
         true_expr: "Expression",
         false_expr: "Expression",
     ):
+        if node.type in (NodeType.IF, NodeType.IFLOOP):
+            self._split_ternary_branching_node(node, condition, true_expr, false_expr)
+            return
+
         condition_node = self._new_node(NodeType.IF, node.source_mapping, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
@@ -1689,6 +1693,46 @@ class FunctionSolc(CallerContextExpression):
             NodeType.RETURN,
         ]:
             link_underlying_nodes(false_node_parser, endif_node)
+
+        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
+        del self._node_to_nodesolc[node]
+
+    def _split_ternary_branching_node(
+        self,
+        node: Node,
+        condition: "Expression",
+        true_expr: "Expression",
+        false_expr: "Expression",
+    ) -> None:
+        """`if (c ? a : b)` becomes `if (c) { if (a) } else { if (b) }`.
+
+        Both inner branching nodes keep the successors of the original node, so the
+        branch taken still depends on the value of the whole condition.
+        """
+        source = node.source_mapping
+        if source is None:
+            raise ParsingError(f"Ternary condition without source mapping {node.expression}")
+        condition_node = self._new_node(NodeType.IF, source, node.scope)
+        condition_node.underlying_node.add_expression(condition)
+        condition_node.analyze_expressions(self)
+
+        branches = []
+        for expression in (true_expr, false_expr):
+            branch = self._new_node(node.type, source, node.scope)
+            branch.underlying_node.add_expression(expression)
+            branch.analyze_expressions(self)
+            link_underlying_nodes(condition_node, branch)
+            branches.append(branch.underlying_node)
+
+        for father in node.fathers:
+            father.replace_son(node, condition_node.underlying_node)
+            condition_node.underlying_node.add_father(father)
+
+        for son in node.sons:
+            son.remove_father(node)
+            for branch_node in branches:
+                son.add_father(branch_node)
+                branch_node.add_son(son)
 
         self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
         del self._node_to_nodesolc[node]
