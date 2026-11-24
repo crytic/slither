@@ -343,11 +343,38 @@ def pprint_dependency(caller_context: Context_types) -> None:
 
 
 def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
+    """Compute the data dependencies of every function and contract of the compilation unit.
+
+    The context-sensitive, field-sensitive analysis is used unless the core's
+    `context_insensitive_data_dependency` option is set.
+    """
     compilation_unit.context[KEY_INPUT] = set()
     compilation_unit.context[KEY_INPUT_SSA] = set()
 
+    if getattr(compilation_unit.core, "context_insensitive_data_dependency", False):
+        for contract in compilation_unit.contracts:
+            compute_dependency_contract(contract, compilation_unit)
+        return
+    _compute_dependency_context_sensitive(compilation_unit)
+
+
+def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationUnit") -> None:
+    from slither.analyses.data_dependency.context_sensitive import compute_context_sensitive
+
+    compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
+    contexts: list[Context_types] = list(compilation_unit.contracts)
     for contract in compilation_unit.contracts:
-        compute_dependency_contract(contract, compilation_unit)
+        contexts += contract.functions + list(contract.modifiers)
+        for function in contract.functions + list(contract.modifiers):
+            if function.visibility in ["public", "external"]:
+                compilation_unit.context[KEY_INPUT].update(function.parameters)
+                compilation_unit.context[KEY_INPUT_SSA].update(function.parameters_ssa)
+    contexts += compilation_unit.functions_top_level
+    for context in contexts:
+        context.context[KEY_NON_SSA] = convert_to_non_ssa(context.context[KEY_SSA])
+        context.context[KEY_NON_SSA_UNPROTECTED] = convert_to_non_ssa(
+            context.context[KEY_SSA_UNPROTECTED]
+        )
 
 
 def compute_dependency_contract(

@@ -187,6 +187,10 @@ class Slither(SlitherCore):
         self._triage_mode = triage_mode
         self._previous_results_filename = triage_database
 
+        self.context_insensitive_data_dependency = kwargs.get(
+            "context_insensitive_data_dependency", False
+        )
+
         printers_to_run = kwargs.get("printers_to_run", "")
         if printers_to_run == "echidna":
             self.skip_data_dependency = True
