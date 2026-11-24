@@ -22,6 +22,8 @@ from slither.core.declarations import (
 from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function import ModifierStatements
+from slither.core.solidity_types import ArrayType, FunctionType, MappingType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -51,9 +53,25 @@ def _type_key(t: object) -> str:
         return "(" + ",".join(_type_key(x) for x in t) + ")"
     if isinstance(t, Function):
         return "function:" + _function_key(t)
-    if isinstance(t, Type):
-        return f"{type(t).__name__}:{t}"
+    composite = _composite_type_key(t)
+    if composite is not None:
+        return composite
     return f"{type(t).__name__}:{t}"
+
+
+def _composite_type_key(t: object) -> str | None:
+    """Key of the types whose str() leaves out part of them (bounds, visibility)."""
+    if isinstance(t, BoundedArrayType):
+        return f"{_type_key(t.type)}[max {t.max_length}]"
+    if isinstance(t, ArrayType):
+        return f"{_type_key(t.type)}[{'' if t.length_value is None else t.length_value}]"
+    if isinstance(t, MappingType):
+        return f"mapping({_type_key(t.type_from)}=>{_type_key(t.type_to)})"
+    if isinstance(t, FunctionType):
+        params = ",".join(_type_key(p.type) for p in t.params)
+        returns = ",".join(_type_key(r.type) for r in t.return_values)
+        return f"function({params}) {t.visibility} returns({returns})"
+    return None
 
 
 def _function_key(function: Function) -> str:
@@ -94,6 +112,16 @@ def _shallow_key(value: object) -> str:
     return str(_describe_value(value))
 
 
+def _builtin_key(value: object) -> str | None:
+    """Key of Solidity functions and variables, or None for other values."""
+    if isinstance(value, SolidityFunction):
+        returns = ",".join(_type_key(t) for t in value.return_type)
+        return f"{type(value).__name__}:{value.name}->({returns})"
+    if isinstance(value, SolidityVariable):
+        return f"{type(value).__name__}:{value.name}"
+    return None
+
+
 def _declaration_key(value: object) -> str | None:
     if isinstance(value, Contract):
         return f"contract:{value.name}"
@@ -104,25 +132,24 @@ def _declaration_key(value: object) -> str | None:
     if isinstance(value, (Event, CustomError)):
         owner = value.contract.name + "." if isinstance(value, ContractLevel) else ""
         return f"{type(value).__name__}:{owner}{value.full_name}"
-    if isinstance(value, SolidityFunction):
-        returns = ",".join(_type_key(t) for t in value.return_type)
-        return f"{type(value).__name__}:{value.name}->({returns})"
-    if isinstance(value, SolidityVariable):
-        return f"{type(value).__name__}:{value.name}"
     if isinstance(value, Type):
         return _type_key(value)
-    return None
+    return _builtin_key(value)
 
 
-def _describe_value(value: object) -> Description:
+def _describe_container(value: object) -> Description:
+    """Description of None, primitive values, sequences, sets and enums."""
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, (list, tuple)):
         return [_describe_value(v) for v in value]
     if isinstance(value, set):
         return sorted(str(_describe_value(v)) for v in value)
-    if isinstance(value, PyEnum):
-        return str(value)
+    return str(value)
+
+
+def _describe_ir_value(value: object) -> Description:
+    """Description of nodes, operations and constants; None for other values."""
     if isinstance(value, Node):
         return f"node:{value.node_id}"
     if isinstance(value, Operation):
@@ -131,9 +158,17 @@ def _describe_value(value: object) -> Description:
         return (
             f"constant:{value.value!r}:{value.type}:{value.original_value}:{value.subdenomination}"
         )
-    declaration = _declaration_key(value)
-    if declaration is not None:
-        return declaration
+    return None
+
+
+def _describe_value(value: object) -> Description:
+    if value is None or isinstance(value, (bool, int, str, list, tuple, set, PyEnum)):
+        return _describe_container(value)
+    described = _describe_ir_value(value)
+    if described is None:
+        described = _declaration_key(value)
+    if described is not None:
+        return described
     if isinstance(value, Variable):
         return _describe_variable(value)
     return f"unknown:{type(value).__name__}"

@@ -60,10 +60,6 @@ _CONSTRUCTOR_VARIABLES = {
     FunctionKind.CONSTRUCTOR_VARIABLES,
     FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
 }
-_CONSTRUCTOR_VARIABLES = {
-    FunctionKind.CONSTRUCTOR_VARIABLES,
-    FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
-}
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
 
 
@@ -390,6 +386,10 @@ class CompilationUnitBuilder:
         modifiers: dict[str, Modifier] = {}
         state_ssa: StateSSATable = {}
         for function_syntax in syntax.declarations.functions:
+            if function_syntax.visibility is None:
+                raise IRTextBuildError(
+                    f"{syntax.name}.{function_syntax.name} needs a visibility", function_syntax.line
+                )
             is_modifier = function_syntax.keyword == "modifier"
             function = (
                 Modifier(self.compilation_unit)
@@ -428,6 +428,25 @@ class CompilationUnitBuilder:
                 self.file_scope.functions.add(function)
             self._bodies.append((function, function_syntax, {}))
 
+    def _prepare_body(self, builder: FunctionBodyBuilder) -> None:
+        """Declare the locals of a function and create its nodes and modifier calls."""
+        for name, variable in builder.function.variables_as_dict.items():
+            builder.locals[name] = variable
+        for declaration in builder.syntax.unlisted_variables:
+            variable = self._local_variable(declaration)
+            variable.set_function(builder.function)
+            builder.locals[declaration.name] = variable
+        builder.create_nodes()
+        builder.build_modifier_statements()
+
+    def _check_no_ssa_sections(self) -> None:
+        for function, syntax, _ in self._bodies:
+            if _has_ssa_section(syntax):
+                raise IRTextBuildError(
+                    f"{function.name} has SSA code: start the file with 'slithir 1 ssa'",
+                    syntax.line,
+                )
+
     def _build_bodies(self) -> None:
         """Build every function body, and its SSA form if the text holds it."""
         builders = [
@@ -435,22 +454,11 @@ class CompilationUnitBuilder:
             for function, syntax, state_ssa in self._bodies
         ]
         for builder in builders:
-            for name, variable in builder.function.variables_as_dict.items():
-                builder.locals[name] = variable
-            for declaration in builder.syntax.unlisted_variables:
-                variable = self._local_variable(declaration)
-                variable.set_function(builder.function)
-                builder.locals[declaration.name] = variable
-            builder.create_nodes()
-            builder.build_modifier_statements()
+            self._prepare_body(builder)
         for builder in builders:
             builder.build_irs(ssa=False)
-        for function, syntax, _ in self._bodies:
-            if not self.syntax.ssa and _has_ssa_section(syntax):
-                raise IRTextBuildError(
-                    f"{function.name} has SSA code: start the file with 'slithir 1 ssa'",
-                    syntax.line,
-                )
+        if not self.syntax.ssa:
+            self._check_no_ssa_sections()
         if self.syntax.ssa:
             for builder in builders:
                 builder.build_irs(ssa=True)

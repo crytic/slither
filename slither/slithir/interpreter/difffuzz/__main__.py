@@ -36,21 +36,22 @@ def _parser() -> argparse.ArgumentParser:
     vyper.add_argument("--keep", type=Path, help="directory where programs are kept")
     files = sub.add_parser("files", help="test the deployable contracts of Solidity or Vyper files")
     files.add_argument("paths", nargs="+", type=Path)
-    for sub_parser in (generate, files, vyper):
+    for sub_parser in (generate, files):
         sub_parser.add_argument(
             "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
         )
+        sub_parser.add_argument(
+            "--via-ir",
+            action="store_true",
+            help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
+        )
+    for sub_parser in (generate, files, vyper):
         sub_parser.add_argument("--txs", type=int, default=20, help="transactions per contract")
         sub_parser.add_argument("--json", action="store_true", help="print JSON lines")
         sub_parser.add_argument(
             "--trace",
             action="store_true",
             help="trace the EVM to also compare every slot it wrote (slow)",
-        )
-        sub_parser.add_argument(
-            "--via-ir",
-            action="store_true",
-            help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
         )
         sub_parser.add_argument(
             "--ssa",

@@ -155,6 +155,11 @@ def _describe(result: TxResult) -> str:
     return f"{status} 0x{result.output.hex()} logs[{logs}]"
 
 
+# The interpreter runs the IR (node.irs) or its SSA form (node.irs_ssa)
+IR_MODE = "ir"
+SSA_MODE = "ssa"
+
+
 def _compare(transaction: str, evm: TxResult, interp: TxResult, mode: str) -> Mismatch | None:
     if evm.success != interp.success:
         kind = "status"
@@ -167,11 +172,6 @@ def _compare(transaction: str, evm: TxResult, interp: TxResult, mode: str) -> Mi
     if mode != IR_MODE:
         kind = f"{mode}:{kind}"
     return Mismatch(kind, transaction, _describe(evm), _describe(interp))
-
-
-# The interpreter runs the IR (node.irs) or its SSA form (node.irs_ssa)
-IR_MODE = "ir"
-SSA_MODE = "ssa"
 
 
 class DifferentialRun:
@@ -315,6 +315,18 @@ def _run_transactions(
             return
 
 
+def _deploy_and_run(
+    run: DifferentialRun, code: bytes, rng: random.Random, report: ProgramReport, count: int
+) -> None:
+    mismatch = run.deploy(code, _deploy_args(rng, run.contract, list(SENDERS)))
+    if mismatch is not None:
+        report.mismatches.append(mismatch)
+        return
+    report.mismatches += run.compare_storage("constructor")
+    if not report.mismatches:
+        _run_transactions(run, rng, report, count)
+
+
 def run_contract(
     contract: Contract,
     rng: random.Random,
@@ -333,13 +345,7 @@ def run_contract(
         return report
     try:
         run = DifferentialRun(contract, trace, (IR_MODE, SSA_MODE) if ssa else (IR_MODE,))
-        mismatch = run.deploy(code, _deploy_args(rng, contract, list(SENDERS)))
-        if mismatch is not None:
-            report.mismatches.append(mismatch)
-        else:
-            report.mismatches += run.compare_storage("constructor")
-            if not report.mismatches:
-                _run_transactions(run, rng, report, transactions)
+        _deploy_and_run(run, code, rng, report, transactions)
     except Unsupported as error:
         report.status, report.reason = "unsupported", str(error)
     except (StepLimitExceeded, EvmOutOfGas) as error:

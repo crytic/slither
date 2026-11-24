@@ -26,7 +26,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     panic_data,
 )
-from slither.slithir.interpreter.frame import Frame, ValueLocation, to_memory_value
+from slither.slithir.interpreter.frame import Frame, to_memory_value
 from slither.slithir.interpreter.machine import (
     BlockEnv,
     ContractInstance,
@@ -132,8 +132,8 @@ class Interpreter:
         own = contract.constructors_declared
         params = own.parameters if own is not None else []
         try:
-            args = abi_decode(args_data, [_typed(p) for p in params])
-        except Exception:  # malformed constructor arguments: the EVM reverts
+            args = abi_decode(args_data, [type_of(p) for p in params])
+        except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
         success, output = self.create(contract, args, message, address)
@@ -193,11 +193,7 @@ class Interpreter:
             return False, self.revert_data(error)
 
     def runtime_code_size(self, contract: Contract) -> int:
-        unit = contract.compilation_unit.crytic_compile_compilation_unit
-        for source_unit in unit.source_units.values():
-            if contract.name in source_unit.contracts_names:
-                return len(source_unit.bytecode_runtime(contract.name)) // 2
-        return 0
+        return len(_runtime_bytecode(contract) or "") // 2
 
     def runtime_code(self, address: int) -> bytes:
         """Deployed code of an account (empty for accounts without code)."""
@@ -206,11 +202,10 @@ class Interpreter:
             return b""
         if any(v.is_immutable for v in instance.contract.state_variables):
             raise Unsupported(f"code of {instance.contract.name}, which has immutables")
-        unit = instance.contract.compilation_unit.crytic_compile_compilation_unit
-        for source_unit in unit.source_units.values():
-            if instance.contract.name in source_unit.contracts_names:
-                return bytes.fromhex(source_unit.bytecode_runtime(instance.contract.name))
-        raise Unsupported(f"no runtime bytecode for {instance.contract.name}")
+        code = _runtime_bytecode(instance.contract)
+        if code is None:
+            raise Unsupported(f"no runtime bytecode for {instance.contract.name}")
+        return bytes.fromhex(code)
 
     def create(
         self, contract: Contract, args: list[Value], message: Message, address: int
@@ -242,7 +237,7 @@ class Interpreter:
         entries: dict[bytes, ENTRY] = {}
         for function in contract.functions:
             if _is_entry_point(function) and function.is_implemented:
-                types = [_typed(p) for p in function.parameters]
+                types = [type_of(p) for p in function.parameters]
                 entries[selector_of(function.name, types)] = function
         for var in contract.state_variables:
             if var.visibility == "public":
@@ -265,19 +260,15 @@ class Interpreter:
         entry = self.entry_points(instance.contract).get(message.data[:4])
         if len(message.data) < 4 or entry is None:
             return self.fallback(instance, message)
+        if message.value and not (isinstance(entry, Function) and entry.payable):
+            # getters are view functions, which are not payable
+            raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
-        if message.value and not entry.payable:
-            raise Revert(b"", "non-payable function received value")
-        try:
-            args = abi_decode(message.data[4:], [_typed(p) for p in entry.parameters])
-        except Unsupported:
-            raise
-        except Exception:  # the ABI decoder of solc reverts on malformed calldata
-            raise Revert(b"", "invalid calldata")
+        args = abi_decode(message.data[4:], [type_of(p) for p in entry.parameters])
         results = self.call(entry, args, instance, message)
         results = [self.materialize(instance.storage, value) for value in results]
-        return abi_encode(results, [_typed(r) for r in entry.returns])
+        return abi_encode(results, [type_of(r) for r in entry.returns])
 
     def fallback(self, instance: ContractInstance, message: Message) -> bytes:
         contract = instance.contract
@@ -298,12 +289,9 @@ class Interpreter:
         if var.is_constant:
             return abi_encode([self.constant_of(instance, message, var)], returns)
         if var.is_immutable:
-            value = instance.immutables.get(var, default_value(_typed(var)))
+            value = instance.immutables.get(var, default_value(type_of(var)))
             return abi_encode([value], returns)
-        try:
-            args = abi_decode(message.data[4:], params)
-        except Exception:
-            raise Revert(b"", "invalid calldata")
+        args = abi_decode(message.data[4:], params)
         storage = instance.storage
         ref = self.state_ref(instance, var)
         for arg in args:
@@ -424,7 +412,7 @@ class Interpreter:
 
     def construct(self, instance: ContractInstance, args: list[Value], message: Message) -> None:
         contract = instance.contract
-        if message.value and contract.constructor and not contract.constructor.payable:
+        if message.value and not self.accepts_value_on_creation(contract):
             raise Revert(b"", "non-payable constructor received value")
         if self.vyper:
             # Modules are initialized by explicit calls of their __init__
@@ -439,6 +427,14 @@ class Interpreter:
                 self.run_initializers(instance, initializer, current, message)
             if current in started:
                 self.finish_constructor(*started[current])
+
+    def accepts_value_on_creation(self, contract: Contract) -> bool:
+        """Only the constructor of the created contract decides; solc's implicit one is not
+        payable (Vyper accepts value without an `__init__`)."""
+        if self.vyper:
+            return contract.constructor is None or contract.constructor.payable
+        own = contract.constructors_declared
+        return own is not None and own.payable
 
     def declared_constructor(self, contract: Contract, declarer: Contract) -> Function | None:
         for function in contract.functions:
@@ -518,10 +514,10 @@ class Interpreter:
         if var.is_transient:
             raise Unsupported(f"transient storage variable {var.name}")
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
-        return StorageRef(_typed(var), slot, offset)
+        return StorageRef(type_of(var), slot, offset)
 
     def initial_local(self, var: Variable) -> Value:
-        t = _typed(var)
+        t = type_of(var)
         if isinstance(var, LocalVariable) and var.is_storage and not is_value_type(t):
             return StorageRef(t, 0, 0)
         return default_value(t)
@@ -552,17 +548,20 @@ class Interpreter:
 
     def constant_value(self, constant: Constant) -> Value:
         value = constant.value
+        constant_type = constant.type if isinstance(constant.type, Type) else None
         if isinstance(value, bool):
             return value
         if isinstance(value, int):
-            constant_type = constant.type if isinstance(constant.type, Type) else None
             if constant_type is not None and int_info(constant_type) is not None:
                 # Literals are exact: the operation using them gives the result its type
                 return value
             return coerce(value, constant_type)
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
-        constant_type = constant.type if isinstance(constant.type, Type) else None
+        return self._text_constant(constant, value, constant_type)
+
+    def _text_constant(self, constant: Constant, value: str, constant_type: Type | None) -> Value:
+        """A constant written as text: a decimal, a string, or bytes in hex."""
         if constant_type is not None and is_decimal(constant_type):
             return int(Decimal(value) * DECIMAL_SCALE)
         string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"
@@ -601,7 +600,7 @@ class Interpreter:
         if var.is_constant:
             return self.constant_of(frame.instance, frame.message, var)
         if var.is_immutable:
-            return frame.instance.immutables.get(var, default_value(_typed(var)))
+            return frame.instance.immutables.get(var, default_value(type_of(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))
 
     def write_state(self, frame: Frame, var: StateVariable, value: Value) -> None:
@@ -632,6 +631,15 @@ class Interpreter:
             raise InterpreterError(f"cannot assign to {var!r}")
 
 
+def _runtime_bytecode(contract: Contract) -> str | None:
+    """The deployed bytecode of `contract` in hex, as the compiler gave it."""
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    for source_unit in unit.source_units.values():
+        if contract.name in source_unit.contracts_names:
+            return source_unit.bytecode_runtime(contract.name)
+    return None
+
+
 def _initializer_nodes(initializer: Function, declarer: Contract) -> list[Node]:
     return [
         node
@@ -654,21 +662,13 @@ def fold_constant(var: Variable) -> Value:
         raise Unsupported(f"constant {var.name} of type {t}")
     try:
         value = ConstantFolding(expression, t).result().converted_value
-    except NotConstant:
-        raise Unsupported(f"constant {var.name} is not a literal expression")
+    except NotConstant as error:
+        raise Unsupported(f"constant {var.name} is not a literal expression") from error
     if isinstance(value, str) and value.startswith("0x") and bytes_n(t) is not None:
         return coerce(int(value, 16), t)
     if isinstance(value, str):
         return coerce(BytesValue(value.encode(), t.name == "string"), t)
     return coerce(value, t)
-
-
-def _type_or_none(var: Variable) -> Type | None:
-    return var.type if isinstance(var.type, Type) else None
-
-
-def _typed(var: Variable) -> Type:
-    return type_of(var)
 
 
 def _is_entry_point(function: Function) -> bool:
@@ -680,7 +680,7 @@ def _is_entry_point(function: Function) -> bool:
 
 
 def _getter_members(var: StateVariable) -> list[tuple[str, Type]]:
-    t = unalias(_typed(var))
+    t = unalias(type_of(var))
     while isinstance(t, MappingType | ArrayType):
         if isinstance(t, MappingType):
             t = unalias(t.type_to)
@@ -699,7 +699,7 @@ def _getter_members(var: StateVariable) -> list[tuple[str, Type]]:
 def getter_types(var: StateVariable) -> tuple[list[Type], list[Type]]:
     """Parameter and return types of the getter of a public state variable."""
     params: list[Type] = []
-    t = unalias(_typed(var))
+    t = unalias(type_of(var))
     while isinstance(t, MappingType | ArrayType):
         if isinstance(t, MappingType):
             params.append(t.type_from)

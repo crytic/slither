@@ -120,7 +120,37 @@ def test_literals_take_their_target_type(contract: Contract) -> None:
     assert (lit.rvalue.value, str(lit.rvalue.type)) == (5, "uint16")
     [h] = _node(function, "h = abc").irs
     assert isinstance(h, Assignment) and isinstance(h.rvalue, Constant)
-    assert (h.rvalue.value, str(h.rvalue.type)) == ("abc", "bytes32")
+    assert str(h.rvalue.type) == "bytes32"
+    assert h.rvalue.bytes_value() == b"abc".ljust(32, b"\0")
+    assert h.rvalue.original_value == "abc"
+
+
+STRING_TO_FIXED_BYTES = """
+contract D {
+    mapping(bytes4 => uint256) m;
+    function f() external returns (bytes4 digits, bytes4 short) {
+        digits = "1234";
+        short = "ab";
+        m["12"] = 1;
+    }
+}
+"""
+
+
+def test_string_literal_to_fixed_bytes_keeps_its_bytes(slither_from_solidity_source) -> None:
+    """A string literal of digits is text, not the number it spells"""
+    with slither_from_solidity_source(STRING_TO_FIXED_BYTES, "0.8.28") as slither:
+        [function] = slither.get_contract_from_name("D")[0].functions_declared
+        constants = {
+            str(node.expression): [v for ir in node.irs for v in ir.read if isinstance(v, Constant)]
+            for node in function.nodes
+        }
+    [digits] = constants["digits = 1234"]
+    assert (digits.value, digits.bytes_value()) == ("0x31323334", b"1234")
+    [short] = constants["short = ab"]
+    assert short.bytes_value() == b"ab\0\0"
+    key = constants["m[12] = 1"][0]
+    assert (str(key.type), key.bytes_value()) == ("bytes4", b"12\0\0")
 
 
 def test_binary_common_type(contract: Contract) -> None:

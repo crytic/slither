@@ -15,6 +15,7 @@ SIGNED = [f"int{bits}" for bits in (8, 16, 32, 64, 128, 256)]
 INTS = UNSIGNED + SIGNED
 FIXED_BYTES = [f"bytes{size}" for size in (1, 2, 4, 8, 16, 32)]
 VALUE_TYPES = INTS + FIXED_BYTES + ["bool", "address"]
+MAX_DEPTH = 3
 
 
 def is_int(t: str) -> bool:
@@ -37,9 +38,7 @@ def byte_size(t: str) -> int:
 class GeneratorOptions:
     """Knobs for the generated programs."""
 
-    calls_in_expressions: bool = True
     side_effects_in_short_circuit: bool = True
-    max_depth: int = 3
     # Control flow and aliasing that stress the SSA form: while and do-while loops, locals
     # declared without value in loops, storage pointers assigned on some paths, storage pointer
     # parameters, named returns and early returns
@@ -62,7 +61,7 @@ class Scope:
     in_loop: bool = False
 
 
-def _int_range(t: str) -> tuple[int, int]:
+def int_range(t: str) -> tuple[int, int]:
     if signed(t):
         return -(1 << (bits(t) - 1)), (1 << (bits(t) - 1)) - 1
     return 0, (1 << bits(t)) - 1
@@ -111,7 +110,7 @@ class ProgramGenerator:
     # Literals -----------------------------------------------------------------------------
 
     def int_literal(self, t: str) -> str:
-        low, high = _int_range(t)
+        low, high = int_range(t)
         candidates = [0, 1, 2, 3, 7, 10, 100, 255, high, high - 1, low, low + 1]
         if signed(t):
             candidates += [-1, -2, -7, -100]
@@ -134,7 +133,7 @@ class ProgramGenerator:
             return self.rng.choice(["address(0)", "msg.sender", "address(this)"])
         size = byte_size(t)
         digits = "".join(self.rng.choice("0123456789abcdef00ff") for _ in range(2 * size))
-        return f"{t}(0x{digits[: 2 * size]})"
+        return f"{t}(0x{digits})"
 
     # Expressions --------------------------------------------------------------------------
 
@@ -222,8 +221,6 @@ class ProgramGenerator:
             options += [f"bytes{bits(t) // 8}"] if f"bytes{bits(t) // 8}" in FIXED_BYTES else []
         source = self.rng.choice(options)
         inner = self.typed(self.expr(source, scope, depth - 1), source)
-        if source.startswith("bytes"):
-            inner = self.typed(self.expr(source, scope, depth - 1), source)
         if t == "uint256" and self.rng.random() < 0.15:
             return f"{t}(uint160({self.address_expr(scope, depth - 1)}))"
         if not signed(t) and self.rng.random() < 0.1:
@@ -238,7 +235,7 @@ class ProgramGenerator:
 
     def call_expr(self, t: str, scope: Scope, depth: int) -> str:
         helpers = [h for h in self.helpers if h[2] == t]
-        if not helpers or not self.allow_calls or not self.options.calls_in_expressions:
+        if not helpers or not self.allow_calls:
             return self.leaf(t, scope)
         name, param, _ = self.rng.choice(helpers)
         return f"{name}({self.expr(param, scope, depth - 1)})"
@@ -516,13 +513,15 @@ class ProgramGenerator:
         array = self.fresh("za")
         t = self.rng.choice(UNSIGNED)
         inner = Scope([*scope.locals, (index, "uint256")], scope.in_unchecked, True)
+        condition = self.paren(self.bool_expr(inner, 1))
+        mixed = f"uint256({value}) % 1000 + {array}[0] + {array}[1] * 2"
         return [
             f"for (uint256 {index} = 0; {index} < {self.rng.randint(1, 3)}; {index}++) {{",
             f"    {t} {value};",
             f"    uint256[3] memory {array};",
-            f"    if {self.paren(self.bool_expr(inner, 1))} {{ {value} = {self.expr(t, inner, 1)}; }}",
+            f"    if {condition} {{ {value} = {self.expr(t, inner, 1)}; }}",
             f"    {array}[{index} % 3] = {index} + 1;",
-            f"    trace = (trace % 1000) * 7 + uint256({value}) % 1000 + {array}[0] + {array}[1] * 2;",
+            f"    trace = (trace % 1000) * 7 + {mixed};",
             "}",
         ]
 
@@ -580,7 +579,7 @@ class ProgramGenerator:
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
         generator = self.rng.choices(generators, weights)[0]
-        return generator(scope, min(depth, self.options.max_depth))
+        return generator(scope, min(depth, MAX_DEPTH))
 
     # Declarations -------------------------------------------------------------------------
 
@@ -651,7 +650,7 @@ class ProgramGenerator:
         statements = self.rng.randint(2, 6)
         early = self.rng.randrange(statements) if self.options.ssa_stress else -1
         for position in range(statements):
-            body += self.statement(scope, self.options.max_depth)
+            body += self.statement(scope, MAX_DEPTH)
             if position == early:
                 body += self.early_return(scope, returns, [name for name, _ in outputs])
         if returns and not named:

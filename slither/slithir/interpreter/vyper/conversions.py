@@ -1,4 +1,13 @@
-"""Vyper's convert(): conversions that revert when the value does not fit the target type."""
+"""Vyper's convert(): conversions that revert when the value does not fit the target type.
+
+The rules follow Vyper's code generator (vyper/builtins/_convert.py):
+
+- a decimal converts to an integer only if it is within the bounds of the integer before it is
+  truncated toward zero: convert(255.5, uint8) reverts;
+- a bytestring (bytesM, Bytes[N]) is read as a big endian number whose first bit is the sign
+  when the target is signed; to a decimal it gives the raw value, which is not scaled;
+- narrowing a bytesM drops its last bytes, and reverts unless they are zero.
+"""
 
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.conversions import convert
@@ -20,18 +29,29 @@ from slither.slithir.interpreter.types import (
 from slither.slithir.interpreter.values import BytesValue, StorageRef, Value
 
 ADDRESS_BITS = 160
+DECIMAL_BITS = 168
 
 
-def _number(value: Value, source: Type | None) -> int:
-    """The number a value stands for (bytes are big endian, signed when the source is)."""
+def _bytes_of(value: Value) -> bytes | None:
+    if isinstance(value, BytesValue):
+        return bytes(value.data)
+    if isinstance(value, bytes):
+        return value
+    return None
+
+
+def _number(value: Value) -> int:
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):
         return value
-    data = bytes(value.data) if isinstance(value, BytesValue) else value
-    if not isinstance(data, bytes):
-        raise Unsupported(f"cannot convert {value!r} to a number")
-    return int.from_bytes(data, "big")
+    raise Unsupported(f"cannot convert {value!r} to a number")
+
+
+def _bytes_number(data: bytes, signed: bool) -> int:
+    """A bytestring as a number: big endian, its first bit the sign when `signed`."""
+    number = int.from_bytes(data, "big")
+    return wrap(number, 8 * len(data), True) if signed and data else number
 
 
 def _checked(number: int, bits: int, signed: bool) -> int:
@@ -40,35 +60,49 @@ def _checked(number: int, bits: int, signed: bool) -> int:
     return number
 
 
+def _decimal_to_integer(number: int, bits: int, signed: bool) -> int:
+    low = -(1 << (bits - 1)) if signed else 0
+    high = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+    if not low * DECIMAL_SCALE <= number <= high * DECIMAL_SCALE:
+        raise Revert(b"", "convert: value out of range")
+    quotient = abs(number) // DECIMAL_SCALE
+    return quotient if number >= 0 else -quotient
+
+
+def _to_decimal(value: Value) -> int:
+    data = _bytes_of(value)
+    number = _bytes_number(data, True) if data is not None else _number(value) * DECIMAL_SCALE
+    return _checked(number, DECIMAL_BITS, True)
+
+
 def _to_integer(value: Value, source: Type | None, target: Type) -> int:
-    number = _number(value, source)
-    if source is not None and is_decimal(source):
-        # Decimals are truncated toward zero
-        number = abs(number) // DECIMAL_SCALE * (1 if number >= 0 else -1)
-    if source is not None and bytes_n(source) is not None:
-        size = bytes_n(source) or 32
-        info = int_info(target) or (256, False)
-        if info[1] and size * 8 <= info[0]:
-            number = wrap(number, size * 8, True)
-    if is_flag(target):
-        if not 0 <= number < flag_limit(target):
-            raise Revert(b"", "convert: not a flag value")
-        return number
     if is_decimal(target):
-        info = int_info(target) or (168, True)
-        return _checked(number * DECIMAL_SCALE, info[0], info[1])
+        return _to_decimal(value)
     bits, signed = int_info(target) or (256, False)
+    data = _bytes_of(value)
+    if data is not None:
+        return _checked(_bytes_number(data, signed), bits, signed)
+    number = _number(value)
+    if source is not None and is_decimal(source):
+        return _decimal_to_integer(number, bits, signed)
+    if is_flag(target) and not 0 <= number < flag_limit(target):
+        raise Revert(b"", "convert: not a flag value")
     return _checked(number, bits, signed)
 
 
-def _to_fixed_bytes(value: Value, source: Type | None, size: int) -> bytes:
-    if isinstance(value, bytes | BytesValue):
-        data = bytes(value.data) if isinstance(value, BytesValue) else value
-        if len(data) > size:
-            raise Revert(b"", "convert: bytes too long")
-        return data.ljust(size, b"\0")
-    number = _number(value, source)
-    return (number % (1 << (8 * size))).to_bytes(size, "big")
+def _to_fixed_bytes(value: Value, size: int) -> bytes:
+    data = _bytes_of(value)
+    if data is None:
+        return (_number(value) % (1 << (8 * size))).to_bytes(size, "big")
+    if any(data[size:]):
+        raise Revert(b"", "convert: dropped bytes are not zero")
+    return data[:size].ljust(size, b"\0")
+
+
+def _to_address(value: Value) -> int:
+    data = _bytes_of(value)
+    number = _bytes_number(data, False) if data is not None else _number(value)
+    return _checked(number, ADDRESS_BITS, False)
 
 
 def vyper_convert(value: Value, source: Type | None, target: Type) -> Value:
@@ -79,17 +113,19 @@ def vyper_convert(value: Value, source: Type | None, target: Type) -> Value:
     if int_info(target) is not None:
         return _to_integer(value, source, target)
     if is_bool(target):
-        return _number(value, source) != 0
+        data = _bytes_of(value)
+        return any(data) if data is not None else _number(value) != 0
     size = bytes_n(target)
     if size is not None:
-        return _to_fixed_bytes(value, source, size)
+        return _to_fixed_bytes(value, size)
     if is_address(target):
-        if isinstance(value, bytes) and len(value) == 32:
-            return _checked(int.from_bytes(value, "big"), ADDRESS_BITS, False)
-        return _checked(_number(value, source), ADDRESS_BITS, False)
-    if is_dynamic_bytes(target):
-        if isinstance(value, bytes):
-            return BytesValue(value, is_string(target))
-        if isinstance(value, BytesValue):
-            return BytesValue(value.data, is_string(target))
+        return _to_address(value)
+    return _to_other(value, target)
+
+
+def _to_other(value: Value, target: Type) -> Value:
+    """Bytes and String are converted to each other; other types follow Solidity's rules."""
+    data = _bytes_of(value)
+    if is_dynamic_bytes(target) and data is not None:
+        return BytesValue(data, is_string(target))
     return convert(value, target)

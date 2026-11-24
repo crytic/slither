@@ -13,7 +13,7 @@ class ArgumentType(Enum):
 
 class Argument(Operation):
     def __init__(self, argument: CallArgument) -> None:
-        # argument is the IR value of the argument, which ends in Call.arguments
+        """argument is the IR value of the argument, moved to Call.arguments by convert"""
         super().__init__()
         self._argument = argument
         self._type = ArgumentType.CALL

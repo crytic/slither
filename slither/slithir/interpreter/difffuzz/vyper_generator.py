@@ -12,6 +12,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from slither.slithir.interpreter.difffuzz.generator import int_range, signed
+
 UNSIGNED = ["uint8", "uint16", "uint64", "uint128", "uint256"]
 SIGNED = ["int8", "int128", "int256"]
 INTS = UNSIGNED + SIGNED
@@ -23,20 +25,6 @@ KEYS = 5
 INDENT = "    "
 
 
-def bits(t: str) -> int:
-    return int(t.lstrip("uint") or "256")
-
-
-def is_signed(t: str) -> bool:
-    return t.startswith("int")
-
-
-def int_range(t: str) -> tuple[int, int]:
-    if is_signed(t):
-        return -(1 << (bits(t) - 1)), (1 << (bits(t) - 1)) - 1
-    return 0, (1 << bits(t)) - 1
-
-
 @dataclass
 class Scope:
     """Variables visible in a block: (expression, type)."""
@@ -44,7 +32,6 @@ class Scope:
     variables: list[tuple[str, str]] = field(default_factory=list)
     # Inside "for x in self.items" the array must not change (no append, pop or helper call)
     iterating: bool = False
-    writes: bool = True
 
 
 class VyperProgramGenerator:
@@ -71,7 +58,7 @@ class VyperProgramGenerator:
             return f"({value})" if value.startswith("-") else value
         low, high = int_range(t)
         candidates = [0, 1, 2, 3, 7, 10, 100, high, high - 1, low, low + 1]
-        if is_signed(t):
+        if signed(t):
             candidates += [-1, -2, -7]
         value = (
             self.rng.choice(candidates) if self.rng.random() < 0.7 else self.rng.randint(low, high)
@@ -118,7 +105,7 @@ class VyperProgramGenerator:
         ]
         if t == "uint256":
             builders += [self.bitwise, self.shift, self.length]
-        if is_signed(t):
+        if signed(t):
             builders.append(self.negation)
         self.nesting += 1
         try:
@@ -193,7 +180,8 @@ class VyperProgramGenerator:
 
     def ternary(self, t: str, scope: Scope, depth: int) -> str:
         condition = self.bool_expr(scope, depth - 1)
-        return f"({self.expr(t, scope, depth - 1)} if {condition} else {self.expr(t, scope, depth - 1)})"
+        when_true, when_false = self.expr(t, scope, depth - 1), self.expr(t, scope, depth - 1)
+        return f"({when_true} if {condition} else {when_false})"
 
     def call(self, t: str, scope: Scope, depth: int) -> str:
         helpers = [h for h in self.helpers if h[3] == t]
@@ -238,7 +226,7 @@ class VyperProgramGenerator:
     # Statements ---------------------------------------------------------------------------
 
     def block(self, scope: Scope, depth: int, count: int) -> list[str]:
-        inner = Scope(list(scope.variables), scope.iterating, scope.writes)
+        inner = Scope(list(scope.variables), scope.iterating)
         lines: list[str] = []
         for _ in range(count):
             lines += self.statement(inner, depth - 1)
@@ -271,7 +259,7 @@ class VyperProgramGenerator:
 
     def range_loop(self, scope: Scope, depth: int) -> list[str]:
         index = self.fresh("i")
-        inner = Scope([*scope.variables, (index, "uint256")], scope.iterating, scope.writes)
+        inner = Scope([*scope.variables, (index, "uint256")], scope.iterating)
         body = self.block(inner, depth, self.rng.randint(1, 3))
         if self.rng.random() < 0.3:
             body.insert(0, f"{INDENT}if {index} == {self.rng.randint(0, 2)}:")
@@ -280,7 +268,7 @@ class VyperProgramGenerator:
 
     def array_loop(self, scope: Scope, depth: int) -> list[str]:
         item = self.fresh("x")
-        inner = Scope([*scope.variables, (item, "uint256")], True, scope.writes)
+        inner = Scope([*scope.variables, (item, "uint256")], True)
         return [
             f"for {item}: uint256 in self.items:",
             *self.block(inner, depth, self.rng.randint(1, 2)),
@@ -312,9 +300,8 @@ class VyperProgramGenerator:
         key = f"{self.operand('uint256', scope, depth)} % {KEYS}"
         roll = self.rng.random()
         if roll < 0.3:
-            return [
-                f"self.mp[{key}] {self.rng.choice(['=', '+='])} {self.expr('uint256', scope, depth)}"
-            ]
+            op = self.rng.choice(["=", "+="])
+            return [f"self.mp[{key}] {op} {self.expr('uint256', scope, depth)}"]
         if roll < 0.5:
             return [f"self.pairs[{key}].b = {self.expr('int128', scope, depth)}"]
         if roll < 0.7:

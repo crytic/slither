@@ -1,14 +1,7 @@
-from typing import Union, TYPE_CHECKING
-
 from slither.core.solidity_types.array_type import ArrayType
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.core.variables.variable import Variable
-
-if TYPE_CHECKING:
-    from slither.slithir.variables.temporary import TemporaryVariable
-    from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
 class NewArray(Call, OperationWithLValue):

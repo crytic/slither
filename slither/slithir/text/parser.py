@@ -47,6 +47,7 @@ T = TypeVar("T")
 
 LOCATIONS = {"memory", "storage", "calldata", "default", "transient", "reference_to_storage"}
 VISIBILITIES = {"public", "external", "internal", "private"}
+CONTRACT_KINDS = {"contract", "interface", "library"}
 FUNCTION_FLAGS = {
     "view",
     "pure",
@@ -77,6 +78,9 @@ CALL_OPCODES = {
     "EMIT",
 }
 SINGLE_OPERAND_OPCODES = {
+    "SEND",
+    "TRANSFER",
+    "UNPACK",
     "ASSIGN",
     "LENGTH",
     "CODESIZE",
@@ -86,12 +90,16 @@ SINGLE_OPERAND_OPCODES = {
     "INDEX_RANGE",
 }
 PAIR_OPCODES = {"INDEX", "MEMBER"}
+OPERAND_OPTIONS = {"value", "gas", "salt", "target", "base", "start", "end"}
+TYPE_OPTIONS = {"type_call", "rtype", "returns", "ftype"}
+NUMBER_OPTIONS = {"nargs", "callee", "index"}
 
 
 class Parser:
     def __init__(self, text: str) -> None:
         self._tokens = tokenize(text)
         self._pos = 0
+        self._operation_parsers = self._operation_parsers_by_opcode()
 
     ###############################################################################
     # region Token helpers
@@ -134,6 +142,12 @@ class Parser:
         if self._current.kind is not kind:
             raise self._error(f"expected {what}")
         return self._advance()
+
+    def _expect_word(self, words: set[str], what: str) -> str:
+        token = self._current
+        if token.kind is not TokenKind.IDENT or token.text not in words:
+            raise self._error(f"expected {what} ({', '.join(sorted(words))})")
+        return self._advance().text
 
     def _expect_int(self) -> int:
         return int(self._expect_kind(TokenKind.NUMBER, "an integer").text)
@@ -352,23 +366,28 @@ class Parser:
             points_to = self.parse_operand()
         return LValueSyntax(variable, lvalue_type, points_to)
 
-    def _option(self, op: OperationSyntax, key: str) -> None:
-        if key in ("value", "gas", "salt", "target", "base", "start", "end"):
-            op.options[key] = self.parse_operand()
-        elif key in ("type_call", "rtype", "returns", "ftype"):
-            parsed = self.parse_type()
-            if key == "type_call":
-                op.type_call = parsed
-            else:
-                op.type = parsed
-        elif key == "callee" and self._accept("none"):
+    def _type_option(self, op: OperationSyntax, key: str) -> None:
+        parsed = self.parse_type()
+        if key == "type_call":
+            op.type_call = parsed
+        else:
+            op.type = parsed
+
+    def _number_option(self, op: OperationSyntax, key: str) -> None:
+        if key == "callee" and self._accept("none"):
             op.no_callee = True
-        elif key in ("nargs", "callee", "index"):
-            value = self._expect_int()
-            if key == "nargs":
-                op.nargs = value
-            else:
-                op.number = value
+        elif key == "nargs":
+            op.nargs = self._expect_int()
+        else:
+            op.number = self._expect_int()
+
+    def _option(self, op: OperationSyntax, key: str) -> None:
+        if key in OPERAND_OPTIONS:
+            op.options[key] = self.parse_operand()
+        elif key in TYPE_OPTIONS:
+            self._type_option(op, key)
+        elif key in NUMBER_OPTIONS:
+            self._number_option(op, key)
         elif key == "names":
             op.names = self._string_list()
         elif key == "nodes":
@@ -400,33 +419,59 @@ class Parser:
             op.operands.append(self.parse_operand())
         op.arguments = self._arguments()
 
+    def _single_operand(self, op: OperationSyntax) -> None:
+        op.operands.append(self.parse_operand())
+
+    def _operand_pair(self, op: OperationSyntax) -> None:
+        op.operands.append(self.parse_operand())
+        self._expect(",")
+        op.operands.append(self.parse_operand())
+
+    def _conversion(self, op: OperationSyntax) -> None:
+        op.operands.append(self.parse_operand())
+        self._expect("to")
+        op.type = self.parse_type()
+
+    def _return_values(self, op: OperationSyntax) -> None:
+        if self._current.kind is TokenKind.NEWLINE:
+            return
+        op.operands.append(self.parse_operand())
+        while self._accept(","):
+            op.operands.append(self.parse_operand())
+
+    def _phi_operands(self, op: OperationSyntax) -> None:
+        self._expect("(")
+        self._comma_list(")", lambda: self._phi_operand(op))
+
+    def _no_operands(self, op: OperationSyntax) -> None:
+        pass
+
+    def _catch_kind(self, op: OperationSyntax) -> None:
+        op.name = self._expect_kind(TokenKind.IDENT, "a catch clause kind").text
+
+    def _operation_parsers_by_opcode(self) -> dict[str, Callable[[OperationSyntax], None]]:
+        """What follows each opcode, before the options."""
+        parsers: dict[str, Callable[[OperationSyntax], None]] = dict.fromkeys(
+            CALL_OPCODES, self._call
+        )
+        parsers.update(dict.fromkeys(SINGLE_OPERAND_OPCODES, self._single_operand))
+        parsers.update(dict.fromkeys(PAIR_OPCODES, self._operand_pair))
+        parsers.update(dict.fromkeys(("PHI", "PHI_CALLBACK"), self._phi_operands))
+        parsers.update(
+            {
+                "CONVERT": self._conversion,
+                "RETURN": self._return_values,
+                "CATCH": self._catch_kind,
+                "NOP": self._no_operands,
+            }
+        )
+        return parsers
+
     def _keyword_operation(self, op: OperationSyntax) -> None:
-        opcode = op.opcode
-        if opcode in CALL_OPCODES:
-            self._call(op)
-        elif opcode in SINGLE_OPERAND_OPCODES:
-            op.operands.append(self.parse_operand())
-        elif opcode in PAIR_OPCODES:
-            op.operands.append(self.parse_operand())
-            self._expect(",")
-            op.operands.append(self.parse_operand())
-        elif opcode in ("SEND", "TRANSFER", "UNPACK", "CONVERT"):
-            op.operands.append(self.parse_operand())
-            if opcode == "CONVERT":
-                self._expect("to")
-                op.type = self.parse_type()
-        elif opcode == "RETURN":
-            if self._current.kind is not TokenKind.NEWLINE:
-                op.operands = [self.parse_operand()]
-                while self._accept(","):
-                    op.operands.append(self.parse_operand())
-        elif opcode in ("PHI", "PHI_CALLBACK"):
-            self._expect("(")
-            self._comma_list(")", lambda: self._phi_operand(op))
-        elif opcode == "CATCH":
-            op.name = self._expect_kind(TokenKind.IDENT, "a catch clause kind").text
-        elif opcode != "NOP":
-            raise self._error(f"unknown operation {opcode}")
+        parse = self._operation_parsers.get(op.opcode)
+        if parse is None:
+            raise self._error(f"unknown operation {op.opcode}")
+        parse(op)
         self._options(op)
 
     def _expression_operation(self, op: OperationSyntax) -> None:
@@ -443,13 +488,21 @@ class Parser:
         op.operator = self._advance().text
         op.operands.append(self.parse_operand())
 
+    def _at_opcode(self) -> bool:
+        """An upper case word starts an operation, unless it is a Solidity variable such as
+        ZERO_ADDRESS on the left of a binary operator."""
+        token = self._current
+        if token.kind is not TokenKind.IDENT or not token.text.isupper():
+            return False
+        following = self._peek()
+        return following.kind is not TokenKind.PUNCT or following.text not in BINARY_OPERATORS
+
     def parse_operation(self) -> OperationSyntax:
         op = OperationSyntax(opcode="", line=self._current.line)
         if self._current.kind is TokenKind.VAR:
             op.lvalue = self._lvalue()
             self._expect("=")
-        token = self._current
-        if token.kind is TokenKind.IDENT and token.text.isupper():
+        if self._at_opcode():
             op.opcode = self._advance().text
             self._keyword_operation(op)
         else:
@@ -503,31 +556,32 @@ class Parser:
         else:
             raise self._error(f"unknown function attribute {word!r}")
 
+    def _node_attribute(self, node: NodeSyntax, word: str) -> None:
+        if word in ("checked", "unchecked"):
+            node.checked = word == "checked"
+        elif word in ("yul", "dead"):
+            setattr(node, word, True)
+        elif word == "decl":
+            node.declaration = self._variable_ref()
+        elif word == "asm":
+            node.inline_asm = self._expect_kind(TokenKind.STRING, "the assembly code").text
+        elif word == "clause":
+            node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
+            self._expect("(")
+            node.clause_parameters = self._comma_list(")", self._optional_variable_ref)
+        elif word == "params":
+            self._expect("(")
+            node.block_params = self._comma_list(")", self._variable_ref)
+        else:
+            raise self._error(f"unknown node attribute {word!r}")
+
     def _node(self) -> NodeSyntax:
         start = self._expect("node")
         node = NodeSyntax(
             self._expect_int(), self._expect_kind(TokenKind.IDENT, "a node type").text, start.line
         )
         while self._current.kind is TokenKind.IDENT:
-            word = self._advance().text
-            if word in ("checked", "unchecked"):
-                node.checked = word == "checked"
-            elif word in ("yul", "dead"):
-                setattr(node, word, True)
-            elif word == "decl":
-                node.declaration = self._variable_ref()
-            elif word in ("asm", "asm_json"):
-                text = self._expect_kind(TokenKind.STRING, "the assembly code").text
-                setattr(node, "inline_asm" if word == "asm" else "inline_asm_json", text)
-            elif word == "clause":
-                node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
-                self._expect("(")
-                node.clause_parameters = self._comma_list(")", self._optional_variable_ref)
-            elif word == "params":
-                self._expect("(")
-                node.block_params = self._comma_list(")", self._variable_ref)
-            else:
-                raise self._error(f"unknown node attribute {word!r}")
+            self._node_attribute(node, self._advance().text)
         if self._accept("->"):
             self._son(node)
             while self._accept(","):
@@ -671,7 +725,7 @@ class Parser:
         name = self._name()
         self._expect(":")
         var_type = self.parse_type()
-        visibility = self._expect_kind(TokenKind.IDENT, "a visibility").text
+        visibility = self._expect_word(VISIBILITIES, "a visibility")
         flags: set[str] = set()
         location: str | None = None
         while self._current.kind is TokenKind.IDENT:
@@ -694,7 +748,7 @@ class Parser:
     def _contract_header(self) -> ContractSyntax:
         start = self._current
         abstract = self._accept("abstract")
-        kind = self._expect_kind(TokenKind.IDENT, "contract, interface or library").text
+        kind = self._expect_word(CONTRACT_KINDS, "a contract kind")
         contract = ContractSyntax(self._name(), kind, start.line, abstract=abstract)
         if self._accept("named"):
             contract.real_name = self._expect_kind(TokenKind.STRING, "the contract's name").text

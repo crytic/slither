@@ -123,27 +123,39 @@ class SymbolTable:
             return TypeInformation(inner.type)
         raise IRTextBuildError(f"type() of {format_type(inner)} is not supported")
 
+    def _array_type(self, syntax: ArrayTypeSyntax) -> ArrayType:
+        if syntax.max_length is not None:
+            return BoundedArrayType(self.solidity_type(syntax.base), syntax.max_length)
+        return ArrayType(self.solidity_type(syntax.base), syntax.length)
+
+    def _type(
+        self,
+        syntax: NamedType
+        | ArrayTypeSyntax
+        | MappingTypeSyntax
+        | FunctionTypeSyntax
+        | TypeInformationSyntax,
+    ) -> Type:
+        if isinstance(syntax, NamedType):
+            return self._named_type(syntax)
+        if isinstance(syntax, ArrayTypeSyntax):
+            return self._array_type(syntax)
+        if isinstance(syntax, MappingTypeSyntax):
+            return MappingType(self.solidity_type(syntax.key), self.solidity_type(syntax.value))
+        if isinstance(syntax, FunctionTypeSyntax):
+            return self._function_type(syntax)
+        return self._type_information(syntax)
+
     def variable_type(self, syntax: TypeSyntax) -> VariableType:
         if isinstance(syntax, NoneType):
             return None
         if isinstance(syntax, RawType):
             return syntax.text
-        if isinstance(syntax, NamedType):
-            return self._named_type(syntax)
-        if isinstance(syntax, ArrayTypeSyntax):
-            if syntax.max_length is not None:
-                return BoundedArrayType(self.solidity_type(syntax.base), syntax.max_length)
-            return ArrayType(self.solidity_type(syntax.base), syntax.length)
-        if isinstance(syntax, MappingTypeSyntax):
-            return MappingType(self.solidity_type(syntax.key), self.solidity_type(syntax.value))
-        if isinstance(syntax, FunctionTypeSyntax):
-            return self._function_type(syntax)
         if isinstance(syntax, TupleTypeSyntax):
             return [self.variable_type(t) for t in syntax.items]
-        if isinstance(syntax, TypeInformationSyntax):
-            return self._type_information(syntax)
-        assert isinstance(syntax, FunctionAsType)
-        return self.function(syntax.ref)
+        if isinstance(syntax, FunctionAsType):
+            return self.function(syntax.ref)
+        return self._type(syntax)
 
     def _signature(self, params: tuple[TypeSyntax, ...]) -> str:
         return "(" + ",".join(format_type(self.variable_type(p)) for p in params) + ")"

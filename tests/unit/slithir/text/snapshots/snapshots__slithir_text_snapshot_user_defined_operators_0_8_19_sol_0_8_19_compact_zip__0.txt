@@ -32,7 +32,7 @@ contract T {
         node 0 ENTRYPOINT -> 1
         node 1 RETURN
             LIBRARY_CALL contract Lib "f"(%b) nargs 0 target func Lib.f(Int) type_call "tuple()"
-            RETURN $TMP_2
+            RETURN
     }
     function neg_usertype(%b: Int memory) returns (Int memory) public {
         var %res: Int default

@@ -1,6 +1,6 @@
 """SlithIR textual format: print SlithIR, parse it back, and build Slither objects from it.
 
-See docs/src/slithir_text_format.md for the grammar.
+See docs/src/api/SlithIR-text.md for the grammar.
 """
 
 from slither.slithir.text.builder import build_compilation_unit, load_slithir_file

@@ -2,7 +2,6 @@ from collections.abc import Sequence
 
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.solidity_types.type import Type
-from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue

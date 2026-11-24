@@ -102,11 +102,6 @@ class Storage:
     def store(self, slot: int, word: int) -> None:
         self.words[slot & WORD_MASK] = word & WORD_MASK
 
-    def copy(self) -> "Storage":
-        clone = type(self)()
-        clone.words = dict(self.words)
-        return clone
-
     # Value types -------------------------------------------------------------------------
 
     def read_value(self, ref: StorageRef) -> Value:

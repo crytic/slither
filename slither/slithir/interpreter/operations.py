@@ -10,7 +10,6 @@ from slither.core.declarations.enum import Enum
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
-    SolidityVariableComposed,
 )
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -40,6 +39,7 @@ from slither.slithir.interpreter.frame import (
     check_index,
     to_memory_value,
 )
+from slither.slithir.interpreter.machine import BlockEnv
 from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
 from slither.slithir.interpreter.types import (
     fixed_length,
@@ -101,37 +101,44 @@ BITWISE = {"&", "|", "^", "<<", ">>"}
 # Reading variables ---------------------------------------------------------------------------
 
 
+BLOCK_READERS: dict[str, Callable[[BlockEnv], int]] = {
+    "tx.gasprice": lambda block: block.gas_price,
+    "block.number": lambda block: block.number,
+    "block.timestamp": lambda block: block.timestamp,
+    "now": lambda block: block.timestamp,
+    "block.coinbase": lambda block: block.coinbase,
+    "block.chainid": lambda block: block.chain_id,
+    "chain.id": lambda block: block.chain_id,
+    "block.basefee": lambda block: block.base_fee,
+    "block.gaslimit": lambda block: block.gas_limit,
+    "block.difficulty": lambda block: block.prevrandao,
+    "block.prevrandao": lambda block: block.prevrandao,
+}
+
+FRAME_READERS: dict[str, Callable[[Frame], Value]] = {
+    "msg.sender": lambda frame: frame.message.sender,
+    "msg.value": lambda frame: frame.message.value,
+    "msg.sig": lambda frame: frame.message.data[:4].ljust(4, b"\0"),
+    "msg.data": lambda frame: BytesValue(frame.message.data),
+    "tx.origin": lambda frame: frame.message.origin,
+    "this": lambda frame: frame.instance.address,
+    "self": lambda frame: frame.instance.address,
+}
+
+
 def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
-    message = frame.message
-    block = interp.block
-    values: dict[str, Value] = {
-        "msg.sender": message.sender,
-        "msg.value": message.value,
-        "msg.sig": message.data[:4].ljust(4, b"\0"),
-        "tx.origin": message.origin,
-        "tx.gasprice": block.gas_price,
-        "block.number": block.number,
-        "block.timestamp": block.timestamp,
-        "now": block.timestamp,
-        "block.coinbase": block.coinbase,
-        "block.chainid": block.chain_id,
-        "block.basefee": block.base_fee,
-        "block.gaslimit": block.gas_limit,
-        "block.difficulty": block.prevrandao,
-        "block.prevrandao": block.prevrandao,
-        "this": frame.instance.address,
-        # Vyper
-        "self": frame.instance.address,
-        "chain.id": block.chain_id,
-        "block.prevhash": block.block_hash(block.number - 1),
-    }
+    """The value of a Solidity or Vyper environment variable (`msg.sender`, `block.number`...)."""
+    block_reader = BLOCK_READERS.get(name)
+    if block_reader is not None:
+        return block_reader(interp.block)
+    reader = FRAME_READERS.get(name)
+    if reader is not None:
+        return reader(frame)
     if name == "self.balance":
         return interp.world.balances.get(frame.instance.address, 0)
-    if name == "msg.data":
-        return BytesValue(message.data)
-    if name not in values:
-        raise Unsupported(f"environment variable {name}")
-    return values[name]
+    if name == "block.prevhash":
+        return interp.block.block_hash(interp.block.number - 1)
+    raise Unsupported(f"environment variable {name}")
 
 
 def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
@@ -143,17 +150,24 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return interp.constant_value(var)
     if isinstance(var, ReferenceVariable):
         return frame.location(var).load()
-    if isinstance(var, StateVariable):
-        return interp.read_state(frame, var)
-    if isinstance(var, TopLevelVariable):
-        return interp.constant_of(frame.instance, frame.message, var)
-    if isinstance(var, SolidityVariableComposed | SolidityVariable):
-        return environment(interp, frame, var.name)
+    if isinstance(var, StateVariable | TopLevelVariable | SolidityVariable):
+        return _read_global(interp, frame, var)
     if isinstance(var, list) and var:
         # An array literal passed to a call (Vyper's ``x in [a, b]``)
         items = [read_variable(interp, frame, item) for item in var]
         return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
+
+
+def _read_global(
+    interp: "Interpreter", frame: Frame, var: StateVariable | TopLevelVariable | SolidityVariable
+) -> Value:
+    """A variable outside the frame: state, top-level constant or environment variable."""
+    if isinstance(var, StateVariable):
+        return interp.read_state(frame, var)
+    if isinstance(var, TopLevelVariable):
+        return interp.constant_of(frame.instance, frame.message, var)
+    return environment(interp, frame, var.name)
 
 
 def _read_local(interp: "Interpreter", frame: Frame, var: object) -> Value:

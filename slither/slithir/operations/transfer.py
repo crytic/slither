@@ -1,5 +1,4 @@
 from slither.slithir.operations.call import Call
-from slither.slithir.utils.utils import RVALUE
 from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
 

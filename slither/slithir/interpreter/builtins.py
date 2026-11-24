@@ -114,6 +114,7 @@ def _word(value: Value) -> int:
 def _ecrecover(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     """The ecrecover precompile: the signer address, or 0 for an invalid signature."""
     from eth_keys import KeyAPI
+    from eth_keys.exceptions import BadSignature
 
     digest = args[0]
     if not isinstance(digest, bytes):
@@ -124,7 +125,7 @@ def _ecrecover(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     try:
         signature = KeyAPI.Signature(vrs=(v_int - 27, r_int, s_int))
         public_key = signature.recover_public_key_from_msg_hash(digest)
-    except Exception:  # the precompile returns nothing for unrecoverable signatures
+    except BadSignature:  # the precompile returns nothing for unrecoverable signatures
         return 0
     return int.from_bytes(public_key.to_canonical_address(), "big")
 
@@ -183,12 +184,7 @@ def _abi_decode(
         return None
     raw = lvalue.type
     types = [t for t in raw if isinstance(t, Type)] if isinstance(raw, list) else [type_of(lvalue)]
-    try:
-        values = abi_decode(_bytes(args[0]), types)
-    except Unsupported:
-        raise
-    except Exception:
-        raise Revert(b"", "abi.decode failed")
+    values = abi_decode(_bytes(args[0]), types)
     return tuple(values) if isinstance(lvalue, TupleVariable) else values[0]
 
 

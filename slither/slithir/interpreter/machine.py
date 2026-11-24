@@ -63,7 +63,7 @@ class TxResult:
 
 @dataclass
 class Snapshot:
-    storages: dict[int, Storage]
+    storages: dict[int, dict[int, int]]
     immutables: dict[int, dict[StateVariable, Value]]
     instances: dict[int, ContractInstance]
     balances: dict[int, int]
@@ -109,7 +109,7 @@ class World:
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
-            storages={a: i.storage.copy() for a, i in self.instances.items()},
+            storages={a: dict(i.storage.words) for a, i in self.instances.items()},
             immutables={a: dict(i.immutables) for a, i in self.instances.items()},
             instances=dict(self.instances),
             balances=dict(self.balances),
@@ -120,10 +120,16 @@ class World:
         )
 
     def restore(self, snapshot: Snapshot) -> None:
+        """Roll the world back to `snapshot`.
+
+        Storage and immutables are restored in place: the frames running on an account, and
+        the delegate calls sharing its storage, keep seeing its current state.
+        """
         self.instances = dict(snapshot.instances)
         for address, instance in self.instances.items():
-            instance.storage = snapshot.storages[address].copy()
-            instance.immutables = dict(snapshot.immutables[address])
+            instance.storage.words = dict(snapshot.storages[address])
+            instance.immutables.clear()
+            instance.immutables.update(snapshot.immutables[address])
         self.balances = dict(snapshot.balances)
         self.nonces = dict(snapshot.nonces)
         self.destroyed = set(snapshot.destroyed)

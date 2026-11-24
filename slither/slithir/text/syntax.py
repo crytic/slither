@@ -243,7 +243,6 @@ class NodeSyntax:
     dead: bool = False
     declaration: VariableRef | None = None
     inline_asm: str | None = None
-    inline_asm_json: str | None = None
     # Try/catch clause handled by the node: kind and parameters (None: unnamed)
     clause_kind: str | None = None
     clause_parameters: list["VariableRef | None"] = field(default_factory=list)

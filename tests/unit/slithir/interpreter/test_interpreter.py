@@ -15,17 +15,21 @@ ADDRESS = 0x2000000000000000000000000000000000000002
 
 
 class Deployed:
-    def __init__(self, slither: Slither, name: str, args: bytes = b"") -> None:
+    def __init__(self, slither: Slither, name: str, args: bytes = b"", value: int = 0) -> None:
         contract = slither.get_contract_from_name(name)[0]
         self.interpreter = Interpreter(contract.compilation_unit)
         self.interpreter.world.balances[SENDER] = 10**20
-        self.deployment, _ = self.interpreter.deploy(contract, SENDER, ADDRESS, args)
+        self.deployment, _ = self.interpreter.deploy(contract, SENDER, ADDRESS, args, value)
 
     def call(
-        self, signature: str, types: Sequence[str] = (), args: Sequence[object] = ()
+        self,
+        signature: str,
+        types: Sequence[str] = (),
+        args: Sequence[object] = (),
+        value: int = 0,
     ) -> TxResult:
         data = keccak(text=signature)[:4] + encode(list(types), list(args))
-        return self.interpreter.transact(SENDER, ADDRESS, data)
+        return self.interpreter.transact(SENDER, ADDRESS, data, value)
 
     def returns(
         self, signature: str, types: Sequence[str], args: Sequence[object], returns: Sequence[str]
@@ -446,3 +450,133 @@ def test_anonymous_events_slices_and_function_pointers(slither_from_solidity_sou
         assert not zero_external.success and zero_external.output == b""
         selector, data = c.returns("constants()", [], [], ["bytes4", "bytes"])
         assert selector == keccak(text="one()")[:4] and data == b"\xff\x00"
+
+
+AGAINST_SOLC = """
+contract Getter { uint256 public x = 5; }
+contract NoConstructor { uint256 y; }
+contract PayableBase { constructor() payable {} }
+contract InheritsPayable is PayableBase {}
+contract NonPayableBase { uint256 z; constructor() { z = 1; } }
+contract PayableOverBase is NonPayableBase { constructor() payable {} }
+contract Reverter {
+    function fail() external pure { revert("no"); }
+    function arg() external pure returns (uint256) { revert("arg"); }
+}
+contract Logic {
+    uint256 public x;
+    function f(address r) external { try Reverter(r).fail() {} catch {} x = 42; }
+}
+contract Proxy {
+    uint256 public x;
+    function run(address logic, address r) external returns (bool ok) {
+        (ok, ) = logic.delegatecall(abi.encodeWithSignature("f(address)", r));
+    }
+}
+contract Created { constructor(uint256) {} }
+contract Tryer {
+    enum Color { Red, Green, Blue }
+    event Ev(uint256 a);
+    event Ev(int256 a);
+    function one(uint256) external pure returns (uint256) { return 1; }
+    function bad() external pure returns (uint256) { revert("in"); }
+    function argOfCall(address r) external returns (uint256) {
+        try this.one(Reverter(r).arg()) returns (uint256 v) { return v; } catch { return 99; }
+    }
+    function argOfNew(address r) external returns (uint256) {
+        try new Created(Reverter(r).arg()) returns (Created) { return 1; } catch { return 99; }
+    }
+    function argOfPointer(address r) external returns (uint256) {
+        function(uint256) external returns (uint256) f = this.one;
+        try f(Reverter(r).arg()) returns (uint256 v) { return v; } catch { return 99; }
+    }
+    function pointer() external returns (uint256) {
+        function() external returns (uint256) f = this.bad;
+        try f() returns (uint256 v) { return v; } catch Error(string memory) { return 77; }
+    }
+    function color(Color c) external pure returns (uint256) { return uint256(c); }
+    function emitSigned() external { emit Ev(int256(-1)); }
+}
+"""
+
+
+def _deploy_all(slither: Slither, *names: str) -> tuple[Interpreter, dict[str, int]]:
+    """Deploy each contract in one interpreter, at the address CREATE gives it."""
+    interpreter = Interpreter(slither.get_contract_from_name(names[0])[0].compilation_unit)
+    interpreter.world.balances[SENDER] = 10**20
+    addresses: dict[str, int] = {}
+    for name in names:
+        result, address = interpreter.deploy(slither.get_contract_from_name(name)[0], SENDER)
+        assert result.success, f"{name} reverted"
+        addresses[name] = address
+    return interpreter, addresses
+
+
+def _call_at(
+    interpreter: Interpreter,
+    address: int,
+    signature: str,
+    types: Sequence[str] = (),
+    args: Sequence[object] = (),
+) -> TxResult:
+    data = keccak(text=signature)[:4] + encode(list(types), list(args))
+    return interpreter.transact(SENDER, address, data)
+
+
+def test_public_getters_are_not_payable(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        c = Deployed(slither, "Getter")
+        assert c.returns("x()", [], [], ["uint256"]) == (5,)
+        assert not c.call("x()", value=1).success
+
+
+def test_only_a_payable_constructor_of_the_contract_accepts_value(
+    slither_from_solidity_source,
+) -> None:
+    """solc's implicit constructor is not payable, whatever its bases declare."""
+    accepts = {"NoConstructor": False, "InheritsPayable": False, "PayableOverBase": True}
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        for name, expected in accepts.items():
+            assert Deployed(slither, name, value=1).deployment.success is expected, name
+            assert Deployed(slither, name).deployment.success, name
+
+
+def test_delegatecall_keeps_writing_after_a_reverted_inner_call(
+    slither_from_solidity_source,
+) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        interpreter, at = _deploy_all(slither, "Reverter", "Logic", "Proxy")
+        args = [at["Logic"].to_bytes(20, "big"), at["Reverter"].to_bytes(20, "big")]
+        run = _call_at(interpreter, at["Proxy"], "run(address,address)", ["address"] * 2, args)
+        assert decode(["bool"], run.output) == (True,)
+        assert interpreter.storage_of(at["Proxy"]).load(0) == 42
+        assert interpreter.storage_of(at["Logic"]).load(0) == 0
+
+
+@pytest.mark.parametrize("ssa", [False, True])
+def test_try_catches_only_the_reverts_of_its_call(slither_from_solidity_source, ssa: bool) -> None:
+    """A revert while evaluating the arguments of the try call propagates."""
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        interpreter, at = _deploy_all(slither, "Reverter", "Tryer")
+        interpreter.ssa = ssa
+        reverter = [at["Reverter"].to_bytes(20, "big")]
+        for name in ("argOfCall", "argOfNew", "argOfPointer"):
+            result = _call_at(interpreter, at["Tryer"], f"{name}(address)", ["address"], reverter)
+            assert not result.success and result.output == error_string_data(b"arg"), name
+        caught = _call_at(interpreter, at["Tryer"], "pointer()")
+        assert decode(["uint256"], caught.output) == (77,)
+
+
+def test_enum_arguments_out_of_range_revert(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        c = Deployed(slither, "Tryer")
+        assert c.returns("color(uint8)", ["uint8"], [2], ["uint256"]) == (2,)
+        out_of_range = c.call("color(uint8)", ["uint8"], [3])
+        assert not out_of_range.success and out_of_range.output == b""
+
+
+def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        log = Deployed(slither, "Tryer").call("emitSigned()").logs[0]
+        assert log.topics == (keccak(text="Ev(int256)"),)
+        assert log.data == encode(["int256"], [-1])

@@ -18,8 +18,6 @@ DETECTORS_ROOT = E2E_ROOT / "detectors" / "test_data"
 IR_DEFECTS = {
     "functioncall-0.4.0.sol-0.4.26-compact.zip": "new I assigned from an undefined temporary",
     "functioncall-0.4.5.sol-0.4.9-legacy.zip": "new I assigned from an undefined temporary",
-    "user_defined_operators-0.8.19.sol-0.8.19-compact.zip": "library call result not assigned",
-    "CacheArrayLength.sol-0.8.17.zip": "array.push() = v assigns a temporary twice",
 }
 # The IR of these files cannot be generated
 UNPARSABLE = {"emit-0.4.21.sol-0.4.26-compact.zip", "emit-0.4.8.sol-0.4.20-compact.zip"}
