@@ -6,7 +6,11 @@ Module detecting missing zero address validation
 from collections import defaultdict
 
 from slither.analyses.data_dependency.data_dependency import is_tainted
-from slither.analyses.dataflow.value_analysis import is_nonzero_before, value_analysis
+from slither.analyses.dataflow.value_analysis import (
+    ValueDriver,
+    is_nonzero_before,
+    value_analysis,
+)
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
@@ -56,6 +60,24 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
 
     WIKI_RECOMMENDATION = "Check that the address is not zero."
 
+    @staticmethod
+    def _unchecked_addresses(
+        values: ValueDriver, function: FunctionContract, node: Node
+    ) -> list[LocalVariable]:
+        """Tainted address variables read by the node that are not proven non-zero.
+
+        The value-set analysis proves a variable non-zero if every path to the node
+        checks it (directly, in a modifier, or in an internal helper), for example with
+        require(var != address(0)). Variables tainted only by msg.sender are ignored.
+        """
+        return [
+            var
+            for var in node.local_variables_read
+            if var.type == ElementaryType("address")
+            and is_tainted(var, function, ignore_generic_taint=True)
+            and not is_nonzero_before(values, node, var)
+        ]
+
     def _detect_missing_zero_address_validation(
         self, contract: Contract
     ) -> list[tuple[FunctionContract, defaultdict[LocalVariable, list[Node]]]]:
@@ -68,7 +90,7 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
         values = value_analysis(self.compilation_unit)
 
         for function in contract.functions_entry_points:
-            var_nodes = defaultdict(list)
+            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
 
             for node in function.nodes:
                 sv_addrs_written = [
@@ -86,17 +108,8 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
                 if not sv_addrs_written and not addr_calls:
                     continue
 
-                # Check local variables used in such nodes
-                for var in node.local_variables_read:
-                    # Check for address types that are tainted but not by msg.sender
-                    if var.type == ElementaryType("address") and is_tainted(
-                        var, function, ignore_generic_taint=True
-                    ):
-                        # The value-set analysis proves the variable non-zero if every
-                        # path to this node checks it (directly, in a modifier, or in an
-                        # internal helper), e.g. with require(var != address(0))
-                        if not is_nonzero_before(values, node, var):
-                            var_nodes[var].append(node)
+                for var in self._unchecked_addresses(values, function, node):
+                    var_nodes[var].append(node)
             if var_nodes:
                 results.append((function, var_nodes))
         return results

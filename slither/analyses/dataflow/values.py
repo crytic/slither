@@ -69,25 +69,15 @@ class AbstractValue:
         constants = self.constants
         low, high = self.low, self.high
         if constants is not None:
-            constants = frozenset(c for c in constants if _within(c, low, high))
-            constants = _filter_nullness(constants, self.nullness)
+            constants = _filter_nullness(
+                frozenset(c for c in constants if _within(c, low, high)), self.nullness
+            )
             if not constants:
                 return None
             low, high = min(constants), max(constants)
-        nullness = self.nullness
         if low is not None and high is not None and low > high:
             return None
-        if _excludes_zero(low, high):
-            nullness = Nullness.NONZERO if nullness is not Nullness.ZERO else nullness
-        if nullness is Nullness.ZERO:
-            if not _within(0, low, high):
-                return None
-            return AbstractValue(frozenset({0}), 0, 0, Nullness.ZERO)
-        if low == 0 and nullness is Nullness.NONZERO and constants is None:
-            low = 1
-        if constants is not None and len(constants) == 1:
-            nullness = _nullness_of(next(iter(constants)))
-        return AbstractValue(constants, low, high, nullness)
+        return _reduce_nullness(constants, low, high, self.nullness)
 
     def join(self, other: "AbstractValue") -> "AbstractValue":
         if self == other:
@@ -156,6 +146,22 @@ class AbstractValue:
         low = "-inf" if self.low is None else str(self.low)
         high = "+inf" if self.high is None else str(self.high)
         return f"[{low}, {high}] {self.nullness.value}"
+
+
+def _reduce_nullness(
+    constants: frozenset[int] | None, low: int | None, high: int | None, nullness: Nullness
+) -> AbstractValue | None:
+    if _excludes_zero(low, high) and nullness is not Nullness.ZERO:
+        nullness = Nullness.NONZERO
+    if nullness is Nullness.ZERO:
+        if not _within(0, low, high):
+            return None
+        return AbstractValue(frozenset({0}), 0, 0, Nullness.ZERO)
+    if low == 0 and nullness is Nullness.NONZERO and constants is None:
+        low = 1
+    if constants is not None and len(constants) == 1:
+        nullness = _nullness_of(next(iter(constants)))
+    return AbstractValue(constants, low, high, nullness)
 
 
 TOP = AbstractValue()

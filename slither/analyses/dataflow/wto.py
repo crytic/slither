@@ -59,17 +59,22 @@ class _Builder:
             self._dfn[vertex] = _INFINITY
             element = self._stack.pop()
             if loop:
-                while element is not vertex:
-                    self._dfn[element] = 0
-                    element = self._stack.pop()
-                component = Component(vertex)
-                for succ in self._successors(vertex):
-                    if self._depth(succ) == 0:
-                        yield self.visit(succ, component.body)
-                partition.insert(0, component)
+                yield self.component(vertex, element, partition)
             else:
                 partition.insert(0, vertex)
         return head
+
+    def component(self, vertex: Node, element: Node, partition: list[WtoElement]) -> _Visit:
+        """Close the loop headed by `vertex` and order its body."""
+        while element is not vertex:
+            self._dfn[element] = 0
+            element = self._stack.pop()
+        component = Component(vertex)
+        for succ in self._successors(vertex):
+            if self._depth(succ) == 0:
+                yield self.visit(succ, component.body)
+        partition.insert(0, component)
+        return 0
 
 
 _INFINITY = 1 << 62

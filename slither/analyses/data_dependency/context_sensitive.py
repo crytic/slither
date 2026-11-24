@@ -150,20 +150,9 @@ def resolve_storage(
     pending = list(markers)
     while pending:
         marker = pending.pop()
-        if marker in direct:
-            continue
-        variables: set[Source] = set()
-        nested: set[StorageRead] = set()
-        for path, deps in writes.items():
-            if not marker.path.overlaps(path):
-                continue
-            for dep in deps:
-                if isinstance(dep, StorageRead):
-                    nested.add(dep)
-                elif not isinstance(dep, Formal):
-                    variables.add(dep)
-        direct[marker] = (variables, nested)
-        pending.extend(nested)
+        if marker not in direct:
+            direct[marker] = _direct_sources(marker, writes)
+            pending.extend(direct[marker][1])
     resolved = {marker: set(entry[0]) for marker, entry in direct.items()}
     changed = True
     while changed:
@@ -174,6 +163,23 @@ def resolve_storage(
                 resolved[marker] |= resolved[other]
             changed = changed or len(resolved[marker]) != before
     return resolved
+
+
+def _direct_sources(
+    marker: StorageRead, writes: dict[AccessPath, set[Dep]]
+) -> tuple[set[Source], set[StorageRead]]:
+    """What the writes overlapping a storage read stored: sources and further storage reads."""
+    variables: set[Source] = set()
+    nested: set[StorageRead] = set()
+    for path, deps in writes.items():
+        if not marker.path.overlaps(path):
+            continue
+        for dep in deps:
+            if isinstance(dep, StorageRead):
+                nested.add(dep)
+            elif not isinstance(dep, Formal):
+                variables.add(dep)
+    return variables, nested
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:

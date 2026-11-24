@@ -209,12 +209,13 @@ class FunctionValues:
             return self._conversion(ir, values)
         if isinstance(ir, Binary):
             return self._binary(ir, values)
+        return self._other(ir)
+
+    def _other(self, ir: Operation) -> AbstractValue:
         if isinstance(ir, Unary) and ir.type is UnaryType.BANG and ir.lvalue is not None:
             self.predicates[ir.lvalue] = Logic("!", (ir.rvalue,))
             return BOOL
-        if isinstance(ir, NewContract):
-            return NONZERO
-        return TOP
+        return NONZERO if isinstance(ir, NewContract) else TOP
 
     def _merge(
         self, node: Node, ir: Phi | PhiCallback, values: dict[Variable, AbstractValue]
