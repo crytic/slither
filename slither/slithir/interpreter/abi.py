@@ -1,0 +1,176 @@
+"""ABI encoding of interpreter values (calldata, return data, events, errors)."""
+
+from collections.abc import Sequence
+
+from eth_abi.abi import decode, encode
+from eth_utils.crypto import keccak
+
+from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.mapping_type import MappingType
+from slither.core.solidity_types.type import Type
+from slither.slithir.interpreter.errors import Unsupported
+from slither.slithir.interpreter.types import (
+    bytes_n,
+    enum_of,
+    fixed_length,
+    int_info,
+    is_address,
+    is_bool,
+    is_dynamic_bytes,
+    is_string,
+    struct_members,
+    struct_of,
+    unalias,
+)
+from slither.slithir.interpreter.values import ArrayValue, BytesValue, StructValue, Value
+
+AbiValue = int | bool | bytes | str | list["AbiValue"] | tuple["AbiValue", ...]
+
+
+def abi_type(t: Type, signature: bool = False) -> str:
+    """The canonical ABI type; with `signature` False, strings are encoded as raw bytes."""
+    t = unalias(t)
+    if enum_of(t) is not None:
+        return "uint8"
+    info = int_info(t)
+    if info is not None:
+        return f"{'int' if info[1] else 'uint'}{info[0]}"
+    if is_address(t):
+        return "address"
+    if is_bool(t):
+        return "bool"
+    size = bytes_n(t)
+    if size is not None:
+        return f"bytes{size}"
+    if is_dynamic_bytes(t):
+        return "string" if signature and is_string(t) else "bytes"
+    if isinstance(t, ArrayType):
+        length = fixed_length(t)
+        suffix = f"[{length}]" if length is not None else "[]"
+        return abi_type(t.type, signature) + suffix
+    struct = struct_of(t)
+    if struct is not None:
+        members = [abi_type(_member_type(t), signature) for _, t in struct_members(struct)]
+        return "(" + ",".join(members) + ")"
+    raise Unsupported(f"no ABI type for {t}")
+
+
+def _member_type(t: Type) -> Type:
+    if isinstance(t, MappingType):
+        raise Unsupported("struct with mappings or untyped members cannot be ABI encoded")
+    return t
+
+
+def to_abi(value: Value, t: Type) -> AbiValue:
+    """Convert a memory value into the Python value eth_abi expects."""
+    t = unalias(t)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value.to_bytes(20, "big") if is_address(t) else value
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, BytesValue):
+        return bytes(value.data)
+    if isinstance(value, ArrayValue) and isinstance(t, ArrayType):
+        return [to_abi(item, t.type) for item in value.items]
+    struct = struct_of(t)
+    if isinstance(value, StructValue) and struct is not None:
+        members = struct_members(struct)
+        return tuple(to_abi(value.fields[name], _member_type(t)) for name, t in members)
+    raise Unsupported(f"cannot ABI encode {value!r} as {t}")
+
+
+def from_abi(value: object, t: Type) -> Value:
+    """Convert a value decoded by eth_abi back into an interpreter memory value."""
+    t = unalias(t)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and is_address(t):
+        return int(value, 16)
+    if isinstance(value, bytes):
+        return BytesValue(value, is_string(t)) if is_dynamic_bytes(t) else value
+    if isinstance(value, list | tuple) and isinstance(t, ArrayType):
+        return ArrayValue(t.type, [from_abi(item, t.type) for item in value])
+    struct = struct_of(t)
+    if isinstance(value, tuple) and struct is not None:
+        fields: dict[str, Value] = {
+            name: from_abi(item, _member_type(member_type))
+            for (name, member_type), item in zip(struct_members(struct), value, strict=True)
+        }
+        return StructValue(t, fields)
+    raise Unsupported(f"cannot decode {value!r} as {t}")
+
+
+def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:
+    abi_types = [abi_type(t) for t in types]
+    return encode(abi_types, [to_abi(v, t) for v, t in zip(values, types, strict=True)])
+
+
+def abi_decode(data: bytes, types: Sequence[Type]) -> list[Value]:
+    decoded = decode([abi_type(t) for t in types], data, strict=False)
+    return [from_abi(v, t) for v, t in zip(decoded, types, strict=True)]
+
+
+def signature(name: str, types: Sequence[Type]) -> str:
+    return f"{name}({','.join(abi_type(t, signature=True) for t in types)})"
+
+
+def selector_of(name: str, types: Sequence[Type]) -> bytes:
+    return keccak(text=signature(name, types))[:4]
+
+
+def _packed_value(value: Value, t: Type) -> bytes:
+    t = unalias(t)
+    if is_bool(t):
+        return bytes([int(bool(value))])
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, BytesValue):
+        return bytes(value.data)
+    if isinstance(value, int):
+        if is_address(t):
+            return value.to_bytes(20, "big")
+        info = int_info(t) or (256, False)
+        return (value % (1 << info[0])).to_bytes(info[0] // 8, "big")
+    raise Unsupported(f"cannot pack {value!r} as {t}")
+
+
+def encode_packed(values: Sequence[Value], types: Sequence[Type]) -> bytes:
+    """`abi.encodePacked`: no padding for top-level values, arrays padded per element."""
+    out = b""
+    for value, t in zip(values, types, strict=True):
+        t = unalias(t)
+        if isinstance(t, ArrayType) and isinstance(value, ArrayValue):
+            out += b"".join(abi_encode([item], [t.type]) for item in value.items)
+        else:
+            out += _packed_value(value, t)
+    return out
+
+
+def _in_place(value: Value, t: Type) -> bytes:
+    """In-place encoding used to hash indexed event arguments of reference type."""
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        data = bytes(value.data) if isinstance(value, BytesValue) else b""
+        return data.ljust((len(data) + 31) // 32 * 32, b"\0")
+    if isinstance(t, ArrayType) and isinstance(value, ArrayValue):
+        return b"".join(_in_place(item, t.type) for item in value.items)
+    struct = struct_of(t)
+    if struct is not None and isinstance(value, StructValue):
+        return b"".join(
+            _in_place(value.fields[name], _member_type(t)) for name, t in struct_members(struct)
+        )
+    return abi_encode([value], [t])
+
+
+def event_topic(value: Value, t: Type) -> bytes:
+    """The topic of an indexed event argument."""
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        return keccak(bytes(value.data) if isinstance(value, BytesValue) else b"")
+    if isinstance(t, ArrayType) or struct_of(t) is not None:
+        return keccak(_in_place(value, t))
+    return abi_encode([value], [t])

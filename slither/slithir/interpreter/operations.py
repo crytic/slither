@@ -1,0 +1,534 @@
+"""Semantics of each SlithIR operation and of CFG nodes."""
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from slither.core.cfg.node import Node, NodeType
+from slither.core.cfg.scope import Scope
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.function import Function
+from slither.core.declarations.solidity_variables import (
+    SolidityVariable,
+    SolidityVariableComposed,
+)
+from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.mapping_type import MappingType
+from slither.core.solidity_types.type import Type
+from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
+from slither.core.variables.variable import Variable
+from slither.slithir.interpreter.conversions import convert
+from slither.slithir.interpreter.errors import (
+    InterpreterError,
+    Panic,
+    PanicCodes,
+    Revert,
+    Unsupported,
+)
+from slither.slithir.interpreter.frame import (
+    ByteLocation,
+    Frame,
+    LengthLocation,
+    Location,
+    MemoryLocation,
+    StorageByteLocation,
+    StorageLocation,
+    ValueLocation,
+    check_index,
+    to_memory_value,
+)
+from slither.slithir.interpreter.integers import arithmetic, bitwise, wrap
+from slither.slithir.interpreter.types import (
+    fixed_length,
+    int_info,
+    is_dynamic_bytes,
+    struct_members,
+    struct_of,
+    unalias,
+)
+from slither.slithir.interpreter.values import (
+    ArrayValue,
+    BytesValue,
+    FunctionValue,
+    StorageRef,
+    StructValue,
+    Value,
+    default_value,
+)
+from slither.slithir.operations import (
+    Assignment,
+    Binary,
+    BinaryType,
+    Condition,
+    Delete,
+    Index,
+    InitArray,
+    Length,
+    Member,
+    NewArray,
+    NewElementaryType,
+    NewStructure,
+    Nop,
+    Operation,
+    Return,
+    TypeConversion,
+    Unary,
+    UnaryType,
+    Unpack,
+)
+from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
+
+if TYPE_CHECKING:
+    from slither.slithir.interpreter.interpreter import Interpreter
+
+Handler = Callable[["Interpreter", Frame, Operation], None]
+
+ARITHMETIC = {"+", "-", "*", "/", "%", "**"}
+BITWISE = {"&", "|", "^", "<<", ">>"}
+
+
+# Reading variables ---------------------------------------------------------------------------
+
+
+def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
+    message = frame.message
+    block = interp.block
+    values: dict[str, Value] = {
+        "msg.sender": message.sender,
+        "msg.value": message.value,
+        "msg.sig": message.data[:4].ljust(4, b"\0"),
+        "tx.origin": message.origin,
+        "tx.gasprice": block.gas_price,
+        "block.number": block.number,
+        "block.timestamp": block.timestamp,
+        "now": block.timestamp,
+        "block.coinbase": block.coinbase,
+        "block.chainid": block.chain_id,
+        "block.basefee": block.base_fee,
+        "block.gaslimit": block.gas_limit,
+        "block.difficulty": block.prevrandao,
+        "block.prevrandao": block.prevrandao,
+        "this": frame.instance.address,
+    }
+    if name == "msg.data":
+        return BytesValue(message.data)
+    if name not in values:
+        raise Unsupported(f"environment variable {name}")
+    return values[name]
+
+
+def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
+    if isinstance(var, Constant):
+        return interp.constant_value(var)
+    if isinstance(var, ReferenceVariable):
+        return frame.location(var).load()
+    if isinstance(var, StateVariable):
+        return interp.read_state(frame, var)
+    if isinstance(var, TopLevelVariable):
+        return interp.constant_of(frame, var)
+    if isinstance(var, SolidityVariableComposed | SolidityVariable):
+        return environment(interp, frame, var.name)
+    if isinstance(var, Function):
+        return FunctionValue(var)
+    if isinstance(var, Variable):
+        if var in frame.variables:
+            return frame.variables[var]
+        if isinstance(var, LocalVariable):
+            frame.variables[var] = interp.initial_local(var)
+            return frame.variables[var]
+        raise InterpreterError(f"{var} read before it is assigned")
+    raise Unsupported(f"cannot read {var!r}")
+
+
+def static_type(var: object, value: Value) -> Type:
+    """The Solidity type of an IR argument, inferred from its value if SlithIR lost it."""
+    from slither.core.solidity_types.elementary_type import ElementaryType
+
+    if isinstance(var, Variable | Constant) and isinstance(var.type, Type):
+        return var.type
+    if isinstance(value, bool):
+        return ElementaryType("bool")
+    if isinstance(value, bytes):
+        return ElementaryType(f"bytes{len(value)}")
+    if isinstance(value, BytesValue):
+        return ElementaryType("string" if value.is_string else "bytes")
+    if isinstance(value, int):
+        return ElementaryType("uint256")
+    if isinstance(value, StorageRef):
+        return value.type
+    raise Unsupported(f"cannot infer the type of {var}")
+
+
+# CFG nodes -------------------------------------------------------------------------------------
+
+
+def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> None:
+    var = node.variable_declaration
+    if node.type is NodeType.VARIABLE and var is not None and node.expression is None:
+        frame.variables[var] = interp.initial_local(var)
+
+
+def step_node(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
+    """Execute one node and return its successor."""
+    if node.type is NodeType.ASSEMBLY or (isinstance(node.scope, Scope) and node.scope.is_yul):
+        raise Unsupported(f"inline assembly in {frame.function.canonical_name}")
+    if node.type is NodeType.PLACEHOLDER:
+        if frame.placeholder is None:
+            raise InterpreterError("placeholder outside of a modifier")
+        frame.placeholder()
+    elif node.type is NodeType.THROW:
+        raise Revert(b"", "throw")
+    elif node.type is NodeType.TRY:
+        from slither.slithir.interpreter.calls import run_try
+
+        return run_try(interp, frame, node)
+    else:
+        declare_uninitialized(interp, frame, node)
+        for ir in node.irs:
+            interp.execute(frame, ir)
+            if frame.stopped:
+                return None
+    if node.type in (NodeType.IF, NodeType.IFLOOP):
+        return node.son_true if frame.condition else node.son_false
+    return node.sons[0] if node.sons else None
+
+
+# Simple operations -----------------------------------------------------------------------------
+
+
+def _assignment(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Assignment)
+    interp.write(frame, ir.lvalue, interp.read(frame, ir.rvalue))
+
+
+def _int_kind(*candidates: Type | None) -> tuple[int, bool]:
+    for candidate in candidates:
+        if candidate is not None:
+            info = int_info(candidate)
+            if info is not None:
+                return info
+    return 256, False
+
+
+def _var_type(var: object) -> Type | None:
+    if isinstance(var, Variable | Constant) and isinstance(var.type, Type):
+        return var.type
+    return None
+
+
+def _compare(op: str, a: Value, b: Value) -> bool:
+    if isinstance(a, bytes) and isinstance(b, int) and not isinstance(b, bool):
+        a = int.from_bytes(a, "big")
+    if isinstance(b, bytes) and isinstance(a, int) and not isinstance(a, bool):
+        b = int.from_bytes(b, "big")
+    if op == "==":
+        return a == b
+    if op == "!=":
+        return a != b
+    if not isinstance(a, int | bytes) or not isinstance(b, type(a)):
+        raise Unsupported(f"cannot compare {a!r} and {b!r}")
+    if isinstance(a, bytes) and isinstance(b, bytes):
+        return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+    if isinstance(a, int) and isinstance(b, int):
+        return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+    raise Unsupported(f"cannot compare {a!r} and {b!r}")
+
+
+def _bytes_bitwise(op: str, a: bytes, b: Value, legacy: bool) -> bytes:
+    size = len(a)
+    left = int.from_bytes(a, "big")
+    if isinstance(b, bytes):
+        right = int.from_bytes(b, "big")
+    elif isinstance(b, int):
+        right = b
+    else:
+        raise Unsupported(f"bitwise {op} with {b!r}")
+    result = bitwise(op, left, right, (8 * size, False), legacy)
+    return result.to_bytes(size, "big")
+
+
+def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Binary)
+    op = ir.type.value
+    a = interp.read(frame, ir.variable_left)
+    b = interp.read(frame, ir.variable_right)
+    result: Value
+    if ir.type in (BinaryType.ANDAND, BinaryType.OROR):
+        result = (bool(a) and bool(b)) if op == "&&" else (bool(a) or bool(b))
+    elif op in ("==", "!=", "<", ">", "<=", ">="):
+        result = _compare(op, a, b)
+    elif isinstance(a, bytes) and op in BITWISE:
+        result = _bytes_bitwise(op, a, b, interp.version < (0, 5, 0))
+    elif isinstance(a, int) and isinstance(b, int | bytes):
+        right = int.from_bytes(b, "big") if isinstance(b, bytes) else b
+        result = _integer_binary(interp, ir, int(a), right)
+    else:
+        raise Unsupported(f"binary {op} on {a!r} and {b!r}")
+    interp.write(frame, ir.lvalue, result)
+
+
+def _is_pop_lowering(ir: Binary) -> bool:
+    """`arr.pop()` is lowered to `length - 1`; on an empty array solc panics with 0x31."""
+    from slither.core.expressions.call_expression import CallExpression
+    from slither.core.expressions.member_access import MemberAccess
+
+    expression = ir.expression
+    if not isinstance(expression, CallExpression):
+        return False
+    called = expression.called
+    return isinstance(called, MemberAccess) and called.member_name == "pop"
+
+
+def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
+    op = ir.type.value
+    kind = _int_kind(
+        _var_type(ir.lvalue), _var_type(ir.variable_left), _var_type(ir.variable_right)
+    )
+    if op not in ARITHMETIC:
+        return bitwise(op, a, b, kind, interp.version < (0, 5, 0))
+    checked = ir.node.scope.is_checked and interp.version >= (0, 8, 0)
+    try:
+        return arithmetic(op, a, b, kind, checked)
+    except Panic as panic:
+        if panic.code == PanicCodes.OVERFLOW and op == "-" and _is_pop_lowering(ir):
+            raise Panic(PanicCodes.POP_EMPTY)
+        raise
+
+
+def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Unary)
+    value = interp.read(frame, ir.rvalue)
+    result: Value
+    if ir.type is UnaryType.BANG:
+        result = not value
+    elif isinstance(value, bytes):
+        result = bytes(~byte & 0xFF for byte in value)
+    elif isinstance(value, int):
+        bits, signed = _int_kind(_var_type(ir.lvalue), _var_type(ir.rvalue))
+        result = wrap(~value, bits, signed)
+    else:
+        raise Unsupported(f"unary {ir.type} on {value!r}")
+    interp.write(frame, ir.lvalue, result)
+
+
+def _condition(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Condition)
+    frame.condition = bool(interp.read(frame, ir.value))
+
+
+def _type_conversion(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, TypeConversion)
+    value = interp.read(frame, ir.variable)
+    interp.write(frame, ir.lvalue, convert(value, ir.type))
+
+
+def _unpack(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Unpack)
+    values = interp.read(frame, ir.tuple)
+    if not isinstance(values, tuple):
+        raise InterpreterError(f"unpacking non-tuple {values!r}")
+    interp.write(frame, ir.lvalue, values[ir.index])
+
+
+def _return(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Return)
+    values: list[Value] = []
+    for var in ir.values:
+        value = interp.read(frame, var)
+        if isinstance(value, tuple):
+            values.extend(value)
+        else:
+            values.append(value)
+    frame.returned = values
+    frame.stopped = True
+
+
+def _nop(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    return
+
+
+# References --------------------------------------------------------------------------------
+
+
+def index_location(frame: Frame, base: Value, key: Value) -> Location:
+    storage = frame.storage
+    if isinstance(base, StorageRef):
+        t = unalias(base.type)
+        if isinstance(t, MappingType):
+            return StorageLocation(storage, storage.mapping_entry(base, key))
+        index = _as_index(key)
+        if is_dynamic_bytes(t):
+            check_index(index, storage.length(base))
+            return StorageByteLocation(storage, base, index)
+        return StorageLocation(storage, storage.element(base, index))
+    index = _as_index(key)
+    if isinstance(base, ArrayValue):
+        check_index(index, len(base.items))
+        return MemoryLocation(storage, base, index)
+    if isinstance(base, BytesValue):
+        check_index(index, len(base.data))
+        return ByteLocation(base, index)
+    if isinstance(base, bytes):
+        check_index(index, len(base))
+        return ValueLocation(base[index : index + 1])
+    raise Unsupported(f"cannot index {base!r}")
+
+
+def _as_index(key: Value) -> int:
+    if isinstance(key, bool) or not isinstance(key, int):
+        raise Unsupported(f"non-integer index {key!r}")
+    return key
+
+
+def _index(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Index)
+    base = interp.read(frame, ir.variable_left)
+    key = interp.read(frame, ir.variable_right)
+    frame.locations[ir.lvalue] = index_location(frame, base, key)
+
+
+def _contract_member(
+    interp: "Interpreter", frame: Frame, contract: Contract, name: str
+) -> Location:
+    for var in contract.state_variables:
+        if var.name == name and var.is_constant:
+            return ValueLocation(interp.constant_of(frame, var))
+    raise Unsupported(f"member {name} of contract {contract.name}")
+
+
+def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Member)
+    left = ir.variable_left
+    name = str(ir.variable_right)
+    location: Location
+    if isinstance(left, Enum):
+        location = ValueLocation(left.values.index(name))
+    elif isinstance(left, Contract):
+        location = _contract_member(interp, frame, left, name)
+    else:
+        base = interp.read(frame, left)
+        if isinstance(base, StructValue):
+            location = MemoryLocation(frame.storage, base, name)
+        elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
+            location = StorageLocation(frame.storage, frame.storage.member(base, name))
+        else:
+            raise Unsupported(f"member {name} of {base!r}")
+    frame.locations[ir.lvalue] = location
+
+
+def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Length)
+    frame.locations[ir.lvalue] = LengthLocation(frame.storage, interp.read(frame, ir.value))
+
+
+def _deleted(ir: Delete) -> object:
+    """The deleted variable (any kind of variable, despite the narrower annotation)."""
+    return ir.variable
+
+
+def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Delete)
+    var = _deleted(ir)
+    if isinstance(var, ReferenceVariable):
+        frame.location(var).delete()
+    elif isinstance(var, StateVariable):
+        frame.storage.clear(interp.state_ref(frame.instance, var))
+    elif isinstance(var, Variable):
+        frame.variables[var] = interp.initial_local(var)
+    else:
+        raise Unsupported(f"delete {var!r}")
+
+
+# Allocation ------------------------------------------------------------------------------------
+
+
+MAX_ALLOCATION = 1 << 20
+
+
+def _allocation_size(value: Value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise Unsupported(f"allocation size {value!r}")
+    if value >= 1 << 64:
+        raise Panic(PanicCodes.ALLOCATION)
+    if value > MAX_ALLOCATION:
+        raise Unsupported(f"allocation of {value} elements")
+    return value
+
+
+def _new_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, NewArray)
+    length = _allocation_size(interp.read(frame, ir.arguments[0]))
+    elem = ir.array_type.type
+    interp.write(frame, ir.lvalue, ArrayValue(elem, [default_value(elem) for _ in range(length)]))
+
+
+def _new_elementary_type(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, NewElementaryType)
+    length = _allocation_size(interp.read(frame, ir.arguments[0]))
+    interp.write(frame, ir.lvalue, BytesValue(bytes(length), ir.type.name == "string"))
+
+
+def _new_structure(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, NewStructure)
+    from slither.core.solidity_types.user_defined_type import UserDefinedType
+
+    struct = ir.structure
+    members = [(n, t) for n, t in struct_members(struct) if not isinstance(t, MappingType)]
+    if len(members) != len(ir.arguments):
+        raise Unsupported(f"struct {struct.name} built with {len(ir.arguments)} arguments")
+    fields: dict[str, Value] = {}
+    for (name, member_type), arg in zip(members, ir.arguments, strict=True):
+        fields[name] = to_memory_value(frame.storage, interp.read(frame, arg), member_type)
+    interp.write(frame, ir.lvalue, StructValue(UserDefinedType(struct), fields))
+
+
+def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, InitArray)
+    lvalue_type = _var_type(ir.lvalue)
+    target = unalias(lvalue_type) if lvalue_type is not None else None
+    if not isinstance(target, ArrayType):
+        raise Unsupported(f"array literal of type {target}")
+    values = [interp.read(frame, v) for v in ir.init_values]
+    single = ir.init_values[0] if len(ir.init_values) == 1 else None
+    if single is not None and str(_var_type(single)) == str(target):
+        interp.write(frame, ir.lvalue, values[0])
+        return
+    length = fixed_length(target)
+    if length is not None and length != len(values):
+        raise Unsupported(f"array literal of {len(values)} elements for {target}")
+    items = [to_memory_value(frame.storage, v, target.type) for v in values]
+    interp.write(frame, ir.lvalue, ArrayValue(target.type, items))
+
+
+HANDLERS: dict[type, Handler] = {
+    Assignment: _assignment,
+    Binary: _binary,
+    Unary: _unary,
+    Condition: _condition,
+    TypeConversion: _type_conversion,
+    Unpack: _unpack,
+    Return: _return,
+    Nop: _nop,
+    Index: _index,
+    Member: _member,
+    Length: _length,
+    Delete: _delete,
+    NewArray: _new_array,
+    NewElementaryType: _new_elementary_type,
+    NewStructure: _new_structure,
+    InitArray: _init_array,
+}
+
+
+def execute_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    from slither.slithir.interpreter.calls import CALL_HANDLERS
+
+    for cls in type(ir).__mro__:
+        handler = HANDLERS.get(cls) or CALL_HANDLERS.get(cls)
+        if handler is not None:
+            handler(interp, frame, ir)
+            return
+    raise Unsupported(f"operation {type(ir).__name__}: {ir}")
