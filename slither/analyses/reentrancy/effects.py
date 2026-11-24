@@ -1,0 +1,688 @@
+"""Compositional storage-effect analysis of functions.
+
+Every function is analyzed from an empty EffectState with its arguments bound
+to symbolic values; its exit state is its summary, memoized per calling
+context (argument values, storage pointers and the constant storage facts
+that hold at entry). Internal calls, library calls, calls to this and
+modifier bodies are appended to the caller's state, so the order of storage
+accesses and external calls inside callees is kept. Branches whose condition
+is constant under the storage facts are pruned, so a function reentered while
+a lock is held is seen to revert.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+
+from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
+from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
+from slither.analyses.reentrancy.state import (
+    Access,
+    AccessKind,
+    CallFlags,
+    EffectState,
+    EventAccess,
+    Fact,
+    Facts,
+    kill_facts,
+)
+from slither.analyses.reentrancy.storage import (
+    ANY_ROOT,
+    FRESH_INDEX,
+    LENGTH,
+    SENDER,
+    TOP,
+    CallSuccess,
+    Const,
+    Stored,
+    Field,
+    Key,
+    Root,
+    RootKind,
+    StoragePath,
+    Sym,
+    SymValue,
+    Unchanged,
+    storage_dependencies,
+)
+from slither.analyses.reentrancy.values import (
+    constant_value,
+    fold_binary,
+    literal_value,
+    negate,
+    solidity_variable_value,
+)
+from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations.function import Function
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import (
+    Assignment,
+    Binary,
+    BinaryType,
+    Call,
+    Condition,
+    Delete,
+    EventCall,
+    HighLevelCall,
+    Index,
+    InternalCall,
+    Length,
+    LibraryCall,
+    LowLevelCall,
+    Member,
+    NewContract,
+    Operation,
+    OperationWithLValue,
+    Return,
+    Send,
+    SolidityCall,
+    Transfer,
+    TypeConversion,
+    Unary,
+    UnaryType,
+    Unpack,
+)
+from slither.slithir.variables.constant import Constant
+
+ANY_PATH = StoragePath(ANY_ROOT)
+_GAS_STIPEND = 2300
+_MAX_CALL_DEPTH = 12
+
+Placeholder = Callable[[EffectState], None]
+SummaryKey = tuple[
+    Function,
+    int,
+    tuple[SymValue | None, ...],
+    tuple[frozenset[StoragePath] | None, ...],
+    frozenset[tuple[StoragePath, Fact]],
+]
+
+
+def _is_gas_capped(ir: Call) -> bool:
+    gas = ir.call_gas if isinstance(ir, (LowLevelCall, HighLevelCall)) else None
+    return isinstance(gas, Constant) and isinstance(gas.value, int) and gas.value <= _GAS_STIPEND
+
+
+def classify_call(ir: Operation) -> CallFlags | None:
+    """Flags of an external call, or None if the operation cannot leave the contract."""
+    if isinstance(ir, (InternalCall, LibraryCall, SolidityCall, EventCall)):
+        return None
+    if not isinstance(ir, (HighLevelCall, LowLevelCall, NewContract, Transfer, Send)):
+        return None
+    sends_eth = ir.can_send_eth()
+    if isinstance(ir, (Transfer, Send)):
+        return CallFlags(callback=False, limited_gas=True, sends_eth=sends_eth)
+    reenter = ir.can_reenter()
+    if reenter and _is_gas_capped(ir):
+        return CallFlags(callback=False, limited_gas=True, sends_eth=sends_eth)
+    if reenter or sends_eth:
+        return CallFlags(callback=reenter, limited_gas=False, sends_eth=sends_eth)
+    return None
+
+
+def state_variable_path(variable: StateVariable) -> StoragePath:
+    return StoragePath(Root(RootKind.VARIABLE, variable.canonical_name))
+
+
+def _is_storage_pointer(variable: Variable) -> bool:
+    return isinstance(variable, LocalVariable) and variable.is_storage
+
+
+@dataclass
+class SummaryEngine:
+    """Computes and memoizes function summaries for one caller identity.
+
+    principal is the symbol standing for msg.sender; frame prefixes the
+    symbols of entry-point parameters so two frames never share them.
+    """
+
+    principal: str = SENDER
+    frame: str = ""
+    _memo: dict[SummaryKey, EffectState] = field(default_factory=dict)
+    _stack: list[Function] = field(default_factory=list)
+    _slot_constants: dict[StateVariable, bool] = field(default_factory=dict)
+    _relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
+    _remote: "SummaryEngine | None" = None
+
+    def entry_summary(self, function: Function, facts: Facts) -> EffectState:
+        values: list[SymValue | None] = []
+        refs: list[frozenset[StoragePath] | None] = []
+        for parameter in function.parameters:
+            storage = _is_storage_pointer(parameter)
+            values.append(None if storage else Sym(f"{self.frame}{function.name}.{parameter.name}"))
+            refs.append(frozenset({ANY_PATH}) if storage else None)
+        return self._summary(function, 0, tuple(values), tuple(refs), facts)
+
+    def call_summary(
+        self,
+        function: Function,
+        values: tuple[SymValue | None, ...],
+        refs: tuple[frozenset[StoragePath] | None, ...],
+        facts: Facts,
+    ) -> EffectState:
+        if function in self._stack or len(self._stack) >= _MAX_CALL_DEPTH:
+            return conservative_summary(function, facts)
+        self._stack.append(function)
+        try:
+            return self._summary(function, 0, values, refs, facts)
+        finally:
+            self._stack.pop()
+
+    def remote_summary(self, function: Function) -> EffectState:
+        """Effects of a function of another contract, called by this one."""
+        if function in self._stack or len(self._stack) >= _MAX_CALL_DEPTH:
+            return conservative_summary(function, {})
+        if self._remote is None:
+            self._remote = SummaryEngine("this", "remote:")
+        self._stack.append(function)
+        try:
+            return self._remote.entry_summary(function, {})
+        finally:
+            self._stack.pop()
+
+    def relative_updates(self, node: Node) -> RelativeUpdates:
+        if node not in self._relative:
+            self._relative[node] = relative_updates(node)
+        return self._relative[node]
+
+    def is_storage_backed(self, variable: StateVariable) -> bool:
+        """Constants are not storage, unless inline assembly stores to them (slot names)."""
+        if variable.is_immutable:
+            return False
+        if not variable.is_constant:
+            return True
+        if variable not in self._slot_constants:
+            unit = variable.contract.compilation_unit
+            self._slot_constants[variable] = any(
+                variable in node.state_variables_written
+                for function in unit.functions_and_modifiers
+                for node in function.nodes
+            )
+        return self._slot_constants[variable]
+
+    def _summary(
+        self,
+        function: Function,
+        stage: int,
+        values: tuple[SymValue | None, ...],
+        refs: tuple[frozenset[StoragePath] | None, ...],
+        facts: Facts,
+    ) -> EffectState:
+        key: SummaryKey = (function, stage, values, refs, frozenset(facts.items()))
+        if key not in self._memo:
+            self._memo[key] = self._compute(function, stage, values, refs, facts)
+        return self._memo[key]
+
+    def _compute(
+        self,
+        function: Function,
+        stage: int,
+        values: tuple[SymValue | None, ...],
+        refs: tuple[frozenset[StoragePath] | None, ...],
+        facts: Facts,
+    ) -> EffectState:
+        modifiers = [
+            m
+            for m in function.modifiers_statements
+            if isinstance(m.modifier, Function) and m.modifier.entry_point is not None
+        ]
+        params = function.parameters
+        env: dict[Variable, SymValue] = {
+            p: v for p, v in zip(params, values, strict=False) if v is not None
+        }
+        pointers = {p: r for p, r in zip(params, refs, strict=False) if r is not None}
+        if stage >= len(modifiers):
+            return self._run(function, function, env, pointers, facts, None)
+        statement = modifiers[stage]
+        modifier = statement.modifier
+        assert isinstance(modifier, Function)
+        modifier_env = self._modifier_bindings(modifier, statement.nodes, env)
+
+        def placeholder(state: EffectState) -> None:
+            body = self._summary(function, stage + 1, values, refs, state.facts)
+            state.append(body, None)
+
+        return self._run(modifier, function, modifier_env, {}, facts, placeholder)
+
+    @staticmethod
+    def _modifier_bindings(
+        modifier: Function, nodes: list[Node], env: dict[Variable, SymValue]
+    ) -> dict[Variable, SymValue]:
+        calls = [ir for node in nodes for ir in node.irs if isinstance(ir, InternalCall)]
+        if not calls:
+            return {}
+        bindings: dict[Variable, SymValue] = {}
+        for parameter, argument in zip(modifier.parameters, calls[-1].arguments, strict=False):
+            if isinstance(argument, Constant):
+                bindings[parameter] = constant_value(argument)
+            else:
+                bindings[parameter] = env.get(argument, TOP)
+        return bindings
+
+    def _run(
+        self,
+        cfg: Function,
+        owner: Function,
+        env: dict[Variable, SymValue],
+        pointers: dict[LocalVariable, frozenset[StoragePath]],
+        facts: Facts,
+        placeholder: Placeholder | None,
+    ) -> EffectState:
+        entry = cfg.entry_point
+        if entry is None:
+            return EffectState(reachable=True, facts=dict(facts))
+        start = EffectState(reachable=True, facts=dict(facts), env=dict(env), refs=dict(pointers))
+        post = solve(EffectAnalysis(self, owner, placeholder), entry, start)
+        exit_state = EffectState()
+        for node, state in post.items():
+            if not node.sons and node.type is not NodeType.THROW:
+                exit_state.join(state)
+        return exit_state
+
+
+def conservative_summary(function: Function, facts: Facts) -> EffectState:
+    """Summary of a recursive callee: every access may happen before and after every call."""
+    nodes = function.all_nodes()
+    reads = frozenset(
+        Access(state_variable_path(v), (n,), AccessKind.READ)
+        for n in nodes
+        for v in n.state_variables_read
+    )
+    writes = frozenset(
+        Access(state_variable_path(v), (n,), AccessKind.WRITE)
+        for n in nodes
+        for v in n.state_variables_written
+    )
+    state = EffectState(reachable=True, facts=dict(facts))
+    for access in writes:
+        state.facts = kill_facts(state.facts, access.path)
+    events = frozenset(
+        EventAccess(ir, (ir.node,))
+        for ir in function.all_slithir_operations()
+        if isinstance(ir, EventCall)
+    )
+    state.add_accesses(reads, frozenset())
+    for ir in function.all_slithir_operations():
+        flags = classify_call(ir)
+        if flags is not None:
+            state.add_call((ir,), flags, frozenset())
+    state.add_accesses(reads | writes, events)
+    state.returned = TOP
+    return state
+
+
+class EffectAnalysis(ForwardAnalysis[EffectState]):
+    def __init__(
+        self, engine: SummaryEngine, owner: Function, placeholder: Placeholder | None
+    ) -> None:
+        self.engine = engine
+        self.owner = owner
+        self.placeholder = placeholder
+
+    def bottom(self) -> EffectState:
+        return EffectState()
+
+    def transfer(self, node: Node, state: EffectState) -> None:
+        if not state.reachable:
+            return
+        if node.type is NodeType.THROW:
+            state.reachable = False
+            return
+        if node.type is NodeType.PLACEHOLDER and self.placeholder is not None:
+            self.placeholder(state)
+            return
+        NodeTransfer(self.engine, node, state).run()
+
+    def successors(self, node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
+        if not post.reachable:
+            return []
+        if node.type is NodeType.TRY:
+            # The first son is the success clause, the others are the catch clauses
+            sons = node.sons
+            return [(sons[0], post)] + [(son, _after_catch(node, post)) for son in sons[1:]]
+        son_true, son_false = node.son_true, node.son_false
+        if son_true is None or son_false is None:
+            return [(son, post) for son in node.sons]
+        conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
+        if not conditions:
+            return [(son, post) for son in node.sons]
+        value = NodeTransfer(self.engine, node, post).value(conditions[-1].value)
+        if value == Const(True):
+            return [(son_true, post)]
+        if value == Const(False):
+            return [(son_false, post)]
+        if isinstance(value, CallSuccess):
+            failed = post.copy()
+            failed.active = frozenset(c for c in post.active if c[-1] is not value.call)
+            if value.positive:
+                return [(son_true, post), (son_false, failed)]
+            return [(son_true, failed), (son_false, post)]
+        return [(son_true, post), (son_false, post)]
+
+
+class NodeTransfer:
+    """Applies the operations of one node to a state."""
+
+    def __init__(self, engine: SummaryEngine, node: Node, state: EffectState) -> None:
+        self.engine = engine
+        self.node = node
+        self.state = state
+        self.feeds_call = any(classify_call(ir) is not None for ir in node.irs)
+        self.written_roots: set[Root] = set()
+
+    def run(self) -> None:
+        reads_before = self.state.reads
+        for ir in self.node.irs:
+            if not self.state.reachable:
+                return
+            self.operation(ir)
+        self._missed_writes()
+        if self.node.type in (NodeType.IF, NodeType.IFLOOP) and not _guards_revert(self.node):
+            read = self.state.reads - reads_before
+            self.state.conditions |= frozenset(a.path for a in read if a.chain[0] is self.node)
+
+    def _dependencies(self, ir: Operation) -> frozenset[StoragePath]:
+        dependencies: frozenset[StoragePath] = frozenset()
+        for variable in ir.read:
+            dependencies |= storage_dependencies(self.value(variable))
+            dependencies |= self.paths(variable)
+        return dependencies
+
+    def _missed_writes(self) -> None:
+        """Writes the IR does not expose precisely (e.g. through assembly) hit the whole variable."""
+        for variable in self.node.state_variables_written:
+            if not self.engine.is_storage_backed(variable):
+                continue
+            path = state_variable_path(variable)
+            if path.root not in self.written_roots:
+                self.write(frozenset({path}), TOP, AccessKind.WRITE)
+
+    # Values and locations
+
+    def value(self, variable: object) -> SymValue:
+        if isinstance(variable, Constant):
+            return constant_value(variable)
+        if isinstance(variable, SolidityVariable):
+            return solidity_variable_value(variable, self.engine.principal)
+        if isinstance(variable, StateVariable) and not self.engine.is_storage_backed(variable):
+            return literal_value(variable) if variable.is_constant else TOP
+        paths = self.paths(variable)
+        if len(paths) == 1:
+            path = next(iter(paths))
+            if path.accessors and path.accessors[-1] == Field("length"):
+                return self.state.facts.get(path, Sym(LENGTH))
+            return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
+        if paths:
+            return TOP
+        if isinstance(variable, Variable):
+            return self.state.env.get(variable, TOP)
+        return TOP
+
+    def paths(self, variable: object) -> frozenset[StoragePath]:
+        if isinstance(variable, StateVariable):
+            if self.engine.is_storage_backed(variable):
+                return frozenset({state_variable_path(variable)})
+            return frozenset()
+        if isinstance(variable, Variable):
+            return self.state.refs.get(variable, frozenset())
+        return frozenset()
+
+    # Accesses
+
+    def read_kind(self, ir: Operation, variable: object) -> AccessKind:
+        if (id(ir), id(variable)) in self.engine.relative_updates(self.node).update_reads:
+            return AccessKind.READ_UPDATE
+        if not isinstance(ir, Binary):
+            return AccessKind.READ
+        if ir.lvalue is variable:
+            return AccessKind.READ_UPDATE
+        greater = (BinaryType.GREATER, BinaryType.GREATER_EQUAL)
+        lower = (BinaryType.LESS, BinaryType.LESS_EQUAL)
+        if (ir.type in greater and ir.variable_left is variable) or (
+            ir.type in lower and ir.variable_right is variable
+        ):
+            return AccessKind.READ_LOWER_BOUND
+        return AccessKind.READ
+
+    def reads(self, ir: Operation, excluded: tuple[object, ...] = ()) -> None:
+        accesses = set()
+        for variable in ir.read:
+            if any(variable is e for e in excluded):
+                continue
+            kind = self.read_kind(ir, variable)
+            for path in self.paths(variable):
+                accesses.add(Access(path, (self.node,), kind, self.feeds_call))
+        self.state.add_accesses(frozenset(accesses), frozenset())
+
+    def write(self, paths: frozenset[StoragePath], value: SymValue, kind: AccessKind) -> None:
+        if not paths:
+            return
+        for path in paths:
+            self.state.facts = kill_facts(self.state.facts, path)
+            self.written_roots.add(path.root)
+        if len(paths) == 1:
+            path = next(iter(paths))
+            if path.is_exact and isinstance(value, (Const, Sym)):
+                self.state.facts[path] = value
+        accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
+        self.state.add_accesses(accesses, frozenset())
+
+    def define(self, lvalue: object, value: SymValue, kind: AccessKind = AccessKind.WRITE) -> None:
+        """Assign value to lvalue: a storage write, or a local variable update."""
+        paths = self.paths(lvalue)
+        if paths:
+            self.write(paths, value, kind)
+        elif isinstance(lvalue, StateVariable):
+            return
+        elif isinstance(lvalue, Variable):
+            self.state.env[lvalue] = value
+
+    # Operations
+
+    def operation(self, ir: Operation) -> None:
+        if isinstance(ir, (Index, Member, Length)):
+            self.reference(ir)
+        elif isinstance(ir, InternalCall) and ir.is_modifier_call:
+            return
+        elif isinstance(ir, (InternalCall, LibraryCall)):
+            self.internal_call(ir, ir.function)
+        elif isinstance(ir, HighLevelCall) and self._is_self_call(ir):
+            self.internal_call(ir, ir.function)
+        elif isinstance(ir, SolidityCall):
+            self.solidity_call(ir)
+        elif isinstance(ir, EventCall):
+            self.reads(ir)
+            self.state.add_accesses(frozenset(), frozenset({EventAccess(ir, (self.node,))}))
+        else:
+            self.simple(ir)
+
+    @staticmethod
+    def _is_self_call(ir: HighLevelCall) -> bool:
+        destination = ir.destination
+        return (
+            isinstance(destination, SolidityVariable)
+            and destination.name == "this"
+            and isinstance(ir.function, Function)
+            and ir.function.entry_point is not None
+        )
+
+    def reference(self, ir: Index | Member | Length) -> None:
+        if isinstance(ir, Index):
+            self.reads(ir, (ir.variable_left,))
+            index = self.value(ir.variable_right)
+            accessor: Field | Key = Key(Sym(FRESH_INDEX) if index == Sym(LENGTH) else index)
+            base: object = ir.variable_left
+        elif isinstance(ir, Member):
+            accessor = Field(str(ir.variable_right))
+            base = ir.variable_left
+        else:
+            accessor = Field("length")
+            base = ir.value
+        paths = self.paths(base)
+        lvalue = ir.lvalue
+        if paths and isinstance(lvalue, Variable):
+            self.state.refs[lvalue] = frozenset(p.child(accessor) for p in paths)
+
+    def simple(self, ir: Operation) -> None:
+        flags = classify_call(ir)
+        if isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
+            self.remote_accesses(ir)
+        if flags is not None:
+            self.reads(ir)
+            self.state.add_call((ir,), flags, self._dependencies(ir))
+            if isinstance(ir, OperationWithLValue):
+                success = isinstance(ir, (LowLevelCall, Send))
+                self.define(ir.lvalue, CallSuccess(ir) if success else TOP)
+            return
+        if isinstance(ir, Assignment):
+            lvalue = ir.lvalue
+            if lvalue is not None and _is_storage_pointer(lvalue):
+                self.state.refs[lvalue] = self.paths(ir.rvalue) or frozenset({ANY_PATH})
+                return
+        if isinstance(ir, Delete):
+            self.write(self.paths(ir.variable), TOP, AccessKind.WRITE)
+            return
+        self.reads(ir)
+        self.assign(ir)
+
+    def assign(self, ir: Operation) -> None:
+        if isinstance(ir, Return):
+            values = ir.values
+            self.state.returned = self.value(values[0]) if len(values) == 1 else TOP
+            return
+        if not isinstance(ir, OperationWithLValue):
+            return
+        kind = self.engine.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
+        if isinstance(ir, Assignment):
+            self.define(ir.lvalue, self.value(ir.rvalue), kind)
+        elif isinstance(ir, Binary):
+            left, right = self.value(ir.variable_left), self.value(ir.variable_right)
+            value = fold_binary(ir.type, left, right, self.engine.frame != "")
+            self.define(ir.lvalue, value, _compound_kind(ir))
+        elif isinstance(ir, Unary):
+            value = self.value(ir.rvalue)
+            self.define(ir.lvalue, negate(value) if ir.type is UnaryType.BANG else TOP)
+        elif isinstance(ir, TypeConversion):
+            self.define(ir.lvalue, self.value(ir.variable))
+        elif isinstance(ir, Unpack):
+            value = self.value(ir.tuple)
+            first = ir.index == 0 and isinstance(value, CallSuccess)
+            self.define(ir.lvalue, value if first else TOP)
+        else:
+            self.define(ir.lvalue, TOP)
+
+    def solidity_call(self, ir: SolidityCall) -> None:
+        self.reads(ir)
+        name = ir.function.name
+        arguments = ir.arguments
+        if name.startswith(("require(", "assert(")):
+            condition = self.value(arguments[0]) if arguments else TOP
+            if condition == Const(False):
+                self.state.reachable = False
+            elif isinstance(condition, Unchanged):
+                self.state.verify(condition)
+        elif name.startswith("revert"):
+            self.state.reachable = False
+        elif name in ("tstore(uint256,uint256)", "sstore(uint256,uint256)"):
+            path = _raw_slot(name, self.value(arguments[0]))
+            self.write(frozenset({path}), self.value(arguments[1]), AccessKind.WRITE)
+        elif name in ("tload(uint256)", "sload(uint256)"):
+            path = _raw_slot(name, self.value(arguments[0]))
+            access = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
+            self.state.add_accesses(frozenset({access}), frozenset())
+            self.define(ir.lvalue, self.state.facts.get(path, TOP))
+        else:
+            self.define(ir.lvalue, TOP)
+
+    def remote_accesses(self, ir: HighLevelCall) -> None:
+        """Storage of another contract of the codebase read or written by the call, when the
+        destination runs that contract's code: a getter, or a function analyzed from scratch."""
+        instance = self.value(ir.destination)
+        target = ir.function
+        if isinstance(target, StateVariable):
+            accesses = [Access(state_variable_path(target), (self.node,), AccessKind.READ)]
+        elif isinstance(target, Function) and target.entry_point is not None:
+            summary = self.engine.remote_summary(target)
+            accesses = [a.prefixed(self.node) for a in summary.reads | summary.writes]
+        else:
+            return
+        remote = frozenset(
+            replace(a, path=_remote_path(a.path, instance), feeds_call=self.feeds_call)
+            for a in accesses
+            if a.path.root.kind is RootKind.VARIABLE
+        )
+        for access in remote:
+            if not access.kind.is_read:
+                self.state.facts = kill_facts(self.state.facts, access.path)
+        self.state.add_accesses(remote, frozenset())
+
+    def internal_call(self, ir: InternalCall | HighLevelCall, callee: object) -> None:
+        if not isinstance(callee, Function) or callee.entry_point is None:
+            self.simple(ir)
+            return
+        values: list[SymValue | None] = []
+        refs: list[frozenset[StoragePath] | None] = []
+        pointers: list[object] = []
+        for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
+            if _is_storage_pointer(parameter):
+                values.append(None)
+                refs.append(self.paths(argument) or frozenset({ANY_PATH}))
+                pointers.append(argument)
+            else:
+                values.append(self.value(argument))
+                refs.append(None)
+        self.reads(ir, tuple(pointers))
+        summary = self.engine.call_summary(callee, tuple(values), tuple(refs), self.state.facts)
+        returned = self.state.append(summary, ir)
+        if self.state.reachable and ir.lvalue is not None:
+            self.define(ir.lvalue, returned if returned is not None else TOP)
+
+
+_MAX_BRANCH_WALK = 6
+
+
+def _reverts(node: Node) -> bool:
+    if node.type is NodeType.THROW:
+        return True
+    return any(
+        isinstance(ir, SolidityCall) and ir.function.name.startswith("revert") for ir in node.irs
+    )
+
+
+def _guards_revert(node: Node) -> bool:
+    """The condition only decides whether to revert, as require does."""
+    for son in node.sons:
+        current = son
+        for _ in range(_MAX_BRANCH_WALK):
+            if _reverts(current):
+                return True
+            if len(current.sons) != 1 or current.type is NodeType.ENDIF:
+                break
+            current = current.sons[0]
+    return False
+
+
+def _after_catch(node: Node, post: EffectState) -> EffectState:
+    """A catch block runs when the tried call reverted, undoing what reentrancy did."""
+    tried = [ir for ir in node.irs if classify_call(ir) is not None]
+    failed = post.copy()
+    failed.active = frozenset(c for c in post.active if not any(c[-1] is ir for ir in tried))
+    return failed
+
+
+def _remote_path(path: StoragePath, instance: SymValue) -> StoragePath:
+    root = Root(RootKind.REMOTE, path.root.name, instance)
+    return StoragePath(root, path.accessors)
+
+
+def _compound_kind(ir: Binary) -> AccessKind:
+    if ir.lvalue is not ir.variable_left:
+        return AccessKind.WRITE
+    return relative_kind(ir) or AccessKind.WRITE
+
+
+def _raw_slot(name: str, slot: SymValue) -> StoragePath:
+    kind = RootKind.TRANSIENT_SLOT if name.startswith("t") else RootKind.SLOT
+    return StoragePath(Root(kind, kind.value, slot))
