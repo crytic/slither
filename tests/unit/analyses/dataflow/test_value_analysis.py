@@ -194,3 +194,20 @@ def test_recursion_widened_above_its_fixpoint_terminates(slither_from_solidity_s
         value = _first_return(slither, "widenedRecursion(uint256)")
         assert value is not None and (value.low, value.high) == (0, 5)
 
+
+CONVERSION_SOURCE = """
+contract K {
+    function maxUint() public pure returns (uint) { uint m = uint256(-1); return m; }
+    function maxUint8() public pure returns (uint) { uint m = uint8(-1); return m; }
+}
+"""
+
+
+def test_constant_conversion_wraps_to_the_target_type(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(CONVERSION_SOURCE, "0.6.12") as slither:
+        contract = slither.get_contract_from_name("K")[0]
+        driver = ValueDriver()
+        expected = {"maxUint()": 2**256 - 1, "maxUint8()": 255}
+        for signature, singleton in expected.items():
+            value = _returned(driver, contract.get_function_from_signature(signature))
+            assert value is not None and value.singleton == singleton, signature

@@ -260,7 +260,9 @@ class FunctionValues:
         self, ir: TypeConversion, values: dict[Variable, AbstractValue]
     ) -> AbstractValue:
         source = ir.variable
-        if isinstance(source, Constant) or _preserves_value(ir):
+        if isinstance(source, Constant):
+            return _wrap(_constant(source), _type_bounds(ir.type))
+        if _preserves_value(ir):
             return self.value(source, values)
         return TOP
 
@@ -491,6 +493,17 @@ def _constant(var: Constant) -> AbstractValue:
         except ValueError:
             return TOP
     return TOP
+
+
+def _wrap(value: AbstractValue, bounds: tuple[int, int] | None) -> AbstractValue:
+    """A constant converted to an integer type: out-of-range values wrap, as in uint256(-1)."""
+    single = value.singleton
+    if single is None or bounds is None:
+        return value
+    low, high = bounds
+    if low <= single <= high:
+        return value
+    return AbstractValue.constant((single - low) % (high - low + 1) + low)
 
 
 SAME_VALUE_TYPES = {"address", "uint160", "bytes20"}
