@@ -8,8 +8,9 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.formatters.naming_convention.naming_convention import custom_format
-from slither.core.declarations import Contract, Function
-from slither.utils.output import Output
+from slither.core.declarations import Contract, Enum, Event, Function, Structure
+from slither.core.variables.state_variable import StateVariable
+from slither.utils.output import Output, SupportedOutput
 
 
 class NamingConvention(AbstractDetector):
@@ -74,12 +75,16 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
     def should_avoid_name(name: str) -> bool:
         return re.search("^[lOI]$", name) is not None
 
-    def _report(self, info: DETECTOR_INFO, obj: Any, target: str, convention: str) -> Output:
+    def _report(
+        self, info: DETECTOR_INFO, obj: SupportedOutput, target: str, convention: str
+    ) -> Output:
         res = self.generate_result(info)
         res.add(obj, {"target": target, "convention": convention})
         return res
 
-    def _detect_cap_words(self, kind: str, target: str, objs: Iterable[Any]) -> list[Output]:
+    def _detect_cap_words(
+        self, kind: str, target: str, objs: Iterable[Contract | Structure | Event | Enum]
+    ) -> list[Output]:
         return [
             self._report([f"{kind} ", obj, " is not in CapWords\n"], obj, target, "CapWords")
             for obj in objs
@@ -128,7 +133,7 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
             results.extend(self._detect_parameters(func))
         return results
 
-    def _detect_constant(self, var: Any, var_name: str) -> list[Output]:
+    def _detect_constant(self, var: StateVariable, var_name: str) -> list[Output]:
         # For ERC20 compatibility
         if var_name in ["symbol", "name", "decimals"]:
             return []
@@ -139,7 +144,7 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
         info: DETECTOR_INFO = ["Constant ", var, " is not in UPPER_CASE_WITH_UNDERSCORES\n"]
         return [self._report(info, var, "variable_constant", "UPPER_CASE_WITH_UNDERSCORES")]
 
-    def _is_state_variable_name_correct(self, var: Any, var_name: str) -> bool:
+    def _is_state_variable_name_correct(self, var: StateVariable, var_name: str) -> bool:
         if var.visibility not in ["private", "internal"]:
             return self.is_mixed_case(var_name)
         correct_naming = self.is_mixed_case_with_underscore(var_name) or self.is_state_naming(
