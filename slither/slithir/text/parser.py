@@ -443,13 +443,21 @@ class Parser:
         op.operator = self._advance().text
         op.operands.append(self.parse_operand())
 
+    def _at_opcode(self) -> bool:
+        """An upper case word starts an operation, unless it is a Solidity variable such as
+        ZERO_ADDRESS on the left of a binary operator."""
+        token = self._current
+        if token.kind is not TokenKind.IDENT or not token.text.isupper():
+            return False
+        following = self._peek()
+        return following.kind is not TokenKind.PUNCT or following.text not in BINARY_OPERATORS
+
     def parse_operation(self) -> OperationSyntax:
         op = OperationSyntax(opcode="", line=self._current.line)
         if self._current.kind is TokenKind.VAR:
             op.lvalue = self._lvalue()
             self._expect("=")
-        token = self._current
-        if token.kind is TokenKind.IDENT and token.text.isupper():
+        if self._at_opcode():
             op.opcode = self._advance().text
             self._keyword_operation(op)
         else:
