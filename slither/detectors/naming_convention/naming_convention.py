@@ -1,4 +1,5 @@
 from slither.core.compilation_unit import SlitherCompilationUnit
+from collections.abc import Iterable
 from typing import Any
 import re
 from slither.detectors.abstract_detector import (
@@ -7,6 +8,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.formatters.naming_convention.naming_convention import custom_format
+from slither.core.declarations import Contract, Function
 from slither.utils.output import Output
 
 
@@ -72,149 +74,117 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
     def should_avoid_name(name: str) -> bool:
         return re.search("^[lOI]$", name) is not None
 
-    def _detect(self) -> list[Output]:
+    def _report(self, info: DETECTOR_INFO, obj: Any, target: str, convention: str) -> Output:
+        res = self.generate_result(info)
+        res.add(obj, {"target": target, "convention": convention})
+        return res
+
+    def _detect_cap_words(self, kind: str, target: str, objs: Iterable[Any]) -> list[Output]:
+        return [
+            self._report([f"{kind} ", obj, " is not in CapWords\n"], obj, target, "CapWords")
+            for obj in objs
+            if not self.is_cap_words(obj.name)
+        ]
+
+    def _detect_function_name(self, func: Function) -> list[Output]:
+        if self.is_mixed_case(func.name):
+            return []
+        if func.visibility in ["internal", "private"] and self.is_mixed_case_with_underscore(
+            func.name
+        ):
+            return []
+        if func.name.startswith(("echidna_", "crytic_")):
+            return []
+        info: DETECTOR_INFO = ["Function ", func, " is not in mixedCase\n"]
+        return [self._report(info, func, "function", "mixedCase")]
+
+    def _detect_parameters(self, func: Function) -> list[Output]:
         results = []
-        info: DETECTOR_INFO
+        for argument in func.parameters:
+            # Ignore parameter names that are not specified i.e. empty strings
+            argument_name = argument.name
+            if argument_name is None or argument_name == "":
+                continue
+            if argument in func.variables_read_or_written:
+                correct_naming = self.is_mixed_case(argument_name)
+            else:
+                correct_naming = self.is_mixed_case_with_underscore(argument_name)
+            if not correct_naming:
+                info: DETECTOR_INFO = ["Parameter ", argument, " is not in mixedCase\n"]
+                results.append(self._report(info, argument, "parameter", "mixedCase"))
+        return results
+
+    def _detect_functions(self, contract: Contract) -> list[Output]:
+        results = []
+        for func in contract.functions_declared:
+            if func.is_constructor:
+                continue
+            if func.internal_scope:
+                # Synthetic function defined inside inline assembly.
+                # Names of these functions and their parameters are
+                # parser-mangled artifacts, not source identifiers.
+                continue
+            results.extend(self._detect_function_name(func))
+            results.extend(self._detect_parameters(func))
+        return results
+
+    def _detect_constant(self, var: Any, var_name: str) -> list[Output]:
+        # For ERC20 compatibility
+        if var_name in ["symbol", "name", "decimals"]:
+            return []
+        if var.visibility == "public":
+            return []
+        if self.is_upper_case_with_underscores(var_name):
+            return []
+        info: DETECTOR_INFO = ["Constant ", var, " is not in UPPER_CASE_WITH_UNDERSCORES\n"]
+        return [self._report(info, var, "variable_constant", "UPPER_CASE_WITH_UNDERSCORES")]
+
+    def _is_state_variable_name_correct(self, var: Any, var_name: str) -> bool:
+        if var.visibility not in ["private", "internal"]:
+            return self.is_mixed_case(var_name)
+        correct_naming = self.is_mixed_case_with_underscore(var_name) or self.is_state_naming(
+            var_name
+        )
+        if not correct_naming and var.is_immutable:
+            correct_naming = self.is_immutable_naming(var_name)
+        return correct_naming
+
+    def _detect_state_variables(self, contract: Contract) -> list[Output]:
+        results = []
+        for var in contract.state_variables_declared:
+            var_name = var.name
+            if var_name is None:
+                continue
+            if self.should_avoid_name(var_name):
+                info: DETECTOR_INFO = [
+                    "Variable ",
+                    var,
+                    " is single letter l, O, or I, which should not be used\n",
+                ]
+                results.append(self._report(info, var, "variable", "l_O_I_should_not_be_used"))
+
+            if var.is_constant is True:
+                results.extend(self._detect_constant(var, var_name))
+            elif not self._is_state_variable_name_correct(var, var_name):
+                info = ["Variable ", var, " is not in mixedCase\n"]
+                results.append(self._report(info, var, "variable", "mixedCase"))
+        return results
+
+    def _detect(self) -> list[Output]:
+        results: list[Output] = []
         for contract in self.contracts:
-            if not self.is_cap_words(contract.name):
-                info = ["Contract ", contract, " is not in CapWords\n"]
-
-                res = self.generate_result(info)
-                res.add(contract, {"target": "contract", "convention": "CapWords"})
-                results.append(res)
-
-            for struct in contract.structures_declared:
-                if not self.is_cap_words(struct.name):
-                    info = ["Struct ", struct, " is not in CapWords\n"]
-
-                    res = self.generate_result(info)
-                    res.add(struct, {"target": "structure", "convention": "CapWords"})
-                    results.append(res)
-
-            for event in contract.events_declared:
-                if not self.is_cap_words(event.name):
-                    info = ["Event ", event, " is not in CapWords\n"]
-
-                    res = self.generate_result(info)
-                    res.add(event, {"target": "event", "convention": "CapWords"})
-                    results.append(res)
-
-            for func in contract.functions_declared:
-                if func.is_constructor:
-                    continue
-                if func.internal_scope:
-                    # Synthetic function defined inside inline assembly.
-                    # Names of these functions and their parameters are
-                    # parser-mangled artifacts, not source identifiers.
-                    continue
-                if not self.is_mixed_case(func.name):
-                    if func.visibility in [
-                        "internal",
-                        "private",
-                    ] and self.is_mixed_case_with_underscore(func.name):
-                        continue
-                    if func.name.startswith(("echidna_", "crytic_")):
-                        continue
-                    info = ["Function ", func, " is not in mixedCase\n"]
-
-                    res = self.generate_result(info)
-                    res.add(func, {"target": "function", "convention": "mixedCase"})
-                    results.append(res)
-
-                for argument in func.parameters:
-                    # Ignore parameter names that are not specified i.e. empty strings
-                    argument_name = argument.name
-                    if argument_name is None or argument_name == "":
-                        continue
-                    if argument in func.variables_read_or_written:
-                        correct_naming = self.is_mixed_case(argument_name)
-                    else:
-                        correct_naming = self.is_mixed_case_with_underscore(argument_name)
-                    if not correct_naming:
-                        info = ["Parameter ", argument, " is not in mixedCase\n"]
-
-                        res = self.generate_result(info)
-                        res.add(argument, {"target": "parameter", "convention": "mixedCase"})
-                        results.append(res)
-
-            for var in contract.state_variables_declared:
-                var_name = var.name
-                if var_name is None:
-                    continue
-                if self.should_avoid_name(var_name):
-                    info = [
-                        "Variable ",
-                        var,
-                        " is single letter l, O, or I, which should not be used\n",
-                    ]
-
-                    res = self.generate_result(info)
-                    res.add(
-                        var,
-                        {
-                            "target": "variable",
-                            "convention": "l_O_I_should_not_be_used",
-                        },
-                    )
-                    results.append(res)
-
-                if var.is_constant is True:
-                    # For ERC20 compatibility
-                    if var_name in ["symbol", "name", "decimals"]:
-                        continue
-                    if var.visibility == "public":
-                        continue
-                    if not self.is_upper_case_with_underscores(var_name):
-                        info = [
-                            "Constant ",
-                            var,
-                            " is not in UPPER_CASE_WITH_UNDERSCORES\n",
-                        ]
-
-                        res = self.generate_result(info)
-                        res.add(
-                            var,
-                            {
-                                "target": "variable_constant",
-                                "convention": "UPPER_CASE_WITH_UNDERSCORES",
-                            },
-                        )
-                        results.append(res)
-
-                else:
-                    if var.visibility in ["private", "internal"]:
-                        correct_naming = self.is_mixed_case_with_underscore(
-                            var_name
-                        ) or self.is_state_naming(var_name)
-
-                        if not correct_naming and var.is_immutable:
-                            correct_naming = self.is_immutable_naming(var_name)
-
-                    else:
-                        correct_naming = self.is_mixed_case(var_name)
-
-                    if not correct_naming:
-                        info = ["Variable ", var, " is not in mixedCase\n"]
-
-                        res = self.generate_result(info)
-                        res.add(var, {"target": "variable", "convention": "mixedCase"})
-                        results.append(res)
-
-            for enum in contract.enums_declared:
-                if not self.is_cap_words(enum.name):
-                    info = ["Enum ", enum, " is not in CapWords\n"]
-
-                    res = self.generate_result(info)
-                    res.add(enum, {"target": "enum", "convention": "CapWords"})
-                    results.append(res)
-
+            results.extend(self._detect_cap_words("Contract", "contract", [contract]))
+            results.extend(
+                self._detect_cap_words("Struct", "structure", contract.structures_declared)
+            )
+            results.extend(self._detect_cap_words("Event", "event", contract.events_declared))
+            results.extend(self._detect_functions(contract))
+            results.extend(self._detect_state_variables(contract))
+            results.extend(self._detect_cap_words("Enum", "enum", contract.enums_declared))
             for modifier in contract.modifiers_declared:
                 if not self.is_mixed_case(modifier.name):
-                    info = ["Modifier ", modifier, " is not in mixedCase\n"]
-
-                    res = self.generate_result(info)
-                    res.add(modifier, {"target": "modifier", "convention": "mixedCase"})
-                    results.append(res)
+                    info: DETECTOR_INFO = ["Modifier ", modifier, " is not in mixedCase\n"]
+                    results.append(self._report(info, modifier, "modifier", "mixedCase"))
 
         return results
 
