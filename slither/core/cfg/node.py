@@ -2,6 +2,7 @@
 Node module
 """
 
+from collections.abc import Iterable
 from enum import Enum
 from typing import Optional, Union, TYPE_CHECKING
 
@@ -1049,6 +1050,32 @@ class Node(SourceMapping):
         self._vars_written += [v_ for v_ in vars_written if v_ and v_ not in self._vars_written]
         self._state_vars_written = [v for v in self._vars_written if isinstance(v, StateVariable)]
         self._local_vars_written = [v for v in self._vars_written if isinstance(v, LocalVariable)]
+
+    def add_storage_pointer_accesses(
+        self,
+        read: Iterable[StateVariable],
+        written: Iterable[StateVariable],
+        written_through: Iterable[LocalVariable],
+    ) -> None:
+        """
+        Merge the state variables accessed through storage pointers (computed by
+        slither.analyses.storage_pointer) into the read/write sets.
+        A storage pointer written through ("p.a = 1") is not itself written: only the
+        storage it refers to is.
+        """
+        through = set(written_through)
+        self._vars_written = [v for v in self._vars_written if v not in through]
+        self._local_vars_written = [v for v in self._local_vars_written if v not in through]
+        for variable in read:
+            if variable not in self._vars_read:
+                self._vars_read.append(variable)
+            if variable not in self._state_vars_read:
+                self._state_vars_read.append(variable)
+        for variable in written:
+            if variable not in self._vars_written:
+                self._vars_written.append(variable)
+            if variable not in self._state_vars_written:
+                self._state_vars_written.append(variable)
 
     # endregion
     ###################################################################################

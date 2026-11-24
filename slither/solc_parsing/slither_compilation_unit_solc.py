@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from slither.analyses.data_dependency.data_dependency import compute_dependency
+from slither.analyses.storage_pointer.storage_pointer import compute_storage_pointers
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
@@ -866,5 +867,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         for contract in self._compilation_unit.contracts:
             contract.fix_phi()
             contract.update_read_write_using_ssa()
+        compute_storage_pointers(self._compilation_unit)
 
     # endregion
