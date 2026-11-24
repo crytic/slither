@@ -1,6 +1,8 @@
 """Run the same transactions through solc bytecode (revm) and the SlithIR interpreter."""
 
 import random
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from eth_abi.abi import encode
@@ -143,7 +145,7 @@ def _describe(result: TxResult) -> str:
     return f"{status} 0x{result.output.hex()} logs[{logs}]"
 
 
-def _compare(transaction: str, evm: TxResult, interp: TxResult) -> Mismatch | None:
+def _compare(transaction: str, evm: TxResult, interp: TxResult, mode: str) -> Mismatch | None:
     if evm.success != interp.success:
         kind = "status"
     elif evm.output != interp.output:
@@ -152,20 +154,31 @@ def _compare(transaction: str, evm: TxResult, interp: TxResult) -> Mismatch | No
         kind = "logs"
     else:
         return None
+    if mode != IR_MODE:
+        kind = f"{mode}:{kind}"
     return Mismatch(kind, transaction, _describe(evm), _describe(interp))
 
 
-class DifferentialRun:
-    """One contract deployed in both revm and the interpreter."""
+# The interpreter runs the IR (node.irs) or its SSA form (node.irs_ssa)
+IR_MODE = "ir"
+SSA_MODE = "ssa"
 
-    def __init__(self, contract: Contract, trace: bool = False) -> None:
+
+class DifferentialRun:
+    """One contract deployed in revm and in the interpreter (once per mode)."""
+
+    def __init__(
+        self, contract: Contract, trace: bool = False, modes: tuple[str, ...] = (IR_MODE,)
+    ) -> None:
         self.contract = contract
         self.evm = EvmBackend(BLOCK, trace=trace)
-        self.interpreter = Interpreter(contract.compilation_unit, BLOCK)
+        unit = contract.compilation_unit
+        self.interpreters = {mode: Interpreter(unit, BLOCK, ssa=mode == SSA_MODE) for mode in modes}
         self.address: int | None = None
         for sender in SENDERS:
             self.evm.set_balance(sender, INITIAL_BALANCE)
-            self.interpreter.world.balances[sender] = INITIAL_BALANCE
+            for interpreter in self.interpreters.values():
+                interpreter.world.balances[sender] = INITIAL_BALANCE
 
     def deploy(self, code: bytes, args: bytes = b"") -> Mismatch | None:
         expected = create_address(SENDERS[0], self.evm.nonce(SENDERS[0]))
@@ -174,30 +187,53 @@ class DifferentialRun:
             raise EvmOutOfGas(f"deployment ran out of gas: {evm_outcome.halt_reason}")
         if address is not None and address != expected:
             raise InterpreterError(f"EVM deployed at {address:#x}, expected {expected:#x}")
-        result, _ = self.interpreter.deploy(self.contract, SENDERS[0], expected, args)
         self.address = address
-        return _compare("constructor", evm_outcome.result, result)
+        for mode, interpreter in self.interpreters.items():
+            with _naming_mode(mode):
+                result, _ = interpreter.deploy(self.contract, SENDERS[0], expected, args)
+            mismatch = _compare("constructor", evm_outcome.result, result, mode)
+            if mismatch is not None:
+                return mismatch
+        return None
 
     def transact(self, label: str, sender: int, data: bytes, value: int = 0) -> Mismatch | None:
         assert self.address is not None
         evm_outcome = self.evm.transact(sender, self.address, data, value)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
             raise EvmOutOfGas(f"{label} ran out of gas in the EVM")
-        result = self.interpreter.transact(sender, self.address, data, value)
-        return _compare(label, evm_outcome.result, result)
+        for mode, interpreter in self.interpreters.items():
+            with _naming_mode(mode):
+                result = interpreter.transact(sender, self.address, data, value)
+            mismatch = _compare(label, evm_outcome.result, result, mode)
+            if mismatch is not None:
+                return mismatch
+        return None
 
     def compare_storage(self, after: str) -> list[Mismatch]:
         mismatches: list[Mismatch] = []
-        for address, instance in self.interpreter.world.instances.items():
-            slots = set(instance.storage.words) | self.evm.stored_slots
-            slots |= _declared_slots(self.interpreter, instance)
-            for slot in sorted(slots):
-                expected = self.evm.storage(address, slot)
-                actual = instance.storage.load(slot)
-                if expected != actual:
-                    where = f"{after}: storage {address:x}[{slot:#x}]"
-                    mismatches.append(Mismatch("storage", where, hex(expected), hex(actual)))
+        for mode, interpreter in self.interpreters.items():
+            kind = "storage" if mode == IR_MODE else f"{mode}:storage"
+            for address, instance in interpreter.world.instances.items():
+                slots = set(instance.storage.words) | self.evm.stored_slots
+                slots |= _declared_slots(interpreter, instance)
+                for slot in sorted(slots):
+                    expected = self.evm.storage(address, slot)
+                    actual = instance.storage.load(slot)
+                    if expected != actual:
+                        where = f"{after}: storage {address:x}[{slot:#x}]"
+                        mismatches.append(Mismatch(kind, where, hex(expected), hex(actual)))
         return mismatches
+
+
+@contextmanager
+def _naming_mode(mode: str) -> Generator[None]:
+    """Failures of an interpreter mode other than the IR name the mode."""
+    try:
+        yield
+    except InterpreterError as error:
+        if mode == IR_MODE:
+            raise
+        raise type(error)(f"{mode}: {error}") from error
 
 
 def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set[int]:
@@ -262,16 +298,23 @@ def _run_transactions(
 
 
 def run_contract(
-    contract: Contract, rng: random.Random, transactions: int = 20, trace: bool = False
+    contract: Contract,
+    rng: random.Random,
+    transactions: int = 20,
+    trace: bool = False,
+    ssa: bool = False,
 ) -> ProgramReport:
-    """Deploy `contract` in both engines, send random transactions and compare everything."""
+    """Deploy `contract` in both engines, send random transactions and compare everything.
+
+    With `ssa`, the interpreter also runs the SSA form, which must agree too.
+    """
     report = ProgramReport(contract.name)
     code = contract_bytecode(contract)
     if code is None:
         report.status, report.reason = "skipped", "no linkable bytecode"
         return report
     try:
-        run = DifferentialRun(contract, trace)
+        run = DifferentialRun(contract, trace, (IR_MODE, SSA_MODE) if ssa else (IR_MODE,))
         mismatch = run.deploy(code, _deploy_args(rng, contract, list(SENDERS)))
         if mismatch is not None:
             report.mismatches.append(mismatch)

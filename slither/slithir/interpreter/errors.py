@@ -12,6 +12,10 @@ class Unsupported(InterpreterError):
     """The program uses a feature that the interpreter does not model."""
 
 
+class SSAError(InterpreterError):
+    """The SSA form disagrees with the execution (a version without definition, or stale)."""
+
+
 class StepLimitExceeded(InterpreterError):
     """The execution ran more operations than allowed (likely a non-terminating loop)."""
 

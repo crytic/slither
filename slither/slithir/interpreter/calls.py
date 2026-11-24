@@ -91,11 +91,17 @@ def _arguments(interp: "Interpreter", frame: Frame, ir: Operation) -> list[Value
 def _modifier_call(
     interp: "Interpreter", frame: Frame, ir: InternalCall, args: list[Value]
 ) -> None:
-    rest = ir.node.sons[0] if ir.node.sons else None
+    node = ir.node
+    rest = node.sons[0] if node.sons else None
 
     def run_body() -> None:
         frame.stopped = False
-        interp.run(frame, rest)
+        if frame.ssa:
+            # The state versions after the modifier call (PhiCallback) start the body
+            position = next(i for i, op in enumerate(node.irs_ssa) if op is ir)
+            for op in node.irs_ssa[position + 1 :]:
+                interp.execute(frame, op)
+        interp.run(frame, rest, node)
 
     assert ir.function is not None
     interp.call(ir.function, args, frame.instance, frame.message, run_body)
@@ -362,8 +368,10 @@ def run_try(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
     success = node.son_try_success
     if success is None:
         raise InterpreterError("try statement without success clause")
+    from slither.slithir.interpreter.operations import node_irs
+
     try:
-        for ir in node.irs:
+        for ir in node_irs(frame, node):
             interp.execute(frame, ir)
     except CalleeReverted as failure:
         handlers = sorted(node.sons_try_catch, key=lambda c: _CATCH_ORDER.index(_clause_kind(c)))

@@ -53,7 +53,9 @@ from slither.slithir.interpreter.values import (
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
+from slither.slithir.variables.state_variable import StateIRVariable
 
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
@@ -77,8 +79,11 @@ class Interpreter:
         compilation_unit: SlitherCompilationUnit,
         block: BlockEnv | None = None,
         max_steps: int = 1_000_000,
+        ssa: bool = False,
     ) -> None:
+        """With `ssa`, functions run their SSA form (node.irs_ssa and block arguments)."""
         self.compilation_unit = compilation_unit
+        self.ssa = ssa
         self.block = block or BlockEnv()
         self.world = World()
         self.version = parse_version(compilation_unit.solc_version)
@@ -309,11 +314,12 @@ class Interpreter:
         function = self.resolve(function, instance.contract)
         if not function.is_implemented:
             raise InterpreterError(f"call to unimplemented function {function.canonical_name}")
-        frame = Frame(function, instance, message, placeholder)
+        frame = Frame(function, instance, message, placeholder, self.ssa)
         if len(args) != len(function.parameters):
             raise InterpreterError(f"{function.canonical_name} called with {len(args)} arguments")
         for param, arg in zip(function.parameters, args, strict=True):
             self.write_local(frame, param, arg)
+            frame.arguments[param] = frame.variables[param]
         for ret in function.returns:
             frame.variables[ret] = self.initial_local(ret)
         self.run(frame, function.entry_point)
@@ -333,11 +339,15 @@ class Interpreter:
             self.local_value(frame, ret, value) for ret, value in zip(returns, values, strict=True)
         ]
 
-    def run(self, frame: Frame, node: Node | None) -> None:
+    def run(self, frame: Frame, node: Node | None, pred: Node | None = None) -> None:
+        """Run from `node` (entered from `pred`, whose jump arguments SSA mode binds)."""
         from slither.slithir.interpreter.operations import step_node
+        from slither.slithir.interpreter.ssa import bind_block_arguments
 
         while node is not None and not frame.stopped:
-            node = step_node(self, frame, node)
+            if frame.ssa and pred is not None:
+                bind_block_arguments(self, frame, pred, node)
+            pred, node = node, step_node(self, frame, node)
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         from slither.slithir.interpreter.operations import execute_operation
@@ -346,6 +356,10 @@ class Interpreter:
         if self.steps > self.max_steps:
             raise StepLimitExceeded(f"more than {self.max_steps} operations")
         execute_operation(self, frame, ir)
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import after_operation
+
+            after_operation(self, frame, ir)
 
     # Constructors ------------------------------------------------------------------------
 
@@ -429,6 +443,8 @@ class Interpreter:
     # Variables ---------------------------------------------------------------------------
 
     def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
+        if isinstance(var, StateIRVariable):
+            var = var.non_ssa_version
         if var.is_transient:
             raise Unsupported(f"transient storage variable {var.name}")
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
@@ -520,7 +536,11 @@ class Interpreter:
         return read_variable(self, frame, var)
 
     def write(self, frame: Frame, var: object, value: Value) -> None:
-        if isinstance(var, ReferenceVariable) and var not in frame.locations:
+        if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
+            from slither.slithir.interpreter.ssa import write_version
+
+            write_version(self, frame, var, value)
+        elif isinstance(var, ReferenceVariable) and var not in frame.locations:
             # SlithIR also uses references as plain values (`REF := C.f.selector`)
             frame.locations[var] = ValueLocation(coerce(value, _type_or_none(var)))
         elif isinstance(var, ReferenceVariable):

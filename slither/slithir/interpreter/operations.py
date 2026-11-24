@@ -72,6 +72,7 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
+    Phi,
     Return,
     TypeConversion,
     Unary,
@@ -79,7 +80,9 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
+from slither.slithir.variables.state_variable import StateIRVariable
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
@@ -121,6 +124,10 @@ def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
 
 
 def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
+    if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
+        from slither.slithir.interpreter.ssa import read_version
+
+        return read_version(interp, frame, var)
     if isinstance(var, Constant):
         return interp.constant_value(var)
     if isinstance(var, ReferenceVariable):
@@ -169,8 +176,18 @@ def static_type(var: object, value: Value) -> Type:
 
 def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> None:
     var = node.variable_declaration
-    if node.type is NodeType.VARIABLE and var is not None and node.expression is None:
+    if node.type is not NodeType.VARIABLE or var is None or node.expression is not None:
+        return
+    if frame.ssa:
+        from slither.slithir.interpreter.ssa import reset_declared
+
+        reset_declared(frame, var)
+    else:
         frame.variables[var] = interp.initial_local(var)
+
+
+def node_irs(frame: Frame, node: Node) -> list[Operation]:
+    return node.irs_ssa if frame.ssa else node.irs
 
 
 def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
@@ -178,11 +195,15 @@ def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
         if frame.placeholder is None:
             raise InterpreterError("placeholder outside of a modifier")
         frame.placeholder()
+        if frame.ssa:
+            # The state versions after the body of the modified function (PhiCallback)
+            for ir in node.irs_ssa:
+                interp.execute(frame, ir)
         return
     if node.type is NodeType.THROW:
         raise Revert(b"", "throw")
     declare_uninitialized(interp, frame, node)
-    for ir in node.irs:
+    for ir in node_irs(frame, node):
         interp.execute(frame, ir)
         if frame.stopped:
             return
@@ -443,7 +464,7 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
-        frame.variables[var] = interp.initial_local(var)
+        interp.write(frame, var, interp.initial_local(var))
     else:
         raise Unsupported(f"delete {var!r}")
 
@@ -509,6 +530,14 @@ def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     interp.write(frame, ir.lvalue, ArrayValue(target.type, items))
 
 
+def _phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    from slither.slithir.interpreter.ssa import execute_phi
+
+    if not frame.ssa:
+        raise InterpreterError(f"phi {ir} outside of SSA mode")
+    execute_phi(interp, frame, ir)
+
+
 HANDLERS: dict[type, Handler] = {
     Assignment: _assignment,
     Binary: _binary,
@@ -526,6 +555,7 @@ HANDLERS: dict[type, Handler] = {
     NewElementaryType: _new_elementary_type,
     NewStructure: _new_structure,
     InitArray: _init_array,
+    Phi: _phi,
 }
 
 

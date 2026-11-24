@@ -189,6 +189,7 @@ class Frame:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
+        ssa: bool = False,
     ) -> None:
         self.function = function
         self.instance = instance
@@ -202,6 +203,10 @@ class Frame:
         self.base_constructor_args: dict[object, list[Value]] | None = None
         # The decoded revert data a catch clause binds (set when the try call reverted)
         self.caught: Value | None = None
+        # SSA mode: run irs_ssa, with a value for each SSA version (see interpreter.ssa)
+        self.ssa = ssa
+        self.versions: dict[tuple[object, str, int], Value] = {}
+        self.arguments: dict[object, Value] = {}
 
     @property
     def storage(self) -> Storage:

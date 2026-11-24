@@ -56,8 +56,9 @@ def run_file(
     *,
     trace: bool = False,
     via_ir: bool = False,
+    ssa: bool = False,
 ) -> list[ProgramReport]:
-    """Differentially test every deployable contract of a Solidity file."""
+    """Differentially test every deployable contract of a Solidity file (`ssa`: both IR forms)."""
     slither = compile_file(path, version, via_ir)
     if isinstance(slither, str):
         return [ProgramReport(path.name, "compile-error", reason=slither)]
@@ -65,7 +66,7 @@ def run_file(
     for contract in slither.contracts_derived:
         if _deployable(contract):
             rng = random.Random(f"{seed}:{contract.name}")
-            reports.append(run_contract(contract, rng, transactions, trace))
+            reports.append(run_contract(contract, rng, transactions, trace, ssa))
     return reports
 
 
@@ -82,6 +83,7 @@ def run_generated(
     keep: Path | None = None,
     trace: bool = False,
     via_ir: bool = False,
+    ssa: bool = False,
 ) -> tuple[ProgramReport, str]:
     """Generate the program for `seed`, then compare the EVM and the interpreter on it."""
     source = generated_program(seed, version, options)
@@ -89,7 +91,7 @@ def run_generated(
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"fuzz_{seed}.sol"
     path.write_text(source)
-    reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir)
+    reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir, ssa=ssa)
     reports = [r for r in reports if r.contract != "FuzzBase"]
     report = reports[0] if reports else ProgramReport("Fuzz", "skipped", reason="no contract")
     if keep is None:

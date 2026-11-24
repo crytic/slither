@@ -43,6 +43,11 @@ def _parser() -> argparse.ArgumentParser:
             action="store_true",
             help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
         )
+        sub_parser.add_argument(
+            "--ssa",
+            action="store_true",
+            help="also interpret the SSA form (node.irs_ssa), which must agree with the EVM too",
+        )
     return parser
 
 
@@ -61,7 +66,9 @@ def main() -> int:
     args = _parser().parse_args()
     statuses: Counter[str] = Counter()
     if args.mode == "generate":
-        options = GeneratorOptions(side_effects_in_short_circuit=args.short_circuit_side_effects)
+        options = GeneratorOptions(
+            side_effects_in_short_circuit=args.short_circuit_side_effects, ssa_stress=args.ssa
+        )
         for seed in range(args.seed, args.seed + args.count):
             report, _ = run_generated(
                 seed,
@@ -71,13 +78,14 @@ def main() -> int:
                 keep=args.keep,
                 trace=args.trace,
                 via_ir=args.via_ir,
+                ssa=args.ssa,
             )
             statuses[report.status] += 1
             _print(report, f"seed {seed}", args.json)
     else:
         for path in args.paths:
             for report in run_file(
-                path, args.solc, 0, args.txs, trace=args.trace, via_ir=args.via_ir
+                path, args.solc, 0, args.txs, trace=args.trace, via_ir=args.via_ir, ssa=args.ssa
             ):
                 statuses[report.status] += 1
                 _print(report, str(path), args.json)

@@ -1,0 +1,171 @@
+"""Execution of the SSA form of SlithIR (block-argument SSA).
+
+A frame in SSA mode runs `node.irs_ssa` and gives every SSA version a value of its own:
+
+- a version of a local variable holds the value it was defined with. Version 0 is the argument
+  of a parameter and the zero value of other locals (a declaration without value resets a local
+  to version 0);
+- a version of a state variable records the storage value when it is defined. Reading it checks
+  that the storage still holds that value: a read of a stale version is an SSA bug;
+- block parameters are bound on the edges (`Node.ssa_jump_args`); `BlockArgumentPhi` is a view
+  of them and does nothing;
+- the phis of the entry node define the parameters (from the arguments) and the state variables
+  (from storage), `PhiCallback` the state variables after a call, and the other phis are weak
+  updates through a reference, which keep the object the previous version holds.
+
+Any use of a version without a reaching definition raises `SSAError`.
+"""
+
+from typing import TYPE_CHECKING
+
+from slither.core.cfg.node import Node
+from slither.core.variables.local_variable import LocalVariable
+from slither.slithir.interpreter.errors import SSAError
+from slither.slithir.interpreter.frame import Frame
+from slither.slithir.interpreter.values import StorageRef, Value
+from slither.slithir.operations import BlockArgumentPhi, Operation, OperationWithLValue, Phi
+from slither.slithir.variables.local_variable import LocalIRVariable
+from slither.slithir.variables.state_variable import StateIRVariable
+
+if TYPE_CHECKING:
+    from slither.slithir.interpreter.interpreter import Interpreter
+
+SSAVariable = LocalIRVariable | StateIRVariable
+VersionKey = tuple[object, str, int]
+
+
+def version_key(var: SSAVariable) -> VersionKey:
+    """The identity of a version: its variable (a family for storage placeholders) and index."""
+    if isinstance(var, StateIRVariable):
+        return (var.canonical_name, "", var.index)
+    return (var.non_ssa_version, var.name or "", var.index)
+
+
+def _describe(frame: Frame, var: SSAVariable) -> str:
+    return f"{var.name}_{var.index} in {frame.function.canonical_name}"
+
+
+def _initial_local(interp: "Interpreter", frame: Frame, var: LocalIRVariable) -> Value:
+    """Version 0: the argument of a parameter, the zero value of other locals."""
+    base = var.non_ssa_version
+    if base in frame.arguments:
+        value = frame.arguments[base]
+    else:
+        value = interp.initial_local(base)
+    # Memory values are objects: later versions (weak updates) must share this one
+    frame.versions[version_key(var)] = value
+    return value
+
+
+def _lookup_local(interp: "Interpreter", frame: Frame, var: LocalIRVariable) -> Value | None:
+    key = version_key(var)
+    if key in frame.versions:
+        return frame.versions[key]
+    if var.index == 0:
+        return _initial_local(interp, frame, var)
+    return None
+
+
+def read_version(interp: "Interpreter", frame: Frame, var: SSAVariable) -> Value:
+    if isinstance(var, StateIRVariable):
+        return _read_state(interp, frame, var)
+    value = _lookup_local(interp, frame, var)
+    if value is None:
+        raise SSAError(f"{_describe(frame, var)} is read without a reaching definition")
+    return value
+
+
+def _read_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> Value:
+    current = interp.read_state(frame, var.non_ssa_version)
+    key = version_key(var)
+    if key not in frame.versions:
+        raise SSAError(f"{_describe(frame, var)} is read without a reaching definition")
+    recorded = frame.versions[key]
+    if not isinstance(current, StorageRef) and recorded != current:
+        raise SSAError(
+            f"{_describe(frame, var)} holds {recorded!r} but the storage holds {current!r}: "
+            "a definition of the state variable is missing"
+        )
+    return current
+
+
+def _set_local(frame: Frame, var: LocalIRVariable, value: Value) -> None:
+    frame.versions[version_key(var)] = value
+    base = var.non_ssa_version
+    if var.name == base.name:
+        # The latest value of each variable gives the named returns at the end of the function
+        frame.variables[base] = value
+
+
+def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> None:
+    frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
+
+
+def write_version(interp: "Interpreter", frame: Frame, var: SSAVariable, value: Value) -> None:
+    if isinstance(var, StateIRVariable):
+        interp.write_state(frame, var.non_ssa_version, value)
+        record_state(interp, frame, var)
+        return
+    _set_local(frame, var, interp.local_value(frame, var.non_ssa_version, value))
+
+
+def reset_declared(frame: Frame, var: LocalVariable) -> None:
+    """A declaration without value: version 0 is a fresh zero value again (loops)."""
+    frame.versions.pop((var, var.name or "", 0), None)
+
+
+def execute_phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Phi)
+    lvalue = ir.lvalue
+    if isinstance(ir, BlockArgumentPhi) or isinstance(lvalue, StateIRVariable):
+        # Block parameters are bound on edges; state versions are recorded after each operation
+        return
+    if not isinstance(lvalue, LocalIRVariable):
+        raise SSAError(f"phi {ir} defines {lvalue!r}")
+    if ir.node is frame.function.entry_point:
+        base = lvalue.non_ssa_version
+        if base not in frame.arguments:
+            raise SSAError(f"entry phi {ir} of {frame.function.canonical_name} defines a local")
+        _set_local(frame, lvalue, frame.arguments[base])
+        return
+    previous = ir.rvalues[0] if ir.rvalues else None
+    if not isinstance(previous, LocalIRVariable):
+        raise SSAError(f"weak update {ir} without previous version")
+    _set_local(frame, lvalue, read_version(interp, frame, previous))
+
+
+def after_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    """Record the storage value of a state version defined by `ir` (writes, deletes, phis)."""
+    if isinstance(ir, BlockArgumentPhi) or not isinstance(ir, OperationWithLValue):
+        return
+    lvalue = ir.lvalue
+    if isinstance(lvalue, StateIRVariable):
+        record_state(interp, frame, lvalue)
+
+
+def _argument(interp: "Interpreter", frame: Frame, arg: SSAVariable) -> Value | None:
+    if isinstance(arg, StateIRVariable):
+        return frame.versions.get(version_key(arg))
+    return _lookup_local(interp, frame, arg)
+
+
+def bind_block_arguments(interp: "Interpreter", frame: Frame, pred: Node, node: Node) -> None:
+    """Pass the jump arguments of the edge `pred -> node` to the block parameters of `node`."""
+    params = node.ssa_block_params
+    if not params:
+        return
+    args = pred.ssa_jump_args(node)
+    if args is None or len(args) != len(params):
+        raise SSAError(
+            f"edge {pred} -> {node} of {frame.function.canonical_name} passes {args} "
+            f"for the block parameters {[p.name for p in params]}"
+        )
+    values = [_argument(interp, frame, arg) for arg in args]
+    for param, value in zip(params, values, strict=True):
+        if value is None:
+            # No definition reaches the argument: the parameter is dead on this path
+            frame.versions.pop(version_key(param), None)
+        elif isinstance(param, StateIRVariable):
+            frame.versions[version_key(param)] = value
+        else:
+            _set_local(frame, param, value)

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from slither.slithir.interpreter.difffuzz.fuzz import run_file, run_generated
+from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
 
 pytest.importorskip("pyrevm")
 
@@ -24,6 +25,27 @@ def test_generated_program_matches_evm(seed: int, version: str, solc_binary_path
     solc_binary_path(version)
     report, source = run_generated(seed, version, transactions=12, via_ir=True)
     assert report.status == "ok", f"{report}\n{source}"
+
+
+# The SSA form must agree with the EVM too, on programs whose control flow and aliasing stress it
+@pytest.mark.parametrize("version", ["0.8.28", "0.7.6"])
+@pytest.mark.parametrize("seed", range(SEEDS))
+def test_generated_program_matches_evm_in_ssa_mode(
+    seed: int, version: str, solc_binary_path
+) -> None:
+    solc_binary_path(version)
+    options = GeneratorOptions(ssa_stress=True)
+    report, source = run_generated(
+        seed, version, transactions=12, options=options, via_ir=True, ssa=True
+    )
+    assert report.status == "ok", f"{report}\n{source}"
+
+
+def test_semantics_corpus_matches_evm_in_ssa_mode(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = TEST_DATA / "semantics.sol"
+    reports = run_file(path, "0.8.28", seed=7, transactions=60, via_ir=True, ssa=True)
+    assert [r.status for r in reports] == ["ok", "ok"], reports
 
 
 def test_semantics_corpus_matches_evm(solc_binary_path) -> None:
