@@ -24,7 +24,7 @@ Submit contributions via pull request.
 
 ## Directory Structure
 
-See the Architecture section in [CLAUDE.md](CLAUDE.md) for directory layout. A code walkthrough is available [here](https://www.youtube.com/watch?v=EUl3UlYSluU).
+See the Architecture section in [CLAUDE.md](CLAUDE.md) for directory layout and [the architecture overview](docs/src/api/Architecture.md) for the stages from the compiler's AST to the analyses. A code walkthrough is available [here](https://www.youtube.com/watch?v=EUl3UlYSluU).
 
 ## Development Environment
 
@@ -46,6 +46,8 @@ Run `make test` for all tests, or `make test TESTS=$name` for specific tests. Li
 
 Run `make lint` to check and `make reformat` to auto-fix. We use ruff for Python and yamllint for YAML.
 
+Run `make typecheck` to type check `slither/` and `tests/` with [ty](https://github.com/astral-sh/ty). Every rule is enabled (see `[tool.ty]` in `pyproject.toml`) and CI requires zero diagnostics. Suppress a diagnostic only with a rule-specific `# ty: ignore[rule]` comment.
+
 #### Pre-commit Hooks (Recommended)
 
 We use [prek](https://github.com/j178/prek), a fast Rust-based pre-commit runner:
@@ -63,6 +65,8 @@ Slither's test suite has three categories:
 - **End-to-end** (`tests/e2e`): Invoke Slither and check output (printers, detectors).
 - **Unit** (`tests/unit`): Test individual objects and functions.
 - **Tools** (`tests/tools`): Tests for `slither/tools`.
+
+The tests need the Vyper compiler (>= 0.4.0; CI uses 0.4.3) on the `PATH`, and solc versions are installed with solc-select as tests need them. The differential tests of the SlithIR interpreter run the compiled bytecode in `pyrevm` (in the `test` group; skipped on Python >= 3.13, which it has no wheels for) on fixed seeds; set `SLITHIR_FUZZ_SEEDS` to fuzz more programs. `tests/e2e/test_ssa_well_formed.py` checks the SSA of the parsing corpus with `verify_function_ssa`, and `tests/e2e/reentrancy_benchmark` requires the reentrancy detectors to report exactly the labeled findings of its contracts.
 
 #### Adding detector tests
 

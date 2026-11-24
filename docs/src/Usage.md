@@ -4,8 +4,11 @@
   - [Foundry/hardhat](#foundryhardhat)
   - [solc](#solc)
   - [Etherscan](#etherscan)
+  - [Vyper](#vyper)
+  - [SlithIR text](#slithir-text)
 - [Detector selection](#detector-selection)
 - [Printer selection](#printer-selection)
+- [Data dependency analysis](#data-dependency-analysis)
 - [Path filtering](#path-filtering)
 - [Suppressing findings](#suppressing-findings)
 - [Triage mode](#triage-mode)
@@ -41,6 +44,27 @@ slither 0x7F37f78cBD74481E593F9C737776F7113d76B315
 
 We recommend installing [solc-select](https://github.com/crytic/solc-select/) so Slither can switch to the expected solc version automatically.
 
+### Vyper
+
+To run Slither on a Vyper contract (`.vy`), install the Vyper compiler (`pip install vyper`) and run
+
+```sh
+slither contract.vy
+```
+
+Slither requires Vyper >= 0.4.0: the frontend reads the typed AST and the module system of Vyper
+0.4. The `vyper` executable must be on the `PATH`. Slither 0.11.6 is the last release that
+analyzes Vyper 0.3.x contracts.
+
+### SlithIR text
+
+Slither can analyze a [SlithIR text file](./api/SlithIR-text.md) (`.slithir`) without a
+compiler. All detectors and printers run on it:
+
+```sh
+slither contract.slithir
+```
+
 ### Detector selection
 
 Slither runs all its detectors by default.
@@ -72,6 +96,13 @@ slither file.sol --print inheritance-graph
 ```
 
 `--list-printers` lists [available printers](https://github.com/crytic/slither/wiki/Printer-Documentation).
+
+### Data dependency analysis
+
+The data dependency analysis that detectors and printers use is context- and field-sensitive: the
+callers of an internal function don't share dependencies, and struct fields, array elements and
+mapping entries are tracked apart. `--context-insensitive-data-dependency` selects the previous
+analysis, which is faster and less precise. See [Data dependency](./api/Data-dependency.md).
 
 ### Path filtering
 
@@ -149,6 +180,7 @@ The following flags are supported:
     "generate_patches": False,
     "skip_assembly": False,
     "legacy_ast": False,
+    "context_insensitive_data_dependency": False,
     "zip": None,
     "zip_type": "lzma",
     "show_ignored_findings": False,

@@ -1,0 +1,114 @@
+# Upgrade notes
+
+These notes list the changes in the next release that can break scripts, plugins or custom
+detectors written against Slither 0.11.6, and what to use instead.
+
+## Breaking changes
+
+### Vyper < 0.4 is no longer supported
+
+The Vyper frontend was rewritten for the typed AST and the module system of Vyper 0.4. Compiling
+an older contract fails with an error naming the installed version. Use Slither 0.11.6 to analyze
+Vyper 0.3.x contracts.
+
+The internal classes of `slither.vyper_parsing` changed with the rewrite: `NodeVyper`,
+`LocalVariableVyper`, `EventVariableVyper`, `StructureVariableVyper`, the `parse_*`
+functions of `slither.vyper_parsing.ast.ast` and the `ContractVyper.parse_*` methods are gone.
+Code that reads the core model (`Contract`, `Function`, `Node`) is not affected.
+
+### SSA joins are block arguments
+
+- `Node.phi_origins_local_variables`, `Node.phi_origins_state_variables`,
+  `Node.add_phi_origin_local_variable` and `Node.add_phi_origin_state_variable` are removed.
+  Use `Node.ssa_block_params` and `Node.ssa_jump_args(successor)`
+  (see [SSA](./api/SlithIR-SSA.md)).
+- The `Phi` operations at control-flow joins are `BlockArgumentPhi` operations, a read-only
+  view of the block parameters.
+- `generate_ssa_irs`, `add_phi_origins`, `fix_phi_rvalues_and_storage_ref`,
+  `initiate_all_local_variables_instances`, `last_name` and `update_lvalue` are removed from
+  `slither.slithir.utils.ssa`. The construction is `SSABuilder` in
+  `slither.slithir.utils.ssa_builder`, run by `Function.generate_slithir_ssa`.
+- SSA version numbers can differ from previous releases.
+
+### try/catch control flow
+
+- `NodeType.CATCH` is a deprecated alias of the new `NodeType.CATCH_ERROR`, and its value is
+  now `"CATCH_ERROR"` (in `str(node.type)` and in JSON output). The success clause is a
+  `NodeType.CATCH_NORMAL` node, and the clauses join at a new `NodeType.ENDTRY` node.
+- The `TRY` node holds only the external call, and no longer has an edge that skips the clauses.
+  The `returns (...)` variables are defined in the `CATCH_NORMAL` node, and a catch clause
+  defines its parameter with a new `Catch` operation.
+
+### SlithIR
+
+Detectors and scripts that match IR patterns may see different operations:
+
+- Implicit conversions are explicit `TypeConversion` operations, and literals take the type
+  they are used as.
+- `a && b` and `a || b` are control flow when `b` may revert or has side effects, and each
+  ternary is split on its own condition.
+- The right-hand side of an assignment is evaluated before the left-hand side, and tuple
+  assignments read every component before assigning any.
+- Negative literals are `int256` constants, and Solidity's literal-only arithmetic is folded to
+  constants.
+- New operations: `IndexRange` (calldata slices), `Catch`, `BlockArgumentPhi`.
+- The constructor arguments a contract gives its bases in the inheritance list
+  (`contract B is A(1)`) are `InternalCall`s at the start of its constructor. A contract
+  without a constructor that gives such arguments gets an implicit one
+  (`Function.is_implicit_constructor`).
+
+### Solidity parser
+
+The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON. The
+`get_key`, `get_children` and `is_compact_ast` methods of the `*Solc` classes and
+`MultipleVariablesDeclaration` are removed. `slither.solc_parsing.ast.load.is_compact_ast`
+tells the JSON flavors apart.
+
+### Data dependency
+
+The data dependency is context- and field-sensitive by default, so `is_dependent`,
+`is_tainted` and `get_dependencies` can return fewer dependencies than before (see
+[Data dependency](./api/Data-dependency.md)). `--context-insensitive-data-dependency`, or
+`Slither(..., context_insensitive_data_dependency=True)`, restores the previous analysis.
+
+### Reentrancy detectors
+
+`reentrancy-eth`, `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` and
+`reentrancy-unlimited-gas` run on the storage-effect analysis of `slither.analyses.reentrancy`
+and report at the entry point. Their `find_reentrancies` methods and `FindingKey` /
+`FindingValue` types are removed, as are `ReentrancyNoGas.KEY` and
+`ReentrancyNoGas.can_callback`. They derive from `StaleStateReentrancy` and
+`AfterCallReentrancy`. Locks are proven by analysis, not recognized by modifier name. Expect
+different findings, including findings through internal calls and libraries.
+
+### Other detector changes
+
+`missing-zero-check` uses the value-set analysis: a check counts only when every path to the use
+proves the value non-zero, and checks in helpers and modifiers count. `uninitialized-state`,
+`constable-states` and `immutable-states` use the writes made through storage parameters at
+each call site. `uninitialized-local` no longer counts field writes as reads.
+`shadowing-local` and `shadowing-state` don't run on Vyper.
+
+### Typing
+
+Annotations of public APIs are precise (for example, `Node.high_level_calls` is
+`list[tuple[Contract, HighLevelCall]]`, which is what it always returned). Code type checked
+against Slither may need updates.
+
+## New features
+
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
+- The `slithir-text` printer and `.slithir` targets
+  (see [SlithIR text format](./api/SlithIR-text.md)).
+- Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
+  and `@nonreentrant` as a lock.
+- A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and
+  an interprocedural storage pointer analysis (see [Architecture](./api/Architecture.md)).
+- `verify_function_ssa`, an SSA verifier.
+- A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
+
+## Development
+
+- `make typecheck` runs ty with every rule enabled, and CI requires zero diagnostics.
+- The tests use Vyper 0.4.3, and `pyrevm` (in the `test` group, Python < 3.13) for the
+  differential tests. Slither has no new runtime dependencies.
