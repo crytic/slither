@@ -27,12 +27,11 @@ from slither.analyses.dataflow.dependency_transfer import (
     Replay,
     Work,
 )
-from slither.analyses.dataflow.engine import SolverStats, Strategy, solve
+from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.analyses.dataflow.markers import Formal
 from slither.core.declarations.function import Function
-from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
@@ -69,7 +68,6 @@ class DependencyDriver:
         self.k = k
         self.engine: SummaryEngine[DepSummary] = SummaryEngine(self, k=0)
         self.results: dict[Function, Replay] = {}
-        self.stats = SolverStats()
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
 
@@ -91,9 +89,6 @@ class DependencyDriver:
     ) -> DepSummary:
         analysis = FunctionDependency(function, self)
         solution = solve(analysis, function, self.strategy)
-        self.stats.transfers += solution.stats.transfers
-        self.stats.edge_transfers += solution.stats.edge_transfers
-        self.stats.widenings += solution.stats.widenings
         analysis.replay = Replay()
         for node in solution.graph.nodes:
             state = solution.state_in(node)
@@ -123,24 +118,23 @@ class DependencyDriver:
         instance = _Instance(caller, callee, args, work)
         lvalue = ir.lvalue
         if lvalue is not None:
-            self._bind_result(caller, ir, lvalue, summary, instance)
+            self._bind_result(ir, lvalue, summary, instance)
             if callee.contains_assembly:
                 opaque = caller.read_all(args, work)
                 work.variables[lvalue] = work.variables.get(lvalue, EMPTY) | opaque
         for path, deps in summary.writes.items():
-            self._apply_write(caller, path, instance.subst(deps), args, work)
+            self._apply_write(path, instance.subst(deps), instance)
         if caller.replay is not None:
-            self._record_call(caller, ir, callee, args, instance)
+            self._record_call(ir, instance)
 
     def _bind_result(
         self,
-        caller: FunctionDependency,
         ir: InternalCall | LibraryCall,
         lvalue: Variable,
         summary: DepSummary,
         instance: "_Instance",
     ) -> None:
-        work = instance.work
+        caller, work = instance.caller, instance.work
         if not summary.returns and instance.callee.returns:
             deps = caller.read_all(instance.args, work)
         else:
@@ -154,14 +148,8 @@ class DependencyDriver:
         work.variables[lvalue] = deps
         caller.record(ir, lvalue, work)
 
-    def _apply_write(
-        self,
-        caller: FunctionDependency,
-        path: AccessPath,
-        deps: Deps,
-        args: list[object],
-        work: Work,
-    ) -> None:
+    def _apply_write(self, path: AccessPath, deps: Deps, instance: "_Instance") -> None:
+        caller, args, work = instance.caller, instance.args, instance.work
         root = path.root
         if isinstance(root, StateRoot):
             caller.write((path,), deps, work, weak=True)
@@ -179,14 +167,8 @@ class DependencyDriver:
             for target in (arg, *_pointed_state_variables(arg)):
                 caller.store_through(target, deps, work)
 
-    def _record_call(
-        self,
-        caller: FunctionDependency,
-        ir: InternalCall | LibraryCall,
-        callee: Function,
-        args: list[object],
-        instance: "_Instance",
-    ) -> None:
+    def _record_call(self, ir: InternalCall | LibraryCall, instance: "_Instance") -> None:
+        caller, callee, args = instance.caller, instance.callee, instance.args
         replay = caller.replay
         if replay is None:
             return
