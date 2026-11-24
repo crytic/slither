@@ -237,3 +237,17 @@ def test_assembly_slot_alias(solc_binary_path) -> None:
         "EIP712Like._name",
         "EIP712Like._nameFallback",
     }
+
+
+def test_global_using_for_and_user_defined_operators(solc_binary_path) -> None:
+    contract = _contract(_slither(solc_binary_path, "global_using_for.sol"), "Ledger")
+    deposit = _function(contract, "deposit(Fixed)")
+    calls = [ir for ir in deposit.slithir_operations if isinstance(ir, LibraryCall)]
+    assert [ir.function_name for ir in calls] == ["credit"]
+    assert _names(deposit.all_state_variables_written()) == {"Ledger.treasury"}
+
+    total = _function(contract, "total()")
+    operators = [ir for ir in total.slithir_operations if isinstance(ir, InternalCall)]
+    assert [str(ir.function) for ir in operators] == ["add"]
+    assert total.all_state_variables_written() == []
+    assert _names(total.all_state_variables_read()) == {"Ledger.treasury", "Ledger.reserve"}
