@@ -23,6 +23,7 @@ import crytic_compile.platform.vyper as crytic_compile_vyper
 from crytic_compile.compilation_unit import CompilationUnit
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.platform.exceptions import InvalidCompilation
+from crytic_compile.platform.solc_standard_json import SolcStandardJson
 from crytic_compile.platform.vyper import VyperStandardJson
 from crytic_compile.utils.naming import Filename, convert_filename
 from crytic_compile.utils.natspec import Natspec
@@ -115,19 +116,27 @@ def vyper_platform_for(target: str, kwargs: dict[str, Any]) -> VyperPlatform | N
 def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
     """
     crytic-compile's compile_all, with the Vyper files compiled by VyperPlatform: a Vyper
-    file, or each Vyper file of a directory (each is a separate compilation target).
+    file, or each Vyper file of a directory that no framework supports (each is a separate
+    compilation target).
     """
     from crytic_compile import CryticCompile as CryticCompileClass, compile_all
+    from crytic_compile.crytic_compile import is_supported
 
     platform = vyper_platform_for(target, kwargs)
     if platform is not None:
         return [CryticCompileClass(platform, **kwargs)]
-    vyper_files = sorted(Path(target).glob("*.vy")) if os.path.isdir(target) else []
-    if not vyper_files or kwargs.get("vyper_ignore"):
+    if kwargs.get("vyper_ignore") or not os.path.isdir(target) or is_supported(target):
         return compile_all(target, **kwargs)
-    compilations = [
-        CryticCompileClass(str(f), **kwargs) for f in sorted(Path(target).glob("*.sol"))
-    ]
+    vyper_files = sorted(Path(target).glob("*.vy"))
+    if not vyper_files:
+        return compile_all(target, **kwargs)
+    solidity_files = sorted(str(f) for f in Path(target).glob("*.sol"))
+    if kwargs.get("solc_standard_json") and solidity_files:
+        standard_json = SolcStandardJson()
+        standard_json.add_source_files(solidity_files)
+        compilations = [CryticCompileClass(standard_json, **kwargs)]
+    else:
+        compilations = [CryticCompileClass(f, **kwargs) for f in solidity_files]
     for vyper_file in vyper_files:
         compilations.append(CryticCompileClass(VyperPlatform(vyper_file), **kwargs))
     return compilations
