@@ -236,22 +236,25 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 self._parse_variable(top_level_data, scope)
             case n.FunctionDefinition():
                 self._parse_function(top_level_data, scope)
-            case n.ErrorDefinition():
-                self._parse_custom_error(top_level_data, scope)
-            case n.EventDefinition():
-                self._parse_event(top_level_data, scope)
             case _:
-                self._parse_top_level_type(top_level_data, scope)
+                self._parse_top_level_definition(top_level_data, scope)
 
-    def _parse_top_level_type(
+    def _parse_top_level_definition(
         self,
         top_level_data: n.ContractDefinition
         | n.StructDefinition
         | n.EnumDefinition
-        | n.UserDefinedValueTypeDefinition,
+        | n.UserDefinedValueTypeDefinition
+        | n.ErrorDefinition
+        | n.EventDefinition,
         scope: FileScope,
     ) -> None:
+        """Contracts, types, custom errors and events"""
         match top_level_data:
+            case n.ErrorDefinition():
+                self._parse_custom_error(top_level_data, scope)
+            case n.EventDefinition():
+                self._parse_event(top_level_data, scope)
             case n.ContractDefinition():
                 self._parse_contract(top_level_data, scope)
             case n.StructDefinition():
