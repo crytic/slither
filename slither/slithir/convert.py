@@ -607,12 +607,30 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
         elif propagated is not None and len(propagated) > 0:
             for new_ins_ in propagated:
                 new_ins_.set_node(ins.node)
-            del result[idx]
-            for i, ins in enumerate(propagated):
-                result.insert(idx + i, ins)
+            result[idx : idx + 1] = propagated
+            _forward_push_value(ins, propagated, result[idx + len(propagated) :])
             idx = idx + len(propagated) - 1
         idx = idx + 1
     return result
+
+
+def _forward_push_value(call: Operation, lowered: list[Operation], later: list[Operation]) -> None:
+    """Use the value of a lowered array push wherever the result of the call is used.
+
+    ``push()`` evaluates to a reference to the new element (the lvalue of the Index of the
+    lowering), so that ``arr.push() = v`` writes into the array. Before solc 0.6,
+    ``push(v)`` evaluates to the new length (the lvalue of the Binary of the lowering).
+    """
+    if not isinstance(call, HighLevelCall) or call.function_name != "push":
+        return
+    result = call.lvalue
+    if result is None:
+        return
+    value_kind = Binary if call.arguments else Index
+    value = next(ir.lvalue for ir in lowered if isinstance(ir, value_kind))
+    assert value is not None
+    for ir in later:
+        _replace_in_operation(ir, result, value)
 
 
 def _bytecode_constant(bytecode: str | None) -> Constant:
@@ -1609,15 +1627,6 @@ def convert_to_push_set_val(
             assign_value = pushed_value
 
         ir_assign_value = Assignment(element_to_add, assign_value, assign_value.type)
-        ir_assign_value.set_expression(ir.expression)
-        ir_assign_value.set_node(ir.node)
-        ret.append(ir_assign_value)
-    else:
-        new_element = ir.lvalue
-        # Checked by Assignment
-        assert isinstance(new_element, LVALUE)
-        new_element.set_type(new_type)
-        ir_assign_value = Assignment(new_element, element_to_add, new_type)
         ir_assign_value.set_expression(ir.expression)
         ir_assign_value.set_node(ir.node)
         ret.append(ir_assign_value)
