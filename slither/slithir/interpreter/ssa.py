@@ -101,6 +101,20 @@ def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> N
     frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
 
 
+def storage_changed(interp: "Interpreter", frame: Frame) -> None:
+    """Record the storage in every state version, after code outside the frame changed it.
+
+    A constructor stops after its base constructor calls, whose arguments it evaluates, and
+    resumes once the base constructors ran: the state versions those calls define (and the
+    ones before them, which are no longer read) hold the storage the bases left.
+    """
+    variables = {v.canonical_name: v for v in frame.instance.contract.state_variables}
+    for key in list(frame.versions):
+        name = key[0]
+        if isinstance(name, str) and name in variables:
+            frame.versions[key] = interp.read_state(frame, variables[name])
+
+
 def write_version(interp: "Interpreter", frame: Frame, var: SSAVariable, value: Value) -> None:
     if isinstance(var, StateIRVariable):
         interp.write_state(frame, var.non_ssa_version, value)

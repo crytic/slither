@@ -342,9 +342,25 @@ class Interpreter:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
-        start: Node | None = None,
     ) -> list[Value]:
-        """Run function from its entry point, or from start (a node of its CFG)."""
+        frame = self.enter(function, args, instance, message, placeholder)
+        function = frame.function
+        if self.vyper and has_lock(function):
+            with reentrancy_lock(self.world, instance.address, function):
+                self.run(frame, function.entry_point)
+        else:
+            self.run(frame, function.entry_point)
+        return self.results(frame)
+
+    def enter(
+        self,
+        function: Function,
+        args: Sequence[Value],
+        instance: ContractInstance,
+        message: Message,
+        placeholder: Callable[[], None] | None = None,
+    ) -> Frame:
+        """The frame of a call of `function`, with its arguments, before it runs."""
         function = self.resolve(function, instance.contract)
         if not function.is_implemented:
             raise InterpreterError(f"call to unimplemented function {function.canonical_name}")
@@ -356,12 +372,7 @@ class Interpreter:
             frame.arguments[param] = frame.variables[param]
         for ret in function.returns:
             frame.variables[ret] = self.initial_local(ret)
-        if self.vyper and has_lock(function):
-            with reentrancy_lock(self.world, instance.address, function):
-                self.run(frame, start or function.entry_point)
-        else:
-            self.run(frame, start or function.entry_point)
-        return self.results(frame)
+        return frame
 
     def results(self, frame: Frame) -> list[Value]:
         returns = frame.function.returns
@@ -377,15 +388,25 @@ class Interpreter:
             self.local_value(frame, ret, value) for ret, value in zip(returns, values, strict=True)
         ]
 
-    def run(self, frame: Frame, node: Node | None, pred: Node | None = None) -> None:
-        """Run from `node` (entered from `pred`, whose jump arguments SSA mode binds)."""
+    def run(
+        self,
+        frame: Frame,
+        node: Node | None,
+        pred: Node | None = None,
+        until: Node | None = None,
+    ) -> Node | None:
+        """Run from `node` (entered from `pred`, whose jump arguments SSA mode binds).
+
+        The run stops before `until`; it returns the last node it ran.
+        """
         from slither.slithir.interpreter.operations import step_node
         from slither.slithir.interpreter.ssa import bind_block_arguments
 
-        while node is not None and not frame.stopped:
+        while node is not None and node is not until and not frame.stopped:
             if frame.ssa and pred is not None:
                 bind_block_arguments(self, frame, pred, node)
             pred, node = node, step_node(self, frame, node)
+        return pred
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         from slither.slithir.interpreter.operations import execute_operation
@@ -411,27 +432,13 @@ class Interpreter:
             if constructor is not None:
                 self.call(constructor, args, instance, message)
             return
-        base_args = self.base_constructor_args(instance, args, message)
+        started = self.start_constructors(instance, args, message)
         initializer = contract.get_function_from_signature("slitherConstructorVariables()")
         for current in [*reversed(contract.inheritance), contract]:
             if initializer is not None:
                 self.run_initializers(instance, initializer, current, message)
-            constructor = self.declared_constructor(contract, current)
-            if constructor is None:
-                continue
-            current_args = base_args.get(current)
-            if current_args is None:
-                if constructor.parameters:
-                    raise InterpreterError(f"no arguments for the {current.name} constructor")
-                current_args = []
-            calls = constructor.explicit_base_constructor_calls_statements
-            if not calls:
-                self.call(constructor, current_args, instance, message)
-                continue
-            # The arguments of the base constructor calls are already evaluated
-            last_call = calls[-1].nodes[-1]
-            if last_call.sons:
-                self.call(constructor, current_args, instance, message, start=last_call.sons[0])
+            if current in started:
+                self.finish_constructor(*started[current])
 
     def declared_constructor(self, contract: Contract, declarer: Contract) -> Function | None:
         for function in contract.functions:
@@ -452,33 +459,56 @@ class Interpreter:
             for ir in node.irs:
                 self.execute(frame, ir)
 
-    def base_constructor_args(
+    def start_constructors(
         self, instance: ContractInstance, args: list[Value], message: Message
-    ) -> dict[Contract, list[Value]]:
-        """The arguments of every constructor, evaluated as solc does before any constructor runs.
+    ) -> dict[Contract, tuple[Frame, Node | None, Node | None]]:
+        """Evaluate the arguments of every constructor, as solc does before any constructor runs.
 
-        Following the linearization from the most derived contract, each constructor evaluates
-        the arguments it gives to base constructors (its base constructor calls, which include
-        the arguments of the inheritance list), with its own arguments known by then.
+        Following the linearization from the most derived contract, each constructor runs its
+        base constructor calls (which include the arguments of the inheritance list), with its
+        own arguments known by then; the calls only record the arguments. Each constructor stops
+        at its body: the result gives its frame, the node to resume from and the node it stopped
+        after (None when it has not started).
         """
         contract = instance.contract
-        result: dict[Contract, list[Value]] = {contract: args}
+        args_of: dict[Contract, list[Value]] = {contract: args}
+        started: dict[Contract, tuple[Frame, Node | None, Node | None]] = {}
         for current in [contract, *contract.inheritance]:
             constructor = self.declared_constructor(contract, current)
-            if constructor is None or current not in result:
+            if constructor is None:
                 continue
-            frame = Frame(constructor, instance, message)
-            for param, arg in zip(constructor.parameters, result[current], strict=True):
-                self.write_local(frame, param, arg)
+            current_args = args_of.get(current)
+            if current_args is None:
+                if constructor.parameters:
+                    raise InterpreterError(f"no arguments for the {current.name} constructor")
+                current_args = []
+            frame = self.enter(constructor, current_args, instance, message)
+            calls = constructor.explicit_base_constructor_calls_statements
+            if not calls:
+                started[current] = (frame, frame.function.entry_point, None)
+                continue
+            last_call = calls[-1].nodes[-1]
+            body = last_call.sons[0] if last_call.sons else None
             collected: dict[object, list[Value]] = {}
             frame.base_constructor_args = collected
-            for statement in constructor.explicit_base_constructor_calls_statements:
-                for ir in statement.nodes[-1].irs:
-                    self.execute(frame, ir)
+            stopped_after = self.run(frame, frame.function.entry_point, until=body)
+            frame.base_constructor_args = None
+            started[current] = (frame, body, stopped_after)
             for base, values in collected.items():
                 if isinstance(base, Contract):
-                    result.setdefault(base, values)
-        return result
+                    args_of.setdefault(base, values)
+        return started
+
+    def finish_constructor(self, frame: Frame, start: Node | None, pred: Node | None) -> None:
+        """Run the rest of a constructor that start_constructors started."""
+        if start is None:
+            return
+        if frame.ssa and pred is not None:
+            from slither.slithir.interpreter.ssa import storage_changed
+
+            # The base constructors ran since the frame stopped
+            storage_changed(self, frame)
+        self.run(frame, start, pred)
 
     # Variables ---------------------------------------------------------------------------
 

@@ -72,3 +72,24 @@ def test_ir_gaps_match_evm(version: str, via_ir: bool, solc_binary_path) -> None
     assert len(reports) == 8
     for report in reports:
         assert report.status == "ok", report
+
+
+def test_ir_gaps_match_evm_in_ssa_mode(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = TEST_DATA / "ir_gaps.sol"
+    reports = run_file(path, "0.8.28", seed=5, transactions=60, via_ir=True, ssa=True)
+    assert len(reports) == 8
+    for report in reports:
+        assert report.status == "ok", report
+
+
+@pytest.mark.parametrize("ssa", [False, True])
+@pytest.mark.parametrize(("version", "via_ir"), [("0.8.28", True), ("0.6.12", False)])
+def test_constructors_match_evm(version: str, via_ir: bool, ssa: bool, solc_binary_path) -> None:
+    """Base constructor calls over several nodes, resumed in the constructor's own frame."""
+    solc_binary_path(version)
+    path = TEST_DATA / "constructors.sol"
+    reports = run_file(path, version, seed=3, transactions=30, via_ir=via_ir, ssa=ssa)
+    assert {r.contract for r in reports} == {"Plain", "Small", "Guarded", "Outer"}
+    for report in reports:
+        assert report.status == "ok", report
