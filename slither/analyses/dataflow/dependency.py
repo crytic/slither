@@ -103,6 +103,7 @@ class DependencyDriver:
     # region calls
 
     def analyze(self, function: Function) -> Replay:
+        """The final pass over `function`'s fixpoint, computing its summary if needed."""
         if function not in self.results:
             self.engine.summary(function)
         return self.results[function]
@@ -110,6 +111,7 @@ class DependencyDriver:
     def apply_call(
         self, caller: FunctionDependency, ir: InternalCall | LibraryCall, work: Work
     ) -> None:
+        """Instantiate the callee's summary at `ir`: bind its result and apply its writes."""
         callee = ir.function
         if not isinstance(callee, Function):
             return
@@ -184,6 +186,7 @@ class DependencyDriver:
                 replay.edges.append(FlowEdge(returned, lvalue, ir, "return"))
 
     def formals(self, callee: Function) -> frozenset[Formal]:
+        """The formals (with their paths) that `callee`'s results mention."""
         cached = self._formals.get(callee)
         if cached is not None:
             return cached
@@ -197,6 +200,7 @@ class DependencyDriver:
         return result
 
     def returned_variables(self, function: Function) -> list[Variable]:
+        """The SSA variables `function` returns."""
         cached = self._returned.get(function)
         if cached is None:
             cached: list[Variable] = [
@@ -268,6 +272,7 @@ class _Instance:
 
 
 def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:
+    """Replace the formals of `binding` in `deps` by what they are bound to."""
     if not binding:
         return deps
     result: set[Dep] = set()

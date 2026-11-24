@@ -180,5 +180,6 @@ def _direct_sources(
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:
+    """The driver of the context-sensitive analysis, if it ran on `compilation_unit`."""
     driver = compilation_unit.context.get(KEY_DRIVER)
     return driver if isinstance(driver, DependencyDriver) else None
