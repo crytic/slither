@@ -761,9 +761,13 @@ _VARIABLE_ANNOTATION_KINDS = {"OverrideSpecifier", "StructuredDocumentation"}
 
 def _variable_type_and_value(raw: JsonDict) -> tuple[n.TypeName | None, n.Expression | None]:
     """The type name, omitted for "var" declarations, followed by the value if any."""
-    children = [c for c in _children(raw) if _kind(c) not in _VARIABLE_ANNOTATION_KINDS]
-    type_names = [c for c in children if _kind(c) in _TYPE_NAME_KINDS]
-    values = [c for c in children if _kind(c) not in _TYPE_NAME_KINDS]
+    type_names: list[JsonDict] = []
+    values: list[JsonDict] = []
+    for child in _children(raw):
+        if _kind(child) in _TYPE_NAME_KINDS:
+            type_names.append(child)
+        elif _kind(child) not in _VARIABLE_ANNOTATION_KINDS:
+            values.append(child)
     if len(type_names) > 1 or len(values) > 1:
         raise ParsingError(f"Unexpected solc AST: {describe(raw)} has too many children")
     type_name = convert_type_name(type_names[0]) if type_names else None
