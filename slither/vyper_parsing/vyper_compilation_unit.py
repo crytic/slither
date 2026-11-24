@@ -260,10 +260,7 @@ class VyperCompilationUnit:
                 func.generate_slithir_and_analyze()
             contract.convert_expression_to_slithir_ssa()
 
-        self._compilation_unit.propagate_function_calls()
-        for contract in self._compilation_unit.contracts:
-            contract.fix_phi()
-            contract.update_read_write_using_ssa()
+        self._compilation_unit.finish_ssa()
 
 
 __all__ = ["MIN_VYPER_VERSION", "VyperCompilationUnit"]
