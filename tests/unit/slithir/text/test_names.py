@@ -3,12 +3,15 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
+import pytest
+
 from slither import Slither
 from slither.slithir.text import (
     build_compilation_unit,
     compare_compilation_units,
     print_compilation_unit,
 )
+from slither.slithir.text.printer import IRTextPrintError, format_operand, function_ref
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
@@ -33,3 +36,29 @@ def test_identifiers_starting_with_dollar_round_trip(
             rebuilt = build_compilation_unit(text)
             assert compare_compilation_units(unit, rebuilt, ssa=True) == []
             assert print_compilation_unit(rebuilt, ssa=ssa) == text
+
+
+QUOTED = """slithir 1
+compiler solidity "0.8.28"
+
+contract C {
+    enum E { "a b", c }
+    state "x y": uint256 internal
+    function "f g"() public {
+        entry 0
+        node 0 ENTRYPOINT
+    }
+}
+"""
+
+
+def test_quoted_declaration_names_round_trip() -> None:
+    assert print_compilation_unit(build_compilation_unit(QUOTED)) == QUOTED
+
+
+def test_unquotable_names_in_references_are_rejected() -> None:
+    contract = build_compilation_unit(QUOTED).contracts[0]
+    with pytest.raises(IRTextPrintError, match="'x y' cannot be written"):
+        format_operand(contract.state_variables[0])
+    with pytest.raises(IRTextPrintError, match="'f g' cannot be written"):
+        function_ref(contract.functions[0])

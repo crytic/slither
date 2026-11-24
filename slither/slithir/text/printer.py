@@ -87,7 +87,7 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.operations.codesize import CodeSize
-from slither.slithir.text.lexer import quote_name
+from slither.slithir.text.lexer import is_plain_identifier, quote_name
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -211,9 +211,16 @@ def _parameter_types(parameters: Sequence[Variable]) -> str:
     return "(" + ",".join(format_type(p.type) for p in parameters) + ")"
 
 
+def _dotted_part(name: str) -> str:
+    """A part of a dotted reference (C.f, @C.x), which cannot be quoted."""
+    if not is_plain_identifier(name):
+        raise IRTextPrintError(f"{name!r} cannot be written in a dotted reference")
+    return name
+
+
 def function_ref(function: Function) -> str:
     """Reference to a function: [Contract[:Declarer].]scope.name(param types)."""
-    path = [quote_name(part) for part in [*function.internal_scope, function.name]]
+    path = [_dotted_part(part) for part in [*function.internal_scope, function.name]]
     if isinstance(function, FunctionContract):
         owner = contract_text_name(function.contract)
         if function.contract_declarer is not function.contract:
@@ -277,7 +284,7 @@ def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
 
 
 def _format_state(variable: StateVariable) -> str:
-    name = f"@{contract_text_name(variable.contract)}.{quote_name(variable.name or '')}"
+    name = f"@{contract_text_name(variable.contract)}.{_dotted_part(variable.name or '')}"
     if isinstance(variable, StateIRVariable):
         name += f"#{variable.index}"
     return name
@@ -810,6 +817,11 @@ def _struct(structure: Structure) -> str:
     return f"struct {quote_name(structure.name)} {{ {fields} }}"
 
 
+def _enum(enum: Enum) -> str:
+    values = ", ".join(quote_name(v) for v in enum.values)
+    return f"enum {quote_name(enum.name)} {{ {values} }}"
+
+
 def _event(event: Event) -> str:
     params = ", ".join(
         format_variable_declaration(e) + (" indexed" if e.indexed else "") for e in event.elems
@@ -838,7 +850,7 @@ def _common_declarations(
 ) -> list[str]:
     lines = [f"type {quote_name(a.name)} is {format_type(a.underlying_type)}" for a in aliases]
     lines += [_struct(s) for s in structures]
-    lines += [f"enum {quote_name(e.name)} {{ {', '.join(e.values)} }}" for e in enums]
+    lines += [_enum(e) for e in enums]
     lines += [_event(e) for e in events]
     lines += [f"error {quote_name(e.name)}{_format_parameters(e.parameters)}" for e in errors]
     return lines
