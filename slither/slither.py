@@ -141,7 +141,7 @@ class Slither(SlitherCore):
             if compilation_unit_slither.is_vyper:
                 vyper_parser = VyperCompilationUnit(compilation_unit_slither)
                 for path, ast in compilation_unit.asts.items():
-                    vyper_parser.parse_module(ast["ast"], path)
+                    vyper_parser.parse_module(ast["ast"], path, ast.get("layout"))
                 self._parsers.append(vyper_parser)
             else:
                 # Solidity specific

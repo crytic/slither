@@ -377,6 +377,15 @@ class SlitherCompilationUnit(Context):
             else:
                 offset += size
 
+    def set_storage_slot(
+        self, contract: Contract, var: StateVariable, slot: int, offset: int
+    ) -> None:
+        """Record the slot of var in contract, for compilers that report the layout (Vyper)."""
+        layouts = (
+            self._persistent_storage_layouts if var.is_stored else self._transient_storage_layouts
+        )
+        layouts.setdefault(contract.name, {})[var.canonical_name] = (slot, offset)
+
     def storage_layout_of(self, contract: Contract, var: StateVariable) -> tuple[int, int]:
         if var.is_stored:
             return self._persistent_storage_layouts[contract.name][var.canonical_name]

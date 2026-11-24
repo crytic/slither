@@ -78,6 +78,7 @@ class VyperCompilationUnit:
     _function_parsers: dict[FunctionContract, FunctionVyper] = field(default_factory=dict)
     _interface_functions: dict[tuple[DeclRef, int], FunctionContract] = field(default_factory=dict)
     _modules_by_path: dict[str, ContractVyper] = field(default_factory=dict)
+    _layouts: dict[Contract, dict[str, Any]] = field(default_factory=dict)
     _next_contract_id: int = 0
 
     def __post_init__(self) -> None:
@@ -160,7 +161,9 @@ class VyperCompilationUnit:
                 return declaration
         return None
 
-    def parse_module(self, raw: dict[str, Any], filename: str) -> None:
+    def parse_module(
+        self, raw: dict[str, Any], filename: str, layout: dict[str, Any] | None = None
+    ) -> None:
         source_id = int(raw.get("source_id", 0))
         core = self._compilation_unit.core
         if source_id < 0:
@@ -180,6 +183,8 @@ class VyperCompilationUnit:
         contract = Contract(self._compilation_unit, scope)
         contract.set_offset(module.src, self._compilation_unit)
         parser = ContractVyper(self, contract, module)
+        if layout is not None:
+            self._layouts[contract] = layout
         self._modules_by_source_id[source_id] = parser
         for path in (module.path, module.resolved_path, filename):
             self._modules_by_path[path] = parser
@@ -221,7 +226,32 @@ class VyperCompilationUnit:
 
         self._convert_to_slithir()
         compute_dependency(self._compilation_unit)
+        for contract, layout in self._layouts.items():
+            self._set_storage_layout(
+                contract, self._underlying_contract_to_parser[contract], layout
+            )
         self._analyzed = True
+
+    def _set_storage_layout(
+        self, contract: Contract, module: ContractVyper, layout: dict[str, Any]
+    ) -> None:
+        """Record the slots of the compiler's layout (``vyper -f layout``)."""
+        for section in ("storage_layout", "transient_storage_layout"):
+            self._set_slots(contract, module, layout.get(section, {}))
+
+    def _set_slots(self, contract: Contract, module: ContractVyper, slots: dict[str, Any]) -> None:
+        for name, entry in slots.items():
+            if not isinstance(entry, dict):
+                continue
+            if "slot" in entry:
+                variable = module.own_state_variables().get(name)
+                if variable is not None:
+                    self._compilation_unit.set_storage_slot(contract, variable, entry["slot"], 0)
+                continue
+            # The storage of an initialized module, named by its import alias
+            imported = module.imported.get(name)
+            if imported is not None:
+                self._set_slots(contract, imported, entry)
 
     def _convert_to_slithir(self) -> None:
         for contract in self._compilation_unit.contracts:

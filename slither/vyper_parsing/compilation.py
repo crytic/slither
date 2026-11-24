@@ -39,6 +39,7 @@ _OUTPUT_FORMATS = (
     "source_map_runtime",
     "devdoc",
     "userdoc",
+    "layout",
 )
 
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)((?:a|b|rc)\d+)?")
@@ -174,6 +175,8 @@ class VyperPlatform(VyperStandardJson):
         annotated = outputs["annotated_ast"]
         main_ast: dict[str, Any] = annotated["ast"]
         filename = _register_module(compilation_unit, crytic_compile, main_ast)
+        # Vyper does not pack storage: the layout comes from the compiler
+        compilation_unit.create_source_unit(filename).ast["layout"] = outputs["layout"]
         for module_ast in annotated.get("imports", []):
             _register_module(compilation_unit, crytic_compile, module_ast)
 

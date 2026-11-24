@@ -321,6 +321,11 @@ def test_module_inclusion(modules: Slither) -> None:
         "main.total",
         "lib.counter",
     ]
+    # The slots are the ones the compiler reports (Vyper does not pack storage)
+    layout = [
+        main.compilation_unit.storage_layout_of(main, v) for v in main.storage_variables_ordered
+    ]
+    assert layout == [(0, 0), (1, 0)]
 
 
 def test_module_internal_call(modules: Slither) -> None:
