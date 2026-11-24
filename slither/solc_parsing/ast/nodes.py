@@ -76,7 +76,6 @@ class Conditional(ExpressionNode):
 class TupleExpression(ExpressionNode):
     # None for an omitted component, as in "(a, , c) = f()"
     components: list[Expression | None]
-    is_inline_array: bool = False
 
 
 @dataclass(slots=True, kw_only=True)

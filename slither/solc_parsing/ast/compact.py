@@ -180,7 +180,6 @@ def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
         id=opt_int(raw, "id"),
         type_string=_type_string(raw),
         components=[None if c is None else convert_expression(c) for c in components],
-        is_inline_array=opt_bool(raw, "isInlineArray") or False,
     )
 
 
