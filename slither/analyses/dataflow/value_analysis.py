@@ -129,6 +129,29 @@ class ValueDriver:
             return None
         return analysis.value(var, before.values)
 
+    def value_in(self, node: Node, var: object) -> AbstractValue | None:
+        """Value of `var` when control reaches `node`; None if it is unreachable."""
+        function = node.function
+        if not isinstance(function, Function):
+            return TOP
+        analysis, solution = self.analyze(function)
+        state = solution.state_in(node)
+        return None if state is None else analysis.value(var, state.values)
+
+    def value_after(self, node: Node, ir: Operation, var: object) -> AbstractValue | None:
+        """Value of `var` just after `ir` ran; None if the point is unreachable."""
+        irs = node.irs_ssa
+        position = next((i for i, op in enumerate(irs) if op is ir), None)
+        if position is None or position + 1 >= len(irs):
+            function = node.function
+            if not isinstance(function, Function):
+                return TOP
+            analysis, solution = self.analyze(function)
+            state = solution.state_in(node)
+            after = None if state is None else analysis.run(node, state, None)
+            return None if after is None else analysis.value(var, after.values)
+        return self.value_before(node, irs[position + 1], var)
+
     def apply_call(
         self, caller: FunctionValues, ir: InternalCall, values: dict[Variable, AbstractValue]
     ) -> dict[Variable, AbstractValue] | None:

@@ -1,0 +1,24 @@
+A.bad_compareWithState(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#63-67) uses ecrecover's result without a zero check:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(digest,v,r,s) == signerAddress) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#65)
+
+A.bad_withIF_noNonce(A.Info,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#54-60) verifies a signature without replay protection:
+	- receiver = ecrecover(bytes32,uint8,bytes32,bytes32)(data,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#57)
+
+A.bad_viewCompare(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#95-97) uses ecrecover's result without a zero check:
+	- ecrecover(bytes32,uint8,bytes32,bytes32)(digest,v,r,s) == signerAddress (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#96)
+
+A.bad_noSignerCheck_noNonce(A.Info,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#32-37) uses ecrecover's result without a zero check:
+	- mint(info.tokenId,receiver) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#36)
+
+A.bad_withRequire_noNonce(A.Info,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#46-52) verifies a signature without replay protection:
+	- receiver = ecrecover(bytes32,uint8,bytes32,bytes32)(data,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#49)
+
+A.bad_wrapper(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#70-74) uses ecrecover's result without a zero check:
+	- require(bool)(_recover(digest,v,r,s) == signerAddress) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#72)
+
+A.bad_noSignerCheck_noNonce(A.Info,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#32-37) verifies a signature without replay protection:
+	- receiver = ecrecover(bytes32,uint8,bytes32,bytes32)(data,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#35)
+
+A.bad_noSignerCheck_withNonce(A.Info,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#39-44) uses ecrecover's result without a zero check:
+	- mint(info.tokenId,receiver) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover.sol#43)
+
