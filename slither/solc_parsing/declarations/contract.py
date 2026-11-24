@@ -617,21 +617,8 @@ class ContractSolc(CallerContextExpression):
                 all_elements, getter_available
             )
 
-            # If there is a constructor in the functions
-            # We remove the previous constructor
-            # As only one constructor is present per contracts
-            #
-            # Note: contract.all_functions_called returns the constructors of the base contracts
-            has_constructor = False
             for element_parser in elements_no_params:
                 element_parser.analyze_params()
-                if element_parser.underlying_function.is_constructor:
-                    has_constructor = True
-
-            if has_constructor:
-                _accessible_functions = {
-                    k: v for (k, v) in accessible_elements.items() if not v.is_constructor
-                }
 
             for element_parser in elements_no_params:
                 element = element_parser.underlying_function
