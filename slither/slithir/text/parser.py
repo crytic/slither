@@ -478,6 +478,9 @@ class Parser:
             function.internal_scope = self._string_list()
         elif word == "from":
             function.declarer = self._expect_kind(TokenKind.IDENT, "a contract").text
+        elif word == "returns" and not function.returns:
+            # The printer writes returns right after the parameters; accept it anywhere
+            function.returns = self._declarations()
         else:
             raise self._error(f"unknown function attribute {word!r}")
 

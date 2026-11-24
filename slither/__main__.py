@@ -23,6 +23,7 @@ from slither.detectors.abstract_detector import AbstractDetector, DetectorClassi
 from slither.exceptions import SlitherException
 from slither.printers import all_printers
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.slithir.text.builder import SLITHIR_EXTENSION
 from slither.slither import Slither
 from slither.utils.colors import red, set_colorization_enabled
 from slither.utils.command_line import (
@@ -925,6 +926,16 @@ def main_impl(
                 results_detectors += results_detectors_tmp
                 results_printers += results_printers_tmp
                 slither_instances.append(slither_instance)
+
+        # SlithIR text is loaded without compilation
+        elif filename.endswith(SLITHIR_EXTENSION):
+            (
+                slither_instance,
+                results_detectors,
+                results_printers,
+                number_contracts,
+            ) = process_single(filename, args, detector_classes, printer_classes)
+            slither_instances = [slither_instance]
 
         # Rely on CryticCompile to discern the underlying type of compilations.
         else:

@@ -54,6 +54,7 @@ from slither.slithir.text.syntax import (
 )
 
 SUPPORTED_VERSION = 1
+SLITHIR_EXTENSION = ".slithir"
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
 
 
