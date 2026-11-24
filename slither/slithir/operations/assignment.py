@@ -14,7 +14,8 @@ class Assignment(OperationWithLValue):
         self,
         left_variable: LVALUE,
         right_variable: RVALUE | Function | TupleVariable,
-        variable_return_type: Type,
+        # str: the typeString from the solc/yul AST parsers
+        variable_return_type: Type | list[Type] | Function | str | None,
     ) -> None:
         assert is_valid_lvalue(left_variable)
         assert is_valid_rvalue(right_variable) or isinstance(
@@ -22,7 +23,7 @@ class Assignment(OperationWithLValue):
         )
         super().__init__()
         self._variables = [left_variable, right_variable]
-        self._lvalue: LVALUE = left_variable
+        self._lvalue = left_variable
         self._rvalue: RVALUE | Function | TupleVariable = right_variable
         self._variable_return_type = variable_return_type
 
@@ -35,7 +36,7 @@ class Assignment(OperationWithLValue):
         return [self.rvalue]
 
     @property
-    def variable_return_type(self) -> Type:
+    def variable_return_type(self) -> Type | list[Type] | Function | str | None:
         return self._variable_return_type
 
     @property

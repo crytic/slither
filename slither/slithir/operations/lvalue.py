@@ -1,5 +1,4 @@
-from typing import Any
-
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables import Variable
 from slither.slithir.operations.operation import Operation
 
@@ -19,9 +18,9 @@ class OperationWithLValue(Operation):
         return self._lvalue
 
     @lvalue.setter
-    def lvalue(self, lvalue: Variable) -> None:
+    def lvalue(self, lvalue: Variable | None) -> None:
         self._lvalue = lvalue
 
     @property
-    def used(self) -> list[Any | None]:
-        return self.read + [self.lvalue]
+    def used(self) -> list[SourceMapping | None]:
+        return [*self.read, self.lvalue]

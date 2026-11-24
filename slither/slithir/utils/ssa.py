@@ -56,6 +56,8 @@ from slither.slithir.operations import (
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
+from slither.slithir.operations.phi import PhiRValue
+from slither.slithir.variables.variable import SlithIRVariable
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -122,26 +124,29 @@ def add_ssa_ir(
 
     if not function.is_implemented:
         return
+    entry_point = function.entry_point
+    if entry_point is None:
+        return
 
-    init_definition = {}
+    init_definition: dict[str, tuple[LocalVariable, Node]] = {}
     for v in function.parameters:
-        if v.name:
-            init_definition[v.name] = (v, function.entry_point)
-            function.entry_point.add_ssa_ir(Phi(LocalIRVariable(v), set()))
+        if v.name is not None and v.name != "":
+            init_definition[v.name] = (v, entry_point)
+            entry_point.add_ssa_ir(Phi(LocalIRVariable(v), set()))
 
     for v in function.returns:
-        if v.name:
-            init_definition[v.name] = (v, function.entry_point)
+        if v.name is not None and v.name != "":
+            init_definition[v.name] = (v, entry_point)
 
     # We only add phi function for state variable at entry node if
     # The state variable is used
     # And if the state variables is written in another function (otherwise its stay at index 0)
     for _, variable_instance in all_state_variables_instances.items():
-        if is_used_later(function.entry_point, variable_instance):
+        if is_used_later(entry_point, variable_instance):
             # rvalues are fixed in solc_parsing.declaration.function
-            function.entry_point.add_ssa_ir(Phi(StateIRVariable(variable_instance), set()))
+            entry_point.add_ssa_ir(Phi(StateIRVariable(variable_instance), set()))
 
-    add_phi_origins(function.entry_point, init_definition, {})
+    add_phi_origins(entry_point, init_definition, {})
 
     for node in function.nodes:
         for variable, nodes in node.phi_origins_local_variables.values():
@@ -157,29 +162,31 @@ def add_ssa_ir(
             #    continue
             node.add_ssa_ir(Phi(StateIRVariable(variable), nodes))
 
-    init_local_variables_instances = {}
+    init_local_variables_instances: dict[str, LocalIRVariable] = {}
     for v in function.parameters:
-        if v.name:
+        if v.name is not None and v.name != "":
             new_var = LocalIRVariable(v)
             function.add_parameter_ssa(new_var)
             if new_var.is_storage:
                 fake_variable = LocalIRVariable(v)
-                fake_variable.name = "STORAGE_" + fake_variable.name
+                fake_name = "STORAGE_" + v.name
+                fake_variable.name = fake_name
                 fake_variable.set_location("reference_to_storage")
                 new_var.refers_to = {fake_variable}
-                init_local_variables_instances[fake_variable.name] = fake_variable
+                init_local_variables_instances[fake_name] = fake_variable
             init_local_variables_instances[v.name] = new_var
 
     for v in function.returns:
-        if v.name:
+        if v.name is not None and v.name != "":
             new_var = LocalIRVariable(v)
             function.add_return_ssa(new_var)
             if new_var.is_storage:
                 fake_variable = LocalIRVariable(v)
-                fake_variable.name = "STORAGE_" + fake_variable.name
+                fake_name = "STORAGE_" + v.name
+                fake_variable.name = fake_name
                 fake_variable.set_location("reference_to_storage")
                 new_var.refers_to = {fake_variable}
-                init_local_variables_instances[fake_variable.name] = fake_variable
+                init_local_variables_instances[fake_name] = fake_variable
             init_local_variables_instances[v.name] = new_var
 
     all_init_local_variables_instances = dict(init_local_variables_instances)
@@ -193,7 +200,7 @@ def add_ssa_ir(
     )
 
     generate_ssa_irs(
-        function.entry_point,
+        entry_point,
         dict(init_local_variables_instances),
         all_init_local_variables_instances,
         dict(init_state_variables_instances),
@@ -203,7 +210,7 @@ def add_ssa_ir(
     )
 
     fix_phi_rvalues_and_storage_ref(
-        function.entry_point,
+        entry_point,
         dict(init_local_variables_instances),
         all_init_local_variables_instances,
         dict(init_state_variables_instances),
@@ -275,8 +282,8 @@ def generate_ssa_irs(
         if new_ir:
             node.add_ssa_ir(new_ir)
 
-            if isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)):
-                if isinstance(ir, LibraryCall):
+            if isinstance(new_ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)):
+                if isinstance(new_ir, LibraryCall):
                     continue
                 for variable in all_state_variables_instances.values():
                     if not is_used_later(node, variable):
@@ -289,7 +296,8 @@ def generate_ssa_irs(
                     # rvalues are fixed in solc_parsing.declaration.function
                     node.add_ssa_ir(phi_ir)
 
-            if isinstance(new_ir, (Assignment, Binary)):
+            # Binary has no rvalue (and its lvalue is never a storage pointer)
+            if isinstance(new_ir, Assignment):
                 if isinstance(new_ir.lvalue, LocalIRVariable):
                     if new_ir.lvalue.is_storage:
                         if isinstance(new_ir.rvalue, ReferenceVariable):
@@ -302,7 +310,10 @@ def generate_ssa_irs(
                         # such low level manipulation
                         # However we could extend our storage model to do so in the future
                         elif not isinstance(new_ir.rvalue, (Constant, TopLevelVariable)):
-                            new_ir.lvalue.add_refers_to(new_ir.rvalue)
+                            rvalue = new_ir.rvalue
+                            # Checked in add_refers_to
+                            assert isinstance(rvalue, (SlithIRVariable, TemporaryVariable))
+                            new_ir.lvalue.add_refers_to(rvalue)
 
     for succ in node.dominator_successors:
         generate_ssa_irs(
@@ -340,19 +351,19 @@ def last_name(
     var: StateIRVariable | LocalIRVariable,
     init_vars: dict[str, LocalIRVariable],
 ) -> StateIRVariable | LocalIRVariable:
-    candidates = []
+    candidates: list[StateIRVariable | LocalIRVariable] = []
     # Todo optimize by creating a variables_ssa_written attribute
     for ir_ssa in n.irs_ssa:
         if isinstance(ir_ssa, OperationWithLValue):
             lvalue = ir_ssa.lvalue
             while isinstance(lvalue, ReferenceVariable):
                 lvalue = lvalue.points_to
-            if lvalue and lvalue.name == var.name:
+            if isinstance(lvalue, (StateIRVariable, LocalIRVariable)) and lvalue.name == var.name:
                 candidates.append(lvalue)
     if n.variable_declaration and n.variable_declaration.name == var.name:
         candidates.append(LocalIRVariable(n.variable_declaration))
     if n.type == NodeType.ENTRYPOINT:
-        if var.name in init_vars:
+        if var.name is not None and var.name in init_vars:
             candidates.append(init_vars[var.name])
     assert candidates
     return max(candidates, key=lambda v: v.index)
@@ -425,10 +436,12 @@ def update_lvalue(
                     lvalue = lvalue.points_to
         if isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
             if isinstance(lvalue, LocalIRVariable):
+                lvalue_name = lvalue.name
+                assert lvalue_name is not None
                 new_var = LocalIRVariable(lvalue)
-                new_var.index = all_local_variables_instances[lvalue.name].index + 1
-                all_local_variables_instances[lvalue.name] = new_var
-                local_variables_instances[lvalue.name] = new_var
+                new_var.index = all_local_variables_instances[lvalue_name].index + 1
+                all_local_variables_instances[lvalue_name] = new_var
+                local_variables_instances[lvalue_name] = new_var
             else:
                 new_var = StateIRVariable(lvalue)
                 new_var.index = all_state_variables_instances[lvalue.canonical_name].index + 1
@@ -462,11 +475,13 @@ def initiate_all_local_variables_instances(
 ) -> None:
     for node in nodes:
         if node.variable_declaration:
+            name = node.variable_declaration.name
+            assert name is not None
             new_var = LocalIRVariable(node.variable_declaration)
-            if new_var.name in all_local_variables_instances:
-                new_var.index = all_local_variables_instances[new_var.name].index + 1
-            local_variables_instances[node.variable_declaration.name] = new_var
-            all_local_variables_instances[node.variable_declaration.name] = new_var
+            if name in all_local_variables_instances:
+                new_var.index = all_local_variables_instances[name].index + 1
+            local_variables_instances[name] = new_var
+            all_local_variables_instances[name] = new_var
 
 
 # endregion
@@ -487,14 +502,16 @@ def fix_phi_rvalues_and_storage_ref(
 ) -> None:
     for ir in node.irs_ssa:
         if isinstance(ir, (Phi)) and not ir.rvalues:
-            variables = [
-                last_name(dst, ir.lvalue, init_local_variables_instances) for dst in ir.nodes
+            phi_lvalue = ir.lvalue
+            assert isinstance(phi_lvalue, (StateIRVariable, LocalIRVariable))
+            variables: list[PhiRValue] = [
+                last_name(dst, phi_lvalue, init_local_variables_instances) for dst in ir.nodes
             ]
             ir.rvalues = variables
         if isinstance(ir, (Phi, PhiCallback)):
             if isinstance(ir.lvalue, LocalIRVariable):
                 if ir.lvalue.is_storage:
-                    l = [v.refers_to for v in ir.rvalues]
+                    l = [v.refers_to for v in ir.rvalues if isinstance(v, LocalIRVariable)]
                     l = [item for sublist in l for item in sublist]
                     ir.lvalue.refers_to = set(l)
 
@@ -539,7 +556,7 @@ def add_phi_origins(
     # That might work for this used, but could create collision for other uses
     local_variables_definition = dict(
         local_variables_definition,
-        **{v.name: (v, node) for v in node.local_variables_written},
+        **{v.name: (v, node) for v in node.local_variables_written if v.name is not None},
     )
     state_variables_definition = dict(
         state_variables_definition,
@@ -549,6 +566,7 @@ def add_phi_origins(
     # For unini variable declaration
     if (
         node.variable_declaration
+        and node.variable_declaration.name is not None
         and node.variable_declaration.name not in local_variables_definition
     ):
         local_variables_definition[node.variable_declaration.name] = (
@@ -647,7 +665,7 @@ def get(
     return variable
 
 
-def get_variable(ir: Operation, f: Callable, *instances):
+def get_variable(ir: Operation, f: Callable[[Any], Any], *instances: Any) -> Any:
     variable = f(ir)
     variable = get(variable, *instances)
     return variable
@@ -671,9 +689,9 @@ def get_arguments(ir: Call, *instances) -> list[Any]:
 
 def get_rec_values(
     ir: InitArray | Return | NewArray,
-    f: Callable,
-    *instances,
-) -> list[Variable]:
+    f: Callable[[Any], Any],
+    *instances: Any,
+) -> list[Any]:
     # Use by InitArray and NewArray
     # Potential recursive array(s)
     ori_init_values = f(ir)
@@ -750,7 +768,9 @@ def copy_ir(ir: Operation, *instances) -> Operation:
         init_values = get_rec_values(ir, lambda x: x.init_values, *instances)
         return InitArray(init_values, lvalue)
     if isinstance(ir, InternalCall):
-        function = ir.function
+        function: Function | tuple[str | Constant, str] = (
+            ir.function if ir.function is not None else (ir.function_name, ir.contract_name)
+        )
         nbr_arguments = ir.nbr_arguments
         lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
         type_call = ir.type_call

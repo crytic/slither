@@ -20,7 +20,7 @@ class Constant(SlithIRVariable):
         self._original_value = val
         self._subdenomination = subdenomination
 
-        if subdenomination:
+        if subdenomination is not None and subdenomination != "":
             val = str(convert_subdenomination(val, subdenomination))
 
         if constant_type:
@@ -71,9 +71,19 @@ class Constant(SlithIRVariable):
         return self.value != other
 
     def __lt__(self, other: object) -> bool:
-        if not isinstance(other, (Constant, str)):
+        if isinstance(other, Constant):
+            other_value = other.value
+        elif isinstance(other, str):
+            other_value = other
+        else:
             raise NotImplementedError
-        return self.value < other  # type: ignore
+        value = self.value
+        if isinstance(value, str) and isinstance(other_value, str):
+            return value < other_value
+        # bool is a subclass of int
+        if isinstance(value, int) and isinstance(other_value, int):
+            return value < other_value
+        raise TypeError(f"'<' not supported between {value!r} and {other_value!r}")
 
     def __repr__(self) -> str:
         return f"{self.value!s}"

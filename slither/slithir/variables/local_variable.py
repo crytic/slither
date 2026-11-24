@@ -1,7 +1,8 @@
 from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.variable import SlithIRVariable
-from slither.slithir.variables.state_variable import StateIRVariable
+
+RefersTo = set[SlithIRVariable | TemporaryVariable] | list[SlithIRVariable | TemporaryVariable]
 
 
 class LocalIRVariable(LocalVariable, SlithIRVariable):
@@ -28,8 +29,9 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
         self._index = 0
 
         # Additional field
-        # points to state variables
-        self._refers_to: set[StateIRVariable] = set()
+        # points to state variables (or local/temporary variables, see add_refers_to)
+        # A set during the SSA generation, can be replaced by a list (see Function.fix_phi)
+        self._refers_to: RefersTo = set()
 
         # keep un-ssa version
         if isinstance(local_variable, LocalIRVariable):
@@ -46,7 +48,7 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
         self._index = idx
 
     @property
-    def refers_to(self):
+    def refers_to(self) -> RefersTo:
         """
         Return the alias for local variable that are storage pointers
         """
@@ -55,21 +57,24 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
         return set()
 
     @refers_to.setter
-    def refers_to(self, variables):
+    def refers_to(self, variables: RefersTo) -> None:
         self._refers_to = variables
 
     @property
     def non_ssa_version(self) -> LocalVariable:
         return self._non_ssa_version
 
-    def add_refers_to(self, variable: StateIRVariable) -> None:
+    def add_refers_to(self, variable: SlithIRVariable | TemporaryVariable) -> None:
         # It is a temporaryVariable if its the return of a new ..
         # ex: string[] memory dynargs = new string[](1);
         assert isinstance(variable, (SlithIRVariable, TemporaryVariable))
-        self._refers_to.add(variable)
+        if isinstance(self._refers_to, set):
+            self._refers_to.add(variable)
+        else:
+            self._refers_to.append(variable)
 
     @property
-    def ssa_name(self):
+    def ssa_name(self) -> str:
         if self.is_storage:
             return f"{self._name}_{self.index} (-> {[v.name for v in self.refers_to]})"
         return f"{self._name}_{self.index}"

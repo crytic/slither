@@ -112,13 +112,18 @@ class Binary(OperationWithLValue):
         assert is_valid_lvalue(result)
         assert isinstance(operation_type, BinaryType)
         super().__init__()
-        self._variables = [left_variable, right_variable]
+        self._variables: list[RVALUE | Function] = [left_variable, right_variable]
         self._type = operation_type
         self._lvalue = result
         if BinaryType.return_bool(operation_type):
             result.set_type(ElementaryType("bool"))
         else:
-            result.set_type(left_variable.type)
+            left_type = left_variable.type
+            # Only comparisons (bool result) can involve function references
+            assert not isinstance(left_type, Function), (
+                f"Unexpected function type for {left_variable}"
+            )
+            result.set_type(left_type)
 
     @property
     def read(self) -> list[RVALUE | LVALUE | Function]:
@@ -130,11 +135,11 @@ class Binary(OperationWithLValue):
 
     @property
     def variable_left(self) -> RVALUE | Function:
-        return self._variables[0]  # type: ignore
+        return self._variables[0]
 
     @property
     def variable_right(self) -> RVALUE | Function:
-        return self._variables[1]  # type: ignore
+        return self._variables[1]
 
     @property
     def type(self) -> BinaryType:

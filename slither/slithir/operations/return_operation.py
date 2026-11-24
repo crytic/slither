@@ -1,7 +1,6 @@
-from typing import Any
+from typing import Any, cast
 
 from slither.core.declarations import Function
-from slither.core.variables.variable import Variable
 from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.utils import is_valid_rvalue, RVALUE
 from slither.slithir.variables.tuple import TupleVariable
@@ -13,7 +12,9 @@ class Return(Operation):
     Only present as last operation in RETURN node
     """
 
-    def __init__(self, values: RVALUE | TupleVariable | Function | list[RVALUE] | None) -> None:
+    def __init__(
+        self, values: RVALUE | TupleVariable | Function | list[RVALUE | None] | None
+    ) -> None:
         # Note: Can return None
         # ex: return call()
         # where call() dont return
@@ -33,7 +34,10 @@ class Return(Operation):
             # Prior Solidity 0.5
             # return (0,)
             # was valid for returns(uint)
-            self._values = [v for v in values if v is not None]
+            # ty narrows to intersections like StateVariable & list[Unknown]; the
+            # non-list members of the union are not lists
+            values_list = cast("list[RVALUE | None]", values)
+            self._values = [v for v in values_list if v is not None]
             self._valid_value(self._values)
         super().__init__()
 
@@ -45,11 +49,11 @@ class Return(Operation):
         return True
 
     @property
-    def read(self) -> list[Variable]:
+    def read(self) -> list[RVALUE | TupleVariable | Function]:
         return self._unroll(self.values)
 
     @property
-    def values(self) -> list[Variable]:
+    def values(self) -> list[RVALUE | TupleVariable | Function]:
         return self._unroll(self._values)
 
     def __str__(self) -> str:

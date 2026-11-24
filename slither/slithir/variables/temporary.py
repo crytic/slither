@@ -32,5 +32,10 @@ class TemporaryVariable(Variable):
     def name(self) -> str:
         return f"TMP_{self.index}"
 
+    @name.setter
+    def name(self, name: str) -> None:
+        # The name is derived from the index
+        raise AttributeError(f"Cannot set the name of {type(self).__name__}")
+
     def __str__(self) -> str:
         return self.name

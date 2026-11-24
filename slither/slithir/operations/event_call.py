@@ -1,5 +1,6 @@
-from typing import Any
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue
 from slither.slithir.variables.constant import Constant
 
 
@@ -14,9 +15,9 @@ class EventCall(Call):
         return self._name
 
     @property
-    def read(self) -> list[Any]:
+    def read(self) -> list[CallArgumentValue]:
         return self._unroll(self.arguments)
 
-    def __str__(self):
+    def __str__(self) -> str:
         args = [str(a) for a in self.arguments]
         return f"Emit {self.name}({','.join(args)})"
