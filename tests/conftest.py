@@ -60,10 +60,13 @@ def solc_binary_path(shared_directory):
 @pytest.fixture
 def slither_from_solidity_source(solc_binary_path):
     @contextmanager
-    def inner(source_code: str, solc_version: str = "0.8.19", legacy: bool = False):
+    def inner(source_code: str, solc_version: str | None = None, legacy: bool = False):
         """Yields a Slither instance using source_code string and solc_version.
         Creates a temporary file and compiles with solc_version.
+        The legacy AST is not available from solc 0.8.0, so legacy defaults to solc 0.7.6.
         """
+        if solc_version is None:
+            solc_version = "0.7.6" if legacy else "0.8.19"
 
         fname = ""
         try:
@@ -71,7 +74,7 @@ def slither_from_solidity_source(solc_binary_path):
                 fname = f.name
                 f.write(source_code)
             solc_path = solc_binary_path(solc_version)
-            yield Slither(fname, solc=solc_path, force_legacy=legacy)
+            yield Slither(fname, solc=solc_path, solc_force_legacy_json=legacy)
         finally:
             Path(fname).unlink()
 
