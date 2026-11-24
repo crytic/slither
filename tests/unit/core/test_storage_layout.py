@@ -11,6 +11,11 @@ def test_storage_layout(solc_binary_path):
     _test_storage_layout(solc_binary_path, "0.8.10", "storage_layout-0.8.10.sol")
 
 
+def test_storage_layout_unpackable_arrays(solc_binary_path):
+    # address[3] needs 3 slots, uint24[21] needs 3, a single-member enum needs 1 byte
+    _test_storage_layout(solc_binary_path, "0.8.10", "storage_layout_arrays-0.8.10.sol")
+
+
 def test_custom_storage_layout(solc_binary_path):
     _test_storage_layout(solc_binary_path, "0.8.33", "storage_layout-0.8.33.sol")
 

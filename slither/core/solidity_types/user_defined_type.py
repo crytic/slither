@@ -37,7 +37,8 @@ class UserDefinedType(Type):
         if isinstance(self._type, Contract):
             return 20, False
         if isinstance(self._type, Enum):
-            return math.ceil(math.log2(len(self._type.values)) / 8), False
+            # Enums have at most 256 members and are stored as uint8
+            return 1, False
         if isinstance(self._type, Structure):
             # todo there's some duplicate logic here and slither_core, can we refactor this?
             slot = 0
