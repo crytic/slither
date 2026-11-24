@@ -101,3 +101,24 @@ def test_json_compilations_of_slithir_text(monkeypatch, tmp_path):
     assert results["success"] is True
     assert results["results"]["compilations"] == []
     assert results["results"]["detectors"][0]["check"] == "low-level-calls"
+
+
+class _NotADetector:
+    pass
+
+
+class _FakeEntryPoint:
+    name = "fake-plugin"
+
+    @staticmethod
+    def load():
+        return lambda: ([_NotADetector], [])
+
+
+def test_plugin_error_names_the_wrong_class(monkeypatch):
+    # The error message used to name None instead of the offending class
+    import slither.__main__ as slither_main
+
+    monkeypatch.setattr(slither_main.metadata, "entry_points", lambda group: [_FakeEntryPoint()])
+    with pytest.raises(ValueError, match="_NotADetector"):
+        slither_main.get_detectors_and_printers()

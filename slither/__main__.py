@@ -10,8 +10,8 @@ import pstats
 import sys
 import traceback
 from importlib import metadata
-from typing import Any
-from collections.abc import Sequence
+from typing import Any, TypeVar
+from collections.abc import Iterable, Sequence
 
 from crytic_compile import cryticparser, CryticCompile, is_supported
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
@@ -189,6 +189,37 @@ def _process(
 ###################################################################################
 
 
+_PluginClass = TypeVar("_PluginClass", AbstractDetector, AbstractPrinter)
+
+
+def _checked_plugin_classes(
+    entry_point: metadata.EntryPoint, classes: Iterable[object], base: type[_PluginClass]
+) -> list[type[_PluginClass]]:
+    """Check that a plugin returned subclasses of base (a list, a tuple, ...)"""
+    checked: list[type[_PluginClass]] = []
+    for cls in classes:
+        if not (isinstance(cls, type) and issubclass(cls, base)):
+            raise ValueError(
+                f"Error when loading plugin {entry_point}, {cls} is not a {base.__name__}"
+            )
+        checked.append(cls)
+    return checked
+
+
+def _plugin_detectors_and_printers() -> tuple[
+    list[type[AbstractDetector]], list[type[AbstractPrinter]]
+]:
+    """Detectors and printers of the installed plugins (slither_analyzer.plugin entry points)"""
+    detectors: list[type[AbstractDetector]] = []
+    printers: list[type[AbstractPrinter]] = []
+    for entry_point in metadata.entry_points(group="slither_analyzer.plugin"):
+        make_plugin = entry_point.load()
+        plugin_detectors, plugin_printers = make_plugin()
+        detectors += _checked_plugin_classes(entry_point, plugin_detectors, AbstractDetector)
+        printers += _checked_plugin_classes(entry_point, plugin_printers, AbstractPrinter)
+    return detectors, printers
+
+
 def get_detectors_and_printers() -> tuple[
     list[type[AbstractDetector]], list[type[AbstractPrinter]]
 ]:
@@ -198,27 +229,9 @@ def get_detectors_and_printers() -> tuple[
     printers_: list[object] = [getattr(all_printers, name) for name in dir(all_printers)]
     printers = [p for p in printers_ if isinstance(p, type) and issubclass(p, AbstractPrinter)]
 
-    # Handle plugins!
-    entry_points = metadata.entry_points(group="slither_analyzer.plugin")
-
-    for entry_point in entry_points:
-        make_plugin = entry_point.load()
-
-        plugin_detectors, plugin_printers = make_plugin()
-
-        detector = None
-        if not all(issubclass(detector, AbstractDetector) for detector in plugin_detectors):
-            raise ValueError(
-                f"Error when loading plugin {entry_point}, {detector} is not a detector"
-            )
-        printer = None
-        if not all(issubclass(printer, AbstractPrinter) for printer in plugin_printers):
-            raise ValueError(f"Error when loading plugin {entry_point}, {printer} is not a printer")
-
-        # We convert those to lists in case someone returns a tuple
-        # (the filters are always true after the checks above, they only narrow the types)
-        detectors += [d for d in plugin_detectors if issubclass(d, AbstractDetector)]
-        printers += [p for p in plugin_printers if issubclass(p, AbstractPrinter)]
+    plugin_detectors, plugin_printers = _plugin_detectors_and_printers()
+    detectors += plugin_detectors
+    printers += plugin_printers
 
     return detectors, printers
 
@@ -318,6 +331,66 @@ def parse_filter_paths(args: argparse.Namespace, filter_path: bool) -> list[str]
         option = "filter_paths" if filter_path else "include_paths"
         raise ValueError(f"{option} must be a comma-separated string of paths, not {paths!r}")
     return paths.split(",")
+
+
+def _add_debug_and_analysis_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the top-level flags: debugging (mostly hidden), analysis options and timing"""
+    # debugger command
+    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
+
+    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
+
+    parser.add_argument(
+        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
+    )
+
+    parser.add_argument(
+        "--list-detectors-json",
+        help=argparse.SUPPRESS,
+        action=ListDetectorsJson,
+        nargs=0,
+        default=False,
+    )
+
+    parser.add_argument(
+        "--legacy-ast",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["legacy_ast"],
+    )
+
+    parser.add_argument(
+        "--context-insensitive-data-dependency",
+        help="Use the faster context- and field-insensitive data dependency analysis",
+        action="store_true",
+        default=defaults_flag_in_config["context_insensitive_data_dependency"],
+    )
+
+    parser.add_argument(
+        "--skip-assembly",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["skip_assembly"],
+    )
+
+    parser.add_argument(
+        "--perf",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--timing",
+        help="Print phase-level timing breakdown",
+        action="store_true",
+        default=False,
+    )
+
+    # Disable the throw/catch on partial analyses
+    parser.add_argument(
+        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
+    )
 
 
 def parse_args(
@@ -664,62 +737,7 @@ def parse_args(
         default=defaults_flag_in_config["include_paths"],
     )
 
-    # debugger command
-    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
-
-    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
-
-    parser.add_argument(
-        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
-    )
-
-    parser.add_argument(
-        "--list-detectors-json",
-        help=argparse.SUPPRESS,
-        action=ListDetectorsJson,
-        nargs=0,
-        default=False,
-    )
-
-    parser.add_argument(
-        "--legacy-ast",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["legacy_ast"],
-    )
-
-    parser.add_argument(
-        "--context-insensitive-data-dependency",
-        help="Use the faster context- and field-insensitive data dependency analysis",
-        action="store_true",
-        default=defaults_flag_in_config["context_insensitive_data_dependency"],
-    )
-
-    parser.add_argument(
-        "--skip-assembly",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["skip_assembly"],
-    )
-
-    parser.add_argument(
-        "--perf",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=False,
-    )
-
-    parser.add_argument(
-        "--timing",
-        help="Print phase-level timing breakdown",
-        action="store_true",
-        default=False,
-    )
-
-    # Disable the throw/catch on partial analyses
-    parser.add_argument(
-        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
-    )
+    _add_debug_and_analysis_arguments(parser)
 
     if len(sys.argv) == 1:
         parser.print_help(sys.stderr)
@@ -854,6 +872,11 @@ def _add_json_results(
     if results_printers and "printers" in args.json_types:
         json_results["printers"] = results_printers
 
+    _add_json_listings(json_results, args)
+
+
+def _add_json_listings(json_results: dict[str, Any], args: argparse.Namespace) -> None:
+    """Add the lists of detectors and printers and the timing data, if selected"""
     # Add our detector types to JSON
     if "list-detectors" in args.json_types:
         detectors, _ = get_detectors_and_printers()
