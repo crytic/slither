@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
 from collections.abc import Container, Sequence
+from itertools import pairwise
 from typing import Any, TYPE_CHECKING
 
 
@@ -75,6 +76,7 @@ from slither.slithir.operations import (
     Operation,
 )
 from slither.slithir.operations.codesize import CodeSize
+from slither.slithir.operations.member import MemberLeft
 from slither.slithir.tmp_operations.argument import Argument, ArgumentType
 from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
@@ -345,78 +347,81 @@ def integrate_value_gas(result: list[Operation]) -> list[Operation]:
     Integrate value and gas temporary arguments to call instruction
     """
     was_changed = True
-
-    calls = []
-
     while was_changed:
         # We loop until we do not find any call to value or gas
-        was_changed = False
-
-        # Find all the assignments
-        assigments: dict[str | None, OperationWithLValue] = {}
-        for i in result:
-            if isinstance(i, OperationWithLValue) and i.lvalue:
-                assigments[i.lvalue.name] = i
-            if isinstance(i, TmpCall):
-                if isinstance(i.called, Variable) and i.called.name in assigments:
-                    ins_ori = assigments[i.called.name]
-                    i.set_ori(ins_ori)
-
-        to_remove = []
-        variable_to_replace = {}
-
-        # Replace call to value, gas to an argument of the real call
-        for idx, ins in enumerate(result):
-            # value can be shadowed, so we check that the prev ins
-            # is an Argument
-            if idx == 0:
-                continue
-            prev_ins = result[idx - 1]
-            if not isinstance(prev_ins, Argument):
-                continue
-            if is_value(ins):
-                argument_type = ArgumentType.VALUE
-            elif is_gas(ins):
-                argument_type = ArgumentType.GAS
-            else:
-                continue
-            # Types checked by is_value / is_gas
-            assert isinstance(ins, TmpCall)
-            ori = ins.ori
-            call_lvalue = ins.lvalue
-            assert isinstance(ori, Member) and call_lvalue is not None
-            was_changed = True
-            prev_ins.set_type(argument_type)
-            prev_ins.call_id = ori.variable_left.name
-            calls.append(ori.variable_left)
-            to_remove.append(ins)
-            variable_to_replace[call_lvalue.name] = ori.variable_left
-
+        _set_call_origins(result)
+        to_remove, variable_to_replace = _fold_value_and_gas(result)
+        was_changed = len(to_remove) > 0
         # Remove the call to value/gas instruction
         result = [i for i in result if i not in to_remove]
-
-        # update the real call
-        for ins in result:
-            if isinstance(ins, TmpCall):
-                # use of while if there redirections
-                while ins.called.name in variable_to_replace:
-                    was_changed = True
-                    ins.call_id = variable_to_replace[ins.called.name].name
-                    calls.append(ins.called)
-                    ins.called = variable_to_replace[ins.called.name]
-            if isinstance(ins, Argument):
-                while ins.call_id in variable_to_replace:
-                    was_changed = True
-                    ins.call_id = variable_to_replace[ins.call_id].name
-
-    calls = list({str(c) for c in calls})
-    idx = 0
-    calls_d = {}
-    for call in calls:
-        calls_d[str(call)] = idx
-        idx = idx + 1
-
+        if _redirect_value_and_gas_calls(result, variable_to_replace):
+            was_changed = True
     return result
+
+
+def _set_call_origins(result: list[Operation]) -> None:
+    """Link each temporary call to the operation that produced what it calls"""
+    assigments: dict[str | None, OperationWithLValue] = {}
+    for i in result:
+        if isinstance(i, OperationWithLValue) and i.lvalue:
+            assigments[i.lvalue.name] = i
+        if isinstance(i, TmpCall):
+            if isinstance(i.called, Variable) and i.called.name in assigments:
+                i.set_ori(assigments[i.called.name])
+
+
+def _value_or_gas(ins: Operation) -> ArgumentType | None:
+    if is_value(ins):
+        return ArgumentType.VALUE
+    if is_gas(ins):
+        return ArgumentType.GAS
+    return None
+
+
+def _fold_value_and_gas(
+    result: list[Operation],
+) -> tuple[list[Operation], dict[str | None, MemberLeft]]:
+    """
+    Turn the argument of each call to value or gas into a value or gas argument of the call.
+    Return the calls to value or gas, and the call each of their results stands for
+    """
+    to_remove: list[Operation] = []
+    variable_to_replace: dict[str | None, MemberLeft] = {}
+    for prev_ins, ins in pairwise(result):
+        # value can be shadowed, so we check that the prev ins
+        # is an Argument
+        argument_type = _value_or_gas(ins)
+        if not isinstance(prev_ins, Argument) or argument_type is None:
+            continue
+        # Types checked by is_value / is_gas
+        assert isinstance(ins, TmpCall)
+        ori = ins.ori
+        call_lvalue = ins.lvalue
+        assert isinstance(ori, Member) and call_lvalue is not None
+        prev_ins.set_type(argument_type)
+        prev_ins.call_id = ori.variable_left.name
+        to_remove.append(ins)
+        variable_to_replace[call_lvalue.name] = ori.variable_left
+    return to_remove, variable_to_replace
+
+
+def _redirect_value_and_gas_calls(
+    result: list[Operation], variable_to_replace: dict[str | None, MemberLeft]
+) -> bool:
+    """Make the calls (and their arguments) on the result of value or gas target the call"""
+    was_changed = False
+    for ins in result:
+        if isinstance(ins, TmpCall):
+            # use of while if there redirections
+            while ins.called.name in variable_to_replace:
+                was_changed = True
+                ins.call_id = variable_to_replace[ins.called.name].name
+                ins.called = variable_to_replace[ins.called.name]
+        if isinstance(ins, Argument):
+            while ins.call_id in variable_to_replace:
+                was_changed = True
+                ins.call_id = variable_to_replace[ins.call_id].name
+    return was_changed
 
 
 # endregion
@@ -519,10 +524,10 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
     """
     Propagate the types variables and convert tmp call to real call operation
     """
-    calls_value: dict[str | None, CallArgument] = {}
-    calls_gas: dict[str | None, CallArgument] = {}
-
-    call_data: list[CallArgument] = []
+    pending = _PendingArguments()
+    # If the node.function is a FunctionTopLevel, then it does not have a contract
+    node_function = node.function
+    contract = node_function.contract if isinstance(node_function, FunctionContract) else None
 
     idx = 0
     # use of while len() as result can be modified during the iteration
@@ -530,47 +535,55 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
         ins = result[idx]
 
         if isinstance(ins, TmpCall):
-            # If the node.function is a FunctionTopLevel, then it does not have a contract
-            contract = (
-                node.function.contract if isinstance(node.function, FunctionContract) else None
-            )
             new_ins = extract_tmp_call(ins, contract)
-            if new_ins:
-                new_ins.set_node(ins.node)
-                ins = new_ins
-                result[idx] = ins
+            new_ins.set_node(ins.node)
+            ins = new_ins
+            result[idx] = ins
 
+        pending.read(ins)
+        pending.attach(ins)
+
+        if is_temporary(ins):
+            del result[idx]
+            continue
+
+        idx = _replace_by_propagated(result, idx, node) + 1
+    return result
+
+
+class _PendingArguments:
+    """The arguments (ARG_ operations) read so far, waiting for the call they belong to"""
+
+    def __init__(self) -> None:
+        self.values: dict[str | None, CallArgument] = {}
+        self.gas: dict[str | None, CallArgument] = {}
+        self.data: list[CallArgument] = []
+
+    def read(self, ins: Operation) -> None:
         # If there's two consecutive type conversions, keep only the last
         # ARG_CALL x                             call_data = [x]
         # TMP_4 = CONVERT x to Fix               call_data = []
         # TMP_5 = CONVERT TMP_4 to uint192       call_data = [TMP_5]
         if isinstance(ins, TypeConversion):
             converted = ins.variable
-            if isinstance(converted, (Variable, SolidityVariable)) and converted in call_data:
-                call_data.remove(converted)
+            if isinstance(converted, (Variable, SolidityVariable)) and converted in self.data:
+                self.data.remove(converted)
 
         if isinstance(ins, Argument):
             # In case of duplicate arguments we overwrite the value
             # This can happen because of addr.call.value(1).value(2)
             if ins.get_type() in [ArgumentType.GAS]:
-                calls_gas[ins.call_id] = ins.argument
+                self.gas[ins.call_id] = ins.argument
             elif ins.get_type() in [ArgumentType.VALUE]:
-                calls_value[ins.call_id] = ins.argument
+                self.values[ins.call_id] = ins.argument
             else:
                 assert ins.get_type() == ArgumentType.CALL
-                call_data.append(ins.argument)
+                self.data.append(ins.argument)
 
+    def attach(self, ins: Operation) -> None:
+        """Give a call the arguments, value and gas read for it"""
         if isinstance(ins, (HighLevelCall, NewContract, InternalDynamicCall)):
-            if ins.call_id in calls_value:
-                call_value = calls_value[ins.call_id]
-                # value(x) is called with a variable
-                assert isinstance(call_value, (Variable, SolidityVariable))
-                ins.call_value = call_value
-            if ins.call_id in calls_gas and isinstance(ins, (HighLevelCall, InternalDynamicCall)):
-                call_gas = calls_gas[ins.call_id]
-                # gas(x) is called with a variable
-                assert isinstance(call_gas, (Variable, SolidityVariable))
-                ins.call_gas = call_gas
+            self._attach_value_and_gas(ins)
 
         if isinstance(ins, Call) and (ins.names is not None):
             assert isinstance(
@@ -587,31 +600,46 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
             )
             decl_param_names = get_declared_param_names(ins)
             if decl_param_names is not None:
-                call_data = reorder_arguments(call_data, ins.names, decl_param_names)
+                self.data = reorder_arguments(self.data, ins.names, decl_param_names)
 
         if isinstance(ins, (Call, NewContract, NewStructure)):
             # We might have stored some arguments for libraries
             if ins.arguments:
-                call_data = ins.arguments + call_data
-            ins.arguments = call_data
-            call_data = []
+                self.data = ins.arguments + self.data
+            ins.arguments = self.data
+            self.data = []
 
-        if is_temporary(ins):
-            del result[idx]
-            continue
+    def _attach_value_and_gas(self, ins: HighLevelCall | NewContract | InternalDynamicCall) -> None:
+        if ins.call_id in self.values:
+            call_value = self.values[ins.call_id]
+            # value(x) is called with a variable
+            assert isinstance(call_value, (Variable, SolidityVariable))
+            ins.call_value = call_value
+        if ins.call_id in self.gas and isinstance(ins, (HighLevelCall, InternalDynamicCall)):
+            call_gas = self.gas[ins.call_id]
+            # gas(x) is called with a variable
+            assert isinstance(call_gas, (Variable, SolidityVariable))
+            ins.call_gas = call_gas
 
-        propagated = propagate_types(ins, node)
-        if isinstance(propagated, Operation):
-            propagated.set_node(ins.node)
-            result[idx] = propagated
-        elif propagated is not None and len(propagated) > 0:
-            for new_ins_ in propagated:
-                new_ins_.set_node(ins.node)
-            result[idx : idx + 1] = propagated
-            _forward_push_value(ins, propagated, result[idx + len(propagated) :])
-            idx = idx + len(propagated) - 1
-        idx = idx + 1
-    return result
+
+def _replace_by_propagated(result: list[Operation], idx: int, node: "Node") -> int:
+    """
+    Propagate the types of result[idx], replacing it by the operation(s) it converts to.
+    Return the index of the last operation replacing it
+    """
+    ins = result[idx]
+    propagated = propagate_types(ins, node)
+    if isinstance(propagated, Operation):
+        propagated.set_node(ins.node)
+        result[idx] = propagated
+        return idx
+    if propagated is None or len(propagated) == 0:
+        return idx
+    for new_ins in propagated:
+        new_ins.set_node(ins.node)
+    result[idx : idx + 1] = propagated
+    _forward_push_value(ins, propagated, result[idx + len(propagated) :])
+    return idx + len(propagated) - 1
 
 
 def _forward_push_value(call: Operation, lowered: list[Operation], later: list[Operation]) -> None:
@@ -873,9 +901,7 @@ def _propagate_high_level_call(
         return convert_type_of_high_and_internal_level_call(ir, t.type)
     if _is_address(t) or (isinstance(t, TypeAlias) and _is_address(t.underlying_type)):
         return _convert_call_to_address(ir, node)
-    if isinstance(t, ArrayType) or (isinstance(t, ElementaryType) and t.type == "bytes"):
-        return _convert_array_member_call(ir, node)
-    return None
+    return _convert_array_member_call(ir, node, t)
 
 
 def _convert_using_for_call(
@@ -911,8 +937,12 @@ def _convert_call_to_address(ir: HighLevelCall, node: "Node") -> Operation | Non
     return None
 
 
-def _convert_array_member_call(ir: HighLevelCall, node: "Node") -> list[Operation] | None:
-    """Convert push (append in Vyper) and pop, which may need several operations"""
+def _convert_array_member_call(
+    ir: HighLevelCall, node: "Node", t: Type | list[Type] | Function
+) -> list[Operation] | None:
+    """Convert push (append in Vyper) and pop of an array or bytes into several operations"""
+    if not isinstance(t, ArrayType) and not (isinstance(t, ElementaryType) and t.type == "bytes"):
+        return None
     if ir.function_name in ["push", "append"] and len(ir.arguments) <= 1:
         return convert_to_push(ir, node)
     if ir.function_name == "pop" and len(ir.arguments) == 0:
