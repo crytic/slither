@@ -62,6 +62,11 @@ if TYPE_CHECKING:
 ###################################################################################
 
 
+def _append_missing(variables: list[Any], variable: Variable) -> None:
+    if variable not in variables:
+        variables.append(variable)
+
+
 class NodeType(Enum):
     ENTRYPOINT = "ENTRY_POINT"  # no expression
 
@@ -136,7 +141,6 @@ class Node(SourceMapping):
         self._dominators: set[Node] = set()
         self._immediate_dominator: Node | None = None
         ## Nodes of the dominators tree
-        # self._dom_predecessors = set()
         self._dom_successors: set[Node] = set()
         # Dominance frontier
         self._dominance_frontier: set[Node] = set()
@@ -176,9 +180,8 @@ class Node(SourceMapping):
         self._local_vars_read: list[LocalVariable] = []
         self._local_vars_written: list[LocalVariable] = []
 
-        self._slithir_vars: set[ReferenceVariable | TemporaryVariable | TupleVariable] = (
-            set()
-        )  # non SSA
+        # non SSA
+        self._slithir_vars: set[ReferenceVariable | TemporaryVariable | TupleVariable] = set()
 
         self._ssa_local_vars_read: list[LocalIRVariable] = []
         self._ssa_local_vars_written: list[LocalIRVariable] = []
@@ -198,7 +201,6 @@ class Node(SourceMapping):
         self._function: Function | None = None
 
         self._is_reachable: bool = False
-
         self._try_catch_clause: TryCatchClause | None = None
 
     ###################################################################################
@@ -771,10 +773,6 @@ class Node(SourceMapping):
     def _is_non_slithir_var(var: object) -> bool:
         return not isinstance(var, (Constant, ReferenceVariable, TemporaryVariable, TupleVariable))
 
-    @staticmethod
-    def _is_valid_slithir_var(var: Variable) -> bool:
-        return isinstance(var, (ReferenceVariable, TemporaryVariable, TupleVariable))
-
     # endregion
     ###################################################################################
     ###################################################################################
@@ -935,26 +933,7 @@ class Node(SourceMapping):
                 assert isinstance(ir.destination, (Variable, SolidityVariable))
                 self._low_level_calls.append(ir)
             elif isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
-                destination = ir.destination
-                if destination == SolidityVariable("this"):
-                    func = self.function
-                    # Can't use this in a top level function
-                    assert isinstance(func, FunctionContract)
-                    self._high_level_calls.append((func.contract, ir))
-                else:
-                    dest_type = (
-                        destination.type
-                        if isinstance(destination, (Variable, SolidityVariable))
-                        else None
-                    )
-                    if isinstance(dest_type, UserDefinedType) and isinstance(
-                        dest_type.type, Contract
-                    ):
-                        self._high_level_calls.append((dest_type.type, ir))
-                    else:
-                        raise SlitherException(
-                            f"Function not found on IR: {ir}.\nNode: {self} ({self.source_mapping})\nFunction: {self.function}\nPlease try compiling with a recent Solidity version. Destination type: {dest_type}"
-                        )
+                self._high_level_calls.append((self._high_level_call_destination(ir), ir))
             elif isinstance(ir, LibraryCall):
                 assert isinstance(ir.destination, Contract)
                 assert isinstance(ir.function, Function)
@@ -975,6 +954,25 @@ class Node(SourceMapping):
         self._high_level_calls = list(set(self._high_level_calls))
         self._library_calls = list(set(self._library_calls))
         self._low_level_calls = list(set(self._low_level_calls))
+
+    def _high_level_call_destination(self, ir: HighLevelCall) -> Contract:
+        """The contract called by a high level call (not a library call)"""
+        destination = ir.destination
+        if destination == SolidityVariable("this"):
+            func = self.function
+            # Can't use this in a top level function
+            assert isinstance(func, FunctionContract)
+            return func.contract
+        dest_type = (
+            destination.type if isinstance(destination, (Variable, SolidityVariable)) else None
+        )
+        if isinstance(dest_type, UserDefinedType) and isinstance(dest_type.type, Contract):
+            return dest_type.type
+        raise SlitherException(
+            f"Function not found on IR: {ir}.\nNode: {self} ({self.source_mapping})\n"
+            f"Function: {self.function}\nPlease try compiling with a recent Solidity version. "
+            f"Destination type: {dest_type}"
+        )
 
     @staticmethod
     def _convert_ssa(v: Variable) -> StateVariable | LocalVariable | None:
@@ -1061,12 +1059,10 @@ class Node(SourceMapping):
             if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
                 candidates += var.refers_to
 
-            for var in candidates:
-                # Only store non-slithIR variables
-                if var and isinstance(var, (StateIRVariable, LocalIRVariable)):
-                    if isinstance(ir, PhiCallback):
-                        continue
-                    self._ssa_vars_written.append(var)
+            # Only store non-slithIR variables
+            self._ssa_vars_written += [
+                var for var in candidates if isinstance(var, (StateIRVariable, LocalIRVariable))
+            ]
 
     def update_read_write_using_ssa(self) -> None:
         for ir in self.irs_ssa:
@@ -1118,15 +1114,11 @@ class Node(SourceMapping):
         self._vars_written = [v for v in self._vars_written if v not in through]
         self._local_vars_written = [v for v in self._local_vars_written if v not in through]
         for variable in read:
-            if variable not in self._vars_read:
-                self._vars_read.append(variable)
-            if variable not in self._state_vars_read:
-                self._state_vars_read.append(variable)
+            _append_missing(self._vars_read, variable)
+            _append_missing(self._state_vars_read, variable)
         for variable in written:
-            if variable not in self._vars_written:
-                self._vars_written.append(variable)
-            if variable not in self._state_vars_written:
-                self._state_vars_written.append(variable)
+            _append_missing(self._vars_written, variable)
+            _append_missing(self._state_vars_written, variable)
 
     # endregion
     ###################################################################################
