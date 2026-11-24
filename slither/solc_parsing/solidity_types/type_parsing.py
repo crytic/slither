@@ -29,6 +29,7 @@ from slither.solc_parsing.exceptions import ParsingError
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.declarations import Function
+    from slither.core.scope.scope import FileScope
     from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
     from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
@@ -294,16 +295,17 @@ def _compilation_unit_scope(
     )
 
 
-def _top_level_scope(
-    caller_context: Union[
-        "StructureTopLevelSolc",
-        "CustomErrorSolc",
-        "TopLevelVariableSolc",
-        "UsingForTopLevelSolc",
-        "EventTopLevelSolc",
-    ],
-) -> _TypeScope:
-    """Scope of a top level declaration, or of a custom error"""
+_TopLevelParser = Union[
+    "StructureTopLevelSolc",
+    "CustomErrorSolc",
+    "TopLevelVariableSolc",
+    "UsingForTopLevelSolc",
+    "EventTopLevelSolc",
+]
+
+
+def _top_level_file_scope(caller_context: _TopLevelParser) -> "FileScope":
+    """The file a top level declaration, or a custom error, is declared in"""
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
     from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
     from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
@@ -326,7 +328,12 @@ def _top_level_scope(
         else:
             assert isinstance(custom_error, CustomErrorContract)
             scope = custom_error.contract.file_scope
+    return scope
 
+
+def _top_level_scope(caller_context: _TopLevelParser) -> _TypeScope:
+    """Scope of a top level declaration, or of a custom error"""
+    scope = _top_level_file_scope(caller_context)
     structures_direct_access: list[Structure] = list(scope.structures.values())
     all_structures: list[Structure] = [st for c in scope.contracts.values() for st in c.structures]
     all_structures += structures_direct_access
