@@ -326,3 +326,56 @@ def test_contract_has_no_code_during_construction(slither_from_solidity_source) 
         assert building.returns("sizeInConstructor()", [], [], ["uint256"]) == (0,)
         assert building.returns("lowLevelOk()", [], [], ["bool"]) == (True,)
         assert not Deployed(slither, "SelfCall").deployment.success
+
+
+LIFECYCLE = """
+contract Base {
+    uint256 x = 5;
+    uint256 y = 6;
+}
+contract Shadowing is Base {
+    uint256 x = 7;
+    function both() external view returns (uint256, uint256) { return (x, y); }
+}
+interface Getter { function get(uint256) external view returns (uint256); }
+contract ImplementedByVariable is Getter {
+    mapping(uint256 => uint256) public override get;
+    constructor() { get[1] = 11; }
+}
+contract Doomed {
+    constructor() payable {}
+    function destroy(address payable to) external { selfdestruct(to); }
+    function hash(uint256 n) external view returns (bytes32) { return blockhash(n); }
+}
+"""
+
+
+def test_shadowed_initializers_getters_and_selfdestruct(slither_from_solidity_source) -> None:
+    source = LIFECYCLE.replace("is Base {\n    uint256 x = 7;", "is Base {\n    uint256 z = 7;")
+    with slither_from_solidity_source(source, "0.8.19") as slither:
+        shadowing = Deployed(slither, "Shadowing")
+        assert shadowing.slot(0) == 5 and shadowing.slot(1) == 6 and shadowing.slot(2) == 7
+        getter = Deployed(slither, "ImplementedByVariable")
+        assert getter.returns("get(uint256)", ["uint256"], [1], ["uint256"]) == (11,)
+        doomed = Deployed(slither, "Doomed")
+        assert doomed.returns("hash(uint256)", ["uint256"], [0], ["bytes32"]) == (keccak(text="0"),)
+        beneficiary = 0x3000000000000000000000000000000000000003
+        world = doomed.interpreter.world
+        world.balances[ADDRESS] = 99
+        assert doomed.call(
+            "destroy(address)", ["address"], [beneficiary.to_bytes(20, "big")]
+        ).success
+        assert world.balances[beneficiary] == 99
+        assert ADDRESS in world.instances  # EIP-6780: only sends the balance
+
+
+def test_shadowed_state_variables_keep_their_initializers(slither_from_solidity_source) -> None:
+    """Before 0.6 a derived contract can redeclare a state variable of its base."""
+    source = """
+    contract Base { uint256 x = 5; uint256 y = 6; }
+    contract Middle is Base { uint256 x = 7; }
+    contract Last is Middle { uint256 x = 8; }
+    """
+    with slither_from_solidity_source(source, "0.5.17") as slither:
+        last = Deployed(slither, "Last")
+        assert [last.slot(i) for i in range(4)] == [5, 6, 7, 8]

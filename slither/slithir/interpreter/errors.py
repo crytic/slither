@@ -16,6 +16,10 @@ class StepLimitExceeded(InterpreterError):
     """The execution ran more operations than allowed (likely a non-terminating loop)."""
 
 
+class SelfDestructed(Exception):
+    """`selfdestruct` stopped the execution of the current call successfully."""
+
+
 class Revert(Exception):
     """EVM-level revert carrying the returned error data."""
 

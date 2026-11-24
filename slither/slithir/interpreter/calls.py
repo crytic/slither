@@ -208,7 +208,7 @@ def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     kind = str(ir.function_name)
     if kind not in ("call", "staticcall", "delegatecall"):
         raise Unsupported(f"low-level {ir.function_name}")
-    args = _arguments(interp, frame, ir)
+    args = _arguments(interp, frame, ir) or [BytesValue(b"")]
     destination = interp.read(frame, ir.destination)
     if len(args) != 1 or not isinstance(args[0], BytesValue) or not isinstance(destination, int):
         raise Unsupported(f"low-level call {ir}")

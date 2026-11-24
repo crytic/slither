@@ -18,6 +18,7 @@ from slither.slithir.interpreter.errors import (
     Panic,
     PanicCodes,
     Revert,
+    SelfDestructed,
     Unsupported,
     error_string_data,
 )
@@ -214,6 +215,25 @@ def _code_hash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     return keccak(code)
 
 
+def _selfdestruct(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
+    """EIP-6780: send the balance; delete the contract only if created in this transaction."""
+    world = interp.world
+    address = frame.instance.address
+    beneficiary = _int(args[0])
+    created_now = address in world.created
+    if beneficiary != address or created_now:
+        balance = world.balances.pop(address, 0)
+        if beneficiary != address:
+            world.balances[beneficiary] = world.balances.get(beneficiary, 0) + balance
+    if created_now:
+        world.destroyed.add(address)
+    raise SelfDestructed()
+
+
+def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    return interp.block.block_hash(_int(args[0]))
+
+
 BUILTINS: dict[str, Builtin] = {
     "require(bool)": _require,
     "require(bool,string)": _require,
@@ -241,6 +261,9 @@ BUILTINS: dict[str, Builtin] = {
     "string.concat()": _concat,
     "balance(address)": _balance,
     "code(address)": _code,
+    "selfdestruct(address)": _selfdestruct,
+    "suicide(address)": _selfdestruct,
+    "blockhash(uint256)": _blockhash,
     "codehash(address)": _code_hash,
     "this.balance()": _balance,
 }

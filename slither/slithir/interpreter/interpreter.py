@@ -18,6 +18,7 @@ from slither.slithir.interpreter.abi import abi_decode, abi_encode, selector_of
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import (
     InterpreterError,
+    SelfDestructed,
     Panic,
     Revert,
     StepLimitExceeded,
@@ -56,6 +57,7 @@ from slither.slithir.variables.reference import ReferenceVariable
 
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
+MAX_CODE_SIZE = 24576
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -110,6 +112,7 @@ class Interpreter:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
         success, output = self.create(contract, args, message, address)
+        self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:])), address
 
     def transact(self, sender: int, to: int, data: bytes, value: int = 0) -> TxResult:
@@ -117,6 +120,7 @@ class Interpreter:
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
         success, output = self.message_call(Message(sender, value, data, sender), to)
+        self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:]))
 
     def storage_of(self, address: int) -> Storage:
@@ -138,6 +142,8 @@ class Interpreter:
             return True, b""
         try:
             return True, self.dispatch(instance, message)
+        except SelfDestructed:
+            return True, b""
         except (Revert, Panic) as error:
             self.world.restore(snapshot)
             return False, self.revert_data(error)
@@ -153,9 +159,18 @@ class Interpreter:
         snapshot = self.world.snapshot()
         try:
             return True, self.dispatch(view, message)
+        except SelfDestructed:
+            return True, b""
         except (Revert, Panic) as error:
             self.world.restore(snapshot)
             return False, self.revert_data(error)
+
+    def runtime_code_size(self, contract: Contract) -> int:
+        unit = contract.compilation_unit.crytic_compile_compilation_unit
+        for source_unit in unit.source_units.values():
+            if contract.name in source_unit.contracts_names:
+                return len(source_unit.bytecode_runtime(contract.name)) // 2
+        return 0
 
     def runtime_code(self, address: int) -> bytes:
         """Deployed code of an account (empty for accounts without code)."""
@@ -177,11 +192,16 @@ class Interpreter:
         instance = ContractInstance(contract, address, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1
+        self.world.created.add(address)
         try:
             if not self.world.transfer(message.sender, address, message.value):
                 raise Revert(b"", "insufficient balance")
             self.construct(instance, args, message)
+            if self.runtime_code_size(contract) > MAX_CODE_SIZE:
+                raise Revert(b"", "code size limit (EIP-170)")
             instance.deployed = True
+            return True, b""
+        except SelfDestructed:
             return True, b""
         except (Revert, Panic) as error:
             self.world.restore(snapshot)
@@ -192,14 +212,15 @@ class Interpreter:
         if cached is not None:
             return cached
         entries: dict[bytes, ENTRY] = {}
-        for var in contract.state_variables:
-            if var.visibility == "public":
-                params, _ = getter_types(var)
-                entries[selector_of(name_of(var), params)] = var
         for function in contract.functions:
-            if _is_entry_point(function):
+            if _is_entry_point(function) and function.is_implemented:
                 types = [_typed(p) for p in function.parameters]
                 entries[selector_of(function.name, types)] = function
+        for var in contract.state_variables:
+            if var.visibility == "public":
+                # a public variable can implement an interface function
+                params, _ = getter_types(var)
+                entries.setdefault(selector_of(name_of(var), params), var)
         self._entry_points[contract] = entries
         return entries
 
@@ -363,12 +384,25 @@ class Interpreter:
         declarer: Contract,
         message: Message,
     ) -> None:
-        frame = Frame(initializer, instance, message)
-        for node in initializer.nodes:
-            written = node.state_variables_written
-            if written and written[0].contract == declarer:
-                for ir in node.irs:
-                    self.execute(frame, ir)
+        """Initialize the state variables declared in `declarer`.
+
+        The initializer of the most derived contract omits the initializers of state variables
+        shadowed in derived contracts (allowed before 0.6); those come from the initializer of
+        the contract that declares them.
+        """
+        nodes = [(initializer, n) for n in _initializer_nodes(initializer, declarer)]
+        covered = {v for _, n in nodes for v in n.state_variables_written}
+        own = declarer.get_function_from_signature("slitherConstructorVariables()")
+        if own is not None and own is not initializer:
+            for node in _initializer_nodes(own, declarer):
+                if not covered.intersection(node.state_variables_written):
+                    nodes.append((own, node))
+        order = {v: i for i, v in enumerate(declarer.state_variables_declared)}
+        nodes.sort(key=lambda item: order.get(item[1].state_variables_written[0], 0))
+        for function, node in nodes:
+            frame = Frame(function, instance, message)
+            for ir in node.irs:
+                self.execute(frame, ir)
 
     def base_constructor_args(
         self, instance: ContractInstance, args: list[Value], message: Message
@@ -497,6 +531,14 @@ class Interpreter:
             self.write_local(frame, var, value)
         else:
             raise InterpreterError(f"cannot assign to {var!r}")
+
+
+def _initializer_nodes(initializer: Function, declarer: Contract) -> list[Node]:
+    return [
+        node
+        for node in initializer.nodes
+        if node.state_variables_written and node.state_variables_written[0].contract == declarer
+    ]
 
 
 def fold_constant(var: Variable) -> Value:

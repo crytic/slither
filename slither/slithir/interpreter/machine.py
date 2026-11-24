@@ -21,6 +21,13 @@ class BlockEnv:
     prevrandao: int = 0
     gas_price: int = 0
 
+    def block_hash(self, number: int) -> bytes:
+        """Hashes of the 256 previous blocks, as revm defines them without a database
+        (keccak256 of the decimal block number); 0 for other blocks."""
+        if not self.number - 256 <= number < self.number:
+            return bytes(32)
+        return keccak(text=str(number))
+
 
 @dataclass(frozen=True)
 class Log:
@@ -62,6 +69,7 @@ class Snapshot:
     balances: dict[int, int]
     nonces: dict[int, int]
     log_count: int
+    destroyed: set[int]
 
 
 def _rlp_bytes(data: bytes) -> bytes:
@@ -91,6 +99,10 @@ class World:
         self.balances: dict[int, int] = {}
         self.nonces: dict[int, int] = {}
         self.logs: list[Log] = []
+        # contracts created in the current transaction (selfdestruct deletes only those)
+        self.created: set[int] = set()
+        # contracts deleted by selfdestruct at the end of the transaction
+        self.destroyed: set[int] = set()
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
@@ -100,6 +112,7 @@ class World:
             balances=dict(self.balances),
             nonces=dict(self.nonces),
             log_count=len(self.logs),
+            destroyed=set(self.destroyed),
         )
 
     def restore(self, snapshot: Snapshot) -> None:
@@ -109,7 +122,15 @@ class World:
             instance.immutables = dict(snapshot.immutables[address])
         self.balances = dict(snapshot.balances)
         self.nonces = dict(snapshot.nonces)
+        self.destroyed = set(snapshot.destroyed)
         del self.logs[snapshot.log_count :]
+
+    def end_transaction(self) -> None:
+        for address in self.destroyed:
+            self.instances.pop(address, None)
+            self.balances.pop(address, None)
+        self.destroyed.clear()
+        self.created.clear()
 
     def transfer(self, sender: int, receiver: int, value: int) -> bool:
         if value == 0:
