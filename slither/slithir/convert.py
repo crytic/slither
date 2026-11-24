@@ -2327,81 +2327,94 @@ def convert_constant_types(irs: list[Operation]) -> None:
     while was_changed:
         was_changed = False
         for ir in irs:
-            if isinstance(ir, (Assignment, Binary)):
-                lvalue = ir.lvalue
-                lvalue_type = lvalue.type if lvalue is not None else None
-                if (
-                    isinstance(lvalue_type, ElementaryType)
-                    and lvalue_type.type in ElementaryTypeInt
-                ):
-                    for r in ir.read:
-                        if _is_shift_amount_or_exponent(ir, r):
-                            # Unsigned, whatever the type of the shifted value or the base
-                            continue
-                        if isinstance(r, Constant):
-                            r_type = r.type
-                            if isinstance(r_type, ElementaryType) and (
-                                r_type.type not in ElementaryTypeInt
-                            ):
-                                r.set_type(ElementaryType(lvalue_type.type))
-                                was_changed = True
+            if _retype_constants(ir):
+                was_changed = True
 
-            if isinstance(ir, (HighLevelCall, InternalCall)):
-                func = ir.function
-                types: list[Type] | list[Type | list[Type] | Function | None] | None
-                if isinstance(func, StateVariable):
-                    types = export_nested_types_from_variable(func)
-                elif isinstance(func, Function):
-                    types = [p.type for p in func.parameters]
-                else:
-                    # The target of the call was not resolved
-                    types = None
-                if types is not None:
-                    assert len(types) == len(ir.arguments)
-                    for idx, arg in enumerate(ir.arguments):
-                        t = types[idx]
-                        if isinstance(t, ElementaryType) and t.type in ElementaryTypeInt:
-                            if isinstance(arg, Variable):
-                                arg_type = arg.type
-                                if (
-                                    isinstance(arg_type, ElementaryType)
-                                    and arg_type.type not in ElementaryTypeInt
-                                ):
-                                    arg.set_type(ElementaryType(t.type))
-                                    was_changed = True
 
-            if isinstance(ir, NewStructure):
-                st = ir.structure
-                for idx, arg in enumerate(ir.arguments):
-                    e_type = st.elems_ordered[idx].type
-                    if isinstance(e_type, ElementaryType) and e_type.type in ElementaryTypeInt:
-                        if isinstance(arg, Variable):
-                            arg_type = arg.type
-                            if (
-                                isinstance(arg_type, ElementaryType)
-                                and arg_type.type not in ElementaryTypeInt
-                            ):
-                                arg.set_type(ElementaryType(e_type.type))
-                                was_changed = True
+def _retype_constants(ir: Operation) -> bool:
+    """Give the literals used as int values an int type. Return True if a type changed"""
+    if isinstance(ir, (Assignment, Binary)):
+        return _retype_operands(ir)
+    if isinstance(ir, (HighLevelCall, InternalCall)):
+        return _retype_call_arguments(ir)
+    if isinstance(ir, NewStructure):
+        field_types = [elem.type for elem in ir.structure.elems_ordered]
+        return _retype_arguments(ir.arguments, field_types)
+    if isinstance(ir, InitArray):
+        return _retype_init_array(ir)
+    return False
 
-            if isinstance(ir, InitArray):
-                lvalue = ir.lvalue
-                lvalue_type = lvalue.type if lvalue is not None else None
-                if isinstance(lvalue_type, ArrayType) and isinstance(
-                    lvalue_type.type, ElementaryType
-                ):
-                    elem_type = lvalue_type.type
-                    if elem_type.type in ElementaryTypeInt:
-                        for r in ir.read:
-                            if isinstance(r, Constant):
-                                r_type = r.type
-                                if (
-                                    isinstance(r_type, ArrayType)
-                                    and isinstance(r_type.type, ElementaryType)
-                                    and r_type.type.type not in ElementaryTypeInt
-                                ):
-                                    r.set_type(ElementaryType(elem_type.type))
-                                    was_changed = True
+
+def _retype_to_int(value: object, int_type: str) -> bool:
+    """Give a literal of a non-int elementary type the type int_type"""
+    if not isinstance(value, Constant):
+        return False
+    value_type = value.type
+    if not isinstance(value_type, ElementaryType) or value_type.type in ElementaryTypeInt:
+        return False
+    value.set_type(ElementaryType(int_type))
+    return True
+
+
+def _retype_operands(ir: Assignment | Binary) -> bool:
+    lvalue = ir.lvalue
+    lvalue_type = lvalue.type if lvalue is not None else None
+    if not isinstance(lvalue_type, ElementaryType) or lvalue_type.type not in ElementaryTypeInt:
+        return False
+    changed = False
+    for r in ir.read:
+        # A shift amount or an exponent is unsigned, whatever the type of the operation
+        if not _is_shift_amount_or_exponent(ir, r) and _retype_to_int(r, lvalue_type.type):
+            changed = True
+    return changed
+
+
+def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
+    func = ir.function
+    types: list[Type] | list[Type | list[Type] | Function | None]
+    if isinstance(func, StateVariable):
+        types = export_nested_types_from_variable(func)
+    elif isinstance(func, Function):
+        types = [p.type for p in func.parameters]
+    else:
+        # The target of the call was not resolved
+        return False
+    assert len(types) == len(ir.arguments)
+    return _retype_arguments(ir.arguments, types)
+
+
+def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]) -> bool:
+    """Retype the literal arguments passed as int parameters (variables keep their type)"""
+    changed = False
+    # Before solc 0.5, a structure constructor omits the mapping fields
+    for arg, t in zip(arguments, types, strict=False):
+        if isinstance(t, ElementaryType) and t.type in ElementaryTypeInt:
+            if _retype_to_int(arg, t.type):
+                changed = True
+    return changed
+
+
+def _retype_init_array(ir: InitArray) -> bool:
+    lvalue = ir.lvalue
+    lvalue_type = lvalue.type if lvalue is not None else None
+    if not isinstance(lvalue_type, ArrayType) or not isinstance(lvalue_type.type, ElementaryType):
+        return False
+    elem_type = lvalue_type.type
+    if elem_type.type not in ElementaryTypeInt:
+        return False
+    changed = False
+    for r in ir.read:
+        if not isinstance(r, Constant):
+            continue
+        r_type = r.type
+        if (
+            isinstance(r_type, ArrayType)
+            and isinstance(r_type.type, ElementaryType)
+            and r_type.type.type not in ElementaryTypeInt
+        ):
+            r.set_type(ElementaryType(elem_type.type))
+            changed = True
+    return changed
 
 
 # endregion
