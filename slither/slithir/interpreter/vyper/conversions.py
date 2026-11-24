@@ -120,6 +120,11 @@ def vyper_convert(value: Value, source: Type | None, target: Type) -> Value:
         return _to_fixed_bytes(value, size)
     if is_address(target):
         return _to_address(value)
+    return _to_other(value, target)
+
+
+def _to_other(value: Value, target: Type) -> Value:
+    """Bytes and String are converted to each other; other types follow Solidity's rules."""
     data = _bytes_of(value)
     if is_dynamic_bytes(target) and data is not None:
         return BytesValue(data, is_string(target))
