@@ -30,6 +30,7 @@ from slither.core.expressions.member_access import MemberAccess
 from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
+from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.solc_parsing.exceptions import ParsingError
 from slither.utils.expression_manipulations import SplitTernaryExpression
@@ -507,6 +508,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                     break
 
     def _split_ternary(self, node: Node) -> None:
+        """Replace a node evaluating ``c ? a : b`` by IF(c) -> {a, b} -> END_IF."""
         expression = node.expression
         if not isinstance(expression, (AssignmentOperation, ConditionalExpression)):
             raise ParsingError(f"Unsupported ternary in {expression} {node.source_mapping}")
@@ -520,14 +522,22 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         declaration = node.variable_declaration
         if node.type == NodeType.VARIABLE and declaration is not None:
             condition.add_variable_declaration(declaration)
-        branches = []
-        for branch_expression in (split.true_expression, split.false_expression):
-            branch = self._function.new_node(NodeType.EXPRESSION, src, node.scope)
-            if node.type == NodeType.RETURN:
-                branch.type = NodeType.RETURN
-            branch.add_expression(branch_expression)
-            finalize_node(branch)
-            branches.append(branch)
+        branch_type = NodeType.RETURN if node.type == NodeType.RETURN else NodeType.EXPRESSION
+        branches = [
+            self._ternary_branch(branch_type, src, node.scope, e)
+            for e in (split.true_expression, split.false_expression)
+        ]
+        self._replace_node(node, condition, branches, src)
+
+    def _ternary_branch(
+        self, node_type: NodeType, src: Source, scope: Scope, expression: Expression
+    ) -> Node:
+        branch = self._function.new_node(node_type, src, scope)
+        branch.add_expression(expression)
+        finalize_node(branch)
+        return branch
+
+    def _replace_node(self, node: Node, condition: Node, branches: list[Node], src: Source) -> None:
         end_if = self._function.new_node(NodeType.ENDIF, src, node.scope)
         for father in node.fathers:
             father.replace_son(node, condition)

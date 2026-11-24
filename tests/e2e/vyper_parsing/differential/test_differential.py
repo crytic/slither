@@ -24,6 +24,7 @@ from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType, MaxValues, MinValues
 from slither.core.solidity_types.type import Type
+from slither.core.variables.variable import Variable
 from tests.e2e.vyper_parsing.differential.slithir_evaluator import (
     Environment,
     Evaluator,
@@ -76,6 +77,13 @@ def normalize(value: Any) -> Any:
     return value
 
 
+def _type(variable: Variable) -> Type:
+    found = variable.type
+    if not isinstance(found, Type):
+        raise Unsupported(f"Untyped parameter {variable.name}")
+    return found
+
+
 def _boa_argument(value: Any, t: Type) -> Any:
     if isinstance(t, ElementaryType) and t.name == "address":
         return f"0x{value:040x}"
@@ -92,7 +100,7 @@ def _public_getters(contract: Contract) -> list[str]:
     return [
         v.name
         for v in contract.state_variables
-        if v.visibility == "public" and isinstance(v.type, ElementaryType) and v.name
+        if v.visibility == "public" and isinstance(v.type, ElementaryType) and v.name is not None
     ]
 
 
@@ -113,7 +121,7 @@ class DifferentialRun:
 
     def _expected(self, function: Function, arguments: list[Any]) -> Any:
         boa_arguments = [
-            _boa_argument(a, p.type) for a, p in zip(arguments, function.parameters, strict=True)
+            _boa_argument(a, _type(p)) for a, p in zip(arguments, function.parameters, strict=True)
         ]
         try:
             return normalize(getattr(self.deployed, function.name)(*boa_arguments))
@@ -157,7 +165,7 @@ def test_vyper_differential(path: Path) -> None:
     rng = random.Random(f"slither-{path.stem}")
     for function in _entry_points(run.contract):
         for _ in range(RUNS_PER_FUNCTION):
-            arguments = [random_value(p.type, rng) for p in function.parameters]
+            arguments = [random_value(_type(p), rng) for p in function.parameters]
             run.check_call(function, arguments)
     assert not run.mismatches, "\n".join(run.mismatches[:30])
     # The inputs must not only exercise reverting paths

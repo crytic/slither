@@ -4,7 +4,7 @@ Conversion of Vyper types (annotations and compiler-inferred types) to Slither t
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
@@ -142,7 +142,7 @@ def _tuple_type(elements: list[Type], module: ContractVyper) -> UserDefinedType:
     return UserDefinedType(structure)
 
 
-def is_tuple_structure(declaration: object) -> bool:
+def is_tuple_structure(declaration: object) -> TypeGuard[Structure]:
     return isinstance(declaration, Structure) and declaration.name.startswith("FAKE_TUPLE")
 
 

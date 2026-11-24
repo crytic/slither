@@ -47,6 +47,7 @@ from slither.slithir.operations import (
     Member,
     NewStructure,
     Operation,
+    OperationWithLValue,
     Return,
     SolidityCall,
     TypeConversion,
@@ -98,13 +99,12 @@ class LengthLocation:
         del self.array[value:]
 
 
-def default_value(t: Type | None) -> Any:  # noqa: PLR0911
+_ELEMENTARY_DEFAULTS: dict[str, Any] = {"bool": False, "bytes": b"", "string": ""}
+
+
+def default_value(t: Type | None) -> Any:
     if isinstance(t, ElementaryType):
-        if t.name == "bool":
-            return False
-        if t.name in ("bytes", "string"):
-            return b"" if t.name == "bytes" else ""
-        return 0
+        return _ELEMENTARY_DEFAULTS.get(t.name, 0)
     if isinstance(t, MappingType):
         return {}
     if isinstance(t, ArrayType):
@@ -112,13 +112,13 @@ def default_value(t: Type | None) -> Any:  # noqa: PLR0911
             return []
         return [default_value(t.type) for _ in range(int(str(t.length_value)))]
     if isinstance(t, UserDefinedType) and isinstance(t.type, Structure):
-        return {e.name: default_value(e.type) for e in t.type.elems_ordered}
+        return {e.name: default_value(type_of(e)) for e in t.type.elems_ordered}
     return 0
 
 
 def _bounds(t: Type | None) -> tuple[int, int] | None:
     if isinstance(t, ElementaryType) and t.name.startswith(("int", "uint")):
-        return MinValues[t.name], MaxValues[t.name]
+        return int(MinValues[t.name]), int(MaxValues[t.name])
     if isinstance(t, ElementaryType) and t.name == "address":
         return 0, 2**160 - 1
     return None
@@ -138,6 +138,18 @@ def wrapped(value: int, t: Type | None) -> int:
     low, high = bounds
     span = high - low + 1
     return (value - low) % span + low
+
+
+def type_of(variable: object) -> Type | None:
+    found = getattr(variable, "type", None)
+    return found if isinstance(found, Type) else None
+
+
+def lvalue_of(ir: OperationWithLValue) -> Variable:
+    lvalue = ir.lvalue
+    if lvalue is None:
+        raise Unsupported(f"No lvalue for {ir}")
+    return lvalue
 
 
 def _truncating_division(a: int, b: int) -> int:
@@ -210,7 +222,7 @@ class Evaluator:
         self.contract = contract
         self.environment = environment
         self.storage: dict[StateVariable, Any] = {
-            v: default_value(v.type) for v in contract.state_variables
+            v: default_value(type_of(v)) for v in contract.state_variables
         }
         for function in contract.functions:
             if function.name == "slitherConstructorConstantVariables":
@@ -218,25 +230,29 @@ class Evaluator:
 
     # region Values
 
-    def _read(self, variable: Any, frame: Frame) -> Any:  # noqa: PLR0911
+    def _read(self, variable: Any, frame: Frame) -> Any:
         if isinstance(variable, Constant):
             return self._constant(variable)
         if isinstance(variable, StateVariable):
             return self.storage[variable]
         if isinstance(variable, ReferenceVariable):
-            location = frame.values[variable]
-            return location.get()
-        if isinstance(variable, SolidityVariableComposed):
-            return self._environment_variable(variable.name)
-        if isinstance(variable, SolidityVariable) and variable.name == "self":
-            return self.environment.self_address
-        if isinstance(variable, list):
-            return [self._read(v, frame) for v in variable]
+            return frame.values[variable].get()
+        if isinstance(variable, (SolidityVariable, list)):
+            return self._read_special(variable, frame)
         if variable in frame.values:
             return frame.values[variable]
         if isinstance(variable, Variable):
-            return default_value(variable.type)
+            return default_value(type_of(variable))
         raise Unsupported(f"Cannot read {variable!r}")
+
+    def _read_special(self, variable: SolidityVariable | list[Any], frame: Frame) -> Any:
+        if isinstance(variable, list):
+            return [self._read(v, frame) for v in variable]
+        if isinstance(variable, SolidityVariableComposed):
+            return self._environment_variable(variable.name)
+        if variable.name == "self":
+            return self.environment.self_address
+        raise Unsupported(f"Cannot read {variable}")
 
     def _constant(self, constant: Constant) -> Any:
         value = constant.value
@@ -272,7 +288,7 @@ class Evaluator:
         if isinstance(variable, ReferenceVariable):
             return frame.values[variable].get()
         if variable not in frame.values:
-            frame.values[variable] = default_value(variable.type)
+            frame.values[variable] = default_value(type_of(variable))
         return frame.values[variable]
 
     # endregion
@@ -311,36 +327,38 @@ class Evaluator:
     # endregion
     # region Operations
 
-    def _execute(self, ir: Operation, frame: Frame) -> None:  # noqa: PLR0912
-        if isinstance(ir, Assignment):
-            self._write(ir.lvalue, copy.deepcopy(self._read(ir.rvalue, frame)), frame)
-        elif isinstance(ir, Binary):
-            self._binary(ir, frame)
-        elif isinstance(ir, Unary):
-            self._unary(ir, frame)
-        elif isinstance(ir, Condition):
-            frame.condition = bool(self._read(ir.value, frame))
-        elif isinstance(ir, TypeConversion):
-            value = self._read(ir.variable, frame)
-            self._write(ir.lvalue, self._convert(value, ir.variable.type, ir.type), frame)
-        elif isinstance(ir, (Index, Member, Length)):
-            self._reference(ir, frame)
-        elif isinstance(ir, InitArray):
-            self._write(ir.lvalue, self._read(ir.init_values, frame), frame)
-        elif isinstance(ir, Unpack):
-            self._write(ir.lvalue, copy.deepcopy(frame.values[ir.tuple][ir.index]), frame)
-        elif isinstance(ir, NewStructure):
-            fields = [e.name for e in ir.structure.elems_ordered]
-            values = [copy.deepcopy(self._read(a, frame)) for a in ir.arguments]
-            self._write(ir.lvalue, dict(zip(fields, values, strict=True)), frame)
-        elif isinstance(ir, Delete):
-            self._write(ir.lvalue, default_value(ir.lvalue.type), frame)
-        elif isinstance(ir, InternalCall):
-            self._internal_call(ir, frame)
-        elif isinstance(ir, SolidityCall):
-            self._solidity_call(ir, frame)
-        elif not isinstance(ir, EventCall):
+    def _execute(self, ir: Operation, frame: Frame) -> None:
+        handler = _HANDLERS.get(type(ir))
+        if handler is None:
             raise Unsupported(f"Operation {type(ir).__name__}: {ir}")
+        handler(self, ir, frame)
+
+    def _assignment(self, ir: Assignment, frame: Frame) -> None:
+        self._write(ir.lvalue, copy.deepcopy(self._read(ir.rvalue, frame)), frame)
+
+    def _condition(self, ir: Condition, frame: Frame) -> None:
+        frame.condition = bool(self._read(ir.value, frame))
+
+    def _type_conversion(self, ir: TypeConversion, frame: Frame) -> None:
+        value = self._read(ir.variable, frame)
+        self._write(ir.lvalue, self._convert(value, type_of(ir.variable), ir.type), frame)
+
+    def _init_array(self, ir: InitArray, frame: Frame) -> None:
+        self._write(ir.lvalue, self._read(ir.init_values, frame), frame)
+
+    def _unpack(self, ir: Unpack, frame: Frame) -> None:
+        self._write(ir.lvalue, copy.deepcopy(frame.values[ir.tuple][ir.index]), frame)
+
+    def _new_structure(self, ir: NewStructure, frame: Frame) -> None:
+        fields = [e.name for e in ir.structure.elems_ordered]
+        values = [copy.deepcopy(self._read(a, frame)) for a in ir.arguments]
+        self._write(ir.lvalue, dict(zip(fields, values, strict=True)), frame)
+
+    def _delete(self, ir: Delete, frame: Frame) -> None:
+        self._write(ir.lvalue, default_value(type_of(ir.lvalue)), frame)
+
+    def _ignore(self, _ir: Operation, _frame: Frame) -> None:
+        return
 
     def _binary(self, ir: Binary, frame: Frame) -> None:
         left = self._read(ir.variable_left, frame)
@@ -348,7 +366,7 @@ class Evaluator:
         if ir.type in _COMPARISONS:
             self._write(ir.lvalue, _COMPARISONS[ir.type](left, right), frame)
             return
-        result_type = ir.lvalue.type
+        result_type = type_of(ir.lvalue)
         if ir.type == BinaryType.LEFT_SHIFT:
             self._write(ir.lvalue, wrapped(left << right, result_type), frame)
             return
@@ -364,7 +382,7 @@ class Evaluator:
         if ir.type == UnaryType.BANG:
             self._write(ir.lvalue, not value, frame)
             return
-        bounds = _bounds(ir.lvalue.type)
+        bounds = _bounds(type_of(ir.lvalue))
         if bounds is not None and bounds[0] == 0:
             self._write(ir.lvalue, bounds[1] ^ value, frame)
         else:
@@ -387,25 +405,25 @@ class Evaluator:
     def _reference(self, ir: Index | Member | Length, frame: Frame) -> None:
         if isinstance(ir, Length):
             array = self._container(ir.value, frame)
-            value_type = ir.value.type
+            value_type = type_of(ir.value)
             element_type = value_type.type if isinstance(value_type, ArrayType) else None
             if element_type is None:
                 raise Unsupported(f"Length of {value_type}")
             bound = value_type.max_length if isinstance(value_type, BoundedArrayType) else None
-            frame.values[ir.lvalue] = LengthLocation(array, element_type, bound)
+            frame.values[lvalue_of(ir)] = LengthLocation(array, element_type, bound)
             return
         container = self._container(ir.variable_left, frame)
         if isinstance(ir, Member):
-            frame.values[ir.lvalue] = Location(container, str(ir.variable_right))
+            frame.values[lvalue_of(ir)] = Location(container, str(ir.variable_right))
             return
         key = self._read(ir.variable_right, frame)
-        left_type = ir.variable_left.type
+        left_type = type_of(ir.variable_left)
         if isinstance(left_type, MappingType):
             if key not in container:
                 container[key] = default_value(left_type.type_to)
         elif not 0 <= key < len(container):
             raise Revert("index out of bounds")
-        frame.values[ir.lvalue] = Location(container, key)
+        frame.values[lvalue_of(ir)] = Location(container, key)
 
     def _internal_call(self, ir: InternalCall, frame: Frame) -> None:
         function = ir.function
@@ -416,34 +434,22 @@ class Evaluator:
         if ir.lvalue is not None:
             self._write(ir.lvalue, returned if len(returned) > 1 else returned[0], frame)
 
-    def _solidity_call(self, ir: SolidityCall, frame: Frame) -> None:  # noqa: PLR0912
+    def _solidity_call(self, ir: SolidityCall, frame: Frame) -> None:
         name = ir.function.name
         arguments = [self._read(a, frame) for a in ir.arguments]
-        result_type = ir.lvalue.type if ir.lvalue is not None else None
-        result: Any = None
-        if name in ("require(bool)", "require(bool,string)", "assert(bool)"):
+        result_type = type_of(ir.lvalue)
+        if name in _CHECKS:
             if not arguments[0]:
                 raise Revert(name)
-        elif name in ("revert()", "revert(string)", "raw_revert(bytes)"):
+            return
+        if name in _REVERTS:
             raise Revert(name)
-        elif name in _UNSAFE:
+        if name in _UNSAFE:
             result = wrapped(_UNSAFE[name](arguments[0], arguments[1]), result_type)
-        elif name == "min()":
-            result = min(arguments)
-        elif name == "max()":
-            result = max(arguments)
-        elif name == "pow_mod256()":
-            result = pow(arguments[0], arguments[1], 2**256)
-        elif name == "isqrt()":
-            result = _isqrt(arguments[0])
-        elif name == "addmod(uint256,uint256,uint256)":
-            result = (arguments[0] + arguments[1]) % _nonzero(arguments[2])
-        elif name == "mulmod(uint256,uint256,uint256)":
-            result = (arguments[0] * arguments[1]) % _nonzero(arguments[2])
         elif name == "empty()":
             result = default_value(result_type if isinstance(result_type, Type) else None)
-        elif name == "vyper.contains()":
-            result = arguments[1] in arguments[0]
+        elif name in _BUILTINS:
+            result = _BUILTINS[name](arguments)
         else:
             raise Unsupported(f"Builtin {name}")
         if ir.lvalue is not None:
@@ -452,10 +458,43 @@ class Evaluator:
     # endregion
 
 
+_HANDLERS: dict[type[Operation], Callable[[Evaluator, Any, Frame], None]] = {
+    Assignment: Evaluator._assignment,
+    Binary: Evaluator._binary,
+    Unary: Evaluator._unary,
+    Condition: Evaluator._condition,
+    TypeConversion: Evaluator._type_conversion,
+    Index: Evaluator._reference,
+    Member: Evaluator._reference,
+    Length: Evaluator._reference,
+    InitArray: Evaluator._init_array,
+    Unpack: Evaluator._unpack,
+    NewStructure: Evaluator._new_structure,
+    Delete: Evaluator._delete,
+    InternalCall: Evaluator._internal_call,
+    SolidityCall: Evaluator._solidity_call,
+    EventCall: Evaluator._ignore,
+}
+
+_CHECKS = ("require(bool)", "require(bool,string)", "assert(bool)")
+_REVERTS = ("revert()", "revert(string)", "raw_revert(bytes)")
+
+
 def _nonzero(value: int) -> int:
     if value == 0:
         raise Revert("modulo by zero")
     return value
+
+
+_BUILTINS: dict[str, Callable[[list[Any]], Any]] = {
+    "min()": min,
+    "max()": max,
+    "pow_mod256()": lambda a: pow(a[0], a[1], 2**256),
+    "isqrt()": lambda a: _isqrt(a[0]),
+    "addmod(uint256,uint256,uint256)": lambda a: (a[0] + a[1]) % _nonzero(a[2]),
+    "mulmod(uint256,uint256,uint256)": lambda a: (a[0] * a[1]) % _nonzero(a[2]),
+    "vyper.contains()": lambda a: a[1] in a[0],
+}
 
 
 __all__ = ["Environment", "Evaluator", "Revert", "Unsupported"]

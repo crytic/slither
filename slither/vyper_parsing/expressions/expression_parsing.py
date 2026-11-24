@@ -38,6 +38,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import ParsingError
 from slither.vyper_parsing.ast.types import (
     ASTNode,
@@ -252,7 +253,8 @@ def _parse_attribute(node: Attribute, ctx: ExpressionContext) -> Expression:
 
 def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
     base = parse_expression(node.value, ctx)
-    base_type = base.value.type if isinstance(base, Identifier) else None
+    base_variable = base.value if isinstance(base, Identifier) else None
+    base_type = base_variable.type if isinstance(base_variable, Variable) else None
     if isinstance(base_type, UserDefinedType) and is_tuple_structure(base_type.type):
         if not isinstance(node.slice, Int):
             raise ParsingError(f"Tuple index must be a literal at {node.src}")
@@ -280,24 +282,34 @@ def _parse_binary(node: BinOp, ctx: ExpressionContext) -> Expression:
     return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op))
 
 
+def _subscript_cannot_revert(node: Subscript) -> bool:
+    # Reading a HashMap never reverts, indexing an array past its length does
+    is_mapping = node.value.vy_type is not None and node.value.vy_type.typeclass == "hashmap"
+    return is_mapping and cannot_revert(node.value) and cannot_revert(node.slice)
+
+
+_CANNOT_REVERT: dict[type[ASTNode], Callable[[Any], bool]] = {
+    Name: lambda _: True,
+    Int: lambda _: True,
+    NameConstant: lambda _: True,
+    Str: lambda _: True,
+    Hex: lambda _: True,
+    Bytes: lambda _: True,
+    Decimal: lambda _: True,
+    Attribute: lambda n: cannot_revert(n.value),
+    Compare: lambda n: n.op not in ("in", "not in")
+    and cannot_revert(n.left)
+    and cannot_revert(n.right),
+    BoolOp: lambda n: all(cannot_revert(x) for x in n.values),
+    UnaryOp: lambda n: n.op == "!" and cannot_revert(n.operand),
+    Subscript: _subscript_cannot_revert,
+}
+
+
 def cannot_revert(node: ASTNode) -> bool:
     """True when evaluating node has no side effect and cannot revert."""
-    if isinstance(node, (Name, Int, NameConstant, Str, Hex, Bytes, Decimal)):
-        return True
-    if isinstance(node, Attribute):
-        return cannot_revert(node.value)
-    if isinstance(node, Compare):
-        return node.op not in ("in", "not in") and all(
-            cannot_revert(x) for x in (node.left, node.right)
-        )
-    if isinstance(node, BoolOp):
-        return all(cannot_revert(x) for x in node.values)
-    if isinstance(node, UnaryOp):
-        return node.op == "!" and cannot_revert(node.operand)
-    if isinstance(node, Subscript):
-        is_mapping = node.value.vy_type is not None and node.value.vy_type.typeclass == "hashmap"
-        return is_mapping and cannot_revert(node.value) and cannot_revert(node.slice)
-    return False
+    predicate = _CANNOT_REVERT.get(type(node))
+    return predicate is not None and predicate(node)
 
 
 def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
@@ -429,7 +441,8 @@ def parse_expression(node: ASTNode, ctx: ExpressionContext) -> Expression:
 
 def _add_reference(identifier: Identifier) -> None:
     value = identifier.value
-    if isinstance(value, SourceMapping) and not isinstance(
-        value, (SolidityVariable, SolidityFunction)
-    ):
-        value.references.append(identifier.source_mapping)
+    source = identifier.source_mapping
+    if source is None or isinstance(value, (SolidityVariable, SolidityFunction)):
+        return
+    if isinstance(value, SourceMapping):
+        value.references.append(source)

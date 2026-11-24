@@ -5,7 +5,7 @@ Parsing of a Vyper module, ``.vyi`` interface or inline ``interface`` into a ``C
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
@@ -131,21 +131,18 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
     # region Collection
 
     def _collect_items(self, body: list[ASTNode]) -> None:
+        collections: dict[type[ASTNode], list[Any]] = {
+            FunctionDef: self._function_defs,
+            EventDef: self._event_defs,
+            VariableDecl: self._variable_decls,
+            FlagDef: self._flag_defs,
+            StructDef: self._struct_defs,
+            ImportDecl: self._imports,
+            ModuleDirective: self._directives,
+        }
         for node in body:
-            if isinstance(node, FunctionDef):
-                self._function_defs.append(node)
-            elif isinstance(node, EventDef):
-                self._event_defs.append(node)
-            elif isinstance(node, VariableDecl):
-                self._variable_decls.append(node)
-            elif isinstance(node, FlagDef):
-                self._flag_defs.append(node)
-            elif isinstance(node, StructDef):
-                self._struct_defs.append(node)
-            elif isinstance(node, ImportDecl):
-                self._imports.append(node)
-            elif isinstance(node, ModuleDirective):
-                self._directives.append(node)
+            if type(node) in collections:
+                collections[type(node)].append(node)
             elif isinstance(node, InterfaceDef):
                 self._add_inline_interface(node)
             elif not isinstance(node, Pass):
