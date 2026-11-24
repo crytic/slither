@@ -2344,7 +2344,7 @@ def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
     return (
         isinstance(ir, Binary)
         and operand is ir.variable_right
-        and ir.type in (BinaryType.LEFT_SHIFT, BinaryType.RIGHT_SHIFT, BinaryType.POWER)
+        and BinaryType.keeps_left_type(ir.type)
     )
 
 
