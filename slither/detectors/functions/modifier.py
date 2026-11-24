@@ -12,6 +12,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations import Function
 from slither.utils.output import Output
 
 
@@ -38,6 +39,26 @@ def _get_false_son(node: Node) -> Node | None:
         return next(s for s in node.sons if s.type == NodeType.ENDLOOP)
 
     return None
+
+
+def _outer_scope_executes_or_reverts(modifier: Function) -> bool:
+    """True if a node in the outer scope of modifier executes _; or reverts"""
+    node = modifier.entry_point
+    node_seen: list[Node] = []
+    while node is not None:
+        node_seen.append(node)
+        if node.type == NodeType.PLACEHOLDER or is_revert(node):
+            return True
+        # Move down, staying on the outer scope in branches
+        if not node.sons:
+            return False
+        if node.contains_if():
+            node = _get_false_son(node)
+        elif node.sons[0] in node_seen:
+            node = node.sons[1]
+        else:
+            node = node.sons[0]
+    return False
 
 
 class ModifierDefaultDetection(AbstractDetector):
@@ -76,38 +97,13 @@ If the condition in `myModif` is false, the execution of `get()` will return 0."
 
         for c in self.contracts:
             for mod in c.modifiers:
-                if mod.contract_declarer != c:
+                if mod.contract_declarer != c or _outer_scope_executes_or_reverts(mod):
                     continue
-                # Walk down the tree, only looking at nodes in the outer scope
-                node = mod.entry_point
-                node_seen: list[Node] = []
-                while node is not None:
-                    node_seen.append(node)
-                    # If any node in the outer scope executes _; or reverts,
-                    # we will never return a default value
-                    if node.type == NodeType.PLACEHOLDER or is_revert(node):
-                        break
-
-                    # Move down, staying on the outer scope in branches
-                    if len(node.sons) > 0:
-                        if node.contains_if():
-                            node = _get_false_son(node)
-                        else:
-                            if node.sons[0] in node_seen:
-                                node = node.sons[1]
-                            else:
-                                node = node.sons[0]
-                    else:
-                        node = None
-                else:
-                    # Nothing was found in the outer scope
-                    info: DETECTOR_INFO = [
-                        "Modifier ",
-                        mod,
-                        " does not always execute _; or revert\n",
-                    ]
-
-                    res = self.generate_result(info)
-                    results.append(res)
+                info: DETECTOR_INFO = [
+                    "Modifier ",
+                    mod,
+                    " does not always execute _; or revert\n",
+                ]
+                results.append(self.generate_result(info))
 
         return results

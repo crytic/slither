@@ -5,26 +5,28 @@ see slither.analyses.reentrancy)
 """
 
 from slither.analyses.reentrancy.hazards import OrderDependence, order_dependencies
-from slither.analyses.access_path import AccessPath, RemoteRoot, StateRoot
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
     DetectorClassification,
 )
-from slither.detectors.reentrancy.hazard_output import add_calls_to_result, group_calls
+from slither.detectors.reentrancy.hazard_output import (
+    add_call_groups,
+    add_calls_to_result,
+    group_calls,
+    variable_name,
+)
 from slither.utils.output import Output
 
 
-def _variable_name(path: AccessPath, function: FunctionContract) -> str:
-    root = path.root
-    if isinstance(root, RemoteRoot):
-        return root.variable.canonical_name.split(".")[-1]
-    if isinstance(root, StateRoot):
-        for variable in function.contract.state_variables:
-            if variable.canonical_name == root.variable.canonical_name:
-                return variable.canonical_name.split(".")[-1]
-    return str(root)
+def _writers(dependencies: list[OrderDependence]) -> dict[str, set[FunctionContract]]:
+    """The functions writing each state variable the transfers depend on."""
+    writers: dict[str, set[FunctionContract]] = {}
+    for dependence in dependencies:
+        for path, functions in dependence.paths.items():
+            writers.setdefault(variable_name(path), set()).update(functions)
+    return writers
 
 
 class TransactionOrderDependence(AbstractDetector):
@@ -82,17 +84,10 @@ the user commit to the expected value (for example, pass the expected amount and
 
     def _result(self, function: FunctionContract, dependencies: list[OrderDependence]) -> Output:
         calls = group_calls(d.call_id for d in dependencies)
-        writers: dict[str, set[FunctionContract]] = {}
-        for dependence in dependencies:
-            for path, functions in dependence.paths.items():
-                writers.setdefault(_variable_name(path, function), set()).update(functions)
+        writers = _writers(dependencies)
         info: DETECTOR_INFO = ["Transaction order dependence in ", function, ":\n"]
         info += ["\tEther transfers:\n"]
-        for node, inner in calls:
-            info += ["\t- ", node, "\n"]
-            for other in inner:
-                if other != node:
-                    info += ["\t\t- ", other, "\n"]
+        add_call_groups(info, calls)
         info += ["\tdepend on state variables that other users can write first:\n"]
         for name in sorted(writers):
             info += [f"\t- {name}, written by:\n"]

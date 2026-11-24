@@ -183,18 +183,7 @@ class AbstractState:
         state_vars_written: dict[Variable, set[Node]] = defaultdict(
             set, {v: {node} for v in node.state_variables_written}
         )
-        slithir_operations = []
-        # Add the state variables accessed in internal and library calls
-        for ir in node.internal_calls + node.library_calls:
-            # Filter to Function, as internal_call can be a solidity call
-            function = ir.function
-            if isinstance(function, Function) and isinstance(ir, (InternalCall, LibraryCall)):
-                reads, writes = call_state_variable_nodes(ir)
-                for read, read_nodes in reads.items():
-                    state_vars_read[read] |= read_nodes
-                for write, write_nodes in writes.items():
-                    state_vars_written[write] |= write_nodes
-                slithir_operations += function.all_slithir_operations()
+        slithir_operations = _add_callee_accesses(node, state_vars_read, state_vars_written)
 
         contains_call = False
 
@@ -222,14 +211,8 @@ class AbstractState:
         for ir in node.irs:
             if isinstance(ir, HighLevelCall) and detector.custom_read_high_level_call(ir):
                 self._high_level_custom_calls[ir].add(node)
-            if isinstance(ir, InternalCall):
-                function = ir.function
-                if isinstance(function, Function):
-                    for irr in function.all_slithir_operations():
-                        if isinstance(irr, HighLevelCall) and detector.custom_read_high_level_call(
-                            irr
-                        ):
-                            self._high_level_custom_calls[ir].add(node)
+            if isinstance(ir, InternalCall) and _makes_custom_call(ir.function, detector):
+                self._high_level_custom_calls[ir].add(node)
 
         self._reads = union_dict(self._reads, state_vars_read)
 
@@ -259,6 +242,33 @@ class AbstractState:
                             ):
                                 return True
         return False
+
+
+def _add_callee_accesses(
+    node: Node, reads: dict[Variable, set[Node]], writes: dict[Variable, set[Node]]
+) -> list[Operation]:
+    """Add the state variables accessed in the node's internal and library calls to reads and
+    writes, and return the operations of the callees."""
+    operations: list[Operation] = []
+    for ir in node.internal_calls + node.library_calls:
+        function = ir.function
+        # Filter to Function, as internal_call can be a solidity call
+        if not isinstance(function, Function) or not isinstance(ir, (InternalCall, LibraryCall)):
+            continue
+        callee_reads, callee_writes = call_state_variable_nodes(ir)
+        for read, read_nodes in callee_reads.items():
+            reads[read] |= read_nodes
+        for write, write_nodes in callee_writes.items():
+            writes[write] |= write_nodes
+        operations += function.all_slithir_operations()
+    return operations
+
+
+def _makes_custom_call(function: object, detector: "Reentrancy") -> bool:
+    return isinstance(function, Function) and any(
+        isinstance(ir, HighLevelCall) and detector.custom_read_high_level_call(ir)
+        for ir in function.all_slithir_operations()
+    )
 
 
 def _filter_if(node: Node) -> bool:

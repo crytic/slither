@@ -4,10 +4,21 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
-from slither.slithir.operations import Binary, Assignment, Unpack, SolidityCall
+from slither.slithir.operations import Binary, Assignment, Unpack, SolidityCall, HighLevelCall
+from slither.slithir.operations.operation import Operation
 from slither.core.variables import Variable
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.cfg.node import Node
+
+
+_ORACLE_READ_FUNCTIONS = (
+    "read",
+    "tryRead",
+    "readWithAge",
+    "tryReadWithAge",
+    "latestAnswer",
+    "latestRoundData",
+)
 
 
 class ChronicleUncheckedPrice(AbstractDetector):
@@ -45,41 +56,69 @@ The `bad` function gets the price from Chronicle by calling the read function ho
 
     WIKI_RECOMMENDATION = "Validate that the price returned by the oracle is valid."
 
+    @staticmethod
+    def _is_check_of(node_ir: Operation, var_to_check: Variable) -> bool:
+        if isinstance(node_ir, Binary):
+            return var_to_check in node_ir.read
+        # This case is for tryRead and tryReadWithAge
+        # if the isValid boolean is checked inside a require(isValid)
+        return (
+            isinstance(node_ir, SolidityCall)
+            and node_ir.function
+            in (
+                SolidityFunction("require(bool)"),
+                SolidityFunction("require(bool,string)"),
+                SolidityFunction("require(bool,error)"),
+            )
+            and var_to_check in node_ir.read
+        )
+
     def _var_is_checked(self, nodes: list[Node], var_to_check: Variable) -> bool:
         visited = set()
-        checked = False
 
         while nodes:
-            if checked:
-                break
             next_node = nodes[0]
             nodes = nodes[1:]
 
-            for node_ir in next_node.all_slithir_operations():
-                if isinstance(node_ir, Binary) and var_to_check in node_ir.read:
-                    checked = True
-                    break
-                # This case is for tryRead and tryReadWithAge
-                # if the isValid boolean is checked inside a require(isValid)
-                if (
-                    isinstance(node_ir, SolidityCall)
-                    and node_ir.function
-                    in (
-                        SolidityFunction("require(bool)"),
-                        SolidityFunction("require(bool,string)"),
-                        SolidityFunction("require(bool,error)"),
-                    )
-                    and var_to_check in node_ir.read
-                ):
-                    checked = True
-                    break
+            if any(
+                self._is_check_of(ir, var_to_check) for ir in next_node.all_slithir_operations()
+            ):
+                return True
 
             if next_node not in visited:
                 visited.add(next_node)
                 for son in next_node.sons:
                     if son not in visited:
                         nodes.append(son)
-        return checked
+        return False
+
+    @staticmethod
+    def _find_returned_variable(ir: HighLevelCall) -> Variable | None:
+        """Returns the variable holding the value (or validity flag) returned by the oracle call."""
+        function_name = ir.function_name
+        if function_name in ("read", "latestAnswer"):
+            # We need to iterate the IRs as we are not always sure that the following IR is the assignment
+            # for example in case of type conversion it isn't
+            for node_ir in ir.node.irs:
+                if isinstance(node_ir, Assignment):
+                    return node_ir.lvalue
+            return None
+        # We are interested in the first item of the tuple
+        # readWithAge : value
+        # tryRead/tryReadWithAge : isValid
+        # latestRoundData : the second item
+        unpack_index = 1 if function_name == "latestRoundData" else 0
+        for node_ir in ir.node.irs:
+            if isinstance(node_ir, Unpack) and node_ir.index == unpack_index:
+                return node_ir.lvalue
+        return None
+
+    def _is_price_checked(self, ir: HighLevelCall) -> bool:
+        # If we did not find the variable assignment we know it's not checked
+        variable = self._find_returned_variable(ir)
+        if variable is None:
+            return False
+        return self._var_is_checked(ir.node.sons, variable)
 
     def _detect(self) -> list[Output]:
         results: list[Output] = []
@@ -89,57 +128,19 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 contract.all_high_level_calls,
                 key=lambda x: (x[1].node.node_id, x[1].node.function.full_name),
             ):
-                if target_contract.name in ("IScribe", "IChronicle") and ir.function_name in (
-                    "read",
-                    "tryRead",
-                    "readWithAge",
-                    "tryReadWithAge",
-                    "latestAnswer",
-                    "latestRoundData",
-                ):
-                    found = False
-                    possible_unchecked_variable_ir: Variable | None = None
-                    if ir.function_name in ("read", "latestAnswer"):
-                        # We need to iterate the IRs as we are not always sure that the following IR is the assignment
-                        # for example in case of type conversion it isn't
-                        for node_ir in ir.node.irs:
-                            if isinstance(node_ir, Assignment):
-                                possible_unchecked_variable_ir = node_ir.lvalue
-                                found = True
-                                break
-                    elif ir.function_name in ("readWithAge", "tryRead", "tryReadWithAge"):
-                        # We are interested in the first item of the tuple
-                        # readWithAge : value
-                        # tryRead/tryReadWithAge : isValid
-                        for node_ir in ir.node.irs:
-                            if isinstance(node_ir, Unpack) and node_ir.index == 0:
-                                possible_unchecked_variable_ir = node_ir.lvalue
-                                found = True
-                                break
-                    elif ir.function_name == "latestRoundData":
-                        found = False
-                        for node_ir in ir.node.irs:
-                            if isinstance(node_ir, Unpack) and node_ir.index == 1:
-                                possible_unchecked_variable_ir = node_ir.lvalue
-                                found = True
-                                break
-
-                    # If we did not find the variable assignment we know it's not checked
-                    checked = (
-                        self._var_is_checked(ir.node.sons, possible_unchecked_variable_ir)
-                        if found and possible_unchecked_variable_ir is not None
-                        else False
-                    )
-
-                    if not checked:
-                        info: DETECTOR_INFO = [
-                            "Chronicle price is not checked to be valid in ",
-                            ir.node.function,
-                            "\n\t- ",
-                            ir.node,
-                            "\n",
-                        ]
-                        res = self.generate_result(info)
-                        results.append(res)
+                if target_contract.name not in ("IScribe", "IChronicle"):
+                    continue
+                if ir.function_name not in _ORACLE_READ_FUNCTIONS:
+                    continue
+                if self._is_price_checked(ir):
+                    continue
+                info: DETECTOR_INFO = [
+                    "Chronicle price is not checked to be valid in ",
+                    ir.node.function,
+                    "\n\t- ",
+                    ir.node,
+                    "\n",
+                ]
+                results.append(self.generate_result(info))
 
         return results

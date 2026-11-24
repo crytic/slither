@@ -24,7 +24,8 @@ from slither.analyses.dataflow.ssa import (
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import SolidityFunction, SolidityVariable
+from slither.core.declarations import SolidityVariable
+from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.variable import Variable
@@ -47,10 +48,10 @@ from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant
 
 if TYPE_CHECKING:
-    from slither.analyses.dataflow.value_analysis import ValueDriver, ValueSummary
+    from slither.analyses.dataflow.value_analysis import ValueDriver
 
 NONZERO_SOURCES = {"msg.sender", "tx.origin", "this"}
-REVERTS = {"revert()", "revert(string)", "throw"}
+REVERTS = {"revert()", "revert(string)", "revert(uint256,uint256)", "invalid()", "throw"}
 CHECKS = {"require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"}
 NEGATED = {
     BinaryType.EQUAL: BinaryType.NOT_EQUAL,
@@ -259,7 +260,9 @@ class FunctionValues:
         self, ir: TypeConversion, values: dict[Variable, AbstractValue]
     ) -> AbstractValue:
         source = ir.variable
-        if isinstance(source, Constant) or _preserves_value(ir):
+        if isinstance(source, Constant):
+            return _wrap(_constant(source), _type_bounds(ir.type))
+        if _preserves_value(ir):
             return self.value(source, values)
         return TOP
 
@@ -284,7 +287,7 @@ class FunctionValues:
         self, ir: SolidityCall, values: dict[Variable, AbstractValue]
     ) -> dict[Variable, AbstractValue] | None:
         name = ir.function.name
-        if name in REVERTS:
+        if name in REVERTS or isinstance(ir.function, SolidityCustomRevert):
             return None
         if name in CHECKS and ir.arguments:
             return self.assume(values, ir.arguments[0], True, 0)
@@ -490,6 +493,17 @@ def _constant(var: Constant) -> AbstractValue:
         except ValueError:
             return TOP
     return TOP
+
+
+def _wrap(value: AbstractValue, bounds: tuple[int, int] | None) -> AbstractValue:
+    """A constant converted to an integer type: out-of-range values wrap, as in uint256(-1)."""
+    single = value.singleton
+    if single is None or bounds is None:
+        return value
+    low, high = bounds
+    if low <= single <= high:
+        return value
+    return AbstractValue.constant((single - low) % (high - low + 1) + low)
 
 
 SAME_VALUE_TYPES = {"address", "uint160", "bytes20"}

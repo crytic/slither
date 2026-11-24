@@ -139,3 +139,79 @@ def test_catch_clause_sees_state_before_try_call(slither_from_solidity_source) -
             if isinstance(ir, Return) and ir.values
         ]
         assert [r.singleton if r is not None else None for r in returned] == [0, 7]
+
+
+REVERT_SOURCE = """
+contract R {
+    error Zero();
+    function customError(uint a) public pure returns (uint) {
+        if (a == 0) revert Zero();
+        return a;
+    }
+    function yulRevert(uint a) public pure returns (uint) {
+        if (a == 0) { assembly { revert(0, 0) } }
+        return a;
+    }
+    function invalidOpcode(uint a) public pure returns (uint) {
+        if (a == 0) { assembly { invalid() } }
+        return a;
+    }
+    function isZero(uint a) internal pure returns (bool) {
+        if (a != 0) { return false; }
+    }
+    function implicitReturn(uint x) public pure returns (uint) {
+        if (!isZero(x)) { return x; }
+        return 1;
+    }
+    function clamp(uint n) internal pure returns (uint) {
+        if (n == 0) return 0;
+        uint r = clamp(n - 1);
+        if (r >= 5) return 5;
+        return r + 1;
+    }
+    function widenedRecursion(uint n) public pure returns (uint) { return clamp(n); }
+}
+"""
+
+
+def _first_return(slither, signature: str):
+    contract = slither.get_contract_from_name("R")[0]
+    return _returned(ValueDriver(), contract.get_function_from_signature(signature))
+
+
+def test_custom_error_and_yul_reverts_end_the_path(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        for signature in ("customError(uint256)", "yulRevert(uint256)", "invalidOpcode(uint256)"):
+            value = _first_return(slither, signature)
+            assert value is not None and value.nullness is Nullness.NONZERO, signature
+
+
+def test_exit_without_return_keeps_both_outcomes(slither_from_solidity_source) -> None:
+    """isZero(0) falls through and returns false, so !isZero(x) does not prove x != 0."""
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        value = _first_return(slither, "implicitReturn(uint256)")
+        assert value is not None and value.nullness is Nullness.UNKNOWN
+
+
+def test_recursion_widened_above_its_fixpoint_terminates(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        value = _first_return(slither, "widenedRecursion(uint256)")
+        assert value is not None and (value.low, value.high) == (0, 5)
+
+
+CONVERSION_SOURCE = """
+contract K {
+    function maxUint() public pure returns (uint) { uint m = uint256(-1); return m; }
+    function maxUint8() public pure returns (uint) { uint m = uint8(-1); return m; }
+}
+"""
+
+
+def test_constant_conversion_wraps_to_the_target_type(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(CONVERSION_SOURCE, "0.6.12") as slither:
+        contract = slither.get_contract_from_name("K")[0]
+        driver = ValueDriver()
+        expected = {"maxUint()": 2**256 - 1, "maxUint8()": 255}
+        for signature, singleton in expected.items():
+            value = _returned(driver, contract.get_function_from_signature(signature))
+            assert value is not None and value.singleton == singleton, signature

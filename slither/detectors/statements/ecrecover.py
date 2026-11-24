@@ -30,10 +30,13 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Call,
+    EventCall,
     Index,
     InternalCall,
+    LibraryCall,
     Member,
     OperationWithLValue,
+    Phi,
     Return,
     SolidityCall,
     TypeConversion,
@@ -66,7 +69,7 @@ class _Recovered:
         return self._copies(function, found)
 
     def _wrapper_call(self, ir: Operation) -> bool:
-        callee = ir.function if isinstance(ir, InternalCall) else None
+        callee = ir.function if isinstance(ir, (InternalCall, LibraryCall)) else None
         return isinstance(callee, Function) and self.returns_recovered(callee)
 
     def returns_recovered(self, function: Function) -> bool:
@@ -89,8 +92,8 @@ class _Recovered:
             changed = False
             for node in function.nodes:
                 for ir in node.irs_ssa:
-                    copied = _copied_value(ir)
-                    if copied in sources and isinstance(ir, OperationWithLValue):
+                    copied = _copied_values(ir)
+                    if any(v in sources for v in copied) and isinstance(ir, OperationWithLValue):
                         lvalue = ir.lvalue
                         if lvalue is not None and lvalue not in sources:
                             sources.add(lvalue)
@@ -98,14 +101,17 @@ class _Recovered:
         return sources
 
 
-def _copied_value(ir: Operation) -> object:
+def _copied_values(ir: Operation) -> list[object]:
+    """Values ir copies into its lvalue (any of them, for a join)"""
     if isinstance(ir, Assignment) and not isinstance(
         ir.lvalue, (ReferenceVariable, StateIRVariable)
     ):
-        return ir.rvalue
+        return [ir.rvalue]
     if isinstance(ir, TypeConversion):
-        return ir.variable
-    return None
+        return [ir.variable]
+    if isinstance(ir, Phi):
+        return list(ir.read)
+    return []
 
 
 def _nonzero(value: object) -> bool:
@@ -122,7 +128,7 @@ def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable
         if _nonzero(driver.value_before(node, ir, var)) or _nonzero(other_value):
             return False
         return not _checked_by_condition(driver, node, var)
-    if isinstance(ir, Call) and not isinstance(ir, SolidityCall):
+    if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
         return not _nonzero(driver.value_after(node, ir, var))
     if isinstance(ir, Assignment) and isinstance(ir.lvalue, (ReferenceVariable, StateIRVariable)):
         return not _nonzero(driver.value_before(node, ir, var))
@@ -165,7 +171,11 @@ def _ecrecover_calls(function: Function) -> list[tuple[Node, SolidityCall]]:
 
 
 def _changes_state(function: Function) -> bool:
-    return bool(function.all_state_variables_written()) or bool(function.all_low_level_calls())
+    return (
+        bool(function.all_state_variables_written())
+        or bool(function.all_low_level_calls())
+        or function.can_send_eth()
+    )
 
 
 def _depends_on_written_state(function: Function, digest: object) -> bool:
@@ -181,33 +191,34 @@ def _depends_on_written_state(function: Function, digest: object) -> bool:
 
 def _records_signature(function: Function, contract: Contract, signature: list[object]) -> bool:
     """True if the function writes a state entry keyed by the digest or the signature."""
-    stored = {
-        ir.lvalue
+    return any(
+        key is part or _dependent(key, part, contract)
         for node in function.all_nodes()
+        for key in _written_state_keys(node)
+        for part in signature
+    )
+
+
+def _written_state_keys(node: Node) -> list[object]:
+    """Keys of the state entries the node writes: `m[a][b].f = x` gives b and a."""
+    paths: dict[object, list[object]] = {
+        ir.lvalue: []
         for ir in node.irs_ssa
         if isinstance(ir, OperationWithLValue)
         and not isinstance(ir, (Index, Member))
         and isinstance(ir.lvalue, ReferenceVariable)
     }
-    for node in function.all_nodes():
-        for ir in node.irs_ssa:
-            if not isinstance(ir, Index) or not isinstance(ir.variable_left, StateIRVariable):
-                continue
-            if not _reference_stored(ir.lvalue, stored, node):
-                continue
-            key = ir.variable_right
-            if any(key is part or _dependent(key, part, contract) for part in signature):
-                return True
-    return False
-
-
-def _reference_stored(ref: object, stored: set[ReferenceVariable], node: Node) -> bool:
-    if ref in stored:
-        return True
-    for ir in node.irs_ssa:
-        if isinstance(ir, Member) and ir.variable_left is ref and ir.lvalue in stored:
-            return True
-    return False
+    keys: list[object] = []
+    for ir in reversed(node.irs_ssa):
+        if not isinstance(ir, (Index, Member)) or ir.lvalue not in paths:
+            continue
+        path = paths[ir.lvalue] + ([ir.variable_right] if isinstance(ir, Index) else [])
+        base = ir.variable_left
+        if isinstance(base, ReferenceVariable):
+            paths[base] = path
+        elif isinstance(base, StateIRVariable):
+            keys += path
+    return keys
 
 
 def _dependent(var: object, source: object, contract: Contract) -> bool:
@@ -279,7 +290,7 @@ vault, because the digest contains no nonce."""
         results = []
         driver = value_analysis(self.compilation_unit)
         recovered = _Recovered()
-        for contract in self.compilation_unit.contracts_derived:
+        for contract in self.compilation_unit.contracts:
             for function in contract.functions_and_modifiers_declared:
                 if not function.is_implemented:
                     continue

@@ -25,9 +25,8 @@ Paths are bounded to `MAX_DEPTH` steps: extending a path past it widens the path
 its prefix, marked `truncated`, which then stands for every location below it.
 
 Queries: `may_alias` (the two paths may overlap: one may be a prefix of the other),
-`must_alias` (both denote the same single location), `is_prefix_of` (syntactic
-containment, used for strong updates) and `is_precise` (the path denotes one location
-at a program point, so a write through it is a strong update).
+`is_prefix_of` (syntactic containment, used for strong updates) and `is_precise` (the
+path denotes one location at a program point, so a write through it is a strong update).
 """
 
 from collections.abc import Hashable
@@ -340,10 +339,6 @@ class AccessPath:
             if not steps_may_alias(mine, theirs):
                 return False
         return True
-
-    def must_alias(self, other: "AccessPath") -> bool:
-        """True if both paths denote the same single location."""
-        return self.is_precise and self == other
 
     def __str__(self) -> str:
         suffix = "..." if self.truncated else ""

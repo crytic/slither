@@ -1,5 +1,3 @@
-from collections import defaultdict
-
 from slither.analyses.data_dependency.data_dependency import is_dependent
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract, SolidityVariableComposed
@@ -13,31 +11,35 @@ from slither.detectors.abstract_detector import (
 from slither.slithir.operations import LowLevelCall, HighLevelCall
 from slither.utils.output import Output
 
+_TRANSFERS = ("transfer(address,uint256)", "transferFrom(address,address,uint256)")
+_CALLERS = (SolidityVariableComposed("msg.sender"), SolidityVariableComposed("tx.origin"))
+
+
+def _controlled_calls(function: Function) -> list[Node]:
+    """Nodes of the calls whose destination depends on a parameter, msg.sender or tx.origin,
+    once per kind of source."""
+    nodes: list[Node] = []
+    for ir in function.all_slithir_operations():
+        if not isinstance(ir, (LowLevelCall, HighLevelCall)):
+            continue
+        destination = ir.destination
+        # A contract destination (library call) has no data dependency
+        if not isinstance(destination, (Variable, SolidityVariable)):
+            continue
+        sources = [any(is_dependent(destination, p, function) for p in function.parameters)]
+        sources += [is_dependent(destination, caller, function) for caller in _CALLERS]
+        nodes += [ir.node] * sum(sources)
+    return nodes
+
 
 def _detect_token_reentrant(contract: Contract) -> dict[Function, list[Node]]:
-    ret: dict[Function, list[Node]] = defaultdict(list)
+    ret: dict[Function, list[Node]] = {}
     for function in contract.functions_entry_points:
-        if function.full_name in [
-            "transfer(address,uint256)",
-            "transferFrom(address,address,uint256)",
-        ]:
-            for ir in function.all_slithir_operations():
-                if isinstance(ir, (LowLevelCall, HighLevelCall)):
-                    if not function.parameters:
-                        continue
-                    destination = ir.destination
-                    # A contract destination (library call) has no data dependency
-                    if not isinstance(destination, (Variable, SolidityVariable)):
-                        continue
-                    if any(
-                        is_dependent(destination, parameter, function)
-                        for parameter in function.parameters
-                    ):
-                        ret[function].append(ir.node)
-                    if is_dependent(destination, SolidityVariableComposed("msg.sender"), function):
-                        ret[function].append(ir.node)
-                    if is_dependent(destination, SolidityVariableComposed("tx.origin"), function):
-                        ret[function].append(ir.node)
+        if function.full_name not in _TRANSFERS or not function.parameters:
+            continue
+        nodes = _controlled_calls(function)
+        if nodes:
+            ret[function] = nodes
     return ret
 
 

@@ -49,6 +49,7 @@ from slither.analyses.reentrancy.state import (
 )
 from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
+    THIS,
     CallSuccess,
     Stored,
     SymValue,
@@ -152,7 +153,7 @@ class Frame:
 
 OUTER = Frame(CALLER)
 # The code of another contract called by this one: msg.sender is this contract
-REMOTE = Frame(Sym("this"), "remote:")
+REMOTE = Frame(THIS, "remote:")
 
 
 @dataclass(frozen=True)
@@ -412,27 +413,36 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if not post.reachable:
             return []
         if node.type is NodeType.TRY:
-            success = node.son_try_success
-            caught = [(son, _after_catch(node, post)) for son in node.sons_try_catch]
-            return ([(success, post)] if success is not None else []) + caught
+            return _try_successors(node, post)
         son_true, son_false = node.son_true, node.son_false
-        if son_true is None or son_false is None:
-            return [(son, post) for son in node.sons]
         conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
-        if not conditions:
+        if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
         value = NodeTransfer(self.summaries, self.frame, node, post).value(conditions[-1].value)
-        if value == Const(True):
-            return [(son_true, post)]
-        if value == Const(False):
-            return [(son_false, post)]
-        if isinstance(value, CallSuccess):
-            failed = post.copy()
-            failed.active = frozenset(c for c in post.active if c[-1] is not value.call)
-            if value.positive:
-                return [(son_true, post), (son_false, failed)]
-            return [(son_true, failed), (son_false, post)]
-        return [(son_true, post), (son_false, post)]
+        return _branch_successors(son_true, son_false, value, post)
+
+
+def _try_successors(node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
+    success = node.son_try_success
+    caught = [(son, _after_catch(node, post)) for son in node.sons_try_catch]
+    return ([(success, post)] if success is not None else []) + caught
+
+
+def _branch_successors(
+    son_true: Node, son_false: Node, condition: SymValue, post: EffectState
+) -> list[tuple[Node, EffectState]]:
+    """Prune the branch a constant condition excludes; a failed call cannot reenter."""
+    if condition == Const(True):
+        return [(son_true, post)]
+    if condition == Const(False):
+        return [(son_false, post)]
+    if isinstance(condition, CallSuccess):
+        failed = post.copy()
+        failed.active = frozenset(c for c in post.active if c[-1] is not condition.call)
+        if condition.positive:
+            return [(son_true, post), (son_false, failed)]
+        return [(son_true, failed), (son_false, post)]
+    return [(son_true, post), (son_false, post)]
 
 
 class NodeTransfer:
@@ -495,16 +505,20 @@ class NodeTransfer:
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             return literal_value(variable) if variable.is_constant else TOP
         paths = self.paths(variable)
-        if len(paths) == 1:
-            path = next(iter(paths))
-            if path.steps and path.steps[-1] is LENGTH:
-                return self.state.facts.get(path, STORED_LENGTH)
-            return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
         if paths:
-            return TOP
+            return self._load(paths)
         if isinstance(variable, Variable):
             return self.state.env.get(variable, TOP)
         return TOP
+
+    def _load(self, paths: frozenset[AccessPath]) -> SymValue:
+        """The value stored at paths: a known fact, or a load at the current calls."""
+        if len(paths) != 1:
+            return TOP
+        path = next(iter(paths))
+        if path.steps and path.steps[-1] is LENGTH:
+            return self.state.facts.get(path, STORED_LENGTH)
+        return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -573,9 +587,9 @@ class NodeTransfer:
         elif isinstance(ir, InternalCall) and ir.is_modifier_call:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
-            self.internal_call(ir, ir.function)
+            self.internal_call(ir, ir.function, self.frame)
         elif isinstance(ir, HighLevelCall) and self._is_self_call(ir):
-            self.internal_call(ir, ir.function)
+            self.internal_call(ir, ir.function, replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
         elif isinstance(ir, EventCall):
@@ -704,7 +718,8 @@ class NodeTransfer:
                 self.state.facts = kill_facts(self.state.facts, access.path)
         self.state.add_accesses(remote, frozenset())
 
-    def internal_call(self, ir: InternalCall | HighLevelCall, callee: object) -> None:
+    def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
+        """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
         if not isinstance(callee, Function) or callee.entry_point is None:
             self.simple(ir)
             return
@@ -721,7 +736,7 @@ class NodeTransfer:
                 refs.append(None)
         self.reads(ir, tuple(pointers))
         facts = frozenset(self.state.facts.items())
-        entry = EffectEntry(self.frame, tuple(values), tuple(refs), facts)
+        entry = EffectEntry(frame, tuple(values), tuple(refs), facts)
         summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
         if self.state.reachable and ir.lvalue is not None:

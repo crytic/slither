@@ -30,6 +30,7 @@ from slither.analyses.access_path import (
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
+from slither.analyses.storage_pointer.storage_pointer import points_to
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     entry_parameter_index,
@@ -76,6 +77,7 @@ from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
     StateIRVariable,
+    TemporaryVariableSSA,
     TupleVariable,
 )
 
@@ -361,6 +363,10 @@ class FunctionDependency:
             return (AccessPath(LocalRoot(var)),)
         if isinstance(var, LocalIRVariable):
             return self._local_paths(var)
+        if isinstance(var, TemporaryVariableSSA) and self._fallback:
+            # A storage reference returned by a call
+            targets = points_to(self.function, var.non_ssa_version)
+            return tuple(AccessPath(StateRoot(t), (), True) for t in _by_name(targets))
         return ()
 
     def _local_paths(self, var: LocalIRVariable) -> tuple[AccessPath, ...]:
@@ -376,9 +382,10 @@ class FunctionDependency:
                 return known
             targets = [t.non_ssa_version for t in var.refers_to if isinstance(t, StateIRVariable)]
             return tuple(AccessPath(StateRoot(t), (), True) for t in targets)
-        if root not in self.untracked:
-            return (AccessPath(LocalRoot(root)),)
-        return ()
+        # A reassigned parameter aliases the caller's argument before the new value
+        if root in self.untracked or root in self.function.parameters:
+            return ()
+        return (AccessPath(LocalRoot(root)),)
 
     # endregion
     # region transfers
@@ -435,7 +442,7 @@ class FunctionDependency:
     def assign(self, ir: Operation, lvalue: Variable, deps: Deps, work: Work) -> None:
         """Bind `lvalue` to `deps`, storing through it if it is a reference."""
         if isinstance(lvalue, ReferenceVariable):
-            self._store(ir, lvalue, deps, work)
+            self._store(lvalue, deps, work)
         elif isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
             return
         else:
@@ -449,16 +456,21 @@ class FunctionDependency:
             if paths and len(paths) == 1 and not paths[0].steps:
                 self.write(paths, deps, work)
 
-    def _store(self, ir: Operation, lvalue: ReferenceVariable, deps: Deps, work: Work) -> None:
+    def _store(self, lvalue: ReferenceVariable, deps: Deps, work: Work) -> None:
         work.variables[lvalue] = deps
         paths = self.ref_paths.get(lvalue, ())
         if paths:
             self.write(paths, deps, work)
         origin = lvalue.points_to_origin
         if isinstance(origin, Variable) and not isinstance(origin, ReferenceVariable):
-            work.variables[origin] = work.variables.get(origin, EMPTY) | deps
-            if self.replay is not None:
-                self.replay.table[origin] = work.variables[origin]
+            self.store_through(origin, deps, work)
+
+    def store_through(self, var: Variable, deps: Deps, work: Work) -> None:
+        """Add `deps` to `var`, which a store through a reference to it modified."""
+        work.variables[var] = work.variables.get(var, EMPTY) | deps
+        if self.replay is not None:
+            table = self.replay.table
+            table[var] = table.get(var, EMPTY) | work.variables[var]
 
     def write(
         self, paths: tuple[AccessPath, ...], deps: Deps, work: Work, weak: bool = False
@@ -512,6 +524,10 @@ def _origin(path: AccessPath) -> Deps:
     if isinstance(root, ParamRoot):
         return frozenset({Formal(root.function, root.index, path.steps)})
     return EMPTY
+
+
+def _by_name(variables: Iterable[StateVariable]) -> list[StateVariable]:
+    return sorted(variables, key=lambda v: v.canonical_name)
 
 
 def _step(ir: Index | Member) -> Step:

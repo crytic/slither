@@ -8,7 +8,6 @@ from typing import TypeGuard
 
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.core.declarations import Function
-from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -40,6 +39,25 @@ from slither.slithir.operations.operation import Operation
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.utils.output import Output
 from slither.utils.type import is_underlying_type_address
+
+
+def _is_balance_of(called: object) -> bool:
+    """A balanceOf(address) function, or a public balanceOf mapping(address => uint256)"""
+    if isinstance(called, Function):
+        return called.full_name == "balanceOf(address)"
+    return (
+        isinstance(called, StateVariable)
+        and isinstance(called.type, MappingType)
+        and called.name == "balanceOf"
+        and called.type.type_from == ElementaryType("address")
+        and called.type.type_to == ElementaryType("uint256")
+    )
+
+
+def _reads_balance(ir: Operation) -> bool:
+    if isinstance(ir, SolidityCall):
+        return ir.function == SolidityFunction("balance(address)")
+    return isinstance(ir, HighLevelCall) and _is_balance_of(ir.function)
 
 
 class IncorrectStrictEquality(AbstractDetector):
@@ -122,27 +140,10 @@ contract Crowdsale{
                 for ir in node.irs_ssa:
                     if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
                         continue
-                    if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
-                        "balance(address)"
+                    if _reads_balance(ir) or (
+                        isinstance(ir, Assignment) and ir.rvalue in self.sources_taint
                     ):
                         taints.append(ir.lvalue)
-                    if isinstance(ir, HighLevelCall):
-                        if (
-                            isinstance(ir.function, Function)
-                            and ir.function.full_name == "balanceOf(address)"
-                        ):
-                            taints.append(ir.lvalue)
-                        if (
-                            isinstance(ir.function, StateVariable)
-                            and isinstance(ir.function.type, MappingType)
-                            and ir.function.name == "balanceOf"
-                            and ir.function.type.type_from == ElementaryType("address")
-                            and ir.function.type.type_to == ElementaryType("uint256")
-                        ):
-                            taints.append(ir.lvalue)
-                    if isinstance(ir, Assignment):
-                        if ir.rvalue in self.sources_taint:
-                            taints.append(ir.lvalue)
         return taints
 
     # Retrieve all tainted (node, function) pairs

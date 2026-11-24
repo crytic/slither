@@ -6,6 +6,7 @@ locations are access paths (slither.analyses.access_path); a value used as a map
 key or array index becomes the path's key (`key_of`).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from slither.analyses.access_path import (
@@ -28,15 +29,19 @@ from slither.core.expressions.literal import Literal
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.binary import BinaryType
+from slither.slithir.operations.operation import Operation
 from slither.slithir.variables.constant import Constant
 from slither.utils.integer_conversion import convert_string_to_int
+
+# The operations leading to an external call: internal calls first, the external call last
+CallSiteId = tuple[Operation, ...]
 
 
 @dataclass(frozen=True)
 class CallSuccess:
     """The success flag returned by a low-level call or send, or its negation."""
 
-    call: object
+    call: Operation
     positive: bool = True
 
     def negated(self) -> "CallSuccess":
@@ -51,7 +56,7 @@ class Stored:
     """A value read from storage, with the external calls already made when it was read."""
 
     path: AccessPath
-    epoch: frozenset[object]
+    epoch: frozenset[CallSiteId]
 
     def __str__(self) -> str:
         return f"load({self.path})"
@@ -62,7 +67,7 @@ class Unchanged:
     """The result of comparing a slot with a copy of it read before some calls."""
 
     path: AccessPath
-    calls: frozenset[object]
+    calls: frozenset[CallSiteId]
 
     def __str__(self) -> str:
         return f"unchanged({self.path})"
@@ -82,6 +87,7 @@ SymValue = Const | Sym | Top | CallSuccess | Stored | Unchanged | Derived
 
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
+THIS = Sym("this")
 
 
 def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
@@ -100,14 +106,11 @@ def key_of(value: SymValue) -> Key:
     return Opaque(value)
 
 
-_ORDER = {
+_INTEGER_FOLDS: dict[BinaryType, Callable[[int, int], int | bool]] = {
     BinaryType.LESS: lambda a, b: a < b,
     BinaryType.GREATER: lambda a, b: a > b,
     BinaryType.LESS_EQUAL: lambda a, b: a <= b,
     BinaryType.GREATER_EQUAL: lambda a, b: a >= b,
-}
-
-_ARITHMETIC = {
     BinaryType.ADDITION: lambda a, b: a + b,
     BinaryType.SUBTRACTION: lambda a, b: a - b,
     BinaryType.MULTIPLICATION: lambda a, b: a * b,
@@ -132,7 +135,7 @@ def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymVa
             return Sym("tx.origin")
         return TOP
     if variable.name == "this":
-        return Sym("this")
+        return THIS
     return TOP
 
 
@@ -157,20 +160,29 @@ def _equal(left: SymValue, right: SymValue, attacker: bool) -> SymValue:
         return Unchanged(left.path, frozenset(right.epoch ^ left.epoch))
     if attacker and _is_privileged_check(left, right):
         return Const(False)
-    for flag, other in ((left, right), (right, left)):
-        if isinstance(flag, CallSuccess) and isinstance(other, Const):
-            if other.value is True:
-                return flag
-            if other.value is False:
-                return flag.negated()
+    flag = _compared_flag(left, right)
+    if flag is not None:
+        return flag
     if isinstance(left, Const) and isinstance(right, Const):
         return Const(left.value == right.value)
     if isinstance(left, Sym) and isinstance(right, Sym):
-        if left.name == right.name:
-            return Const(True)
-        if not keys_may_alias(left, right):
-            return Const(False)
+        return _equal_symbols(left, right)
     return TOP
+
+
+def _compared_flag(left: SymValue, right: SymValue) -> CallSuccess | None:
+    """success == true is success, success == false its negation."""
+    for flag, other in ((left, right), (right, left)):
+        if isinstance(flag, CallSuccess) and isinstance(other, Const):
+            if isinstance(other.value, bool):
+                return flag if other.value else flag.negated()
+    return None
+
+
+def _equal_symbols(left: Sym, right: Sym) -> SymValue:
+    if left.name == right.name:
+        return Const(True)
+    return TOP if keys_may_alias(left, right) else Const(False)
 
 
 def _is_privileged_check(left: SymValue, right: SymValue) -> bool:
@@ -208,16 +220,13 @@ def _fold_binary(op: BinaryType, left: SymValue, right: SymValue, attacker: bool
         return _equal(left, right, attacker)
     if op is BinaryType.NOT_EQUAL:
         return negate(_equal(left, right, attacker))
-    if not isinstance(left, Const) or not isinstance(right, Const):
+    fold = _INTEGER_FOLDS.get(op)
+    if fold is None or not isinstance(left, Const) or not isinstance(right, Const):
         return TOP
     a, b = left.value, right.value
     if not isinstance(a, int) or not isinstance(b, int):
         return TOP
-    if op in _ORDER:
-        return Const(_ORDER[op](a, b))
-    if op in _ARITHMETIC:
-        return Const(_ARITHMETIC[op](a, b))
-    return TOP
+    return Const(fold(a, b))
 
 
 def negate(value: SymValue) -> SymValue:

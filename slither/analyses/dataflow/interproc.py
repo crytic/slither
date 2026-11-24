@@ -39,10 +39,6 @@ class CallContext:
     call_string: tuple[Operation, ...] = ()
     entry: Hashable | None = None
 
-    @property
-    def is_general(self) -> bool:
-        return self.entry is None and not self.call_string
-
 
 GENERAL = CallContext()
 
@@ -110,9 +106,6 @@ class SummaryEngine(Generic[S]):
     def is_active(self, function: Function) -> bool:
         return any(frame.key[0] is function for frame in self._stack)
 
-    def contexts(self, function: Function) -> set[CallContext]:
-        return set(self._contexts.get(function, set()))
-
     def summary(self, function: Function, context: CallContext = GENERAL) -> S:
         key = (function, context)
         if key in self._final:
@@ -149,7 +142,7 @@ class SummaryEngine(Generic[S]):
                 break
             # The approximation the recursive calls of this round read (bottom at first)
             used = self._approx[key]
-            if result == used:
+            if result == used or self.analysis.join_summaries(used, result, False) == used:
                 break
             rounds += 1
             self.stats.recursive_rounds += 1

@@ -67,8 +67,8 @@ def is_dependent(
     only_unprotected: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable (Variable)
@@ -104,8 +104,8 @@ def is_dependent_ssa(
     only_unprotected: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable (Variable)
@@ -148,8 +148,8 @@ def is_tainted(
     ignore_generic_taint: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
         Args:
         variable
@@ -168,7 +168,7 @@ def is_tainted(
     compilation_unit = context.compilation_unit
     taints = compilation_unit.context[KEY_INPUT]
     if not ignore_generic_taint:
-        taints |= GENERIC_TAINT
+        taints = taints | GENERIC_TAINT
     return variable in taints or any(
         is_dependent(variable, t, context, only_unprotected) for t in taints
     )
@@ -181,8 +181,8 @@ def is_tainted_ssa(
     ignore_generic_taint: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable
@@ -201,7 +201,7 @@ def is_tainted_ssa(
     compilation_unit = context.compilation_unit
     taints = compilation_unit.context[KEY_INPUT_SSA]
     if not ignore_generic_taint:
-        taints |= GENERIC_TAINT
+        taints = taints | GENERIC_TAINT
     return variable in taints or any(
         is_dependent_ssa(variable, t, context, only_unprotected) for t in taints
     )
@@ -214,8 +214,8 @@ def get_dependencies(
 ) -> set[Variable]:
     """
     Return the variables for which `variable` depends on.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param variable: The target
     :param context: Either a function (interprocedural) or a contract (inter transactional)
@@ -237,8 +237,8 @@ def get_all_dependencies(
 ) -> dict[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param context: Either a function (interprocedural) or a contract (inter transactional)
     :param only_unprotected: True if consider only protected functions
@@ -261,8 +261,8 @@ def get_dependencies_ssa(
 ) -> set[Variable]:
     """
     Return the variables for which `variable` depends on (SSA version).
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param variable: The target (must be SSA variable)
     :param context: Either a function (interprocedural) or a contract (inter transactional)
@@ -284,8 +284,8 @@ def get_all_dependencies_ssa(
 ) -> dict[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param context: Either a function (interprocedural) or a contract (inter transactional)
     :param only_unprotected: True if consider only protected functions
@@ -359,7 +359,7 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
     compilation_unit.context[KEY_INPUT] = set()
     compilation_unit.context[KEY_INPUT_SSA] = set()
 
-    if getattr(compilation_unit.core, "context_insensitive_data_dependency", False):
+    if compilation_unit.core.context_insensitive_data_dependency:
         for contract in compilation_unit.contracts:
             compute_dependency_contract(contract, compilation_unit)
         return
@@ -418,7 +418,7 @@ def propagate_function(
         if key not in contract.context[context_key]:
             contract.context[context_key][key] = set(values)
         else:
-            contract.context[context_key][key].union(values)
+            contract.context[context_key][key].update(values)
 
 
 def _compute_transitive_closure(deps: dict[object, set[object]]) -> None:
@@ -467,10 +467,6 @@ def propagate_contract(contract: Contract, context_key: str, context_key_non_ssa
 
 
 def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_protected: bool) -> None:
-    if lvalue not in function.context[KEY_SSA]:
-        function.context[KEY_SSA][lvalue] = set()
-        if not is_protected:
-            function.context[KEY_SSA_UNPROTECTED][lvalue] = set()
     read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
@@ -478,13 +474,10 @@ def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_prote
         read = ir.function.return_values_ssa
     else:
         read = ir.read
-    for v in read:
-        if not isinstance(v, Constant):
-            function.context[KEY_SSA][lvalue].add(v)
+    values = {v for v in read if not isinstance(v, Constant)}
+    function.context[KEY_SSA].setdefault(lvalue, set()).update(values)
     if not is_protected:
-        for v in read:
-            if not isinstance(v, Constant):
-                function.context[KEY_SSA_UNPROTECTED][lvalue].add(v)
+        function.context[KEY_SSA_UNPROTECTED].setdefault(lvalue, set()).update(values)
 
 
 def compute_dependency_function(function: Function) -> None:

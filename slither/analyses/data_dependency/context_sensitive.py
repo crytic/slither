@@ -20,7 +20,6 @@ from slither.analyses.access_path import AccessPath, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import DependencyDriver
 from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Source
-from slither.analyses.dataflow.engine import Strategy
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
 from slither.core.variables.variable import Variable
@@ -34,13 +33,11 @@ Table = dict[Variable, set[Dep]]
 
 
 def compute_context_sensitive(
-    compilation_unit: "SlitherCompilationUnit",
-    keys: tuple[str, str],
-    strategy: Strategy = Strategy.WTO,
-) -> DependencyDriver:
+    compilation_unit: "SlitherCompilationUnit", keys: tuple[str, str]
+) -> None:
     """Store the SSA dependency tables under `keys` (all functions, unprotected functions)."""
     key_ssa, key_unprotected = keys
-    driver = DependencyDriver(strategy)
+    driver = DependencyDriver()
     compilation_unit.context[KEY_DRIVER] = driver
     functions = _all_functions(compilation_unit)
     raw, raw_unprotected = _function_tables(driver, functions)
@@ -49,10 +46,9 @@ def compute_context_sensitive(
         function.context[key_unprotected] = _finish(raw_unprotected[function], None)
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
-        protected = [f for f in members if not f.is_protected()]
+        unprotected = [f for f in members if not f.is_protected()]
         contract.context[key_ssa] = _contract_table(driver, raw, members)
-        contract.context[key_unprotected] = _contract_table(driver, raw_unprotected, protected)
-    return driver
+        contract.context[key_unprotected] = _contract_table(driver, raw_unprotected, unprotected)
 
 
 def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
@@ -184,5 +180,6 @@ def _direct_sources(
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:
+    """The driver of the context-sensitive analysis, if it ran on `compilation_unit`."""
     driver = compilation_unit.context.get(KEY_DRIVER)
     return driver if isinstance(driver, DependencyDriver) else None

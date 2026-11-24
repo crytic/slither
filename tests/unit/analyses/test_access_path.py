@@ -93,12 +93,10 @@ def test_opaque_keys_may_be_anything() -> None:
     assert opaque != _path(M, Element(Opaque(("load", "admin"))))
 
 
-def test_precise_paths_must_alias_themselves() -> None:
+def test_paths_with_symbolic_keys_are_precise() -> None:
     assert _path(M, Element(CALLER)).is_precise
-    assert _path(M, Element(CALLER)).must_alias(_path(M, Element(CALLER)))
+    assert _path(M, _key(1)).is_precise
     assert not _path(M, ANY_ELEMENT).is_precise
-    assert not _path(M, ANY_ELEMENT).must_alias(_path(M, ANY_ELEMENT))
-    assert not _path(M, _key(1)).must_alias(_path(M, _key(2)))
 
 
 def test_paths_are_widened_at_the_maximal_depth() -> None:

@@ -4,7 +4,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import InternalCall
+from slither.slithir.operations import InternalCall, Operation
 from slither.core.declarations import SolidityVariableComposed, Contract
 from slither.utils.output import Output
 from slither.slithir.variables.constant import Constant
@@ -22,6 +22,34 @@ def detect_msg_value_in_loop(contract: Contract) -> Result:
     return results
 
 
+def _is_msg_value_compared_to_zero(ir: Operation) -> bool:
+    if not ir.node.is_conditional():
+        return False
+    compared_to = ir.read[1] if ir.read[0] == SolidityVariableComposed("msg.value") else ir.read[0]
+    if isinstance(compared_to, Constant) and compared_to.value == 0:
+        return True
+    return (
+        isinstance(compared_to, Variable)
+        and isinstance(compared_to.expression, Literal)
+        and str(compared_to.expression.value) == "0"
+    )
+
+
+def _loop_depth_change(node: Node) -> int:
+    if node.type == NodeType.STARTLOOP:
+        return 1
+    if node.type == NodeType.ENDLOOP:
+        return -1
+    return 0
+
+
+def _is_reportable_msg_value_use(ir: Operation) -> bool:
+    if SolidityVariableComposed("msg.value") not in ir.read:
+        return False
+    # If we find a conditional expression with msg.value and is compared to 0 we don't report it
+    return not _is_msg_value_compared_to_zero(ir)
+
+
 def msg_value_in_loop(
     node: Node | None,
     in_loop_counter: int,
@@ -37,26 +65,10 @@ def msg_value_in_loop(
     # shared visited
     visited.append(node)
 
-    if node.type == NodeType.STARTLOOP:
-        in_loop_counter += 1
-    elif node.type == NodeType.ENDLOOP:
-        in_loop_counter -= 1
+    in_loop_counter += _loop_depth_change(node)
 
     for ir in node.irs:
-        if in_loop_counter > 0 and SolidityVariableComposed("msg.value") in ir.read:
-            # If we find a conditional expression with msg.value and is compared to 0 we don't report it
-            if ir.node.is_conditional() and SolidityVariableComposed("msg.value") in ir.read:
-                compared_to = (
-                    ir.read[1]
-                    if ir.read[0] == SolidityVariableComposed("msg.value")
-                    else ir.read[0]
-                )
-                if (isinstance(compared_to, Constant) and compared_to.value == 0) or (
-                    isinstance(compared_to, Variable)
-                    and isinstance(compared_to.expression, Literal)
-                    and str(compared_to.expression.value) == "0"
-                ):
-                    continue
+        if in_loop_counter > 0 and _is_reportable_msg_value_use(ir):
             results.append((ir.node, calls_stack.copy()))
         if isinstance(ir, (InternalCall)) and ir.function is not None:
             calls_stack.append(node.function.canonical_name)

@@ -6,7 +6,7 @@ represent the unreachable state (bottom) as `None`, so domains only describe
 reachable states.
 """
 
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
@@ -72,20 +72,6 @@ class SetMap(Generic[K, V]):
 
     def __len__(self) -> int:
         return len(self.mapping)
-
-    def updated(self, changes: Mapping[K, frozenset[V]]) -> "SetMap[K, V]":
-        """Return a copy where each key of `changes` is replaced (strong update)."""
-        if not changes:
-            return self
-        result = dict(self.mapping)
-        result.update(changes)
-        return SetMap(result)
-
-    def without(self, keys: Iterable[K]) -> "SetMap[K, V]":
-        result = dict(self.mapping)
-        for key in keys:
-            result.pop(key, None)
-        return SetMap(result)
 
     def join(self, other: "SetMap[K, V]") -> "SetMap[K, V]":
         if other is self or not other.mapping:

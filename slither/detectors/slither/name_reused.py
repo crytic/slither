@@ -58,16 +58,7 @@ As a result, the second contract cannot be analyzed.
 
     WIKI_RECOMMENDATION = "Rename the contract."
 
-    def _detect(self) -> list[Output]:
-        results = []
-        compilation_unit = self.compilation_unit
-        # Only Truffle compiles contracts that share a name together; IR loaded from SlithIR text
-        # has no compilation platform
-        if not compilation_unit.has_crytic_compile:
-            return []
-        if compilation_unit.crytic_compile.platform != PlatformType.TRUFFLE:
-            return []
-
+    def _reused_name_results(self, compilation_unit: SlitherCompilationUnit) -> list[Output]:
         all_contracts = compilation_unit.contracts
         all_contracts_name = [c.name for c in all_contracts]
         contracts_name_reused = {
@@ -78,7 +69,6 @@ As a result, the second contract cannot be analyzed.
             name: compilation_unit.get_contract_from_name(name) for name in contracts_name_reused
         }
 
-        # First show the contracts that we know are missing
         incorrectly_constructed = [
             contract
             for contract in compilation_unit.contracts
@@ -90,6 +80,7 @@ As a result, the second contract cannot be analyzed.
             for father in contract.inheritance:
                 inheritance_corrupted[father.name].append(contract)
 
+        results = []
         for contract_name, files in names_reused.items():
             info: DETECTOR_INFO = [contract_name, " is re-used:\n"]
             for contract in files:
@@ -99,15 +90,15 @@ As a result, the second contract cannot be analyzed.
                 info += ["\tAs a result, the inherited contracts are not correctly analyzed:\n"]
             for corrupted in inheritance_corrupted[contract_name]:
                 info += ["\t\t- ", corrupted, "\n"]
-            res = self.generate_result(info)
-            results.append(res)
+            results.append(self.generate_result(info))
+        return results
 
-        # Then show the contracts for which one of the father was not found
-        # Here we are not able to know
-        most_base_with_missing_inheritance = _find_missing_inheritance(compilation_unit)
-
-        for b in most_base_with_missing_inheritance:
-            info = [b, " inherits from a contract for which the name is reused.\n"]
+    def _missing_inheritance_results(
+        self, compilation_unit: SlitherCompilationUnit
+    ) -> list[Output]:
+        results = []
+        for b in _find_missing_inheritance(compilation_unit):
+            info: DETECTOR_INFO = [b, " inherits from a contract for which the name is reused.\n"]
             if b.inheritance:
                 info += ["\t- Slither could not determine which contract has a duplicate name:\n"]
                 for inheritance in b.inheritance:
@@ -119,6 +110,21 @@ As a result, the second contract cannot be analyzed.
                 info += [f"\t- This issue impacts the contracts inheriting from {b.name}:\n"]
                 for derived in b.derived_contracts:
                     info += ["\t\t-", derived, "\n"]
-            res = self.generate_result(info)
-            results.append(res)
+            results.append(self.generate_result(info))
+        return results
+
+    def _detect(self) -> list[Output]:
+        compilation_unit = self.compilation_unit
+        # Only Truffle compiles contracts that share a name together; IR loaded from SlithIR text
+        # has no compilation platform
+        if not compilation_unit.has_crytic_compile:
+            return []
+        if compilation_unit.crytic_compile.platform != PlatformType.TRUFFLE:
+            return []
+
+        # First show the contracts that we know are missing
+        results = self._reused_name_results(compilation_unit)
+        # Then show the contracts for which one of the father was not found
+        # Here we are not able to know
+        results.extend(self._missing_inheritance_results(compilation_unit))
         return results

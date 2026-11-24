@@ -1,0 +1,170 @@
+"""Regression tests for false positives and false negatives of detectors."""
+
+from slither.detectors.statements.ecrecover import Ecrecover
+from slither.detectors.statements.type_based_tautology import TypeBasedTautology
+from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
+
+SIGNED_RANGE = """
+pragma solidity 0.8.30;
+contract T {
+    function strictlyAboveMin(int8 x) external pure returns (bool) { return x > -128; }
+    function atLeastAboveMin(int8 x) external pure returns (bool) { return x >= -127; }
+    function atLeastMin(int8 x) external pure returns (bool) { return x >= -128; }
+    function belowMin(int8 x) external pure returns (bool) { return x < -128; }
+}
+"""
+
+
+def _descriptions(slither, detector) -> list[str]:
+    slither.register_detector(detector)
+    return [r["description"] for results in slither.run_detectors() for r in results]
+
+
+def test_tautology_signed_range_includes_minimum(slither_from_solidity_source) -> None:
+    """int8 ranges over [-128, 127]: `x > -128` and `x >= -127` can be false."""
+    with slither_from_solidity_source(SIGNED_RANGE, "0.8.30") as slither:
+        descriptions = _descriptions(slither, TypeBasedTautology)
+    reported = sorted(d.split("(")[0] for d in descriptions)
+    assert reported == ["T.atLeastMin", "T.belowMin"]
+
+
+ECRECOVER_SOURCE = """
+pragma solidity 0.8.30;
+contract E {
+    event Signed(address signer);
+    mapping(address => mapping(bytes32 => bool)) used;
+    mapping(bytes32 => bool) usedFlat;
+    uint counter;
+    function emitted(bytes32 d, uint8 v, bytes32 r, bytes32 s) external {
+        address signer = ecrecover(d, v, r, s);
+        require(signer != address(0));
+        emit Signed(ecrecover(d, v, r, s));
+        usedFlat[d] = true;
+        counter += 1;
+    }
+    function nestedRecord(bytes32 d, uint8 v, bytes32 r, bytes32 s) external {
+        address signer = ecrecover(d, v, r, s);
+        require(signer != address(0));
+        require(!used[msg.sender][d]);
+        used[msg.sender][d] = true;
+        counter += 1;
+    }
+    function unrecorded(bytes32 d, uint8 v, bytes32 r, bytes32 s) external {
+        address signer = ecrecover(d, v, r, s);
+        require(signer != address(0));
+        used[msg.sender][bytes32(0)] = true;
+        counter += 1;
+    }
+}
+"""
+
+
+def test_ecrecover_event_and_nested_record(slither_from_solidity_source) -> None:
+    """Emitting the recovered address authorizes nothing, and recording the digest in a
+    nested mapping protects against replay."""
+    with slither_from_solidity_source(ECRECOVER_SOURCE, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    assert len(descriptions) == 1
+    assert descriptions[0].startswith("E.unrecorded(")
+    assert "without replay protection" in descriptions[0]
+
+
+ECRECOVER_INHERITED = """
+pragma solidity 0.8.30;
+contract Base {
+    address owner;
+    function withdraw(uint amount, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 digest = keccak256(abi.encode(amount));
+        require(ecrecover(digest, v, r, s) == owner);
+        payable(msg.sender).transfer(amount);
+    }
+}
+contract Vault is Base {}
+contract OtherVault is Base {}
+"""
+
+
+def test_ecrecover_function_of_inherited_contract(slither_from_solidity_source) -> None:
+    """A function declared in a contract that others inherit is analyzed, once, and sending
+    ether is a state change that a replayed signature repeats."""
+    with slither_from_solidity_source(ECRECOVER_INHERITED, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    assert len(descriptions) == 2
+    assert all(d.startswith("Base.withdraw(") for d in descriptions)
+    assert any("without a zero check" in d for d in descriptions)
+    assert any("without replay protection" in d for d in descriptions)
+
+
+ECRECOVER_JOIN = """
+pragma solidity 0.8.30;
+contract J {
+    address owner;
+    function joined(bytes32 d, uint8 v, bytes32 r, bytes32 s, bool c) external view returns (bool) {
+        address signer;
+        if (c) { signer = ecrecover(d, v, r, s); } else { signer = ecrecover(d, v, s, r); }
+        return signer == owner;
+    }
+}
+"""
+
+
+def test_ecrecover_result_merged_at_a_join(slither_from_solidity_source) -> None:
+    """The recovered address is followed through the SSA join of the branches."""
+    with slither_from_solidity_source(ECRECOVER_JOIN, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    assert len(descriptions) == 1
+    assert descriptions[0].startswith("J.joined(")
+    assert "without a zero check" in descriptions[0]
+
+
+ECRECOVER_LIBRARY = """
+pragma solidity 0.8.30;
+library SigLib {
+    function recover(bytes32 d, uint8 v, bytes32 r, bytes32 s) internal pure returns (address) {
+        return ecrecover(d, v, r, s);
+    }
+}
+contract L {
+    using SigLib for bytes32;
+    address owner;
+    function viaLibrary(bytes32 d, uint8 v, bytes32 r, bytes32 s) external view returns (bool) {
+        return SigLib.recover(d, v, r, s) == owner;
+    }
+    function viaUsingFor(bytes32 d, uint8 v, bytes32 r, bytes32 s) external view returns (bool) {
+        return d.recover(v, r, s) == owner;
+    }
+}
+"""
+
+
+def test_ecrecover_library_wrapper(slither_from_solidity_source) -> None:
+    """A library function returning the recovered address is a wrapper like an internal one."""
+    with slither_from_solidity_source(ECRECOVER_LIBRARY, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    reported = sorted(d.split("(")[0] for d in descriptions)
+    assert reported == ["L.viaLibrary", "L.viaUsingFor"]
+
+
+UNINITIALIZED_FIELDS = """
+pragma solidity 0.8.30;
+contract U {
+    struct S { uint x; uint y; }
+    function writeOnly() external pure returns (uint) { S memory s; s.x = 1; return s.x; }
+    function readOther() external pure returns (uint) { S memory s; s.x = s.y + 1; return s.x; }
+    function compound() external pure returns (uint) { S memory s; s.x += 1; return s.x; }
+    function element() external pure returns (uint) {
+        uint[3] memory a;
+        a[0] = a[1] + 1;
+        return a[0];
+    }
+}
+"""
+
+
+def test_uninitialized_local_field_write_reading_the_struct(slither_from_solidity_source) -> None:
+    """Writing a field does not use the struct, but reading another field (or the same one,
+    in a compound assignment) in the same statement does."""
+    with slither_from_solidity_source(UNINITIALIZED_FIELDS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, UninitializedLocalVars)
+    reported = sorted(d.split(" ")[0] for d in descriptions)
+    assert reported == ["U.compound().s", "U.element().a", "U.readOther().s"]

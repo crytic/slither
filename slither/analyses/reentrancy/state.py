@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import TOP, AccessPath, Const, Sym
 from slither.analyses.reentrancy.framework import Domain
-from slither.analyses.reentrancy.values import SymValue, Unchanged
+from slither.analyses.reentrancy.values import CallSiteId, Stored, SymValue, Unchanged
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.event_call import EventCall
@@ -73,9 +73,6 @@ class EventAccess:
         return EventAccess(self.event, (node,) + self.chain)
 
 
-# The operations leading to the call: internal calls first, the external call last
-CallSiteId = tuple[Operation, ...]
-
 # A known value: a constant, or a symbol fixed for the transaction such as this
 Fact = Const | Sym
 Facts = dict[AccessPath, Fact]
@@ -102,7 +99,6 @@ class CallFlags:
 class CallInfo:
     flags: CallFlags
     reads_before: frozenset[Access]
-    writes_before: frozenset[Access]
     facts_at: Facts
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
@@ -112,7 +108,6 @@ class CallInfo:
         return CallInfo(
             self.flags,
             self.reads_before | other.reads_before,
-            self.writes_before | other.writes_before,
             meet_facts(self.facts_at, other.facts_at),
             self.active_before | other.active_before,
             self.depends | other.depends,
@@ -136,6 +131,20 @@ class AfterInfo:
             frozenset(a.prefixed(node) for a in self.writes),
             frozenset(e.prefixed(node) for e in self.events),
         )
+
+
+def _rebased(
+    value: SymValue | None,
+    rename: Callable[[CallSiteId], CallSiteId],
+    active: frozenset[CallSiteId],
+) -> SymValue | None:
+    """A callee's value in its caller: the calls it names get the caller's ids, and a value
+    read from storage also follows the caller's calls active when the callee was called."""
+    if isinstance(value, Stored):
+        return Stored(value.path, active | frozenset(rename(c) for c in value.epoch))
+    if isinstance(value, Unchanged):
+        return Unchanged(value.path, frozenset(rename(c) for c in value.calls))
+    return value
 
 
 def _join_values(left: SymValue | None, right: SymValue | None) -> SymValue | None:
@@ -248,7 +257,7 @@ class EffectState(Domain):
         self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
     ) -> None:
         depends = depends | self.conditions
-        info = CallInfo(flags, self.reads, self.writes, dict(self.facts), self.active, depends)
+        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends)
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
@@ -265,6 +274,7 @@ class EffectState(Domain):
             self.reachable = False
             return None
         node = call.node if call is not None else None
+        active_at_call = self.active
 
         def access(a: Access) -> Access:
             return a if node is None else a.prefixed(node)
@@ -285,7 +295,7 @@ class EffectState(Domain):
             self.verified[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
         self.facts = dict(callee.facts)
-        return callee.returned
+        return _rebased(callee.returned, call_id, active_at_call)
 
     def _append_call(
         self,
@@ -297,7 +307,6 @@ class EffectState(Domain):
         appended = CallInfo(
             info.flags,
             self.reads | frozenset(access(a) for a in info.reads_before),
-            self.writes | frozenset(access(a) for a in info.writes_before),
             dict(info.facts_at),
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,

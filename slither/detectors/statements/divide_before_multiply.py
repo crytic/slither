@@ -74,6 +74,72 @@ def is_assert(node: Node) -> bool:
     return False
 
 
+def _propagate_assignment(
+    ir: Assignment, lvalue: Variable, node: Node, divisions: defaultdict[Variable, list[Node]]
+) -> None:
+    """Carry division taint across an assignment, or clear it when the lvalue is overwritten."""
+    rvalue = ir.rvalue
+    if isinstance(rvalue, Variable) and rvalue in divisions:
+        # Avoid duplicate. We dont use set so we keep the order of the nodes
+        if node not in divisions[rvalue]:
+            divisions[lvalue] = divisions[rvalue] + [node]
+        else:
+            divisions[lvalue] = divisions[rvalue]
+    else:
+        # rvalue is not division-tainted, so the lvalue is being
+        # fully overwritten. Clear any stale taint left over from
+        # a previous division assignment to the same lvalue.
+        divisions.pop(lvalue, None)
+
+
+def _multiplied_division_nodes(
+    ir: Binary | LibraryCall, node: Node, divisions: defaultdict[Variable, list[Node]]
+) -> list[Node]:
+    """Nodes involved in a multiplication whose operands are division results."""
+    mul_arguments = ir.read if isinstance(ir, Binary) else ir.arguments
+    nodes: list[Node] = []
+    for r in mul_arguments:
+        # Only variables can be division results
+        if isinstance(r, Variable) and not isinstance(r, Constant) and (r in divisions):
+            # Dont add node already present to avoid duplicate
+            # We dont use set to keep the order of the nodes
+            if node in divisions[r]:
+                nodes += [n for n in divisions[r] if n not in nodes]
+            else:
+                nodes += [n for n in divisions[r] + [node] if n not in nodes]
+    return nodes
+
+
+def _explore_node(node: Node, divisions: defaultdict[Variable, list[Node]]) -> list[Node]:
+    """Returns the nodes of the bug instance found in node, empty if none."""
+    # List of nodes related to one bug instance
+    node_results: list[Node] = []
+
+    for ir in node.irs:
+        # The lvalue of an assignment is always set
+        if isinstance(ir, Assignment) and ir.lvalue is not None:
+            _propagate_assignment(ir, ir.lvalue, node, divisions)
+
+        # The lvalue of a division is always set (see is_division)
+        if is_division(ir) and ir.lvalue is not None:
+            divisions[ir.lvalue] = [node]
+
+        if is_multiplication(ir):
+            nodes = _multiplied_division_nodes(ir, node, divisions)
+            if nodes:
+                node_results = nodes
+
+    if not node_results:
+        return []
+    equality_found = any(isinstance(ir, Binary) and ir.type == BinaryType.EQUAL for ir in node.irs)
+    # We do not track the case where the multiplication is done in a require() or assert()
+    # Which also contains a ==, to prevent FP due to the form
+    # assert(a == b * c + a % b)
+    if is_assert(node) and equality_found:
+        return []
+    return node_results
+
+
 def _explore(
     to_explore: list[Node],
     f_results: list[list[Node]],
@@ -87,54 +153,9 @@ def _explore(
             continue
         explored.add(node)
 
-        equality_found = False
-        # List of nodes related to one bug instance
-        node_results: list[Node] = []
-
-        for ir in node.irs:
-            # The lvalue of an assignment is always set
-            if isinstance(ir, Assignment) and ir.lvalue is not None:
-                rvalue = ir.rvalue
-                if isinstance(rvalue, Variable) and rvalue in divisions:
-                    # Avoid duplicate. We dont use set so we keep the order of the nodes
-                    if node not in divisions[rvalue]:
-                        divisions[ir.lvalue] = divisions[rvalue] + [node]
-                    else:
-                        divisions[ir.lvalue] = divisions[rvalue]
-                else:
-                    # rvalue is not division-tainted, so the lvalue is being
-                    # fully overwritten. Clear any stale taint left over from
-                    # a previous division assignment to the same lvalue.
-                    divisions.pop(ir.lvalue, None)
-
-            # The lvalue of a division is always set (see is_division)
-            if is_division(ir) and ir.lvalue is not None:
-                divisions[ir.lvalue] = [node]
-
-            if is_multiplication(ir):
-                mul_arguments = ir.read if isinstance(ir, Binary) else ir.arguments
-                nodes: list[Node] = []
-                for r in mul_arguments:
-                    # Only variables can be division results
-                    if isinstance(r, Variable) and not isinstance(r, Constant) and (r in divisions):
-                        # Dont add node already present to avoid duplicate
-                        # We dont use set to keep the order of the nodes
-                        if node in divisions[r]:
-                            nodes += [n for n in divisions[r] if n not in nodes]
-                        else:
-                            nodes += [n for n in divisions[r] + [node] if n not in nodes]
-                if nodes:
-                    node_results = nodes
-
-            if isinstance(ir, Binary) and ir.type == BinaryType.EQUAL:
-                equality_found = True
-
+        node_results = _explore_node(node, divisions)
         if node_results:
-            # We do not track the case where the multiplication is done in a require() or assert()
-            # Which also contains a ==, to prevent FP due to the form
-            # assert(a == b * c + a % b)
-            if not (is_assert(node) and equality_found):
-                f_results.append(node_results)
+            f_results.append(node_results)
 
         for son in node.sons:
             to_explore.append(son)

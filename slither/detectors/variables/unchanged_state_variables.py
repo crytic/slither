@@ -68,6 +68,27 @@ def _constant_initial_expression(v: Variable) -> bool:
     )
 
 
+def _state_variables_written(
+    functions: list[Function],
+) -> tuple[set[StateVariable], set[StateVariable], set[StateVariable]]:
+    """State variables written by the initializers, the constructors and the other functions.
+
+    all_state_variables_written includes the writes done by library calls, which are not
+    part of all_functions_called.
+    """
+    initialized: set[StateVariable] = set()
+    constructor_written: set[StateVariable] = set()
+    written: set[StateVariable] = set()
+    for f in functions:
+        if f.is_constructor_variables:
+            initialized.update(f.all_state_variables_written())
+        elif f.is_constructor:
+            constructor_written.update(f.all_state_variables_written())
+        else:
+            written.update(f.all_state_variables_written())
+    return initialized, constructor_written, written
+
+
 class UnchangedStateVariables:
     """
     Find state variables that could be declared as constant or immutable (not written after deployment).
@@ -97,21 +118,9 @@ class UnchangedStateVariables:
                 item for item in c.storage_variables_ordered if _valid_candidate(item)
             }
 
-            all_functions: list[Function] = list(set(c.all_functions_called))
-
-            variables_written = []
-            constructor_variables_written = []
-            variables_initialized = []
-            # all_state_variables_written includes the writes done by library calls,
-            # which are not part of all_functions_called
-            for f in all_functions:
-                if f.is_constructor_variables:
-                    variables_initialized.extend(f.all_state_variables_written())
-                elif f.is_constructor:
-                    constructor_variables_written.extend(f.all_state_variables_written())
-                else:
-                    variables_written.extend(f.all_state_variables_written())
-
+            variables_initialized, constructor_variables_written, variables_written = (
+                _state_variables_written(c.all_functions_called)
+            )
             for v in valid_candidates:
                 if v not in variables_written:
                     if _constant_initial_expression(v) and v not in constructor_variables_written:

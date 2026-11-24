@@ -1,5 +1,6 @@
 """
-Reentrancy detection: writes and events after send, transfer or a call with a gas stipend (see slither.analyses.reentrancy)
+Reentrancy detection: writes and events after send, transfer or a call with a gas stipend
+(see slither.analyses.reentrancy)
 """
 
 from slither.analyses.reentrancy.hazards import CallSiteHazards

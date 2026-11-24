@@ -61,7 +61,7 @@ class AfterCallReentrancy(AbstractDetector):
     ) -> Output:
         calls = group_calls(call_ids)
         eth_calls = group_calls(eth_call_ids)
-        ordered_writes = sorted_accesses(writes, function)
+        ordered_writes = sorted_accesses(writes)
         ordered_events = sorted(events, key=lambda e: (e.event.name, [n.node_id for n in e.chain]))
         info: DETECTOR_INFO = ["Reentrancy in ", function, ":\n"]
         add_calls(info, calls, eth_calls)
@@ -76,6 +76,6 @@ class AfterCallReentrancy(AbstractDetector):
         res = self.generate_result(info)
         res.add(function)
         add_calls_to_result(res, calls, eth_calls)
-        add_accesses_to_result(res, ordered_writes, function, "variables_written")
+        add_accesses_to_result(res, ordered_writes, "variables_written")
         add_events_to_result(res, ordered_events)
         return res

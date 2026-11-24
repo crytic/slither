@@ -15,7 +15,30 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.slithir.utils.utils import CallArgument
 from slither.utils.output import Output
+
+
+def _storage_arrays_passed_by_value(
+    called: FunctionContract, arguments: list[CallArgument]
+) -> list[StateVariable | LocalVariable]:
+    """Storage array arguments bound to a non-storage array parameter of called."""
+    found: list[StateVariable | LocalVariable] = []
+    # Verify one of these parameters is an array in storage.
+    for param, arg in zip(called.parameters, arguments, strict=False):
+        # Verify this argument is a variable that is an array type.
+        if not isinstance(arg, (StateVariable, LocalVariable)):
+            continue
+        if not isinstance(arg.type, ArrayType):
+            continue
+
+        # If it is a state variable OR a local variable referencing storage, we add it to the list.
+        # (arg is a LocalVariable when it is not a StateVariable)
+        if (isinstance(arg, StateVariable) or arg.location == "storage") and (
+            isinstance(param.type, ArrayType) and param.location != "storage"
+        ):
+            found.append(arg)
+    return found
 
 
 class ArrayByReference(AbstractDetector):
@@ -110,7 +133,6 @@ As a result, Bob's usage of the contract is incorrect."""
             return results
 
         # Loop for each node in each function/modifier in each contract
-
         for contract in contracts:
             for function in contract.functions_and_modifiers_declared:
                 for ir in [ir for _, ir in function.high_level_calls] + function.internal_calls:
@@ -122,20 +144,10 @@ As a result, Bob's usage of the contract is incorrect."""
                     ):
                         continue
 
-                    # Verify one of these parameters is an array in storage.
-                    for param, arg in zip(called.parameters, ir.arguments, strict=False):
-                        # Verify this argument is a variable that is an array type.
-                        if not isinstance(arg, (StateVariable, LocalVariable)):
-                            continue
-                        if not isinstance(arg.type, ArrayType):
-                            continue
-
-                        # If it is a state variable OR a local variable referencing storage, we add it to the list.
-                        # (arg is a LocalVariable when it is not a StateVariable)
-                        if (isinstance(arg, StateVariable) or arg.location == "storage") and (
-                            isinstance(param.type, ArrayType) and param.location != "storage"
-                        ):
-                            results.append((ir.node, arg, called))
+                    results.extend(
+                        (ir.node, arg, called)
+                        for arg in _storage_arrays_passed_by_value(called, ir.arguments)
+                    )
         return results
 
     def _detect(self) -> list[Output]:

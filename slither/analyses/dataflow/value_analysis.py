@@ -9,7 +9,7 @@ a modifier makes the caller's argument non-zero) and, for a boolean result, what
 outcome implies for the arguments.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from typing import TYPE_CHECKING
 
@@ -194,6 +194,10 @@ def _summary(analysis: FunctionValues, solution: Solution[ValueState]) -> ValueS
         )
         if len(returned) == 1:
             exit_summary = _with_outcomes(analysis, exit_summary, returned[0], values, params)
+        else:
+            exit_summary = replace(
+                exit_summary, when_true=exit_summary.params, when_false=exit_summary.params
+            )
         summary = join_summaries(summary, exit_summary, False)
     return summary
 

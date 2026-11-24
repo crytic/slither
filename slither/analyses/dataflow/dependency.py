@@ -27,16 +27,15 @@ from slither.analyses.dataflow.dependency_transfer import (
     Replay,
     Work,
 )
-from slither.analyses.dataflow.engine import SolverStats, Strategy, solve
+from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.analyses.dataflow.markers import Formal
 from slither.core.declarations.function import Function
-from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
-from slither.slithir.variables import Constant, TupleVariable
+from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
 
 DEFAULT_CALL_STRING_DEPTH = 3
 
@@ -69,7 +68,6 @@ class DependencyDriver:
         self.k = k
         self.engine: SummaryEngine[DepSummary] = SummaryEngine(self, k=0)
         self.results: dict[Function, Replay] = {}
-        self.stats = SolverStats()
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
 
@@ -91,9 +89,6 @@ class DependencyDriver:
     ) -> DepSummary:
         analysis = FunctionDependency(function, self)
         solution = solve(analysis, function, self.strategy)
-        self.stats.transfers += solution.stats.transfers
-        self.stats.edge_transfers += solution.stats.edge_transfers
-        self.stats.widenings += solution.stats.widenings
         analysis.replay = Replay()
         for node in solution.graph.nodes:
             state = solution.state_in(node)
@@ -108,6 +103,7 @@ class DependencyDriver:
     # region calls
 
     def analyze(self, function: Function) -> Replay:
+        """The final pass over `function`'s fixpoint, computing its summary if needed."""
         if function not in self.results:
             self.engine.summary(function)
         return self.results[function]
@@ -115,6 +111,7 @@ class DependencyDriver:
     def apply_call(
         self, caller: FunctionDependency, ir: InternalCall | LibraryCall, work: Work
     ) -> None:
+        """Instantiate the callee's summary at `ir`: bind its result and apply its writes."""
         callee = ir.function
         if not isinstance(callee, Function):
             return
@@ -123,24 +120,23 @@ class DependencyDriver:
         instance = _Instance(caller, callee, args, work)
         lvalue = ir.lvalue
         if lvalue is not None:
-            self._bind_result(caller, ir, lvalue, summary, instance)
+            self._bind_result(ir, lvalue, summary, instance)
             if callee.contains_assembly:
                 opaque = caller.read_all(args, work)
                 work.variables[lvalue] = work.variables.get(lvalue, EMPTY) | opaque
         for path, deps in summary.writes.items():
-            self._apply_write(caller, path, instance.subst(deps), args, work)
+            self._apply_write(path, instance.subst(deps), instance)
         if caller.replay is not None:
-            self._record_call(caller, ir, callee, args, instance)
+            self._record_call(ir, instance)
 
     def _bind_result(
         self,
-        caller: FunctionDependency,
         ir: InternalCall | LibraryCall,
         lvalue: Variable,
         summary: DepSummary,
         instance: "_Instance",
     ) -> None:
-        work = instance.work
+        caller, work = instance.caller, instance.work
         if not summary.returns and instance.callee.returns:
             deps = caller.read_all(instance.args, work)
         else:
@@ -154,14 +150,8 @@ class DependencyDriver:
         work.variables[lvalue] = deps
         caller.record(ir, lvalue, work)
 
-    def _apply_write(
-        self,
-        caller: FunctionDependency,
-        path: AccessPath,
-        deps: Deps,
-        args: list[object],
-        work: Work,
-    ) -> None:
+    def _apply_write(self, path: AccessPath, deps: Deps, instance: "_Instance") -> None:
+        caller, args, work = instance.caller, instance.args, instance.work
         root = path.root
         if isinstance(root, StateRoot):
             caller.write((path,), deps, work, weak=True)
@@ -174,19 +164,13 @@ class DependencyDriver:
             caller.write(tuple(path.rebase(base) for base in bases), deps, work, weak=True)
         if isinstance(arg, Variable) and not isinstance(arg, Constant):
             # Like a store through a reference: the argument (a state variable passed to a
-            # storage parameter, as in "s.set(v)") depends on what the callee stored in it
-            work.variables[arg] = work.variables.get(arg, EMPTY) | deps
-            if caller.replay is not None:
-                caller.replay.table[arg] = work.variables[arg]
+            # storage parameter, as in "s.set(v)") depends on what the callee stored in it,
+            # and so do the state variables a storage pointer argument refers to
+            for target in (arg, *_pointed_state_variables(arg)):
+                caller.store_through(target, deps, work)
 
-    def _record_call(
-        self,
-        caller: FunctionDependency,
-        ir: InternalCall | LibraryCall,
-        callee: Function,
-        args: list[object],
-        instance: "_Instance",
-    ) -> None:
+    def _record_call(self, ir: InternalCall | LibraryCall, instance: "_Instance") -> None:
+        caller, callee, args = instance.caller, instance.callee, instance.args
         replay = caller.replay
         if replay is None:
             return
@@ -202,6 +186,7 @@ class DependencyDriver:
                 replay.edges.append(FlowEdge(returned, lvalue, ir, "return"))
 
     def formals(self, callee: Function) -> frozenset[Formal]:
+        """The formals (with their paths) that `callee`'s results mention."""
         cached = self._formals.get(callee)
         if cached is not None:
             return cached
@@ -215,6 +200,7 @@ class DependencyDriver:
         return result
 
     def returned_variables(self, function: Function) -> list[Variable]:
+        """The SSA variables `function` returns."""
         cached = self._returned.get(function)
         if cached is None:
             cached: list[Variable] = [
@@ -286,6 +272,7 @@ class _Instance:
 
 
 def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:
+    """Replace the formals of `binding` in `deps` by what they are bound to."""
     if not binding:
         return deps
     result: set[Dep] = set()
@@ -295,6 +282,12 @@ def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:
         else:
             result.add(dep)
     return frozenset(result)
+
+
+def _pointed_state_variables(var: Variable) -> list[StateIRVariable]:
+    if not isinstance(var, LocalIRVariable) or not var.is_storage:
+        return []
+    return [target for target in var.refers_to if isinstance(target, StateIRVariable)]
 
 
 def _at(values: tuple[Deps, ...], index: int) -> Deps:

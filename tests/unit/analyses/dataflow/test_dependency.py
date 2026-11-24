@@ -210,3 +210,126 @@ def test_unnamed_parameters(slither_from_solidity_source) -> None:
         a, b = run.parameters
         assert is_dependent(stored, b, contract)
         assert not is_dependent(stored, a, contract)
+
+
+STORAGE_CALLS = """
+contract P {
+    struct S { uint x; uint y; }
+    S st;
+    function set(S storage p, uint v) internal { p.x = v; }
+    function branches(bool c, uint a, uint b) public {
+        if (c) { set(st, a); } else { set(st, b); }
+    }
+    function pointer(bool c, uint a, uint b) public {
+        S storage p = st;
+        if (c) { set(p, a); } else { set(p, b); }
+    }
+    function first(uint fa) public { set(st, fa); }
+    function second(uint sb) public { set(st, sb); }
+}
+"""
+
+
+def test_calls_in_branches_keep_every_stored_value(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(STORAGE_CALLS) as slither:
+        contract = slither.get_contract_from_name("P")[0]
+        st = contract.get_state_variable_from_name("st")
+        branches = contract.get_function_from_signature("branches(bool,uint256,uint256)")
+        _, a, b = branches.parameters
+        assert is_dependent(st, a, branches)
+        assert is_dependent(st, b, branches)
+        pointer = contract.get_function_from_signature("pointer(bool,uint256,uint256)")
+        _, pa, pb = pointer.parameters
+        p = next(v for v in pointer.local_variables if v.name == "p")
+        assert is_dependent(p, pa, pointer)
+        assert is_dependent(p, pb, pointer)
+
+
+def test_call_through_storage_pointer_writes_state_variable(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(STORAGE_CALLS) as slither:
+        contract = slither.get_contract_from_name("P")[0]
+        st = contract.get_state_variable_from_name("st")
+        pointer = contract.get_function_from_signature("pointer(bool,uint256,uint256)")
+        _, pa, pb = pointer.parameters
+        assert is_dependent(st, pa, pointer)
+        assert is_dependent(st, pb, pointer)
+
+
+def test_context_insensitive_contract_merges_functions(solc_binary_path, tmp_path) -> None:
+    from slither import Slither
+
+    source = tmp_path / "p.sol"
+    source.write_text(STORAGE_CALLS)
+    slither = Slither(
+        source.as_posix(),
+        solc=solc_binary_path("0.8.19"),
+        context_insensitive_data_dependency=True,
+    )
+    contract = slither.get_contract_from_name("P")[0]
+    st = contract.get_state_variable_from_name("st")
+    for signature in ("first(uint256)", "second(uint256)"):
+        function = contract.get_function_from_signature(signature)
+        assert function is not None and st is not None
+        assert is_dependent(st, function.parameters[0], contract)
+
+
+TAINT = """
+contract T {
+    address owner;
+    function claim() public { owner = msg.sender; }
+}
+"""
+
+
+def test_is_tainted_keeps_generic_taint_out_of_inputs(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(TAINT) as slither:
+        contract = slither.get_contract_from_name("T")[0]
+        owner = contract.get_state_variable_from_name("owner")
+        assert is_tainted(owner, contract)
+        assert not is_tainted(owner, contract, ignore_generic_taint=True)
+
+
+RETURNED_POINTER = """
+contract G {
+    struct S { uint x; uint y; }
+    S st;
+    uint out;
+    function get() internal view returns (S storage) { return st; }
+    function via_temporary(uint a) public { get().x = a; }
+    function via_local(uint b) public { S storage p = get(); p.x = b; }
+    function reader() public { out = st.x; }
+}
+"""
+
+
+def test_store_through_returned_storage_pointer(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(RETURNED_POINTER) as slither:
+        contract = slither.get_contract_from_name("G")[0]
+        st = contract.get_state_variable_from_name("st")
+        out = contract.get_state_variable_from_name("out")
+        for signature in ("via_temporary(uint256)", "via_local(uint256)"):
+            function = contract.get_function_from_signature(signature)
+            assert function is not None
+            value = function.parameters[0]
+            assert is_dependent(st, value, contract)
+            assert is_dependent(out, value, contract)
+
+
+REASSIGNED_PARAMETER = """
+contract Q {
+    struct S { uint x; }
+    uint out;
+    function h(S memory p) internal pure returns (uint r) { r = p.x; p = S(0); }
+    function run(uint a) public { S memory s = S(a); out = h(s); }
+}
+"""
+
+
+def test_read_through_reassigned_memory_parameter(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REASSIGNED_PARAMETER) as slither:
+        contract = slither.get_contract_from_name("Q")[0]
+        out = contract.get_state_variable_from_name("out")
+        run = contract.get_function_from_signature("run(uint256)")
+        assert out is not None and run is not None
+        assert is_dependent(out, run.parameters[0], run)
+        assert is_dependent(out, run.parameters[0], contract)

@@ -43,7 +43,7 @@ class Analysis(Protocol[D]):
         ...
 
     def transfer_edge(self, source: Node, target: Node, state: D) -> D | None:
-        """Effect of following the edge (branch refinement); identity by default."""
+        """Effect of following the edge (branch refinement); return `state` if it has none."""
         ...
 
 
