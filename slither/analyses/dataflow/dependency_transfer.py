@@ -228,6 +228,46 @@ class FunctionDependency:
         self.ref_paths: dict[Variable, tuple[AccessPath, ...]] = {}
         self.ptr_paths: dict[Variable, tuple[AccessPath, ...]] = {}
         self.replay: Replay | None = None
+        self._fallback = False
+        self._resolve_paths()
+
+    def _resolve_paths(self) -> None:
+        """Compute the paths of references and storage pointers before solving.
+
+        In SSA each reference and pointer has one definition, so its paths do not depend
+        on the program point; resolving them first keeps the transfer functions monotone
+        and the fixpoint independent of the iteration order. Pointers that no
+        assignment resolves fall back to the state variables Slither says they refer to.
+        """
+        irs = [ir for node in self.function.nodes for ir in node.irs_ssa]
+        for fallback in (False, True):
+            self._fallback = fallback
+            changed = True
+            while changed:
+                changed = False
+                for ir in irs:
+                    changed = self._resolve(ir) or changed
+
+    def _resolve(self, ir: Operation) -> bool:
+        lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+        if lvalue is None or lvalue in self.ref_paths or lvalue in self.ptr_paths:
+            return False
+        if isinstance(ir, (Index, Member)):
+            base = self.paths_of(ir.variable_left)
+            if base:
+                self.ref_paths[lvalue] = tuple(p.extend(_step(ir)) for p in base)
+                return True
+            return False
+        if not isinstance(lvalue, LocalIRVariable) or not lvalue.is_storage:
+            return False
+        sources = phi_incoming(ir) if isinstance(ir, Phi) else []
+        if isinstance(ir, Assignment):
+            sources = [ir.rvalue]
+        known = [self.paths_of(source) for source in sources]
+        if not known or not all(known):
+            return False
+        self.ptr_paths[lvalue] = tuple(dict.fromkeys(p for paths in known for p in paths))
+        return True
 
     @property
     def direction(self) -> Direction:
@@ -316,7 +356,7 @@ class FunctionDependency:
             return (AccessPath(ParamRoot(self.function, index)),)
         if var.is_storage:
             known = self.ptr_paths.get(var, ())
-            if known:
+            if known or not self._fallback:
                 return known
             targets = [t.non_ssa_version for t in var.refers_to if isinstance(t, StateIRVariable)]
             return tuple(AccessPath(t, (), True) for t in targets)
@@ -337,30 +377,16 @@ class FunctionDependency:
             self.record(ir, lvalue, work)
             return
         incoming = phi_incoming(ir)
-        if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
-            self._merge_pointer(lvalue, incoming)
         work.variables[lvalue] = self.read_all(incoming, work)
         self.record(ir, lvalue, work, incoming)
-
-    def _merge_pointer(self, lvalue: Variable, incoming: list[Variable]) -> None:
-        paths: list[AccessPath] = []
-        for var in incoming:
-            known = self.paths_of(var)
-            if not known:
-                return
-            paths.extend(known)
-        self.ptr_paths[lvalue] = tuple(dict.fromkeys(paths))
 
     def _access(self, ir: Index | Member, work: Work) -> None:
         base = ir.variable_left
         lvalue = ir.lvalue
         if lvalue is None:
             return
-        step = _step(ir)
-        base_paths = self.paths_of(base)
-        if base_paths:
-            paths = tuple(p.extend(step) for p in base_paths)
-            self.ref_paths[lvalue] = paths
+        paths = self.ref_paths.get(lvalue, ())
+        if paths:
             extra: Deps = frozenset({base}) if isinstance(base, SOURCE_TYPES) else EMPTY
             deps = self.read_paths(paths, work) | extra
         else:
@@ -394,18 +420,11 @@ class FunctionDependency:
         if isinstance(lvalue, ReferenceVariable):
             self._store(ir, lvalue, deps, work)
         elif isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
-            self._assign_pointer(ir, lvalue)
             return
         else:
             work.variables[lvalue] = deps
             self._assign_root(lvalue, deps, work)
         self.record(ir, lvalue, work, list(ir.read))
-
-    def _assign_pointer(self, ir: Operation, lvalue: LocalIRVariable) -> None:
-        if isinstance(ir, Assignment):
-            known = self.paths_of(ir.rvalue)
-            if known:
-                self.ptr_paths[lvalue] = known
 
     def _assign_root(self, lvalue: Variable, deps: Deps, work: Work) -> None:
         if isinstance(lvalue, (StateIRVariable, LocalIRVariable)):
