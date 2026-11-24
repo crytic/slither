@@ -1,6 +1,10 @@
 """Build compilation units from hand-written SlithIR and analyze them without a compiler."""
 
+import inspect
+import shutil
 from pathlib import Path
+from types import ModuleType
+from typing import TypeVar
 
 import pytest
 
@@ -8,7 +12,11 @@ from slither import Slither
 from slither.analyses.data_dependency.data_dependency import is_dependent, is_dependent_ssa
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
+from slither.detectors import all_detectors
+from slither.detectors.abstract_detector import AbstractDetector
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
+from slither.printers import all_printers
+from slither.printers.abstract_printer import AbstractPrinter
 from slither.slithir.operations import HighLevelCall, OperationWithLValue, Phi
 from slither.slithir.text import build_compilation_unit, load_slithir_file, print_compilation_unit
 from slither.slithir.text.lexer import IRTextSyntaxError
@@ -17,6 +25,7 @@ from slither.slithir.variables import StateIRVariable
 from tests.unit.slithir.text.corpus import TEST_DATA
 
 VAULT = TEST_DATA / "vault.slithir"
+T = TypeVar("T")
 
 
 def _node(function: Function, node_id: int) -> Node:
@@ -82,6 +91,23 @@ def test_detector_runs_on_hand_written_ir() -> None:
     assert "Reentrancy in Vault.withdraw(uint256)" in results[0]["description"]
     lines = {element["source_mapping"]["filename_relative"] for element in results[0]["elements"]}
     assert lines == {str(VAULT)}
+
+
+def test_every_detector_and_printer_runs_on_hand_written_ir(tmp_path: Path) -> None:
+    path = tmp_path / VAULT.name
+    shutil.copy(VAULT, path)
+    slither = Slither(str(path))
+    for detector in _subclasses(all_detectors, AbstractDetector):
+        slither.register_detector(detector)
+    for printer in _subclasses(all_printers, AbstractPrinter):
+        slither.register_printer(printer)
+    assert len(slither.detectors) > 90 and len(slither._printers) > 20
+    slither.run_detectors()
+    slither.run_printers()
+
+
+def _subclasses(module: ModuleType, base: type[T]) -> list[type[T]]:
+    return [c for _, c in inspect.getmembers(module, inspect.isclass) if issubclass(c, base)]
 
 
 def test_getter_call_targets_are_typed() -> None:
