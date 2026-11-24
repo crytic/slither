@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from slither.__main__ import parse_filter_paths
 from slither.utils.command_line import DEFAULT_CONFIG_FILENAMES, read_config_file
 
 
@@ -52,3 +53,18 @@ def test_read_config_file_no_default_present(in_tmp_cwd):
 
 def test_default_filenames_constant():
     assert DEFAULT_CONFIG_FILENAMES == ("slither.config.json", "slither.conf.json")
+
+
+def test_filter_paths_from_config_must_be_a_string(in_tmp_cwd):
+    # A list in the config file used to be silently dropped, disabling the filter
+    _write_json(in_tmp_cwd / "slither.config.json", {"filter_paths": ["lib", "test"]})
+    args = argparse.Namespace(config_file=None, filter_paths=None, include_paths=None)
+    read_config_file(args)
+    with pytest.raises(ValueError, match="filter_paths"):
+        parse_filter_paths(args, True)
+
+
+def test_filter_paths_split_on_commas():
+    args = argparse.Namespace(filter_paths="lib,test", include_paths=None)
+    assert parse_filter_paths(args, True) == ["lib", "test"]
+    assert parse_filter_paths(args, False) == []

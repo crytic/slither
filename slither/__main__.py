@@ -312,9 +312,12 @@ def choose_printers(
 
 def parse_filter_paths(args: argparse.Namespace, filter_path: bool) -> list[str]:
     paths: object = args.filter_paths if filter_path else args.include_paths
-    if isinstance(paths, str) and paths != "":
-        return paths.split(",")
-    return []
+    if paths is None or paths == "":
+        return []
+    if not isinstance(paths, str):
+        option = "filter_paths" if filter_path else "include_paths"
+        raise ValueError(f"{option} must be a comma-separated string of paths, not {paths!r}")
+    return paths.split(",")
 
 
 def parse_args(
