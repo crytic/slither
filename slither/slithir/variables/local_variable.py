@@ -71,5 +71,5 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
     @property
     def ssa_name(self):
         if self.is_storage:
-            return f"{self._name}_{self.index} (-> {[v.name for v in self.refers_to]})"
+            return f"{self._name}_{self.index} (-> {sorted(str(v.name) for v in self.refers_to)})"
         return f"{self._name}_{self.index}"

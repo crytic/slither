@@ -22,6 +22,7 @@ from slither.slithir.operations import (
     PhiCallback,
     Unpack,
 )
+from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
@@ -172,15 +173,27 @@ def test_ssa_catch_sees_state_before_the_call(contract: Contract) -> None:
     [catch_body] = try_node.sons_try_catch[0].sons
     assert _state_versions_read(catch_body) == [written]
 
-    [after] = _node(function, NodeType.ENDTRY).sons
-    assert _state_versions_read(after) == [after_call]
+    # After the try statement, s is either the version after the call (success) or the
+    # version written before the call (the call reverted): ENDTRY merges both
+    endtry = _node(function, NodeType.ENDTRY)
+    [merged] = [p for p in endtry.ssa_block_params if p.name == "s"]
+    [after] = endtry.sons
+    assert _state_versions_read(after) == [merged.index]
+    [merge] = [ir for ir in endtry.irs_ssa if isinstance(ir, Phi) and ir.lvalue is merged]
+    assert sorted(v.index for v in merge.rvalues) == sorted([after_call, written])
 
 
 def test_ssa_conditional_try_call_merges_results(contract: Contract) -> None:
     function = _function(contract, "ternary")
     successes = [n for n in function.nodes if n.type is NodeType.CATCH_NORMAL]
-    assert sorted(_lvalue_index(ir) for n in successes for ir in n.irs_ssa) == [1, 2]
+    results = {str(ir.lvalue) for n in successes for ir in n.irs_ssa if isinstance(ir, Assignment)}
+    assert len(results) == 2
     [join] = successes[0].sons
     assert successes[1].sons == [join]
-    [phi] = [ir for ir in join.irs_ssa if isinstance(ir, Phi) and str(ir.lvalue) == "x_3"]
-    assert {str(v) for v in phi.rvalues} == {"x_1", "x_2"}
+    [phi] = [ir for ir in join.irs_ssa if isinstance(ir, Phi) and ir.lvalue.name == "x"]
+    assert {str(v) for v in phi.rvalues} == results
+
+
+def test_ssa_of_try_catch_is_well_formed(contract: Contract) -> None:
+    violations = [v for f in contract.functions_declared for v in verify_function_ssa(f)]
+    assert not violations, "\n".join(str(v) for v in violations)

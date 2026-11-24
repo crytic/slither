@@ -110,6 +110,12 @@ class FunctionLanguage(Enum):
     Vyper = 2
 
 
+def _ordered_merge(values: list[Any]) -> list[Any]:
+    """Phi operands without duplicates, in a deterministic order (by SSA name)"""
+    unique = {id(value): value for value in values}
+    return sorted(unique.values(), key=str)
+
+
 class Function(SourceMapping, metaclass=ABCMeta):
     """
     Function class
@@ -1714,7 +1720,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         from slither.slithir.operations import OperationWithLValue
         from slither.core.cfg.node import NodeType
 
-        if not self.is_implemented:
+        if not (self.is_implemented or self.is_constructor_variables):
             return {}
 
         if self._entry_point is None:
@@ -1791,30 +1797,59 @@ class Function(SourceMapping, metaclass=ABCMeta):
         last_state_variables_instances: dict[str, list["StateVariable"]],
         initial_state_variables_instances: dict[str, "StateVariable"],
     ) -> None:
-        from slither.slithir.variables import Constant, StateIRVariable, LocalIRVariable
+        from slither.slithir.operations import Phi, PhiCallback
+        from slither.slithir.variables import StateIRVariable, LocalIRVariable
 
         for ir in node.irs_ssa:
+            if not isinstance(ir, Phi) or isinstance(ir, PhiCallback):
+                continue
             if isinstance(ir.lvalue, StateIRVariable):
                 additional = [initial_state_variables_instances[ir.lvalue.canonical_name]]
                 additional += last_state_variables_instances[ir.lvalue.canonical_name]
-                ir.rvalues = list(set(additional + ir.rvalues))
-            # function parameter that are storage pointer
-            else:
-                # find index of the parameter
-                idx = self.parameters.index(ir.lvalue.non_ssa_version)
-                # find non ssa version of that index
-                additional = [n.ir.arguments[idx] for n in self.reachable_from_nodes]
-                additional = unroll(additional)
-                additional = [a for a in additional if not isinstance(a, Constant)]
-                ir.rvalues = list(set(additional + ir.rvalues))
+                ir.rvalues = _ordered_merge(additional + ir.rvalues)
+            elif isinstance(ir.lvalue, LocalIRVariable):
+                self._fix_parameter_phi(ir)
 
-                if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:
-                    # Update the refers_to to point to the phi rvalues
-                    # This basically means that the local variable is a storage that point to any
-                    # state variable that the storage pointer alias analysis found
-                    ir.lvalue.refers_to = [
-                        rvalue for rvalue in ir.rvalues if isinstance(rvalue, StateIRVariable)
-                    ]
+    def _fix_parameter_phi(self, ir: "Phi") -> None:
+        """Merge the arguments of the internal callers into the parameter at entry.
+
+        Without internal caller, the parameter keeps its initial version (index 0)
+        and the phi is removed. A function callable from outside also receives
+        its initial version from external callers.
+        """
+        from slither.slithir.utils.ssa_builder import shift_versions_down
+        from slither.slithir.variables import Constant, StateIRVariable, LocalIRVariable
+
+        lvalue = ir.lvalue
+        assert isinstance(lvalue, LocalIRVariable)
+        parameter = lvalue.non_ssa_version
+        idx = self.parameters.index(parameter)
+        position, initial = next(
+            (i, p) for i, p in enumerate(self._parameters_ssa) if p.non_ssa_version is parameter
+        )
+        additional = unroll([n.ir.arguments[idx] for n in self.reachable_from_nodes])
+        additional = [a for a in additional if not isinstance(a, Constant)]
+        if not additional:
+            lvalue.index = 0
+            lvalue.refers_to = set(initial.refers_to)
+            self._parameters_ssa[position] = lvalue
+            ir.rvalues = []
+            shift_versions_down(self.nodes, lvalue)
+            return
+        if self.visibility in ["public", "external"] or self.is_constructor:
+            additional.append(initial)
+        ir.rvalues = _ordered_merge(additional + ir.rvalues)
+
+        if lvalue.is_storage:
+            # The storage pointer refers to its own placeholder and to the state
+            # variables (or storage pointers' targets) passed by the callers
+            refers_to = set(initial.refers_to)
+            for rvalue in ir.rvalues:
+                if isinstance(rvalue, StateIRVariable):
+                    refers_to.add(rvalue)
+                elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
+                    refers_to |= set(rvalue.refers_to)
+            lvalue.refers_to = refers_to
 
     def fix_phi(
         self,
@@ -1822,6 +1857,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         initial_state_variables_instances: dict[str, "StateVariable"],
     ) -> None:
         from slither.slithir.operations import InternalCall, PhiCallback, Phi
+        from slither.slithir.utils.ssa_builder import propagate_storage_references
         from slither.slithir.variables import StateIRVariable, LocalIRVariable
 
         for node in self.nodes:
@@ -1833,14 +1869,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 if isinstance(ir, PhiCallback):
                     callee_ir = ir.callee_ir
                     if isinstance(callee_ir, InternalCall):
+                        # The callee may leave the variable unchanged on some paths
                         last_ssa = callee_ir.function.get_last_ssa_state_variables_instances()
-                        if ir.lvalue.canonical_name in last_ssa:
-                            ir.rvalues = list(last_ssa[ir.lvalue.canonical_name])
-                        else:
-                            ir.rvalues = [ir.lvalue]
+                        written = last_ssa.get(ir.lvalue.canonical_name, set())
+                        ir.rvalues = _ordered_merge([ir.rvalue_no_callback, *written])
                     else:
                         additional = last_state_variables_instances[ir.lvalue.canonical_name]
-                        ir.rvalues = list(set(additional + ir.rvalues))
+                        ir.rvalues = _ordered_merge(additional + ir.rvalues)
 
                 # Propage storage ref information if it does not exist
                 # This can happen if the refers_to variable was discovered through the phi operator on function parameter
@@ -1862,6 +1897,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     ir.lvalue.refers_to = refers_to
 
             node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
+
+        propagate_storage_references(self.nodes)
 
     def generate_slithir_and_analyze(self) -> None:
         for node in self.nodes:

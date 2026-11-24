@@ -137,7 +137,10 @@ Modernization targets:
 - **Use `node.irs`** for most detectors—simpler, sufficient for most analyses
 - **Use `node.irs_ssa`** only when you need precise data flow (tracking reassignments, taint analysis)
 - SSA variables have `.index` (e.g., `x_0`, `x_1`) and `.non_ssa_version` to get the original
-- `Phi` operations merge SSA versions at control flow joins (if/else, loops)
+- `Phi` operations merge SSA versions at control flow joins (if/else, loops). Joins are block
+  arguments: `node.ssa_block_params` are defined on entry of a node and each predecessor passes
+  `pred.ssa_jump_args(node)`; the `BlockArgumentPhi` operations in `irs_ssa` are a read-only view
+- Check SSA well-formedness with `verify_function_ssa` (`slither/slithir/utils/ssa_verifier.py`)
 - **Data dependency**: Use `is_dependent(var, source, context)` from `slither.analyses.data_dependency`
 
 ### Detector quality
