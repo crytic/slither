@@ -32,6 +32,7 @@ from slither.slithir.interpreter.values import (
 )
 
 WORD_MASK = (1 << 256) - 1
+MAX_CLEARED_ELEMENTS = 4096
 
 
 def keccak_int(data: bytes) -> int:
@@ -178,15 +179,35 @@ class Storage:
     def set_length(self, ref: StorageRef, new_length: int) -> None:
         t = unalias(ref.type)
         if is_dynamic_bytes(t):
+            if new_length > MAX_CLEARED_ELEMENTS:
+                raise Unsupported(f"resizing bytes to {new_length} bytes")
             data = self.read_bytes(ref)
             self.write_bytes(ref, data[:new_length].ljust(new_length, b"\0"))
             return
         if not isinstance(t, ArrayType) or fixed_length(t) is not None:
             raise Unsupported(f"cannot resize {t}")
         old_length = self.load(ref.slot)
-        for index in range(new_length, old_length):
-            self.clear(self.element(ref, index))
+        if old_length - new_length > MAX_CLEARED_ELEMENTS:
+            self._clear_slot_range(ref, t.type, new_length, old_length)
+        else:
+            for index in range(new_length, old_length):
+                self.clear(self.element(ref, index))
         self.store(ref.slot, new_length)
+
+    def _clear_slot_range(self, ref: StorageRef, elem: Type, start: int, end: int) -> None:
+        """Clear elements [start, end) of a huge array like solc: by slots, which wrap at 2**256
+        (an empty range when the end slot wraps below the start slot)."""
+        if not is_value_type(elem):
+            raise Unsupported(f"shrinking an array of {end - start} {elem} elements")
+        per_slot = 32 // value_type_size(elem)
+        first_full = -(-start // per_slot)
+        for index in range(start, min(end, first_full * per_slot)):
+            self.clear(self.element(ref, index))
+        base = keccak_int(ref.slot.to_bytes(32, "big"))
+        first = (base + first_full) & WORD_MASK
+        last = (base - (-end // per_slot)) & WORD_MASK
+        for slot in [s for s in self.words if first <= s < last]:
+            self.words[slot] = 0
 
     # Whole values ------------------------------------------------------------------------
 
@@ -204,7 +225,10 @@ class Storage:
         if is_dynamic_bytes(t):
             return BytesValue(self.read_bytes(ref), is_string(t))
         if isinstance(t, ArrayType):
-            items = [self.to_memory(self.element(ref, i)) for i in range(self.length(ref))]
+            length = self.length(ref)
+            if length > MAX_CLEARED_ELEMENTS:
+                raise Unsupported(f"copying a storage array of {length} elements to memory")
+            items = [self.to_memory(self.element(ref, i)) for i in range(length)]
             return ArrayValue(t.type, items)
         struct = struct_of(t)
         if struct is not None:
