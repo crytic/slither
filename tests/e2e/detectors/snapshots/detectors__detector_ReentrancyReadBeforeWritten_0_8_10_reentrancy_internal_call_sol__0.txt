@@ -1,0 +1,12 @@
+Reentrancy in T1.re() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#5-8):
+	External calls:
+	- re2() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#7)
+		- (ok,None) = address(1).call() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#11)
+	State variables written after the call(s):
+	- re2() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#7)
+		- x = 9 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#13)
+	T1.x (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#2) can be used in cross function reentrancies:
+	- T1.blind() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#29-31)
+	- T1.cei() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#17-20)
+	- T1.re() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.10/reentrancy_internal_call.sol#5-8)
+

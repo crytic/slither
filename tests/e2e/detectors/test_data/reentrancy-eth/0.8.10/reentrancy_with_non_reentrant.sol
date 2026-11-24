@@ -2,18 +2,25 @@ interface Receiver{
     function send_funds() payable external;
 }
 
+// The subtractions are unchecked: with checked arithmetic, the reentrant schedules revert
+
 contract TestWithBug{
 
     mapping(address => uint) balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
     function withdraw_all() public{
@@ -29,14 +36,19 @@ contract TestWithoutBug{
 
     mapping(address => uint) balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
     function withdraw_all() nonReentrant public{
@@ -51,8 +63,13 @@ contract TestWithBugInternal{
 
     mapping(address => uint) balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
@@ -62,7 +79,7 @@ contract TestWithBugInternal{
     function withdraw_internal(uint amount) internal{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
     function withdraw_all() public{
@@ -81,8 +98,13 @@ contract TestWithoutBugInternal{
 
     mapping(address => uint) balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
@@ -92,7 +114,7 @@ contract TestWithoutBugInternal{
     function withdraw_internal(uint amount) internal{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
     function withdraw_all() nonReentrant public{
@@ -111,8 +133,13 @@ contract TestBugWithPublicVariable{
 
     mapping(address => uint) public balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
@@ -122,7 +149,7 @@ contract TestBugWithPublicVariable{
     function withdraw_internal(uint amount) internal{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
 }
@@ -131,14 +158,19 @@ contract TestWithBugNonReentrantRead{
 
     mapping(address => uint) balances;
 
+    bool locked;
+
     modifier nonReentrant(){
+        require(!locked);
+        locked = true;
         _;
+        locked = false;
     }
 
     function withdraw(uint amount) nonReentrant public{
          require(amount <= balances[msg.sender]);
          Receiver(msg.sender).send_funds{value: amount}();
-         balances[msg.sender] -= amount;
+         unchecked { balances[msg.sender] -= amount; }
     }
 
     // Simulate a reentrancy that allows to read variable in a potential incorrect state during a reentrancy
