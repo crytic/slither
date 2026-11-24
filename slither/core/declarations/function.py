@@ -1171,11 +1171,21 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_variables_written
 
     def all_state_variables_read(self) -> list["StateVariable"]:
-        """recursive version of variables_read"""
+        """
+        recursive version of variables_read
+        Reads through storage parameters of the callees are attributed with the arguments
+        of each call site (see slither.analyses.storage_pointer)
+        """
+        from slither.analyses.storage_pointer.storage_pointer import (
+            context_free_state_variables_read,
+            transitive_state_variables_read,
+        )
+
         if self._all_state_variables_read is None:
-            self._all_state_variables_read = self._explore_functions(
-                lambda x: x.state_variables_read
-            )
+            read = self._explore_functions(context_free_state_variables_read)
+            read += self.state_variables_read
+            read += transitive_state_variables_read(self)
+            self._all_state_variables_read = list(set(read))
         return self._all_state_variables_read
 
     def all_solidity_variables_read(self) -> list[SolidityVariable]:
@@ -1210,11 +1220,21 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_slithir_operations
 
     def all_state_variables_written(self) -> list[StateVariable]:
-        """recursive version of variables_written"""
+        """
+        recursive version of variables_written
+        Writes through storage parameters of the callees are attributed with the arguments
+        of each call site (see slither.analyses.storage_pointer)
+        """
+        from slither.analyses.storage_pointer.storage_pointer import (
+            context_free_state_variables_written,
+            transitive_state_variables_written,
+        )
+
         if self._all_state_variables_written is None:
-            self._all_state_variables_written = self._explore_functions(
-                lambda x: x.state_variables_written
-            )
+            written = self._explore_functions(context_free_state_variables_written)
+            written += self.state_variables_written
+            written += transitive_state_variables_written(self)
+            self._all_state_variables_written = list(set(written))
         return self._all_state_variables_written
 
     def all_internal_calls(self) -> list["InternalCall"]:
@@ -1604,16 +1624,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         ]
         self._expression_vars_written = write_var
 
-        write_var = [x.variables_written for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(set(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_written = write_var
+        # Distinct variables can share a name (a storage parameter "arr" and the state
+        # variable "arr" it refers to), so deduplicate by identity rather than by name
+        written = {v for node in self.nodes for v in node.variables_written}
+        self._vars_written = sorted(written, key=str)
 
         read_var = [x.variables_read_as_expression for x in self.nodes]
         read_var = [x for x in read_var if x]
@@ -1625,15 +1639,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         ]
         self._expression_vars_read = read_var
 
-        read_var = [x.variables_read for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_read = read_var
+        read = {v for node in self.nodes for v in node.variables_read}
+        self._vars_read = sorted(read, key=str)
 
         self._state_vars_written = [
             x for x in self.variables_written if isinstance(x, StateVariable)
@@ -1914,6 +1921,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @abstractmethod
     def generate_slithir_ssa(self, all_ssa_state_variables_instances):
         pass
+
+    def update_read_write_from_nodes(self) -> None:
+        """Recompute the function read/write sets after the nodes ones were updated"""
+        self._analyze_read_write()
 
     def update_read_write_using_ssa(self) -> None:
         for node in self.nodes:

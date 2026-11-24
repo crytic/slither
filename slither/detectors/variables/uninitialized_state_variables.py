@@ -9,6 +9,10 @@ The heuristic checks:
 Only analyze "leaf" contracts (contracts that are not inherited by another contract)
 """
 
+from slither.analyses.storage_pointer.storage_pointer import (
+    call_site_state_writes,
+    context_free_state_variables_written,
+)
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.variables import Variable
@@ -19,7 +23,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import InternalCall, LibraryCall
-from slither.slithir.variables import ReferenceVariable
+
 from slither.utils.output import Output
 
 
@@ -61,24 +65,18 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
 
     @staticmethod
     def _written_variables(contract: Contract) -> list[StateVariable]:
-        ret = []
+        """
+        State variables written by the functions reachable from the contract. A write
+        through a storage parameter only counts for the state variables passed by the
+        contract's own call sites, and only if the callee actually writes it.
+        """
+        ret: list[StateVariable] = []
 
         for f in contract.all_functions_called + contract.modifiers:
-            for n in f.nodes:
-                ret += n.state_variables_written
-                for ir in n.irs:
-                    if isinstance(ir, (LibraryCall, InternalCall)):
-                        idx = 0
-                        if ir.function:
-                            for param in ir.function.parameters:
-                                if param.location == "storage":
-                                    # If its a storage variable, add either the variable
-                                    # Or the variable it points to if its a reference
-                                    if isinstance(ir.arguments[idx], ReferenceVariable):
-                                        ret.append(ir.arguments[idx].points_to_origin)
-                                    else:
-                                        ret.append(ir.arguments[idx])
-                                idx = idx + 1
+            ret += context_free_state_variables_written(f)
+            for ir in f.slithir_operations:
+                if isinstance(ir, (LibraryCall, InternalCall)):
+                    ret += call_site_state_writes(ir)
 
         return ret
 

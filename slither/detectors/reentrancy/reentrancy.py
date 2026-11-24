@@ -7,6 +7,7 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 
 from collections import defaultdict
 
+from slither.analyses.storage_pointer.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
 from slither.core.expressions import UnaryOperation, UnaryOperationType
@@ -167,16 +168,16 @@ class AbstractState:
             set, {v: {node} for v in node.state_variables_written}
         )
         slithir_operations = []
-        # Add the state variables written in internal calls
-        for ir in node.internal_calls:
+        # Add the state variables accessed in internal and library calls
+        for ir in node.internal_calls + node.library_calls:
             # Filter to Function, as internal_call can be a solidity call
             function = ir.function
             if isinstance(function, Function):
-                for internal_node in function.all_nodes():
-                    for read in internal_node.state_variables_read:
-                        state_vars_read[read].add(internal_node)
-                    for write in internal_node.state_variables_written:
-                        state_vars_written[write].add(internal_node)
+                reads, writes = call_state_variable_nodes(ir)
+                for read, read_nodes in reads.items():
+                    state_vars_read[read] |= read_nodes
+                for write, write_nodes in writes.items():
+                    state_vars_written[write] |= write_nodes
                 slithir_operations += function.all_slithir_operations()
 
         contains_call = False

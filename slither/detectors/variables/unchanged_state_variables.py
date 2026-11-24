@@ -106,13 +106,15 @@ class UnchangedStateVariables:
             variables_written = []
             constructor_variables_written = []
             variables_initialized = []
+            # all_state_variables_written includes the writes done by library calls,
+            # which are not part of all_functions_called
             for f in all_functions:
                 if f.is_constructor_variables:
-                    variables_initialized.extend(f.state_variables_written)
+                    variables_initialized.extend(f.all_state_variables_written())
                 elif f.is_constructor:
-                    constructor_variables_written.extend(f.state_variables_written)
+                    constructor_variables_written.extend(f.all_state_variables_written())
                 else:
-                    variables_written.extend(f.state_variables_written)
+                    variables_written.extend(f.all_state_variables_written())
 
             for v in valid_candidates:
                 if v not in variables_written:

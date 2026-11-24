@@ -92,6 +92,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.ReentrancyBenign,
+        "storage_pointer_library.sol",
+        "0.8.2",
+    ),
+    Test(
         all_detectors.ReentrancyReadBeforeWritten,
         "reentrancy-write.sol",
         "0.4.25",
@@ -128,6 +133,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
+        "storage_pointer_library.sol",
+        "0.8.2",
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
         "no-reentrancy-staticcall.sol",
         "0.5.16",
     ),
@@ -280,6 +290,11 @@ ALL_TESTS = [
         all_detectors.UninitializedStateVarsDetection,
         "uninitialized.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.UninitializedStateVarsDetection,
+        "storage_pointer_library.sol",
+        "0.8.0",
     ),
     Test(all_detectors.Backdoor, "backdoor.sol", "0.4.25"),
     Test(all_detectors.Backdoor, "backdoor.sol", "0.5.16"),
@@ -517,6 +532,11 @@ ALL_TESTS = [
     Test(
         all_detectors.CouldBeConstant,
         "unused_yul.sol",
+        "0.8.0",
+    ),
+    Test(
+        all_detectors.CouldBeConstant,
+        "storage_pointer_library.sol",
         "0.8.0",
     ),
     Test(

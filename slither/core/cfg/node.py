@@ -2,6 +2,7 @@
 Node module
 """
 
+from collections.abc import Iterable
 from enum import Enum
 from typing import Optional, Union, TYPE_CHECKING
 
@@ -20,6 +21,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.convert import convert_expression
 from slither.slithir.operations import (
+    Delete,
     HighLevelCall,
     Index,
     InternalCall,
@@ -1024,20 +1026,17 @@ class Node(SourceMapping):
                 return  # Don't consider Member and Index operations -> ReferenceVariable
 
             var = ir.lvalue
+            # "p.a = x" and "delete p.a" write through the storage pointer p, while
+            # "p = s" (or "S storage p = s") only re-points it and writes no storage
+            writes_through_pointer = isinstance(var, ReferenceVariable) or isinstance(ir, Delete)
 
             if isinstance(var, ReferenceVariable):
                 var = var.points_to_origin
 
             candidates = [var]
 
-            # If we write to a storage pointer, add everything it points to as target
-            # if it's a variable declaration we do not want to consider the right variable written in that case
-            # string storage ss = s; // s is a storage variable but should not be considered written at that point
-            if (
-                isinstance(var, LocalIRVariable)
-                and var.is_storage
-                and ir.node.type is not NodeType.VARIABLE
-            ):
+            # If we write through a storage pointer, add everything it points to as target
+            if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
                 candidates += var.refers_to
 
             for var in candidates:
@@ -1076,6 +1075,32 @@ class Node(SourceMapping):
         self._vars_written += [v_ for v_ in vars_written if v_ and v_ not in self._vars_written]
         self._state_vars_written = [v for v in self._vars_written if isinstance(v, StateVariable)]
         self._local_vars_written = [v for v in self._vars_written if isinstance(v, LocalVariable)]
+
+    def add_storage_pointer_accesses(
+        self,
+        read: Iterable[StateVariable],
+        written: Iterable[StateVariable],
+        written_through: Iterable[LocalVariable],
+    ) -> None:
+        """
+        Merge the state variables accessed through storage pointers (computed by
+        slither.analyses.storage_pointer) into the read/write sets.
+        A storage pointer written through ("p.a = 1") is not itself written: only the
+        storage it refers to is.
+        """
+        through = set(written_through)
+        self._vars_written = [v for v in self._vars_written if v not in through]
+        self._local_vars_written = [v for v in self._local_vars_written if v not in through]
+        for variable in read:
+            if variable not in self._vars_read:
+                self._vars_read.append(variable)
+            if variable not in self._state_vars_read:
+                self._state_vars_read.append(variable)
+        for variable in written:
+            if variable not in self._vars_written:
+                self._vars_written.append(variable)
+            if variable not in self._state_vars_written:
+                self._state_vars_written.append(variable)
 
     # endregion
     ###################################################################################
