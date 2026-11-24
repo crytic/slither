@@ -8,8 +8,35 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import Length, Delete, HighLevelCall
+from slither.slithir.operations import Length, Delete, HighLevelCall, Operation
 from slither.utils.output import Output
+
+
+def _loop_depth_change(node: Node) -> int:
+    if node.type == NodeType.STARTLOOP:
+        return 1
+    if node.type == NodeType.ENDLOOP:
+        return -1
+    return 0
+
+
+def _may_reference_length(op: Operation, array: StateVariable) -> bool:
+    if isinstance(op, Length) and op.value == array:
+        # op accesses array.length, not necessarily modifying it
+        return True
+    if isinstance(op, Delete):
+        # take into account only delete entire array, since delete array[i] doesn't change `array.length`
+        return (
+            isinstance(op.expression, UnaryOperation)
+            and isinstance(op.expression.expression, Identifier)
+            and op.expression.expression.value == array
+        )
+    return (
+        isinstance(op, HighLevelCall)
+        and isinstance(op.function, Function)
+        and not op.function.view
+        and not op.function.pure
+    )
 
 
 class CacheArrayLength(AbstractDetector):
@@ -110,10 +137,7 @@ contract C
         - checking if `array.length` is indeed modified would require much more work
         """
         visited.add(node)
-        if node.type == NodeType.STARTLOOP:
-            depth += 1
-        if node.type == NodeType.ENDLOOP:
-            depth -= 1
+        depth += _loop_depth_change(node)
         if depth == 0:
             return False
 
@@ -124,31 +148,32 @@ contract C
         # - when external function call is made (instructions from internal function calls are already in
         #   `node.all_slithir_operations()`, so we don't need to handle internal calls separately)
         if node.type == NodeType.EXPRESSION:
-            for op in node.all_slithir_operations():
-                if isinstance(op, Length) and op.value == array:
-                    # op accesses array.length, not necessarily modifying it
-                    return True
-                if isinstance(op, Delete):
-                    # take into account only delete entire array, since delete array[i] doesn't change `array.length`
-                    if (
-                        isinstance(op.expression, UnaryOperation)
-                        and isinstance(op.expression.expression, Identifier)
-                        and op.expression.expression.value == array
-                    ):
-                        return True
-                if (
-                    isinstance(op, HighLevelCall)
-                    and isinstance(op.function, Function)
-                    and not op.function.view
-                    and not op.function.pure
-                ):
-                    return True
+            if any(_may_reference_length(op, array) for op in node.all_slithir_operations()):
+                return True
 
         for son in node.sons:
             if son not in visited:
                 if CacheArrayLength._is_loop_referencing_array_length(son, visited, array, depth):
                     return True
         return False
+
+    @staticmethod
+    def _array_in_loop_condition(if_node: Node) -> StateVariable | None:
+        """
+        Returns the state array whose `length` is compared in the loop condition `if_node`, if any.
+        """
+        if if_node.type != NodeType.IFLOOP:
+            return None
+        exp = if_node.expression
+        if not isinstance(exp, BinaryOperation):
+            return None
+        if not CacheArrayLength._is_identifier_member_access_comparison(exp):
+            return None
+        if isinstance(exp.expression_right, MemberAccess):
+            return CacheArrayLength._extract_array_from_length_member_access(exp.expression_right)
+        if isinstance(exp.expression_left, MemberAccess):
+            return CacheArrayLength._extract_array_from_length_member_access(exp.expression_left)
+        return None
 
     @staticmethod
     def _handle_loops(nodes: list[Node], non_optimal_array_len_usages: list[Node]) -> None:
@@ -159,34 +184,16 @@ contract C
         There may be some false negatives here - see docs for `_is_loop_referencing_array_length` for more information.
         """
         for node in nodes:
-            if node.type == NodeType.STARTLOOP:
-                if_node = node.sons[0]
-                if if_node.type != NodeType.IFLOOP:
-                    continue
-                if not isinstance(if_node.expression, BinaryOperation):
-                    continue
-                exp: BinaryOperation = if_node.expression
-                if not CacheArrayLength._is_identifier_member_access_comparison(exp):
-                    continue
-                array: StateVariable | None
-                if isinstance(exp.expression_right, MemberAccess):
-                    array = CacheArrayLength._extract_array_from_length_member_access(
-                        exp.expression_right
-                    )
-                elif isinstance(exp.expression_left, MemberAccess):
-                    array = CacheArrayLength._extract_array_from_length_member_access(
-                        exp.expression_left
-                    )
-                else:  # cannot happen: one side is a MemberAccess
-                    continue
-                if array is None:
-                    continue
+            if node.type != NodeType.STARTLOOP:
+                continue
+            if_node = node.sons[0]
+            array = CacheArrayLength._array_in_loop_condition(if_node)
+            if array is None:
+                continue
 
-                visited: set[Node] = set()
-                if not CacheArrayLength._is_loop_referencing_array_length(
-                    if_node, visited, array, 1
-                ):
-                    non_optimal_array_len_usages.append(if_node)
+            visited: set[Node] = set()
+            if not CacheArrayLength._is_loop_referencing_array_length(if_node, visited, array, 1):
+                non_optimal_array_len_usages.append(if_node)
 
     @staticmethod
     def _get_non_optimal_array_len_usages_for_function(f: Function) -> list[Node]:
