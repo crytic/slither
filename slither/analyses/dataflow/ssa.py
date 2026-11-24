@@ -1,17 +1,23 @@
 """
 SSA-specific helpers, isolated so that clients do not depend on how merges are encoded.
 
-Slither's SSA encodes merges as `Phi` operations at the start of a node whose
-operands are not tied to a predecessor. Parameters of internal functions are merged
-the same way: their entry `Phi` lists the arguments of every call site. When merges
-become block arguments, only this module needs to change: `phi_incoming` will
-return the argument passed on the given edge.
+Merges at control-flow joins are SSA block parameters: a node declares its parameters
+(`Node.ssa_block_params`) and each predecessor passes one argument per parameter on
+its edge (`Node.ssa_jump_args`). Analyses bind them while following an edge, with
+`edge_bindings`, which keeps merges edge-sensitive (a value refined on one branch
+reaches the join refined). The `BlockArgumentPhi` operations at the start of a node's
+`irs_ssa` only restate the parameters: `is_block_parameter` tells analyses not to
+recompute them in node transfers.
+
+The remaining `Phi` operations are not control-flow joins: the entry merge of a
+parameter (the arguments of every call site), the `PhiCallback` of a state variable
+after a call, and the new version of a variable written through a reference.
 """
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import Phi, PhiCallback
+from slither.slithir.operations import BlockArgumentPhi, Phi, PhiCallback
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, LocalIRVariable
 
@@ -20,8 +26,35 @@ def is_merge(ir: Operation) -> bool:
     return isinstance(ir, (Phi, PhiCallback))
 
 
+def is_block_parameter(ir: Operation) -> bool:
+    """True for the phi view of a block parameter (bound on the incoming edges)."""
+    return isinstance(ir, BlockArgumentPhi)
+
+
+def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]:
+    """(parameter, argument) pairs passed to the block parameters of `target` from `source`."""
+    args = source.ssa_jump_args(target)
+    if args is None:
+        return []
+    return list(zip(target.ssa_block_params, args, strict=True))
+
+
+def block_arguments(node: Node, parameter: Variable) -> list[Variable]:
+    """Arguments the predecessors of `node` pass for one of its block parameters."""
+    params = node.ssa_block_params
+    position = next(i for i, param in enumerate(params) if param is parameter)
+    result: list[Variable] = []
+    for father in dict.fromkeys(node.fathers):
+        args = father.ssa_jump_args(node)
+        if args is not None:
+            result.append(args[position])
+    return result
+
+
 def phi_incoming(ir: Phi | PhiCallback) -> list[Variable]:
-    """Operands of a merge (all incoming values, edge-insensitive in Slither's SSA)."""
+    """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi."""
+    if isinstance(ir, BlockArgumentPhi):
+        return block_arguments(ir.block, ir.parameter)
     return [v for v in ir.rvalues if not isinstance(v, Constant)]
 
 

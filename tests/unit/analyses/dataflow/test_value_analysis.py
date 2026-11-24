@@ -99,3 +99,43 @@ def test_dynamic_types_are_unbounded(slither_from_solidity_source) -> None:
         function = contract.get_function_from_signature("dynamicTypes(bytes,string)")
         value = _returned(driver, function)
         assert value is not None and value.nullness is Nullness.NONZERO
+
+
+EDGE_SOURCE = """
+interface I { function g() external; }
+contract E {
+    uint s;
+    function refinedAtJoin(uint x) public pure returns (uint) {
+        uint y = x;
+        if (x == 0) { y = 1; }
+        return y;
+    }
+    function catchSeesStateBeforeCall(I i) public returns (uint) {
+        s = 7;
+        try i.g() { return 0; } catch { return s; }
+    }
+}
+"""
+
+
+def test_block_arguments_keep_branch_refinements(slither_from_solidity_source) -> None:
+    """The argument passed on the edge x != 0 is refined there: the join receives it nonzero"""
+    with slither_from_solidity_source(EDGE_SOURCE) as slither:
+        contract = slither.get_contract_from_name("E")[0]
+        driver = ValueDriver()
+        returned = _returned(driver, contract.get_function_from_signature("refinedAtJoin(uint256)"))
+        assert returned is not None and returned.nullness is Nullness.NONZERO
+
+
+def test_catch_clause_sees_state_before_try_call(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(EDGE_SOURCE) as slither:
+        contract = slither.get_contract_from_name("E")[0]
+        driver = ValueDriver()
+        function = contract.get_function_from_signature("catchSeesStateBeforeCall(address)")
+        returned = [
+            driver.value_before(node, ir, ir.values[0])
+            for node in function.nodes
+            for ir in node.irs_ssa
+            if isinstance(ir, Return) and ir.values
+        ]
+        assert [r.singleton if r is not None else None for r in returned] == [0, 7]

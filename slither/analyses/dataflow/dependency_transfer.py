@@ -24,7 +24,9 @@ from slither.analyses.dataflow.access_path import (
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
 from slither.analyses.dataflow.ssa import (
+    edge_bindings,
     entry_parameter_index,
+    is_block_parameter,
     is_merge,
     parameter_entry_versions,
     phi_incoming,
@@ -281,7 +283,14 @@ class FunctionDependency:
         return DepState(SetMap(initial), SetMap())
 
     def transfer_edge(self, source: Node, target: Node, state: DepState) -> DepState | None:
-        return state
+        """Bind the block parameters of `target` to the arguments `source` passes."""
+        bindings = edge_bindings(source, target)
+        if not bindings:
+            return state
+        work = Work(state)
+        for param, arg in bindings:
+            work.variables[param] = self.operand(arg, work)
+        return work.freeze()
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
@@ -377,7 +386,8 @@ class FunctionDependency:
             self.record(ir, lvalue, work)
             return
         incoming = phi_incoming(ir)
-        work.variables[lvalue] = self.read_all(incoming, work)
+        if not is_block_parameter(ir):
+            work.variables[lvalue] = self.read_all(incoming, work)
         self.record(ir, lvalue, work, incoming)
 
     def _access(self, ir: Index | Member, work: Work) -> None:

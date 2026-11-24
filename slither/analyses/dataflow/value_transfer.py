@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.interproc import CallContext
 from slither.analyses.dataflow.ssa import (
+    edge_bindings,
     entry_parameter_index,
+    is_block_parameter,
     parameter_entry_versions,
     phi_incoming,
 )
@@ -174,6 +176,19 @@ class FunctionValues:
         return ValueState(values, self.defined)
 
     def transfer_edge(self, source: Node, target: Node, state: ValueState) -> ValueState | None:
+        """Refine by the branch condition, then bind the block parameters of `target`."""
+        refined = self._refine_branch(source, target, state)
+        bindings = edge_bindings(source, target)
+        if refined is None or not bindings:
+            return refined
+        values = dict(refined.values)
+        for param, arg in bindings:
+            if arg in self.defined and arg not in values:
+                continue
+            values[param] = self.value(arg, values)
+        return ValueState(values, self.defined)
+
+    def _refine_branch(self, source: Node, target: Node, state: ValueState) -> ValueState | None:
         if source.type not in (NodeType.IF, NodeType.IFLOOP) or not source.irs_ssa:
             return state
         condition = source.irs_ssa[-1]
@@ -229,6 +244,9 @@ class FunctionValues:
             return TOP
         if isinstance(ir, PhiCallback):
             return TOP
+        if is_block_parameter(ir) and isinstance(ir.lvalue, Variable):
+            # Bound on the incoming edges; TOP if no predecessor defined an argument yet
+            return values.get(ir.lvalue, TOP)
         result: AbstractValue | None = None
         for operand in phi_incoming(ir):
             if operand in self.defined and operand not in values:
