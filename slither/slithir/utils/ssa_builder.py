@@ -707,9 +707,11 @@ class SSABuilder:
         family = self._family(origin)
         if family is None or not isinstance(origin, (LocalIRVariable, StateIRVariable)):
             return [], []
+        # A call between the creation of the reference and the store may have defined a version
+        previous = self._current(family, locals_, states)
         version = self._new_version(family, locals_, states)
         last.points_to = version
-        before: list[Operation] = [_phi(version, node, [origin])]
+        before: list[Operation] = [_phi(version, node, [previous])]
         after: list[Operation] = []
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
             for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
