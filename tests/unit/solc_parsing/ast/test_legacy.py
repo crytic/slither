@@ -304,3 +304,38 @@ def test_index_range_bound_without_hints_is_on_the_side_of_the_colon() -> None:
     start_only = _range("80:5:0", [_identifier("x", "80:1:0"), _identifier("s", "82:1:0")])
     assert start_only.start_expression is not None
     assert start_only.end_expression is None
+
+
+def test_call_without_parentheses_in_solc_0_7() -> None:
+    # solc 0.7 omits the null "arguments" of "is A" and of the modifier "m"
+    base: JsonDict = {
+        "name": "UserDefinedTypeName",
+        "src": "10:1:0",
+        "id": 2,
+        "attributes": {"name": "A", "referencedDeclaration": 9},
+    }
+    specifier: JsonDict = {
+        "name": "InheritanceSpecifier",
+        "src": "10:1:0",
+        "attributes": {},
+        "children": [base],
+    }
+    assert _contract({}, [specifier]).base_contracts[0].arguments is None
+    invocation: JsonDict = {
+        "name": "ModifierInvocation",
+        "src": "20:1:0",
+        "id": 3,
+        "attributes": {},
+        "children": [_identifier("m", "20:1:0")],
+    }
+    parameters: JsonDict = {"name": "ParameterList", "src": "5:2:0", "id": 4, "children": []}
+    function: JsonDict = {
+        "name": "FunctionDefinition",
+        "src": "0:30:0",
+        "id": 5,
+        "attributes": {"name": "f", "visibility": "public", "stateMutability": "nonpayable"},
+        "children": [parameters, parameters, invocation, _block("25:2:0")],
+    }
+    definition = _contract({}, [function]).nodes[0]
+    assert isinstance(definition, n.FunctionDefinition)
+    assert definition.modifiers[0].arguments is None

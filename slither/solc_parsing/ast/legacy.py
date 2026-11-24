@@ -785,14 +785,25 @@ def _modifier_name(raw: JsonDict) -> n.Identifier:
     return name
 
 
+def _call_arguments(raw: JsonDict) -> list[n.Expression] | None:
+    """
+    The arguments of a modifier invocation or of a base constructor call in an inheritance
+    specifier: the children after the name. None for "A" without parentheses, as opposed to "A()",
+    which solc reports with a null "arguments" attribute, omitted in solc 0.7. Before solc 0.4.12,
+    the node has no attributes and "A" is reported like "A()", as solc 0.4.12 to 0.4.21 do.
+    """
+    arguments = [convert_expression(child) for child in _children(raw)[1:]]
+    if arguments or "attributes" not in raw:
+        return arguments
+    return None if _attributes(raw).get("arguments") is None else []
+
+
 def _modifier_invocation(raw: JsonDict) -> n.ModifierInvocation:
-    attributes = _attributes(raw)
-    explicit_none = "arguments" in attributes and attributes["arguments"] is None
     return n.ModifierInvocation(
         src=_src(raw),
         id=opt_int(raw, "id"),
         modifier_name=_modifier_name(_child(raw, 0)),
-        arguments=None if explicit_none else [convert_expression(c) for c in _children(raw)[1:]],
+        arguments=_call_arguments(raw),
     )
 
 
@@ -887,15 +898,11 @@ def _using_for_directive(raw: JsonDict) -> n.UsingForDirective:
 
 
 def _inheritance_specifier(raw: JsonDict) -> n.InheritanceSpecifier:
-    # The base contract, followed by the constructor arguments. A null "arguments" attribute
-    # means that the constructor is not called, as opposed to "is A()".
-    attributes = _attributes(raw)
-    not_called = "arguments" in attributes and attributes["arguments"] is None
     return n.InheritanceSpecifier(
         src=_src(raw),
         id=opt_int(raw, "id"),
         base_name=_user_type_or_path(_child(raw, 0)),
-        arguments=None if not_called else [convert_expression(c) for c in _children(raw)[1:]],
+        arguments=_call_arguments(raw),
     )
 
 
