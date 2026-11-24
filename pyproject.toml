@@ -183,3 +183,24 @@ force-sort-within-sections = false
 lines-after-imports = 2
 known-first-party = ["slither"]
 known-third-party = ["crytic_compile"]
+
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.src]
+include = ["slither", "tests"]
+
+[tool.ty.analysis]
+# Only rule-specific "# ty: ignore[rule]" comments suppress diagnostics.
+respect-type-ignore-comments = false
+strict-generic-narrowing = true
+strict-equality-semantics = true
+# Optional extras (slither-analyzer[simil], evm-cfg-builder) are not installed by default.
+allowed-unresolved-imports = ["fasttext", "evm_cfg_builder.**"]
+
+[tool.ty.rules]
+# Strict: every rule, including the ones ty leaves off by default, is an error.
+all = "error"
+# Requiring @override on every overriding method is a style choice, not type safety
+# (mypy --strict and pyright strict do not require it), and needs typing_extensions on 3.10.
+missing-override-decorator = "ignore"
