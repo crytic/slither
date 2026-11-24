@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, NamedTuple
 from collections.abc import Callable
 
 from slither.core.declarations import (
@@ -49,7 +49,6 @@ from slither.slithir.operations import (
     Unpack,
     Nop,
 )
-from slither.slithir.operations.call import Call
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import (
@@ -140,58 +139,36 @@ def local_key(variable: LocalVariable) -> tuple[LocalVariable, str]:
     return (base, variable.name or "")
 
 
-def get(
-    variable,
-    local_variables_instances: dict[tuple[LocalVariable, str], LocalIRVariable],
-    state_variables_instances: dict[str, StateIRVariable],
-    temporary_variables_instances: dict[int, TemporaryVariableSSA],
-    reference_variables_instances: dict[int, ReferenceVariableSSA],
-    tuple_variables_instances: dict[int, TupleVariableSSA],
-    all_local_variables_instances: dict[tuple[LocalVariable, str], LocalIRVariable],
-):
-    # variable can be None
-    # for example, on LowLevelCall, ir.lvalue can be none
-    if variable is None:
-        return None
+class SSAInstances(NamedTuple):
+    """SSA instances of the variables while the operations of a node are copied
+
+    The local and state entries are the current versions; the temporary, reference and
+    tuple entries map the index of a non-SSA variable to its SSA copy.
+    """
+
+    locals_: dict[tuple[LocalVariable, str], LocalIRVariable]
+    states: dict[str, StateIRVariable]
+    temporaries: dict[int, TemporaryVariableSSA]
+    references: dict[int, ReferenceVariableSSA]
+    tuples: dict[int, TupleVariableSSA]
+
+
+def get(variable, instances: SSAInstances):
+    """The SSA instance of variable (None stays None, e.g. a LowLevelCall without lvalue)"""
     if isinstance(variable, LocalVariable):
         key = local_key(variable)
-        if key in local_variables_instances:
-            return local_variables_instances[key]
-        new_var = LocalIRVariable(variable)
-        local_variables_instances[key] = new_var
-        all_local_variables_instances[key] = new_var
-        return new_var
-    if isinstance(variable, StateVariable) and variable.canonical_name in state_variables_instances:
-        return state_variables_instances[variable.canonical_name]
+        if key not in instances.locals_:
+            instances.locals_[key] = LocalIRVariable(variable)
+        return instances.locals_[key]
+    if isinstance(variable, StateVariable) and variable.canonical_name in instances.states:
+        return instances.states[variable.canonical_name]
     if isinstance(variable, ReferenceVariable):
-        if variable.index not in reference_variables_instances:
-            new_variable = ReferenceVariableSSA(variable)
-            if variable.points_to:
-                new_variable.points_to = get(
-                    variable.points_to,
-                    local_variables_instances,
-                    state_variables_instances,
-                    temporary_variables_instances,
-                    reference_variables_instances,
-                    tuple_variables_instances,
-                    all_local_variables_instances,
-                )
-            new_variable.set_type(variable.type)
-            reference_variables_instances[variable.index] = new_variable
-        return reference_variables_instances[variable.index]
+        return _get_reference(variable, instances)
     if isinstance(variable, TemporaryVariable):
-        if variable.index not in temporary_variables_instances:
-            new_variable = TemporaryVariableSSA(variable)
-            new_variable.set_type(variable.type)
-            temporary_variables_instances[variable.index] = new_variable
-        return temporary_variables_instances[variable.index]
+        return _get_temporary(variable, instances)
     if isinstance(variable, TupleVariable):
-        if variable.index not in tuple_variables_instances:
-            new_variable = TupleVariableSSA(variable)
-            new_variable.set_type(variable.type)
-            tuple_variables_instances[variable.index] = new_variable
-        return tuple_variables_instances[variable.index]
-    assert isinstance(
+        return _get_tuple(variable, instances)
+    assert variable is None or isinstance(
         variable,
         (
             Constant,
@@ -209,222 +186,258 @@ def get(
     return variable
 
 
-def get_variable(ir: Operation, f: Callable[[Any], Any], *instances):
-    variable = f(ir)
-    variable = get(variable, *instances)
-    return variable
+def _get_reference(variable: ReferenceVariable, instances: SSAInstances) -> ReferenceVariableSSA:
+    if variable.index not in instances.references:
+        new_variable = ReferenceVariableSSA(variable)
+        if variable.points_to:
+            new_variable.points_to = get(variable.points_to, instances)
+        new_variable.set_type(variable.type)
+        instances.references[variable.index] = new_variable
+    return instances.references[variable.index]
 
 
-def _get_traversal(values: list[Any], *instances) -> list[Any]:
-    ret = []
-
-    for v in values:
-        if isinstance(v, list):
-            v = _get_traversal(v, *instances)
-        else:
-            v = get(v, *instances)
-        ret.append(v)
-    return ret
+def _get_temporary(variable: TemporaryVariable, instances: SSAInstances) -> TemporaryVariableSSA:
+    if variable.index not in instances.temporaries:
+        new_variable = TemporaryVariableSSA(variable)
+        new_variable.set_type(variable.type)
+        instances.temporaries[variable.index] = new_variable
+    return instances.temporaries[variable.index]
 
 
-def get_arguments(ir: Call, *instances) -> list[Any]:
-    return _get_traversal(ir.arguments, *instances)
+def _get_tuple(variable: TupleVariable, instances: SSAInstances) -> TupleVariableSSA:
+    if variable.index not in instances.tuples:
+        new_variable = TupleVariableSSA(variable)
+        new_variable.set_type(variable.type)
+        instances.tuples[variable.index] = new_variable
+    return instances.tuples[variable.index]
 
 
-def get_rec_values(
-    ir: InitArray | Return | NewArray,
-    f: Callable[[Any], list[Any]],
-    *instances,
-) -> list[Any]:
-    # Use by InitArray and NewArray
-    # Potential recursive array(s)
-    ori_init_values = f(ir)
-
-    return _get_traversal(ori_init_values, *instances)
+def _get_traversal(values: list[Any], instances: SSAInstances) -> list[Any]:
+    """The SSA instances of values, nested lists included"""
+    return [
+        _get_traversal(v, instances) if isinstance(v, list) else get(v, instances) for v in values
+    ]
 
 
-def copy_ir(ir: Operation, *instances) -> Operation:
+def _copy_assignment(ir: Assignment, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return Assignment(lvalue, get(ir.rvalue, instances), ir.variable_return_type)
+
+
+def _copy_catch(ir: Catch, instances: SSAInstances) -> Operation:
+    return Catch(get(ir.lvalue, instances), ir.kind)
+
+
+def _copy_binary(ir: Binary, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    left = get(ir.variable_left, instances)
+    return Binary(lvalue, left, get(ir.variable_right, instances), ir.type)
+
+
+def _copy_code_size(ir: CodeSize, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return CodeSize(get(ir.value, instances), lvalue)
+
+
+def _copy_condition(ir: Condition, instances: SSAInstances) -> Operation:
+    return Condition(get(ir.value, instances))
+
+
+def _copy_delete(ir: Delete, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return Delete(lvalue, get(ir.variable, instances))
+
+
+def _copy_event_call(ir: EventCall, instances: SSAInstances) -> Operation:
+    new_ir = EventCall(ir.name)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_high_level_call(ir: HighLevelCall, instances: SSAInstances) -> Operation:
+    """Copy a HighLevelCall or a LibraryCall"""
+    destination = get(ir.destination, instances)
+    lvalue = get(ir.lvalue, instances)
+    call_type = LibraryCall if isinstance(ir, LibraryCall) else HighLevelCall
+    new_ir = call_type(
+        destination, ir.function_name, ir.nbr_arguments, lvalue, ir.type_call, names=ir.names
+    )
+    new_ir.call_id = ir.call_id
+    new_ir.call_value = get(ir.call_value, instances)
+    new_ir.call_gas = get(ir.call_gas, instances)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    new_ir.function = ir.function
+    return new_ir
+
+
+def _copy_index(ir: Index, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    left = get(ir.variable_left, instances)
+    return Index(lvalue, left, get(ir.variable_right, instances))
+
+
+def _copy_init_array(ir: InitArray, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return InitArray(_get_traversal(ir.init_values, instances), lvalue)
+
+
+def _copy_internal_call(ir: InternalCall, instances: SSAInstances) -> Operation:
+    function = ir.function
+    if function is None:
+        # Unresolved target: keep its names
+        function = (ir.function_name, ir.contract_name)
+    lvalue = get(ir.lvalue, instances)
+    new_ir = InternalCall(function, ir.nbr_arguments, lvalue, ir.type_call, names=ir.names)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_internal_dynamic_call(ir: InternalDynamicCall, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    function = get(ir.function, instances)
+    new_ir = InternalDynamicCall(lvalue, function, ir.function_type)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_low_level_call(ir: LowLevelCall, instances: SSAInstances) -> Operation:
+    destination = get(ir.destination, instances)
+    lvalue = get(ir.lvalue, instances)
+    new_ir = LowLevelCall(destination, ir.function_name, ir.nbr_arguments, lvalue, ir.type_call)
+    new_ir.call_id = ir.call_id
+    new_ir.call_value = get(ir.call_value, instances)
+    new_ir.call_gas = get(ir.call_gas, instances)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_member(ir: Member, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    left = get(ir.variable_left, instances)
+    return Member(left, get(ir.variable_right, instances), lvalue)
+
+
+def _copy_new_array(ir: NewArray, instances: SSAInstances) -> Operation:
+    new_ir = NewArray(ir.array_type, get(ir.lvalue, instances))
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_new_elementary_type(ir: NewElementaryType, instances: SSAInstances) -> Operation:
+    new_ir = NewElementaryType(ir.type, get(ir.lvalue, instances))
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_new_contract(ir: NewContract, instances: SSAInstances) -> Operation:
+    new_ir = NewContract(ir.contract_name, get(ir.lvalue, instances))
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    new_ir.call_value = get(ir.call_value, instances)
+    new_ir.call_salt = get(ir.call_salt, instances)
+    return new_ir
+
+
+def _copy_new_structure(ir: NewStructure, instances: SSAInstances) -> Operation:
+    new_ir = NewStructure(ir.structure, get(ir.lvalue, instances), names=ir.names)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_nop(_ir: Nop, _instances: SSAInstances) -> Operation:
+    return Nop()
+
+
+def _copy_return(ir: Return, instances: SSAInstances) -> Operation:
+    return Return(_get_traversal(ir.values, instances))
+
+
+def _copy_send(ir: Send, instances: SSAInstances) -> Operation:
+    destination = get(ir.destination, instances)
+    value = get(ir.call_value, instances)
+    return Send(destination, value, get(ir.lvalue, instances))
+
+
+def _copy_solidity_call(ir: SolidityCall, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    new_ir = SolidityCall(ir.function, ir.nbr_arguments, lvalue, ir.type_call)
+    new_ir.arguments = _get_traversal(ir.arguments, instances)
+    return new_ir
+
+
+def _copy_transfer(ir: Transfer, instances: SSAInstances) -> Operation:
+    destination = get(ir.destination, instances)
+    return Transfer(destination, get(ir.call_value, instances))
+
+
+def _copy_type_conversion(ir: TypeConversion, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return TypeConversion(lvalue, get(ir.variable, instances), ir.type)
+
+
+def _copy_unary(ir: Unary, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return Unary(lvalue, get(ir.rvalue, instances), ir.type)
+
+
+def _copy_unpack(ir: Unpack, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return Unpack(lvalue, get(ir.tuple, instances), ir.index)
+
+
+def _copy_length(ir: Length, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    return Length(get(ir.value, instances), lvalue)
+
+
+def _copy_index_range(ir: IndexRange, instances: SSAInstances) -> Operation:
+    lvalue = get(ir.lvalue, instances)
+    base = get(ir.base, instances)
+    start = get(ir.start, instances)
+    return IndexRange(lvalue, base, start, get(ir.end, instances))
+
+
+# Checked in order: a subclass must come before its base class
+_COPIERS: list[tuple[type[Operation], Callable[[Any, SSAInstances], Operation]]] = [
+    (Assignment, _copy_assignment),
+    (Catch, _copy_catch),
+    (Binary, _copy_binary),
+    (CodeSize, _copy_code_size),
+    (Condition, _copy_condition),
+    (Delete, _copy_delete),
+    (EventCall, _copy_event_call),
+    (HighLevelCall, _copy_high_level_call),
+    (Index, _copy_index),
+    (InitArray, _copy_init_array),
+    (InternalCall, _copy_internal_call),
+    (InternalDynamicCall, _copy_internal_dynamic_call),
+    (LowLevelCall, _copy_low_level_call),
+    (Member, _copy_member),
+    (NewArray, _copy_new_array),
+    (NewElementaryType, _copy_new_elementary_type),
+    (NewContract, _copy_new_contract),
+    (NewStructure, _copy_new_structure),
+    (Nop, _copy_nop),
+    (Return, _copy_return),
+    (Send, _copy_send),
+    (SolidityCall, _copy_solidity_call),
+    (Transfer, _copy_transfer),
+    (TypeConversion, _copy_type_conversion),
+    (Unary, _copy_unary),
+    (Unpack, _copy_unpack),
+    (Length, _copy_length),
+    (IndexRange, _copy_index_range),
+]
+
+
+def copy_ir(ir: Operation, instances: SSAInstances) -> Operation:
+    """Copy ir, replacing its variables by their SSA instances (see get)
+
+    Temporaries, references and tuples are indexed by their index: they are defined once
+    and need no merge.
     """
-    Args:
-        ir (Operation)
-        local_variables_instances(dict(str -> LocalVariable))
-        state_variables_instances(dict(str -> StateVariable))
-        temporary_variables_instances(dict(int -> Variable))
-        reference_variables_instances(dict(int -> Variable))
-
-    Note: temporary and reference can be indexed by int, as they dont need phi functions
-    """
-    if isinstance(ir, Assignment):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        rvalue = get_variable(ir, lambda x: x.rvalue, *instances)
-        variable_return_type = ir.variable_return_type
-        return Assignment(lvalue, rvalue, variable_return_type)
-    if isinstance(ir, Catch):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        return Catch(lvalue, ir.kind)
-    if isinstance(ir, Binary):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        variable_left = get_variable(ir, lambda x: x.variable_left, *instances)
-        variable_right = get_variable(ir, lambda x: x.variable_right, *instances)
-        operation_type = ir.type
-        return Binary(lvalue, variable_left, variable_right, operation_type)
-    if isinstance(ir, CodeSize):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        value = get_variable(ir, lambda x: x.value, *instances)
-        return CodeSize(value, lvalue)
-    if isinstance(ir, Condition):
-        val = get_variable(ir, lambda x: x.value, *instances)
-        return Condition(val)
-    if isinstance(ir, Delete):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        variable = get_variable(ir, lambda x: x.variable, *instances)
-        return Delete(lvalue, variable)
-    if isinstance(ir, EventCall):
-        name = ir.name
-        new_ir = EventCall(name)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, HighLevelCall):  # include LibraryCall
-        destination = get_variable(ir, lambda x: x.destination, *instances)
-        function_name = ir.function_name
-        nbr_arguments = ir.nbr_arguments
-        names = ir.names
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        type_call = ir.type_call
-        if isinstance(ir, LibraryCall):
-            new_ir = LibraryCall(
-                destination, function_name, nbr_arguments, lvalue, type_call, names=names
-            )
-        else:
-            new_ir = HighLevelCall(
-                destination, function_name, nbr_arguments, lvalue, type_call, names=names
-            )
-        new_ir.call_id = ir.call_id
-        new_ir.call_value = get_variable(ir, lambda x: x.call_value, *instances)
-        new_ir.call_gas = get_variable(ir, lambda x: x.call_gas, *instances)
-        new_ir.arguments = get_arguments(ir, *instances)
-        new_ir.function = ir.function
-        return new_ir
-    if isinstance(ir, Index):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        variable_left = get_variable(ir, lambda x: x.variable_left, *instances)
-        variable_right = get_variable(ir, lambda x: x.variable_right, *instances)
-        return Index(lvalue, variable_left, variable_right)
-    if isinstance(ir, InitArray):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        init_values = get_rec_values(ir, lambda x: x.init_values, *instances)
-        return InitArray(init_values, lvalue)
-    if isinstance(ir, InternalCall):
-        function = ir.function
-        if function is None:
-            # Unresolved target: keep its names
-            function = (ir.function_name, ir.contract_name)
-        nbr_arguments = ir.nbr_arguments
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        type_call = ir.type_call
-        names = ir.names
-        new_ir = InternalCall(function, nbr_arguments, lvalue, type_call, names=names)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, InternalDynamicCall):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        function = get_variable(ir, lambda x: x.function, *instances)
-        function_type = ir.function_type
-        new_ir = InternalDynamicCall(lvalue, function, function_type)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, LowLevelCall):
-        destination = get_variable(ir, lambda x: x.destination, *instances)
-        function_name = ir.function_name
-        nbr_arguments = ir.nbr_arguments
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        type_call = ir.type_call
-        new_ir = LowLevelCall(destination, function_name, nbr_arguments, lvalue, type_call)
-        new_ir.call_id = ir.call_id
-        new_ir.call_value = get_variable(ir, lambda x: x.call_value, *instances)
-        new_ir.call_gas = get_variable(ir, lambda x: x.call_gas, *instances)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, Member):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        variable_left = get_variable(ir, lambda x: x.variable_left, *instances)
-        variable_right = get_variable(ir, lambda x: x.variable_right, *instances)
-        return Member(variable_left, variable_right, lvalue)
-    if isinstance(ir, NewArray):
-        array_type = ir.array_type
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        new_ir = NewArray(array_type, lvalue)
-        new_ir.arguments = get_rec_values(ir, lambda x: x.arguments, *instances)
-        return new_ir
-    if isinstance(ir, NewElementaryType):
-        new_type = ir.type
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        new_ir = NewElementaryType(new_type, lvalue)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, NewContract):
-        contract_name = ir.contract_name
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        new_ir = NewContract(contract_name, lvalue)
-        new_ir.arguments = get_arguments(ir, *instances)
-        new_ir.call_value = get_variable(ir, lambda x: x.call_value, *instances)
-        new_ir.call_salt = get_variable(ir, lambda x: x.call_salt, *instances)
-        return new_ir
-    if isinstance(ir, NewStructure):
-        structure = ir.structure
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        names = ir.names
-        new_ir = NewStructure(structure, lvalue, names=names)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, Nop):
-        return Nop()
-    if isinstance(ir, Return):
-        values = get_rec_values(ir, lambda x: x.values, *instances)
-        return Return(values)
-    if isinstance(ir, Send):
-        destination = get_variable(ir, lambda x: x.destination, *instances)
-        value = get_variable(ir, lambda x: x.call_value, *instances)
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        return Send(destination, value, lvalue)
-    if isinstance(ir, SolidityCall):
-        function = ir.function
-        nbr_arguments = ir.nbr_arguments
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        type_call = ir.type_call
-        new_ir = SolidityCall(function, nbr_arguments, lvalue, type_call)
-        new_ir.arguments = get_arguments(ir, *instances)
-        return new_ir
-    if isinstance(ir, Transfer):
-        destination = get_variable(ir, lambda x: x.destination, *instances)
-        value = get_variable(ir, lambda x: x.call_value, *instances)
-        return Transfer(destination, value)
-    if isinstance(ir, TypeConversion):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        variable = get_variable(ir, lambda x: x.variable, *instances)
-        variable_type = ir.type
-        return TypeConversion(lvalue, variable, variable_type)
-    if isinstance(ir, Unary):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        rvalue = get_variable(ir, lambda x: x.rvalue, *instances)
-        operation_type = ir.type
-        return Unary(lvalue, rvalue, operation_type)
-    if isinstance(ir, Unpack):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        tuple_var = get_variable(ir, lambda x: x.tuple, *instances)
-        idx = ir.index
-        return Unpack(lvalue, tuple_var, idx)
-    if isinstance(ir, Length):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        value = get_variable(ir, lambda x: x.value, *instances)
-        return Length(value, lvalue)
-    if isinstance(ir, IndexRange):
-        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
-        base = get_variable(ir, lambda x: x.base, *instances)
-        start = get_variable(ir, lambda x: x.start, *instances)
-        end = get_variable(ir, lambda x: x.end, *instances)
-        return IndexRange(lvalue, base, start, end)
-
+    for operation_type, copier in _COPIERS:
+        if isinstance(ir, operation_type):
+            return copier(ir, instances)
     raise SlithIRError(f"Impossible ir copy on {ir} ({type(ir)})")
 
 

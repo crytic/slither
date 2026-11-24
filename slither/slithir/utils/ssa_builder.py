@@ -52,7 +52,7 @@ from slither.slithir.operations import (
     PhiCallback,
 )
 from slither.slithir.operations.phi import PhiRValue
-from slither.slithir.utils.ssa import copy_ir, local_key
+from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
@@ -669,7 +669,7 @@ class SSABuilder:
         for position, ir in enumerate(node.irs):
             if ir is tried:
                 self._before_try[node] = dict(states)
-            new_ir = copy_ir(ir, locals_, states, temporaries, references, tuples, {})
+            new_ir = copy_ir(ir, SSAInstances(locals_, states, temporaries, references, tuples))
             if ir.expression is not None:
                 new_ir.set_expression(ir.expression)
             before, after = self._define(node, position, new_ir, locals_, states)
