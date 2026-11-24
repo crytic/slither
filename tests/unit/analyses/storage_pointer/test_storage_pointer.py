@@ -5,7 +5,7 @@ import pytest
 
 from slither import Slither
 from slither.analyses.data_dependency.data_dependency import is_dependent
-from slither.analyses.storage_pointer.pointer_analysis import ParameterRoot
+from slither.analyses.access_path import ParamRoot, param_path
 from slither.analyses.storage_pointer.storage_pointer import (
     call_site_state_reads,
     call_site_state_writes,
@@ -160,14 +160,17 @@ def test_call_site_api(libraries: Slither) -> None:
 
 def test_summaries(libraries: Slither) -> None:
     library = _contract(libraries, "L")
-    set_a = storage_pointer_result(_function(library, "setA(L.S,uint256)"))
+    set_a_function = _function(library, "setA(L.S,uint256)")
+    set_a = storage_pointer_result(set_a_function)
     assert set_a is not None
-    assert set_a.summary.writes == frozenset({ParameterRoot(0)})
-    assert set_a.summary.write_dependencies == {ParameterRoot(0): frozenset({1})}
+    assert set_a.summary.writes == frozenset({param_path(set_a_function, 0)})
+    assert set_a.summary.write_dependencies == {ParamRoot(set_a_function, 0): frozenset({1})}
 
-    pick = storage_pointer_result(_function(library, "pick(L.S,L.S,bool)"))
+    pick_function = _function(library, "pick(L.S,L.S,bool)")
+    pick = storage_pointer_result(pick_function)
     assert pick is not None
-    assert pick.summary.returns == (frozenset({ParameterRoot(0), ParameterRoot(1)}),)
+    first, second = param_path(pick_function, 0), param_path(pick_function, 1)
+    assert pick.summary.returns == (frozenset({first, second}),)
     assert pick.summary.writes == frozenset()
 
 

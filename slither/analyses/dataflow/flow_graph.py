@@ -17,7 +17,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from slither.analyses.dataflow.access_path import AccessPath
+from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow.dependency import DependencyDriver
 from slither.analyses.dataflow.dependency_transfer import FlowEdge
 from slither.core.variables.variable import Variable

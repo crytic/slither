@@ -22,11 +22,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from slither.analyses.access_path import ParamRoot, StateRoot
 from slither.analyses.storage_pointer.pointer_analysis import (
     EMPTY_SUMMARY,
     FunctionPointerInfo,
     FunctionSummary,
-    ParameterRoot,
     PointerAnalysis,
     StorageCall,
     StorageLocation,
@@ -68,10 +68,11 @@ def resolve(
 ) -> frozenset[StateVariable]:
     result: set[StateVariable] = set()
     for location in locations:
-        if isinstance(location, ParameterRoot):
-            result |= set(bindings.get(location.index, ()))
-        else:
-            result.add(location)
+        root = location.root
+        if isinstance(root, ParamRoot):
+            result |= set(bindings.get(root.index, ()))
+        elif isinstance(root, StateRoot):
+            result.add(root.variable)
     return frozenset(result)
 
 
@@ -235,8 +236,8 @@ def node_state_variables_written_through_parameters(node: Node) -> frozenset[Sta
     if result is None:
         return frozenset()
     locations = result.info.node_writes.get(node, set())
-    through = result.resolve(loc for loc in locations if isinstance(loc, ParameterRoot))
-    direct = {loc for loc in locations if isinstance(loc, StateVariable)}
+    through = result.resolve(loc for loc in locations if isinstance(loc.root, ParamRoot))
+    direct = result.resolve(loc for loc in locations if isinstance(loc.root, StateRoot))
     return frozenset(through - direct)
 
 
@@ -269,10 +270,11 @@ def _context_free(
     direct: set[StateVariable] = set()
     for locations in node_accesses.values():
         for location in locations:
-            if isinstance(location, ParameterRoot):
-                through_parameters |= result.bindings.get(location.index, frozenset())
-            else:
-                direct.add(location)
+            root = location.root
+            if isinstance(root, ParamRoot):
+                through_parameters |= result.bindings.get(root.index, frozenset())
+            elif isinstance(root, StateRoot):
+                direct.add(root.variable)
     return [v for v in accessed if v in direct or v not in through_parameters]
 
 
