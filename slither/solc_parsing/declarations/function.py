@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Union, TYPE_CHECKING
+from typing import Any, Optional, Union, TYPE_CHECKING
 
 from slither.core.cfg.node import NodeType, link_nodes, insert_node, Node
 from slither.core.cfg.scope import Scope
@@ -27,7 +27,7 @@ from slither.solc_parsing.variables.variable_declaration import MultipleVariable
 from slither.utils.expression_manipulations import SplitTernaryExpression
 from slither.visitors.expression.export_values import ExportValues
 from slither.visitors.expression.has_conditional import HasConditional
-from slither.solc_parsing.yul.parse_yul import YulBlock
+from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
 
 if TYPE_CHECKING:
     from slither.core.expressions.expression import Expression
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger("FunctionSolc")
 
 
-def link_underlying_nodes(node1: NodeSolc, node2: NodeSolc):
+def link_underlying_nodes(node1: NodeSolc | YulNode, node2: NodeSolc | YulNode) -> None:
     link_nodes(node1.underlying_node, node2.underlying_node)
 
 
@@ -49,7 +49,7 @@ class FunctionSolc(CallerContextExpression):
     def __init__(
         self,
         function: Function,
-        function_data: dict,
+        function_data: dict[str, Any],
         contract_parser: Optional["ContractSolc"],
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
@@ -67,7 +67,7 @@ class FunctionSolc(CallerContextExpression):
             self._function.id = function_data["id"]
 
         self._functionNotParsed = function_data
-        self._returnsNotParsed: list[dict] = []
+        self._returnsNotParsed: list[dict[str, Any]] = []
         self._params_was_analyzed = False
         self._content_was_analyzed = False
 
@@ -121,7 +121,7 @@ class FunctionSolc(CallerContextExpression):
         return "children"
 
     @property
-    def is_compact_ast(self):
+    def is_compact_ast(self) -> bool:
         return self._slither_parser.is_compact_ast
 
     # endregion
@@ -145,19 +145,19 @@ class FunctionSolc(CallerContextExpression):
         # This is done to prevent collision during SSA translation
         # Use of while in case of collision
         # In the worst case, the name will be really long
-        if local_var_parser.underlying_variable.name:
+        var_name = local_var_parser.underlying_variable.name
+        if var_name is None:
+            raise ParsingError(f"Local variable without a name in {self._function.name}")
+        if var_name != "":
             known_variables = [v.name for v in self._function.variables]
-            while local_var_parser.underlying_variable.name in known_variables:
-                local_var_parser.underlying_variable.name += (
-                    f"_scope_{self._counter_scope_local_variables}"
-                )
+            while var_name in known_variables:
+                var_name += f"_scope_{self._counter_scope_local_variables}"
+                local_var_parser.underlying_variable.name = var_name
                 self._counter_scope_local_variables += 1
                 known_variables = [v.name for v in self._function.variables]
-        if local_var_parser.reference_id is not None:
-            self._variables_renamed[local_var_parser.reference_id] = local_var_parser
-        self._function.variables_as_dict[local_var_parser.underlying_variable.name] = (
-            local_var_parser.underlying_variable
-        )
+        # reference_id asserts that the solc id was parsed
+        self._variables_renamed[local_var_parser.reference_id] = local_var_parser
+        self._function.variables_as_dict[var_name] = local_var_parser.underlying_variable
         self._local_variables_parser.append(local_var_parser)
 
     # endregion
@@ -168,7 +168,7 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
 
     @property
-    def function_not_parsed(self) -> dict:
+    def function_not_parsed(self) -> dict[str, Any]:
         return self._functionNotParsed
 
     def _analyze_type(self) -> None:
@@ -238,13 +238,14 @@ class FunctionSolc(CallerContextExpression):
 
         if "baseFunctions" in attributes:
             overrides_ids = attributes["baseFunctions"]
-            if len(overrides_ids) > 0:
+            # Only contract functions can override (top-level functions have no contract)
+            if len(overrides_ids) > 0 and isinstance(self._function, FunctionContract):
                 for f_id in overrides_ids:
                     funcs = self.slither_parser.functions_by_id[f_id]
                     for f in funcs:
                         # Do not consider leaf contracts as overrides.
                         # B is A { function a() override {} } and C is A { function a() override {} } override A.a(), not each other.
-                        if (
+                        if isinstance(f, FunctionContract) and (
                             f.contract == self._function.contract
                             or f.contract in self._function.contract.inheritance
                         ):
@@ -360,7 +361,7 @@ class FunctionSolc(CallerContextExpression):
         self._node_to_nodesolc[node] = node_parser
         return node_parser
 
-    def _new_yul_block(self, src: str | dict, father_scope: Scope | Function) -> YulBlock:
+    def _new_yul_block(self, src: str, father_scope: Scope | Function) -> YulBlock:
         scope = Scope(False, True, father_scope)
         node = self._function.new_node(NodeType.ASSEMBLY, src, scope)
         contract = None
@@ -382,7 +383,9 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _parse_if(self, if_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_if(
+        self, if_statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # IfStatement = 'if' '(' Expression ')' Statement ( 'else' Statement )?
         falseStatement = None
 
@@ -425,7 +428,9 @@ class FunctionSolc(CallerContextExpression):
             link_underlying_nodes(condition_node, endIf_node)
         return endIf_node
 
-    def _parse_while(self, whilte_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_while(
+        self, whilte_statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # WhileStatement = 'while' '(' Expression ')' Statement
 
         node_startWhile = self._new_node(NodeType.STARTLOOP, whilte_statement["src"], scope)
@@ -454,8 +459,8 @@ class FunctionSolc(CallerContextExpression):
         return node_endWhile
 
     def _parse_for_compact_ast(
-        self, statement: dict
-    ) -> tuple[dict | None, dict | None, dict | None, dict]:
+        self, statement: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
         body = statement["body"]
         init_expression = statement.get("initializationExpression")
         condition = statement.get("condition")
@@ -464,8 +469,8 @@ class FunctionSolc(CallerContextExpression):
         return init_expression, condition, loop_expression, body
 
     def _parse_for_legacy_ast(
-        self, statement: dict
-    ) -> tuple[dict | None, dict | None, dict | None, dict]:
+        self, statement: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
         # if we're using an old version of solc (anything below and including 0.4.11) or if the user
         # explicitly enabled compact ast, we might need to make some best-effort guesses
         children = statement[self.get_children("children")]
@@ -484,9 +489,9 @@ class FunctionSolc(CallerContextExpression):
             # handle the second trivial case - if there is only one child we know there are no expressions
             pre, cond, post = None, None, None
         else:
-            attributes = statement.get("attributes")
+            attributes: dict[str, Any] = statement.get("attributes") or {}
 
-            def has_hint(key):
+            def has_hint(key: str) -> bool:
                 return key in attributes and not attributes[key]
 
             if attributes and any(
@@ -572,7 +577,9 @@ class FunctionSolc(CallerContextExpression):
 
         return pre, cond, post, body
 
-    def _parse_for(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_for(
+        self, statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         # ForStatement = 'for' '(' (SimpleStatement)? ';' (Expression)? ';' (ExpressionStatement)? ')' Statement
 
         if self.is_compact_ast:
@@ -585,7 +592,7 @@ class FunctionSolc(CallerContextExpression):
 
         last_scope = scope
 
-        if pre:
+        if pre is not None:
             pre_scope = Scope(scope.is_checked, False, last_scope)
             last_scope = pre_scope
             node_init_expression = self._parse_statement(pre, node, pre_scope)
@@ -593,7 +600,7 @@ class FunctionSolc(CallerContextExpression):
         else:
             link_underlying_nodes(node, node_startLoop)
 
-        if cond:
+        if cond is not None:
             cond_scope = Scope(scope.is_checked, False, last_scope)
             last_scope = cond_scope
             node_condition = self._new_node(NodeType.IFLOOP, cond["src"], cond_scope)
@@ -609,7 +616,7 @@ class FunctionSolc(CallerContextExpression):
         last_scope = body_scope
         node_body = self._parse_statement(body, node_beforeBody, body_scope)
 
-        if post:
+        if post is not None:
             node_loopexpression = self._parse_statement(post, node_body, last_scope)
             link_underlying_nodes(node_loopexpression, node_beforeBody)
         else:
@@ -625,7 +632,9 @@ class FunctionSolc(CallerContextExpression):
 
         return node_endLoop
 
-    def _parse_dowhile(self, do_while_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_dowhile(
+        self, do_while_statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         node_startDoWhile = self._new_node(NodeType.STARTLOOP, do_while_statement["src"], scope)
         condition_scope = Scope(scope.is_checked, False, scope)
 
@@ -661,7 +670,9 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(node_condition, node_endDoWhile)
         return node_endDoWhile
 
-    def _construct_try_expression(self, externalCall: dict, parameters_list: dict) -> dict:
+    def _construct_try_expression(
+        self, externalCall: dict[str, Any], parameters_list: dict[str, Any]
+    ) -> dict[str, Any]:
         # if the parameters are more than 1 we make the leftHandSide of the Assignment node
         # a TupleExpression otherwise an Identifier
 
@@ -670,9 +681,13 @@ class FunctionSolc(CallerContextExpression):
         if not parameters_list:
             return externalCall
 
-        ret: dict = {"nodeType": "Assignment", "operator": "=", "src": parameters_list["src"]}
+        ret: dict[str, Any] = {
+            "nodeType": "Assignment",
+            "operator": "=",
+            "src": parameters_list["src"],
+        }
 
-        parameters = parameters_list.get("parameters")
+        parameters: list[dict[str, Any]] = parameters_list["parameters"]
 
         # if the name is "" it means the return variable is not used
         if len(parameters) == 1:
@@ -724,7 +739,9 @@ class FunctionSolc(CallerContextExpression):
 
         return ret
 
-    def _parse_try_catch(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_try_catch(
+        self, statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         externalCall = statement.get("externalCall")
 
         if externalCall is None:
@@ -753,7 +770,7 @@ class FunctionSolc(CallerContextExpression):
         return node
 
     def _parse_catch(
-        self, statement: dict, node: NodeSolc, scope: Scope, add_param: bool
+        self, statement: dict[str, Any], node: NodeSolc, scope: Scope | Function, add_param: bool
     ) -> NodeSolc:
         block = statement.get("block")
 
@@ -777,7 +794,9 @@ class FunctionSolc(CallerContextExpression):
 
         return self._parse_statement(block, try_node, try_scope)
 
-    def _parse_variable_definition(self, statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_variable_definition(
+        self, statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         try:
             local_var = LocalVariable()
             local_var.set_function(self._function)
@@ -965,7 +984,7 @@ class FunctionSolc(CallerContextExpression):
             return new_node
 
     def _parse_variable_definition_init_tuple(
-        self, statement: dict, index: int, node: NodeSolc, scope
+        self, statement: dict[str, Any], index: int, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
         local_var = LocalVariableInitFromTuple()
         local_var.set_function(self._function)
@@ -981,7 +1000,7 @@ class FunctionSolc(CallerContextExpression):
         return new_node
 
     def _parse_statement(
-        self, statement: dict, node: NodeSolc, scope: Scope | Function
+        self, statement: dict[str, Any], node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
         """
 
@@ -1102,7 +1121,9 @@ class FunctionSolc(CallerContextExpression):
 
         return node
 
-    def _parse_block(self, block: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
+    def _parse_block(
+        self, block: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         """
         Return:
             Node
@@ -1119,7 +1140,9 @@ class FunctionSolc(CallerContextExpression):
             node = self._parse_statement(statement, node, new_scope)
         return node
 
-    def _parse_unchecked_block(self, block: dict, node: NodeSolc, scope):
+    def _parse_unchecked_block(
+        self, block: dict[str, Any], node: NodeSolc, scope: Scope | Function
+    ) -> NodeSolc:
         """
         Return:
             Node
@@ -1146,7 +1169,7 @@ class FunctionSolc(CallerContextExpression):
                 current.set_is_reachable(True)
                 worklist.extend(current.sons)
 
-    def _parse_cfg(self, cfg: dict) -> None:
+    def _parse_cfg(self, cfg: dict[str, Any]) -> None:
         assert cfg[self.get_key()] == "Block"
 
         node = self._new_node(NodeType.ENTRYPOINT, cfg["src"], self.underlying_function)
@@ -1290,7 +1313,7 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _add_param(self, param: dict, initialized: bool = False) -> LocalVariableSolc:
+    def _add_param(self, param: dict[str, Any], initialized: bool = False) -> LocalVariableSolc:
         local_var = LocalVariable()
         local_var.set_function(self._function)
         local_var.set_offset(param["src"], self._function.compilation_unit)
@@ -1309,7 +1332,9 @@ class FunctionSolc(CallerContextExpression):
         self._add_local_variable(local_var_parser)
         return local_var_parser
 
-    def _add_param_init_tuple(self, statement: dict, index: int) -> LocalVariableInitFromTupleSolc:
+    def _add_param_init_tuple(
+        self, statement: dict[str, Any], index: int
+    ) -> LocalVariableInitFromTupleSolc:
         local_var = LocalVariableInitFromTuple()
         local_var.set_function(self._function)
         local_var.set_offset(statement["src"], self._function.compilation_unit)
@@ -1319,7 +1344,7 @@ class FunctionSolc(CallerContextExpression):
         self._add_local_variable(local_var_parser)
         return local_var_parser
 
-    def _parse_params(self, params: dict):
+    def _parse_params(self, params: dict[str, Any]) -> None:
         assert params[self.get_key()] == "ParameterList"
 
         self._function.parameters_src().set_offset(params["src"], self._function.compilation_unit)
@@ -1334,7 +1359,7 @@ class FunctionSolc(CallerContextExpression):
             local_var = self._add_param(param)
             self._function.add_parameters(local_var.underlying_variable)
 
-    def _parse_returns(self, returns: dict):
+    def _parse_returns(self, returns: dict[str, Any]) -> None:
         assert returns[self.get_key()] == "ParameterList"
 
         self._function.returns_src().set_offset(returns["src"], self._function.compilation_unit)
@@ -1349,7 +1374,7 @@ class FunctionSolc(CallerContextExpression):
             local_var = self._add_param(ret)
             self._function.add_return(local_var.underlying_variable)
 
-    def _parse_modifier(self, modifier: dict):
+    def _parse_modifier(self, modifier: dict[str, Any]) -> None:
         m = parse_expression(modifier, self)
         # self._expression_modifiers.append(m)
 
@@ -1368,6 +1393,9 @@ class FunctionSolc(CallerContextExpression):
                     latest_entry_point = self._function.modifiers_statements[-1].nodes[-1]
                 else:
                     latest_entry_point = self._function.entry_point
+                if latest_entry_point is None:
+                    # _parse_cfg sets the entry point of every implemented function
+                    raise ParsingError(f"Missing entry point in {self._function.name}")
                 insert_node(latest_entry_point, node_parser.underlying_node)
                 self._function.add_modifier(
                     ModifierStatements(
@@ -1389,6 +1417,9 @@ class FunctionSolc(CallerContextExpression):
                     ].nodes[-1]
                 else:
                     latest_entry_point = self._function.entry_point
+                if latest_entry_point is None:
+                    # _parse_cfg sets the entry point of every implemented function
+                    raise ParsingError(f"Missing entry point in {self._function.name}")
                 insert_node(latest_entry_point, node_parser.underlying_node)
                 self._function.add_explicit_base_constructor_calls_statements(
                     ModifierStatements(
@@ -1398,7 +1429,7 @@ class FunctionSolc(CallerContextExpression):
                     )
                 )
 
-    def _fix_implicit_return(self, return_params: dict) -> None:
+    def _fix_implicit_return(self, return_params: dict[str, Any]) -> None:
         """
         Creates an artificial return node iff a function has a named return variable declared in its signature.
         Finds all leaf nodes in the CFG which are not return nodes, and links them to the artificial return node.
@@ -1432,7 +1463,7 @@ class FunctionSolc(CallerContextExpression):
 
         return_node.analyze_expressions(self)
 
-    def _add_return_exp_compact(self, return_node: NodeSolc, return_params: dict) -> None:
+    def _add_return_exp_compact(self, return_node: NodeSolc, return_params: dict[str, Any]) -> None:
         if len(self.underlying_function.returns) == 1:
             return_arg = self.underlying_function.returns[0]
             if return_arg.name != "":
@@ -1491,7 +1522,7 @@ class FunctionSolc(CallerContextExpression):
             expression["typeDescriptions"]["typeString"] = "tuple(" + ",".join(type_strs) + ")"
             return_node.add_unparsed_expression(expression)
 
-    def _add_return_exp_legacy(self, return_node: NodeSolc, return_params: dict) -> None:
+    def _add_return_exp_legacy(self, return_node: NodeSolc, return_params: dict[str, Any]) -> None:
         if len(self.underlying_function.returns) == 1:
             return_arg = self.underlying_function.returns[0]
             if return_arg.name != "":
@@ -1617,6 +1648,8 @@ class FunctionSolc(CallerContextExpression):
         while ternary_found:
             ternary_found = False
             for node in self._node_to_nodesolc:
+                if node.expression is None:
+                    continue
                 has_cond = HasConditional(node.expression)
                 if has_cond.result():
                     st = SplitTernaryExpression(node.expression)
@@ -1639,15 +1672,21 @@ class FunctionSolc(CallerContextExpression):
         condition: "Expression",
         true_expr: "Expression",
         false_expr: "Expression",
-    ):
-        condition_node = self._new_node(NodeType.IF, node.source_mapping, node.scope)
+    ) -> None:
+        source_mapping = node.source_mapping
+        if source_mapping is None:
+            raise ParsingError(f"Missing source mapping for ternary node {node}")
+        condition_node = self._new_node(NodeType.IF, source_mapping, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
 
         if node.type == NodeType.VARIABLE:
-            condition_node.underlying_node.add_variable_declaration(node.variable_declaration)
+            variable_declaration = node.variable_declaration
+            if variable_declaration is None:
+                raise ParsingError(f"Missing variable declaration for ternary node {node}")
+            condition_node.underlying_node.add_variable_declaration(variable_declaration)
 
-        true_node_parser = self._new_node(NodeType.EXPRESSION, node.source_mapping, node.scope)
+        true_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
         if node.type == NodeType.VARIABLE:
             assert isinstance(true_expr, AssignmentOperation)
             # true_expr = true_expr.expression_right
@@ -1656,7 +1695,7 @@ class FunctionSolc(CallerContextExpression):
         true_node_parser.underlying_node.add_expression(true_expr)
         true_node_parser.analyze_expressions(self)
 
-        false_node_parser = self._new_node(NodeType.EXPRESSION, node.source_mapping, node.scope)
+        false_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
         if node.type == NodeType.VARIABLE:
             assert isinstance(false_expr, AssignmentOperation)
         elif node.type == NodeType.RETURN:
@@ -1665,7 +1704,7 @@ class FunctionSolc(CallerContextExpression):
         false_node_parser.underlying_node.add_expression(false_expr)
         false_node_parser.analyze_expressions(self)
 
-        endif_node = self._new_node(NodeType.ENDIF, node.source_mapping, node.scope)
+        endif_node = self._new_node(NodeType.ENDIF, source_mapping, node.scope)
 
         for father in node.fathers:
             father.replace_son(node, condition_node.underlying_node)

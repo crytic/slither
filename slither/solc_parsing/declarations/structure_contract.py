@@ -2,10 +2,11 @@
 Structure module
 """
 
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
-from slither.core.declarations.structure import Structure
+from slither.core.declarations.structure_contract import StructureContract
 from slither.core.variables.structure_variable import StructureVariable
+from slither.solc_parsing.exceptions import ParsingError
 from slither.solc_parsing.variables.structure_variable import StructureVariableSolc
 
 if TYPE_CHECKING:
@@ -21,8 +22,8 @@ class StructureContractSolc:
 
     def __init__(
         self,
-        st: Structure,
-        struct: dict,
+        st: StructureContract,
+        struct: dict[str, Any],
         contract_parser: "ContractSolc",
     ) -> None:
         if contract_parser.is_compact_ast:
@@ -54,6 +55,9 @@ class StructureContractSolc:
             elem_parser = StructureVariableSolc(elem, elem_to_parse)
             elem_parser.analyze(self._contract_parser)
 
-            self._structure.elems[elem.name] = elem
-            self._structure.add_elem_in_order(elem.name)
+            elem_name = elem.name
+            if elem_name is None:
+                raise ParsingError(f"Structure member without a name in {self._structure.name}")
+            self._structure.elems[elem_name] = elem
+            self._structure.add_elem_in_order(elem_name)
         self._elemsNotParsed = []

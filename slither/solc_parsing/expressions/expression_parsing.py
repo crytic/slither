@@ -105,7 +105,7 @@ def filter_name(value: str) -> str:
 
 
 def parse_call(
-    expression: dict, caller_context: Union["FunctionSolc", "ContractSolc", "TopLevelVariableSolc"]
+    expression: dict[str, Any], caller_context: CallerContextExpression
 ) -> (
     slither.core.expressions.call_expression.CallExpression
     | slither.core.expressions.type_conversion.TypeConversion
@@ -140,10 +140,11 @@ def parse_call(
                 "MemberAccess",
             ]
 
-        expression = parse_expression(expression_to_parse, caller_context)
-        t = TypeConversion(expression, type_call)
+        converted_expression = parse_expression(expression_to_parse, caller_context)
+        t = TypeConversion(converted_expression, type_call)
         t.set_offset(src, caller_context.compilation_unit)
         if isinstance(type_call, UserDefinedType):
+            assert t.source_mapping is not None
             type_call.type.references.append(t.source_mapping)
         return t
 
@@ -190,7 +191,7 @@ def parse_call(
     return call_expression
 
 
-def parse_super_name(expression: dict, is_compact_ast: bool) -> str:
+def parse_super_name(expression: dict[str, Any], is_compact_ast: bool) -> str:
     if is_compact_ast:
         assert expression["nodeType"] == "MemberAccess"
         base_name = expression["memberName"]
@@ -209,11 +210,12 @@ def parse_super_name(expression: dict, is_compact_ast: bool) -> str:
     if " " in arguments:
         arguments = arguments[: arguments.find(" ")]
 
+    assert isinstance(base_name, str)
     return base_name + arguments
 
 
 def _parse_elementary_type_name_expression(
-    expression: dict, is_compact_ast: bool, caller_context: CallerContextExpression
+    expression: dict[str, Any], is_compact_ast: bool, caller_context: CallerContextExpression
 ) -> ElementaryTypeNameExpression:
     # nop exression
     # uint;
@@ -244,6 +246,7 @@ def _user_defined_op_call(
     identifier = Identifier(var)
     identifier.set_offset(src, caller_context.compilation_unit)
 
+    assert identifier.source_mapping is not None
     var.references.append(identifier.source_mapping)
 
     call = CallExpression(identifier, args, type_call)
@@ -251,7 +254,9 @@ def _user_defined_op_call(
     return call
 
 
-def parse_expression(expression: dict, caller_context: CallerContextExpression) -> "Expression":
+def parse_expression(
+    expression: dict[str, Any], caller_context: CallerContextExpression
+) -> "Expression":
     """
 
     Returns:
@@ -288,11 +293,11 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
     if name == "UnaryOperation":
         if is_compact_ast:
             attributes = expression
-            expression = parse_expression(expression["subExpression"], caller_context)
+            operand = parse_expression(expression["subExpression"], caller_context)
         else:
             attributes = expression["attributes"]
             assert len(expression["children"]) == 1
-            expression = parse_expression(expression["children"][0], caller_context)
+            operand = parse_expression(expression["children"][0], caller_context)
         assert "prefix" in attributes
 
         # Use of user defined operation
@@ -301,12 +306,12 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
                 caller_context,
                 src,
                 attributes["function"],
-                [expression],
+                [operand],
                 attributes["typeDescriptions"]["typeString"],
             )
 
         operation_type = UnaryOperationType.get_type(attributes["operator"], attributes["prefix"])
-        unary_op = UnaryOperation(expression, operation_type)
+        unary_op = UnaryOperation(operand, operation_type)
         unary_op.set_offset(src, caller_context.compilation_unit)
         return unary_op
 
@@ -358,6 +363,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
         #     a = 1, c = 3, and 2 is lost
         #
         #     Note: this is only possible with Solidity >= 0.4.12
+        expressions: list[Expression | None]
         if is_compact_ast:
             expressions = [
                 parse_expression(e, caller_context) if e else None for e in expression["components"]
@@ -430,11 +436,11 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
         assert "children" not in expression
 
         if is_compact_ast:
-            value = expression.get("value", None)
+            value = expression.get("value")
             if value:
                 if expression.get("subdenomination"):
                     subdenomination = expression["subdenomination"]
-            elif not value and value != "":
+            elif value is None:
                 value = "0x" + expression["hexValue"]
             type_candidate = expression["typeDescriptions"]["typeString"]
 
@@ -509,6 +515,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
 
         identifier = Identifier(var)
         identifier.set_offset(src, caller_context.compilation_unit)
+        assert identifier.source_mapping is not None
         var.references.append(identifier.source_mapping)
 
         return identifier
@@ -520,7 +527,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
             # And do the type parsing in advanced for most of the operation
             # index_type = expression["typeDescriptions"]["typeString"]
             left = expression["baseExpression"]
-            right = expression.get("indexExpression", None)
+            right = expression.get("indexExpression")
         else:
             # index_type = expression["attributes"]["type"]
             children = expression["children"]
@@ -568,6 +575,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
             sup = SuperIdentifier(var)
             sup.set_offset(src, caller_context.compilation_unit)
 
+            assert sup.source_mapping is not None
             var.references.append(sup.source_mapping)
 
             return sup
@@ -626,7 +634,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
         if is_compact_ast:
             called = parse_expression(expression["modifierName"], caller_context)
             arguments = []
-            if expression.get("arguments", None):
+            if expression.get("arguments"):
                 arguments = [parse_expression(a, caller_context) for a in expression["arguments"]]
         else:
             children = expression["children"]
@@ -651,10 +659,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
         if caller_context.is_compact_ast:
             value = expression["name"]
 
-            if "referencedDeclaration" in expression:
-                referenced_declaration = expression["referencedDeclaration"]
-            else:
-                referenced_declaration = None
+            referenced_declaration = expression.get("referencedDeclaration")
 
             var, was_created = find_variable(
                 value, caller_context, referenced_declaration, is_identifier_path=True
@@ -665,6 +670,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
             identifier = Identifier(var)
             identifier.set_offset(src, caller_context.compilation_unit)
 
+            assert identifier.source_mapping is not None
             var.references.append(identifier.source_mapping)
 
             return identifier

@@ -1,4 +1,4 @@
-from typing import Union, TYPE_CHECKING
+from typing import Any, Union, TYPE_CHECKING
 
 from slither.core.cfg.node import Node
 from slither.core.cfg.node import NodeType
@@ -7,6 +7,7 @@ from slither.core.expressions.assignment_operation import (
     AssignmentOperationType,
 )
 from slither.core.expressions.identifier import Identifier
+from slither.core.solidity_types.type import Type
 from slither.solc_parsing.expressions.expression_parsing import parse_expression
 from slither.visitors.expression.call_classification import classify_calls
 from slither.visitors.expression.find_calls import FindCalls
@@ -20,37 +21,45 @@ if TYPE_CHECKING:
 
 class NodeSolc:
     def __init__(self, node: Node) -> None:
-        self._unparsed_expression: dict | None = None
+        self._unparsed_expression: dict[str, Any] | None = None
         self._node = node
 
     @property
     def underlying_node(self) -> Node:
         return self._node
 
-    def add_unparsed_expression(self, expression: dict) -> None:
+    def add_unparsed_expression(self, expression: dict[str, Any]) -> None:
         assert self._unparsed_expression is None
         self._unparsed_expression = expression
 
     def analyze_expressions(self, caller_context: Union["FunctionSolc", "ModifierSolc"]) -> None:
         if self._node.type == NodeType.VARIABLE and not self._node.expression:
-            self._node.add_expression(self._node.variable_declaration.expression)
-        if self._unparsed_expression:
+            variable = self._node.variable_declaration
+            assert variable is not None
+            if variable.expression is not None:
+                self._node.add_expression(variable.expression)
+        if self._unparsed_expression is not None and self._unparsed_expression:
             expression = parse_expression(self._unparsed_expression, caller_context)
             self._node.add_expression(expression)
             # self._unparsed_expression = None
 
         if self._node.expression:
             if self._node.type == NodeType.VARIABLE:
+                variable = self._node.variable_declaration
+                assert variable is not None
+                variable_type = variable.type
+                # Solidity local variables are typed by parse_type
+                assert variable_type is None or isinstance(variable_type, Type)
                 # Update the expression to be an assignement to the variable
                 _expression = AssignmentOperation(
-                    Identifier(self._node.variable_declaration),
+                    Identifier(variable),
                     self._node.expression,
                     AssignmentOperationType.ASSIGN,
-                    self._node.variable_declaration.type,
+                    variable_type,
                 )
-                _expression.set_offset(
-                    self._node.expression.source_mapping, self._node.compilation_unit
-                )
+                source_mapping = self._node.expression.source_mapping
+                if source_mapping is not None:
+                    _expression.set_offset(source_mapping, self._node.compilation_unit)
                 self._node.add_expression(_expression, bypass_verif_empty=True)
 
             expression = self._node.expression

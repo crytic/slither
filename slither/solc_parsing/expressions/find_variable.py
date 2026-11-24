@@ -22,6 +22,7 @@ from slither.core.solidity_types import (
     MappingType,
     TypeAlias,
 )
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.exceptions import SlitherError
@@ -44,7 +45,7 @@ def _get_pointer_name(variable: Variable) -> str | None:
             assert isinstance(curr_type, MappingType)
             curr_type = curr_type.type_to
 
-    if isinstance(curr_type, FunctionType):
+    if isinstance(curr_type, FunctionType) and variable.name is not None:
         return variable.name + curr_type.parameters_signature
     return None
 
@@ -55,7 +56,7 @@ def _find_variable_from_ref_declaration(
     all_functions: list["Function"],
     function_parser: Optional["FunctionSolc"],
     contract_declarer: Optional["Contract"],
-) -> Contract | Function | None:
+) -> Variable | Contract | Function | None:
     """
     Reference declarations take the highest priority, but they are not available for legacy AST.
     """
@@ -109,7 +110,16 @@ def _find_variable_in_function_parser(
 def find_top_level(
     var_name: str, scope: "FileScope"
 ) -> tuple[
-    Enum | Structure | SolidityImportPlaceHolder | CustomError | TopLevelVariable | None, bool
+    TypeAlias
+    | Structure
+    | Enum
+    | Event
+    | SolidityImportPlaceHolder
+    | TopLevelVariable
+    | StateVariable
+    | CustomError
+    | None,
+    bool,
 ]:
     """
     Return the top level variable use, and a boolean indicating if the variable returning was cretead
@@ -170,7 +180,7 @@ def _find_in_contract(
     contract_declarer: Contract | None,
     is_super: bool,
     is_identifier_path: bool = False,
-) -> Variable | Function | Contract | Event | Enum | Structure | CustomError | None:
+) -> Variable | Function | TypeAlias | Event | Enum | Structure | CustomError | None:
     if contract is None or contract_declarer is None:
         return None
 
@@ -217,12 +227,12 @@ def _find_in_contract(
         if var_name in modifiers:
             return modifiers[var_name]
 
-    if is_identifier_path and not is_super:
-        for sig, modifier in modifiers.items():
-            if "(" in sig:
-                sig = sig[0 : sig.find("(")]
-                if sig == var_name:
-                    return modifier
+        if is_identifier_path:
+            for sig, modifier in modifiers.items():
+                if "(" in sig:
+                    sig = sig[0 : sig.find("(")]
+                    if sig == var_name:
+                        return modifier
 
     type_aliases = contract.type_aliases_as_dict
     if var_name in type_aliases:
@@ -350,7 +360,7 @@ def _find_variable_init(
 
 
 def find_variable(
-    var_name: str,
+    var_name: str | None,
     caller_context: CallerContextExpression,
     referenced_declaration: int | None = None,
     is_super: bool = False,
@@ -410,7 +420,7 @@ def find_variable(
     # Because functions are copied between contracts, two functions can have the same ref
     # So we need to first look with respect to the direct context
 
-    if var_name in current_scope.renaming:
+    if var_name is not None and var_name in current_scope.renaming:
         var_name = current_scope.renaming[var_name]
 
     contract: Contract | None = None
@@ -448,6 +458,19 @@ def find_variable(
     )
     if ret0:
         return ret0, False
+
+    if var_name is None:
+        # Without a name (e.g. user defined operators), only the reference declaration can match
+        ret_ref = _find_variable_from_ref_declaration(
+            referenced_declaration,
+            list(current_scope.contracts.values()),
+            list(current_scope.functions),
+            None,
+            None,
+        )
+        if ret_ref:
+            return ret_ref, False
+        raise VariableNotFound(f"Variable not found: {referenced_declaration} (no name)")
 
     ret1 = _find_variable_in_function_parser(var_name, function_parser)
     if ret1:
@@ -509,6 +532,7 @@ def find_variable(
     if ret:
         return ret, False
 
-    raise VariableNotFound(
-        f"Variable not found: {var_name} (context {contract} {contract.source_mapping.to_detailed_str()})"
-    )
+    context_source = ""
+    if contract is not None and contract.source_mapping is not None:
+        context_source = f" {contract.source_mapping.to_detailed_str()}"
+    raise VariableNotFound(f"Variable not found: {var_name} (context {contract}{context_source})")

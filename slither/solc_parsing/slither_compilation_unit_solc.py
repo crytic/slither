@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from slither.analyses.data_dependency.data_dependency import compute_dependency
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -40,7 +41,7 @@ class InheritanceResolutionError(SlitherException):
 
 
 def _handle_import_aliases(
-    symbol_aliases: dict, import_directive: Import, scope: FileScope
+    symbol_aliases: list[dict[str, Any]], import_directive: Import, scope: FileScope
 ) -> None:
     """
     Handle the parsing of import aliases
@@ -82,7 +83,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._functions_by_id: dict[int, list[Function]] = defaultdict(list)
         self.imports_by_id: dict[int, Import] = {}
         self.top_level_events_by_id: dict[int, EventTopLevel] = {}
-        self.top_level_errors_by_id: dict[int, EventTopLevel] = {}
+        self.top_level_errors_by_id: dict[int, CustomErrorTopLevel] = {}
         self.top_level_structures_by_id: dict[int, StructureTopLevel] = {}
         self.top_level_variables_by_id: dict[int, TopLevelVariable] = {}
         self.top_level_type_aliases_by_id: dict[int, TypeAliasTopLevel] = {}
@@ -113,7 +114,10 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
     def add_function_or_modifier_parser(self, f: FunctionSolc) -> None:
         self._all_functions_and_modifier_parser.append(f)
-        self._functions_by_id[f.underlying_function.id].append(f.underlying_function)
+        function_id = f.underlying_function.id
+        # Functions without a solc id cannot be referenced by id
+        if function_id is not None:
+            self._functions_by_id[function_id].append(f.underlying_function)
 
     @property
     def underlying_contract_to_parser(self) -> dict[Contract, ContractSolc]:
@@ -184,7 +188,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 return True
             return False
 
-    def _parse_enum(self, top_level_data: dict, filename: str) -> None:
+    def _parse_enum(self, top_level_data: dict[str, Any], filename: str) -> None:
         if self.is_compact_ast:
             name = top_level_data["name"]
             canonicalName = top_level_data["canonicalName"]
@@ -215,8 +219,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         refId = top_level_data["id"]
         self.top_level_enums_by_id[refId] = enum
 
-    def parse_top_level_items(self, data_loaded: dict, filename: str) -> None:
-        if not data_loaded or data_loaded is None:
+    def parse_top_level_items(self, data_loaded: dict[str, Any] | None, filename: str) -> None:
+        if data_loaded is None or len(data_loaded) == 0:
             logger.error(
                 "crytic-compile returned an empty AST. "
                 "If you are trying to analyze a contract from etherscan or similar make sure it has source code available."
@@ -343,6 +347,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
                 self._compilation_unit.variables_top_level.append(var)
                 self._variables_top_level_parser.append(var_parser)
+                if var.name is None:
+                    raise SlitherException(f"Top level variable without a name in {filename}")
                 scope.variables[var.name] = var
                 referenceId = top_level_data["id"]
                 self.top_level_variables_by_id[referenceId] = var
@@ -392,7 +398,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 event = EventTopLevel(scope)
                 event.set_offset(top_level_data["src"], self._compilation_unit)
 
-                event_parser = EventTopLevelSolc(event, top_level_data, self)  # type: ignore
+                event_parser = EventTopLevelSolc(event, top_level_data, self)
                 self._events_top_level_parser.append(event_parser)
                 scope.events.add(event)
                 self._compilation_unit.events_top_level.append(event)
@@ -402,7 +408,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
             else:
                 raise SlitherException(f"Top level {top_level_data[self.get_key()]} not supported")
 
-    def _parse_source_unit(self, data: dict, filename: str) -> None:
+    def _parse_source_unit(self, data: dict[str, Any], filename: str) -> None:
         if data[self.get_key()] != "SourceUnit":
             return  # handle solc prior 0.3.6
 
@@ -411,7 +417,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         name_candidates = re.findall("=+ (.+) =+", filename)
         if name_candidates:
             assert len(name_candidates) == 1
-            name: str = name_candidates[0]
+            name = str(name_candidates[0])
         else:
             name = filename
 
@@ -460,7 +466,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         if self._parsed:
             raise Exception("Contract analysis can be run only once!")
 
-        def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: str) -> Contract:
+        def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: int) -> Contract:
             contract_name = contract_parser.remapping[want]
             target = None
             # For contracts that are imported and aliased e.g. 'import {A as B} from "./C.sol"',
@@ -479,13 +485,13 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                     contract_name
                 )
 
+            assert target, f"Contract {contract_name} not found"
             if target == contract_parser.underlying_contract:
                 raise InheritanceResolutionError(
                     "Could not resolve contract inheritance. This is likely caused by an import renaming that collides with existing names (see https://github.com/crytic/slither/issues/1758)."
                     f"\n Try changing `contract {target}` ({target.source_mapping}) to a unique name as a workaround."
                     "\n Please share the source code that caused this error here: https://github.com/crytic/slither/issues/"
                 )
-            assert target, f"Contract {contract_name} not found"
             return target
 
         # Update of the inheritance
@@ -493,7 +499,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
             ancestors = []
             fathers = []
             father_constructors = []
-            missing_inheritance = None
+            missing_inheritance: int | None = None
 
             # Resolve linearized base contracts.
             # Remove the first elem in linearizedBaseContracts as it is the contract itself.
@@ -533,7 +539,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 ancestors, fathers, father_constructors
             )
 
-            if missing_inheritance:
+            if missing_inheritance is not None:
                 self._compilation_unit.contracts_with_missing_inheritance.add(
                     contract_parser.underlying_contract
                 )

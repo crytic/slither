@@ -1,9 +1,11 @@
+from typing import Any
+
 from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.structure_variable import StructureVariable
 
 
 class StructureVariableSolc(VariableDeclarationSolc):
-    def __init__(self, variable: StructureVariable, variable_data: dict):
+    def __init__(self, variable: StructureVariable, variable_data: dict[str, Any]):
         super().__init__(variable, variable_data)
 
     @property

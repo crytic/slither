@@ -1,3 +1,5 @@
+from typing import Any
+
 import logging
 import re
 
@@ -28,7 +30,7 @@ class MultipleVariablesDeclaration(Exception):
 
 
 class VariableDeclarationSolc:
-    def __init__(self, variable: Variable, variable_data: dict) -> None:
+    def __init__(self, variable: Variable, variable_data: dict[str, Any]) -> None:
         """
         A variable can be declared through a statement, or directly.
         If it is through a statement, the following children may contain
@@ -39,8 +41,8 @@ class VariableDeclarationSolc:
 
         self._variable = variable
         self._was_analyzed = False
-        self._elem_to_parse: dict | UnknownType | None = None
-        self._initializedNotParsed: dict | None = None
+        self._elem_to_parse: dict[str, Any] | UnknownType | None = None
+        self._initializedNotParsed: dict[str, Any] | None = None
 
         self._is_compact_ast = False
 
@@ -98,10 +100,10 @@ class VariableDeclarationSolc:
         Return the solc id. It can be compared with the referencedDeclaration attr
         Returns None if it was not parsed (legacy AST)
         """
-        assert self._reference_id
+        assert self._reference_id is not None
         return self._reference_id
 
-    def _handle_comment(self, attributes: dict) -> None:
+    def _handle_comment(self, attributes: dict[str, Any]) -> None:
         if "documentation" in attributes and "text" in attributes["documentation"]:
             candidates = attributes["documentation"]["text"].split(",")
 
@@ -113,14 +115,16 @@ class VariableDeclarationSolc:
                     r'@custom:security write-protection="([\w, ()]*)"', candidate
                 )
                 if write_protection:
-                    if self._variable.write_protection is None:
-                        self._variable.write_protection = []
-                    self._variable.write_protection.append(write_protection.group(1))
+                    protections = self._variable.write_protection
+                    if protections is None:
+                        protections = []
+                        self._variable.write_protection = protections
+                    protections.append(write_protection.group(1))
 
-    def _analyze_variable_attributes(self, attributes: dict) -> None:
+    def _analyze_variable_attributes(self, attributes: dict[str, Any]) -> None:
         self._variable.visibility = attributes.get("visibility", "internal")
 
-    def _init_from_declaration(self, var: dict, init: dict | None) -> None:
+    def _init_from_declaration(self, var: dict[str, Any], init: dict[str, Any] | None) -> None:
         if self._is_compact_ast:
             attributes = var
             self._typeName = attributes["typeDescriptions"]["typeString"]
@@ -178,10 +182,10 @@ class VariableDeclarationSolc:
 
         if self._is_compact_ast:
             self._initializedNotParsed = init
-            if init:
+            if init is not None and init:
                 self._variable.initialized = True
         else:
-            if init:  # there are two way to init a var local in the AST
+            if init is not None and init:  # there are two way to init a var local in the AST
                 assert len(var["children"]) <= 1
                 self._variable.initialized = True
                 self._initializedNotParsed = init
@@ -199,11 +203,12 @@ class VariableDeclarationSolc:
             return
         self._was_analyzed = True
 
-        if self._elem_to_parse:
+        if self._elem_to_parse is not None and self._elem_to_parse:
             self._variable.type = parse_type(self._elem_to_parse, caller_context)
             self._elem_to_parse = None
 
-        if self._variable.initialized:
-            assert self._initializedNotParsed
-            self._variable.expression = parse_expression(self._initializedNotParsed, caller_context)
+        if self._variable.initialized is True:
+            initialized_not_parsed = self._initializedNotParsed
+            assert initialized_not_parsed is not None and initialized_not_parsed
+            self._variable.expression = parse_expression(initialized_not_parsed, caller_context)
             self._initializedNotParsed = None

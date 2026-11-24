@@ -1,10 +1,12 @@
+from typing import Any
+
 from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
 
 
 class LocalVariableInitFromTupleSolc(VariableDeclarationSolc):
     def __init__(
-        self, variable: LocalVariableInitFromTuple, variable_data: dict, index: int
+        self, variable: LocalVariableInitFromTuple, variable_data: dict[str, Any], index: int
     ) -> None:
         super().__init__(variable, variable_data)
         variable.tuple_index = index
@@ -15,7 +17,7 @@ class LocalVariableInitFromTupleSolc(VariableDeclarationSolc):
         assert isinstance(self._variable, LocalVariableInitFromTuple)
         return self._variable
 
-    def _analyze_variable_attributes(self, attributes: dict) -> None:
+    def _analyze_variable_attributes(self, attributes: dict[str, Any]) -> None:
         """'
         Variable Location
         Can be storage/memory or default

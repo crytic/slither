@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional
+from typing import Any, TYPE_CHECKING, Optional
 
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.custom_error_contract import CustomErrorContract
@@ -21,7 +21,7 @@ class CustomErrorSolc(CallerContextExpression):
     def __init__(
         self,
         custom_error: CustomError,
-        custom_error_data: dict,
+        custom_error_data: dict[str, Any],
         contract_parser: Optional["ContractSolc"],
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
@@ -75,7 +75,7 @@ class CustomErrorSolc(CallerContextExpression):
             return key
         return "children"
 
-    def _parse_params(self, params: dict) -> None:
+    def _parse_params(self, params: dict[str, Any]) -> None:
         assert params[self.get_key()] == "ParameterList"
 
         if self._slither_parser.is_compact_ast:
@@ -89,7 +89,7 @@ class CustomErrorSolc(CallerContextExpression):
             self._custom_error.add_parameters(local_var.underlying_variable)
         self._custom_error.set_solidity_sig()
 
-    def _add_param(self, param: dict) -> LocalVariableSolc:
+    def _add_param(self, param: dict[str, Any]) -> LocalVariableSolc:
         local_var = LocalVariable()
         local_var.set_offset(param["src"], self._slither_parser.compilation_unit)
 

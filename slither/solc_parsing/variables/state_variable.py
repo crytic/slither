@@ -1,9 +1,11 @@
+from typing import Any
+
 from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.state_variable import StateVariable
 
 
 class StateVariableSolc(VariableDeclarationSolc):
-    def __init__(self, variable: StateVariable, variable_data: dict) -> None:
+    def __init__(self, variable: StateVariable, variable_data: dict[str, Any]) -> None:
         super().__init__(variable, variable_data)
 
     @property
@@ -12,7 +14,7 @@ class StateVariableSolc(VariableDeclarationSolc):
         assert isinstance(self._variable, StateVariable)
         return self._variable
 
-    def _analyze_variable_attributes(self, attributes: dict) -> None:
+    def _analyze_variable_attributes(self, attributes: dict[str, Any]) -> None:
         """
         Variable Location
         Can be default or transient

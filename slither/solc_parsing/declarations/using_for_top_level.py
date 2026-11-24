@@ -3,7 +3,7 @@ Using For Top Level module
 """
 
 import logging
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import (
@@ -12,7 +12,7 @@ from slither.core.declarations import (
 )
 from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
-from slither.core.solidity_types import TypeAliasTopLevel
+from slither.core.solidity_types import Type, TypeAliasTopLevel
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
@@ -31,7 +31,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
     def __init__(
         self,
         uftl: UsingForTopLevel,
-        top_level_data: dict,
+        top_level_data: dict[str, Any],
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
         self._type_name = top_level_data["typeName"]
@@ -52,6 +52,10 @@ class UsingForTopLevelSolc(CallerContextExpression):
 
         if self._library_name:
             library_name = parse_type(self._library_name, self)
+            if not isinstance(library_name, UserDefinedType):
+                # "using L for T": L is always a library (a UserDefinedType)
+                LOGGER.error(f"Top level using for: {library_name} is not a library")
+                return
             self._using_for.using_for[type_name].append(library_name)
             self._propagate_global(type_name)
         else:
@@ -59,14 +63,18 @@ class UsingForTopLevelSolc(CallerContextExpression):
                 # User defined operator
                 if "operator" in f:
                     # Top level function
-                    function_name: str = f["definition"]["name"]
-                    operator: str = f["operator"]
+                    function_name = f["definition"]["name"]
+                    operator = f["operator"]
+                    if not isinstance(type_name, TypeAliasTopLevel):
+                        # Solidity only allows operators on user defined value types
+                        LOGGER.error(f"Top level using for: operator {operator} on {type_name}")
+                        continue
                     self._analyze_operator(operator, function_name, type_name)
                 else:
                     full_name_split = f["function"]["name"].split(".")
                     if len(full_name_split) == 1:
                         # Top level function
-                        function_name: str = full_name_split[0]
+                        function_name = full_name_split[0]
                         self._analyze_top_level_function(function_name, type_name)
                     elif len(full_name_split) == 2:
                         # It can be a top level function behind an aliased import
@@ -84,7 +92,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
         self,
         first_part: str,
         function_name: str,
-        type_name: TypeAliasTopLevel | UserDefinedType,
+        type_name: Type,
     ) -> None:
         # We check if the first part appear as alias for an import
         # if it is then function_name must be a top level function
@@ -95,9 +103,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
                 return
         self._analyze_library_function(first_part, function_name, type_name)
 
-    def _analyze_top_level_function(
-        self, function_name: str, type_name: TypeAliasTopLevel | UserDefinedType
-    ) -> None:
+    def _analyze_top_level_function(self, function_name: str, type_name: Type) -> None:
         for tl_function in self._using_for.file_scope.functions:
             # The library function is bound to the first parameter's type
             if (
@@ -126,7 +132,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
         self,
         library_name: str,
         function_name: str,
-        type_name: TypeAliasTopLevel | UserDefinedType,
+        type_name: Type,
     ) -> None:
         found = False
         for c in self.compilation_unit.contracts:
@@ -149,7 +155,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
                 f"Top level using for: Library {library_name} - function {function_name} not found"
             )
 
-    def _propagate_global(self, type_name: TypeAliasTopLevel | UserDefinedType) -> None:
+    def _propagate_global(self, type_name: Type) -> None:
         if self._global:
             for scope in self.compilation_unit.scopes.values():
                 if isinstance(type_name, TypeAliasTopLevel):

@@ -1,10 +1,11 @@
 import logging
 import re
-from typing import TYPE_CHECKING, Union
-from collections.abc import ValuesView
+from typing import Any, TYPE_CHECKING
+from collections.abc import Collection, Mapping
 
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
+from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions.literal import Literal
 from slither.core.solidity_types import TypeAlias, TypeAliasTopLevel, TypeAliasContract
@@ -23,10 +24,10 @@ from slither.solc_parsing.exceptions import ParsingError
 from slither.solc_parsing.expressions.expression_parsing import CallerContextExpression
 
 if TYPE_CHECKING:
-    from slither.core.declarations import Structure, Enum, Function
+    from slither.core.declarations import Structure, Enum
     from slither.core.declarations.contract import Contract
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.core.scope.scope import FileScope
 
 logger = logging.getLogger("TypeParsing")
 
@@ -42,12 +43,12 @@ class UnknownType:
 
 def _find_from_type_name(
     name: str,
-    functions_direct_access: list["Function"],
-    contracts_direct_access: list["Contract"],
-    structures_direct_access: list["Structure"],
-    all_structures: ValuesView["Structure"],
-    enums_direct_access: list["Enum"],
-    all_enums: ValuesView["Enum"],
+    functions_direct_access: Collection["Function"],
+    contracts_direct_access: Collection["Contract"],
+    structures_direct_access: Collection["Structure"],
+    all_structures: Collection["Structure"],
+    enums_direct_access: Collection["Enum"],
+    all_enums: Collection["Enum"],
 ) -> Type:
     name_elementary = name.split(" ")[0]
     if "[" in name_elementary:
@@ -55,7 +56,9 @@ def _find_from_type_name(
     if name_elementary in ElementaryTypeName:
         depth = name.count("[")
         if depth:
-            return ArrayType(ElementaryType(name_elementary), Literal(depth, "uint256"))
+            return ArrayType(
+                ElementaryType(name_elementary), Literal(depth, ElementaryType("uint256"))
+            )
         return ElementaryType(name_elementary)
     # We first look for contract
     # To avoid collision
@@ -104,7 +107,9 @@ def _find_from_type_name(
                 depth += 1
             var_type = next((st for st in all_structures if st.canonical_name == name_struct), None)
             if var_type:
-                return ArrayType(UserDefinedType(var_type), Literal(depth, "uint256"))
+                return ArrayType(
+                    UserDefinedType(var_type), Literal(depth, ElementaryType("uint256"))
+                )
 
     if not var_type:
         var_type = next((f for f in functions_direct_access if f.name == name), None)
@@ -191,6 +196,8 @@ def _find_from_type_name(
 
     if not var_type:
         raise ParsingError("Type not found " + str(name))
+    # UserDefinedType only accepts contracts, structures and enums
+    assert not isinstance(var_type, Function)
     return UserDefinedType(var_type)
 
 
@@ -204,8 +211,8 @@ def _add_type_references(type_found: Type, src: str, sl: "SlitherCompilationUnit
 
 # TODO: since the add of FileScope, we can probably refactor this function and makes it a lot simpler
 def parse_type(
-    t: dict | UnknownType,
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+    t: dict[str, Any] | UnknownType,
+    caller_context: CallerContextExpression,
 ) -> Type:
     """
     caller_context can be a SlitherCompilationUnitSolc because we recursively call the function
@@ -233,14 +240,20 @@ def parse_type(
 
     sl: SlitherCompilationUnit
     renaming: dict[str, str]
-    type_aliases: dict[str, TypeAlias]
+    type_aliases: Mapping[str, TypeAlias]
+    next_context: CallerContextExpression
+    scope: FileScope | None = None
+    structures_direct_access: list[Structure]
+    all_structures: list[Structure]
     enums_direct_access: list[Enum] = []
+    all_enums: list[Enum]
+    contracts: Collection[Contract]
+    functions: Collection[Function]
     # Note: for convenience top level functions use the same parser as function in contract
     # but contract_parser is set to None
     if isinstance(caller_context, SlitherCompilationUnitSolc) or (
         isinstance(caller_context, FunctionSolc) and caller_context.contract_parser is None
     ):
-        structures_direct_access: list[Structure]
         if isinstance(caller_context, SlitherCompilationUnitSolc):
             sl = caller_context.compilation_unit
             next_context = caller_context
@@ -252,7 +265,7 @@ def parse_type(
             next_context = caller_context.slither_parser
             renaming = caller_context.underlying_function.file_scope.renaming
             type_aliases = caller_context.underlying_function.file_scope.type_aliases
-        structures_direct_access = sl.structures_top_level
+        structures_direct_access = list(sl.structures_top_level)
         all_structuress = [c.structures for c in sl.contracts]
         all_structures = [item for sublist in all_structuress for item in sublist]
         all_structures += structures_direct_access
@@ -314,14 +327,17 @@ def parse_type(
             # See note above
             assert isinstance(underlying_func, FunctionContract)
             contract = underlying_func.contract
-            next_context = caller_context.contract_parser
+            contract_parser = caller_context.contract_parser
+            # contract_parser is None only for top level functions, handled above
+            assert contract_parser is not None
+            next_context = contract_parser
             scope = underlying_func.file_scope
         else:
             contract = caller_context.underlying_contract
             next_context = caller_context
             scope = contract.file_scope
 
-        structures_direct_access = contract.structures
+        structures_direct_access = list(contract.structures)
         structures_direct_access += scope.structures.values()
         all_structuress = [c.structures for c in scope.contracts.values()]
         all_structures = [item for sublist in all_structuress for item in sublist]
@@ -490,4 +506,5 @@ def parse_type(
 
         return FunctionType(params_vars, return_values_vars)
 
-    raise ParsingError(f"Type name not found {(t)} in {scope.filename}")
+    location = scope.filename if scope is not None else "<no file scope>"
+    raise ParsingError(f"Type name not found {(t)} in {location}")
