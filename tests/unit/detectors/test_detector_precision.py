@@ -2,6 +2,7 @@
 
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
+from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
 
 SIGNED_RANGE = """
 pragma solidity 0.8.30;
@@ -66,3 +67,28 @@ def test_ecrecover_event_and_nested_record(slither_from_solidity_source) -> None
     assert len(descriptions) == 1
     assert descriptions[0].startswith("E.unrecorded(")
     assert "without replay protection" in descriptions[0]
+
+
+UNINITIALIZED_FIELDS = """
+pragma solidity 0.8.30;
+contract U {
+    struct S { uint x; uint y; }
+    function writeOnly() external pure returns (uint) { S memory s; s.x = 1; return s.x; }
+    function readOther() external pure returns (uint) { S memory s; s.x = s.y + 1; return s.x; }
+    function compound() external pure returns (uint) { S memory s; s.x += 1; return s.x; }
+    function element() external pure returns (uint) {
+        uint[3] memory a;
+        a[0] = a[1] + 1;
+        return a[0];
+    }
+}
+"""
+
+
+def test_uninitialized_local_field_write_reading_the_struct(slither_from_solidity_source) -> None:
+    """Writing a field does not use the struct, but reading another field (or the same one,
+    in a compound assignment) in the same statement does."""
+    with slither_from_solidity_source(UNINITIALIZED_FIELDS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, UninitializedLocalVars)
+    reported = sorted(d.split(" ")[0] for d in descriptions)
+    assert reported == ["U.compound().s", "U.element().a", "U.readOther().s"]

@@ -16,33 +16,35 @@ from slither.slithir.variables import ReferenceVariable
 from slither.utils.output import Output
 
 
-def _store_bases(node: Node) -> set[Variable]:
-    """Variables whose struct field or fixed-size array element the node writes.
+def _store_paths(node: Node) -> list[Member | Index]:
+    """Operations that only locate a struct field or fixed-size array element the node writes.
 
     Writing `s.x = 1` reads `s` only to locate the field: memory structs and
     fixed-size memory arrays are allocated (zeroed) at their declaration, so the
     write is not a use of an uninitialized value. Dynamic memory arrays have length
-    zero until allocated, so writing an element of one is still a use.
+    zero until allocated, so writing an element of one is still a use. A field that is
+    also read (`s.x += 1`) is a use.
     """
+    read = {value for ir in node.irs if not isinstance(ir, (Member, Index)) for value in ir.read}
     written = {
         ir.lvalue
         for ir in node.irs
         if isinstance(ir, OperationWithLValue)
         and isinstance(ir.lvalue, ReferenceVariable)
         and not isinstance(ir, (Member, Index))
+        and ir.lvalue not in read
     }
-    bases: set[Variable] = set()
+    paths: list[Member | Index] = []
     for ir in reversed(node.irs):
         if not isinstance(ir, (Member, Index)) or ir.lvalue not in written:
             continue
         base = ir.variable_left
         if isinstance(ir, Index) and not _is_fixed_array(base):
             continue
+        paths.append(ir)
         if isinstance(base, ReferenceVariable):
             written.add(base)
-        elif isinstance(base, Variable):
-            bases.add(base)
-    return bases
+    return paths
 
 
 def _is_fixed_array(var: object) -> bool:
@@ -52,16 +54,13 @@ def _is_fixed_array(var: object) -> bool:
 
 def values_read(node: Node) -> list[Variable | SolidityVariable]:
     """Variables whose value the node reads (excluding bases of field writes)."""
-    bases = _store_bases(node)
-    if not bases:
+    paths = _store_paths(node)
+    if not paths:
         return node.variables_read
     reads: set[object] = set()
     for ir in node.irs:
-        skip = ir.variable_left if isinstance(ir, (Member, Index)) else None
-        for read in ir.read:
-            if read is skip and read in bases:
-                continue
-            reads.add(read)
+        skip = ir.variable_left if isinstance(ir, (Member, Index)) and ir in paths else None
+        reads.update(read for read in ir.read if read is not skip)
     return [v for v in node.variables_read if v in reads]
 
 
