@@ -112,6 +112,16 @@ def _shallow_key(value: object) -> str:
     return str(_describe_value(value))
 
 
+def _builtin_key(value: object) -> str | None:
+    """Key of Solidity functions and variables, or None for other values."""
+    if isinstance(value, SolidityFunction):
+        returns = ",".join(_type_key(t) for t in value.return_type)
+        return f"{type(value).__name__}:{value.name}->({returns})"
+    if isinstance(value, SolidityVariable):
+        return f"{type(value).__name__}:{value.name}"
+    return None
+
+
 def _declaration_key(value: object) -> str | None:
     if isinstance(value, Contract):
         return f"contract:{value.name}"
@@ -122,25 +132,24 @@ def _declaration_key(value: object) -> str | None:
     if isinstance(value, (Event, CustomError)):
         owner = value.contract.name + "." if isinstance(value, ContractLevel) else ""
         return f"{type(value).__name__}:{owner}{value.full_name}"
-    if isinstance(value, SolidityFunction):
-        returns = ",".join(_type_key(t) for t in value.return_type)
-        return f"{type(value).__name__}:{value.name}->({returns})"
-    if isinstance(value, SolidityVariable):
-        return f"{type(value).__name__}:{value.name}"
     if isinstance(value, Type):
         return _type_key(value)
-    return None
+    return _builtin_key(value)
 
 
-def _describe_value(value: object) -> Description:
+def _describe_container(value: object) -> Description:
+    """Description of None, primitive values, sequences, sets and enums."""
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, (list, tuple)):
         return [_describe_value(v) for v in value]
     if isinstance(value, set):
         return sorted(str(_describe_value(v)) for v in value)
-    if isinstance(value, PyEnum):
-        return str(value)
+    return str(value)
+
+
+def _describe_ir_value(value: object) -> Description:
+    """Description of nodes, operations and constants; None for other values."""
     if isinstance(value, Node):
         return f"node:{value.node_id}"
     if isinstance(value, Operation):
@@ -149,9 +158,17 @@ def _describe_value(value: object) -> Description:
         return (
             f"constant:{value.value!r}:{value.type}:{value.original_value}:{value.subdenomination}"
         )
-    declaration = _declaration_key(value)
-    if declaration is not None:
-        return declaration
+    return None
+
+
+def _describe_value(value: object) -> Description:
+    if value is None or isinstance(value, (bool, int, str, list, tuple, set, PyEnum)):
+        return _describe_container(value)
+    described = _describe_ir_value(value)
+    if described is None:
+        described = _declaration_key(value)
+    if described is not None:
+        return described
     if isinstance(value, Variable):
         return _describe_variable(value)
     return f"unknown:{type(value).__name__}"

@@ -317,23 +317,27 @@ class FunctionBodyBuilder:
             return SolidityCustomRevert(target)
         return target
 
-    def operand(self, syntax: Operand) -> object:
-        if isinstance(syntax, VariableRef):
-            return self.variable(syntax)
-        if isinstance(syntax, ConstantSyntax):
-            return self._constant(syntax)
+    def _named_operand(
+        self, syntax: BuiltinVariable | DeclarationRef | FunctionOperand | SignatureOperand
+    ) -> object:
         if isinstance(syntax, BuiltinVariable):
             return self._builtin(syntax)
         if isinstance(syntax, DeclarationRef):
             return self._declaration(syntax)
         if isinstance(syntax, FunctionOperand):
             return self.symbols.function(syntax.ref)
-        if isinstance(syntax, SignatureOperand):
-            return self._signature_operand(syntax)
+        return self._signature_operand(syntax)
+
+    def operand(self, syntax: Operand) -> object:
+        if isinstance(syntax, VariableRef):
+            return self.variable(syntax)
+        if isinstance(syntax, ConstantSyntax):
+            return self._constant(syntax)
         if isinstance(syntax, TypeOperand):
             return self.symbols.variable_type(syntax.type)
-        assert isinstance(syntax, ListOperand)
-        return [self.operand(item) for item in syntax.items]
+        if isinstance(syntax, ListOperand):
+            return [self.operand(item) for item in syntax.items]
+        return self._named_operand(syntax)
 
     def _operand_of(self, syntax: Operand, expected: type | tuple[type, ...], what: str) -> object:
         value = self.operand(syntax)
