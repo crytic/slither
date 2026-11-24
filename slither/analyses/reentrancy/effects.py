@@ -52,7 +52,7 @@ from slither.analyses.reentrancy.values import (
     solidity_variable_value,
 )
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations.function import Function
+from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -223,6 +223,24 @@ class SummaryEngine:
         refs: tuple[frozenset[StoragePath] | None, ...],
         facts: Facts,
     ) -> EffectState:
+        locks = compiler_locks(function) if stage == 0 else []
+        if not locks:
+            return self._compute_modifiers(function, stage, values, refs, facts)
+        if any(facts.get(lock) == Const(True) for lock in locks):
+            return EffectState()
+        held = dict(facts) | {lock: Const(True) for lock in locks}
+        result = self._compute_modifiers(function, stage, values, refs, held).copy()
+        result.facts.update({lock: Const(False) for lock in locks})
+        return result
+
+    def _compute_modifiers(
+        self,
+        function: Function,
+        stage: int,
+        values: tuple[SymValue | None, ...],
+        refs: tuple[frozenset[StoragePath] | None, ...],
+        facts: Facts,
+    ) -> EffectState:
         modifiers = [
             m
             for m in function.modifiers_statements
@@ -280,6 +298,17 @@ class SummaryEngine:
             if not node.sons and node.type is not NodeType.THROW:
                 exit_state.join(state)
         return exit_state
+
+
+def compiler_locks(function: Function) -> list[StoragePath]:
+    """Locks the compiler adds: Vyper's @nonreentrant, a modifier without a body."""
+    if function.function_language is not FunctionLanguage.Vyper:
+        return []
+    return [
+        StoragePath(Root(RootKind.VARIABLE, f"<vyper {m.name}>"))
+        for m in function.modifiers
+        if isinstance(m, Function) and m.name.startswith("nonreentrant") and m.entry_point is None
+    ]
 
 
 def conservative_summary(function: Function, facts: Facts) -> EffectState:
