@@ -112,7 +112,8 @@ class CallSiteHazards:
         self.limited_gas_writes |= other.limited_gas_writes
 
 
-def _variable_of(access: Access, contract: Contract) -> StateVariable | None:
+def state_variable_of(access: Access, contract: Contract) -> StateVariable | None:
+    """The state variable of contract that the access is to, if it is to one."""
     root = access.path.root
     if not isinstance(root, StateRoot):
         return None
@@ -273,7 +274,7 @@ class ContractReentrancy:
             for r in reentries
             if (r.changes_state or _is_view(r.function)) and r.accesses(access.path)
         }
-        variable = _variable_of(access, self.contract)
+        variable = state_variable_of(access, self.contract)
         if variable is not None and variable.visibility == "public":
             targets.add(variable)
         return targets

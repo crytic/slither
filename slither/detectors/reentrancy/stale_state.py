@@ -20,8 +20,7 @@ from slither.detectors.reentrancy.hazard_output import (
     hazards_by_function,
     sorted_accesses,
     sorted_targets,
-    state_variable,
-    variable_name,
+    variable_label,
 )
 from slither.utils.output import Output
 
@@ -76,8 +75,8 @@ class StaleStateReentrancy(AbstractDetector):
     def _result(self, function: FunctionContract, findings: StaleStateFindings) -> Output:
         calls = group_calls(findings.calls)
         eth_calls = group_calls(findings.eth_calls)
-        writes = sorted_accesses(findings.writes, function)
-        reads = sorted_accesses(findings.reads, function)
+        writes = sorted_accesses(findings.writes)
+        reads = sorted_accesses(findings.reads)
         info: DETECTOR_INFO = ["Reentrancy in ", function, ":\n"]
         add_calls(info, calls, eth_calls)
         if writes:
@@ -89,8 +88,8 @@ class StaleStateReentrancy(AbstractDetector):
         res = self.generate_result(info)
         res.add(function)
         add_calls_to_result(res, calls, eth_calls)
-        add_accesses_to_result(res, writes, function, "variables_written")
-        add_accesses_to_result(res, reads, function, "variables_read")
+        add_accesses_to_result(res, writes, "variables_written")
+        add_accesses_to_result(res, reads, "variables_read")
         return res
 
     @staticmethod
@@ -106,8 +105,7 @@ class StaleStateReentrancy(AbstractDetector):
             cross = sorted_targets(targets[access])
             if not cross:
                 continue
-            variable = state_variable(access, function)
-            info += ["\t", variable if variable else variable_name(access, function)]
+            info += ["\t", variable_label(access, function)]
             info += [f" can be {verb} in cross function reentrancies:\n"]
             for target in cross:
                 info += ["\t- ", target, "\n"]

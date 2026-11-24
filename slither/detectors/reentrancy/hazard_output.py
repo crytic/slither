@@ -2,8 +2,13 @@
 
 from collections.abc import Iterable
 
-from slither.analyses.access_path import RemoteRoot, StateRoot
-from slither.analyses.reentrancy.hazards import CallSiteHazards, Target, reentrancy_hazards
+from slither.analyses.access_path import AccessPath, RemoteRoot, StateRoot
+from slither.analyses.reentrancy.hazards import (
+    CallSiteHazards,
+    Target,
+    reentrancy_hazards,
+    state_variable_of,
+)
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -43,30 +48,28 @@ def group_calls(call_ids: Iterable[CallSiteId]) -> CallGroups:
     ]
 
 
-def variable_name(access: Access, function: FunctionContract) -> str:
-    root = access.path.root
+def variable_name(path: AccessPath) -> str:
+    """The name of the state variable a path is in, or the path's root."""
+    root = path.root
     if isinstance(root, (StateRoot, RemoteRoot)):
         return root.variable.canonical_name.split(".")[-1]
     return str(root)
 
 
-def state_variable(access: Access, function: FunctionContract) -> StateVariable | None:
-    root = access.path.root
-    if not isinstance(root, StateRoot):
-        return None
-    for variable in function.contract.state_variables:
-        if variable.canonical_name == root.variable.canonical_name:
-            return variable
-    return None
+def variable_label(access: Access, function: FunctionContract) -> StateVariable | str:
+    """The state variable of the function's contract accessed, else the variable's name."""
+    variable = state_variable_of(access, function.contract)
+    return variable if variable else variable_name(access.path)
 
 
-def sorted_accesses(accesses: Iterable[Access], function: FunctionContract) -> list[Access]:
+def sorted_accesses(accesses: Iterable[Access]) -> list[Access]:
+    """One access per variable and node chain, ordered by variable name and node."""
     unique: dict[tuple[str, Node, tuple[Node, ...]], Access] = {}
     for access in accesses:
-        unique.setdefault((variable_name(access, function), access.node, access.chain), access)
+        unique.setdefault((variable_name(access.path), access.node, access.chain), access)
     return sorted(
         unique.values(),
-        key=lambda a: (variable_name(a, function), a.node.node_id, [n.node_id for n in a.chain]),
+        key=lambda a: (variable_name(a.path), a.node.node_id, [n.node_id for n in a.chain]),
     )
 
 
@@ -76,13 +79,13 @@ def sorted_targets(targets: Iterable[Target]) -> list[Target]:
 
 def add_calls(info: DETECTOR_INFO, calls: CallGroups, eth_calls: CallGroups) -> None:
     info += ["\tExternal calls:\n"]
-    _add_groups(info, calls)
+    add_call_groups(info, calls)
     if eth_calls and calls != eth_calls:
         info += ["\tExternal calls sending eth:\n"]
-        _add_groups(info, eth_calls)
+        add_call_groups(info, eth_calls)
 
 
-def _add_groups(info: DETECTOR_INFO, groups: CallGroups) -> None:
+def add_call_groups(info: DETECTOR_INFO, groups: CallGroups) -> None:
     for node, inner in groups:
         info += ["\t- ", node, "\n"]
         for other in inner:
@@ -113,11 +116,9 @@ def add_calls_to_result(res: Output, calls: CallGroups, eth_calls: CallGroups) -
                     res.add(other, {"underlying_type": "external_calls_sending_eth"})
 
 
-def add_accesses_to_result(
-    res: Output, accesses: list[Access], function: FunctionContract, underlying_type: str
-) -> None:
+def add_accesses_to_result(res: Output, accesses: list[Access], underlying_type: str) -> None:
     for access in accesses:
-        name = variable_name(access, function)
+        name = variable_name(access.path)
         seen: set[Node] = set()
         for node in access.chain:
             if node not in seen:
