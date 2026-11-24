@@ -64,6 +64,12 @@ class ExpressionPrinter(ExpressionVisitor):
         val = f"{left}[{right}]"
         set_val(expression, val)
 
+    def _post_index_range_access(self, expression: expressions.IndexRangeAccess) -> None:
+        base = get(expression.base)
+        start = "" if expression.start is None else get(expression.start)
+        end = "" if expression.end is None else get(expression.end)
+        set_val(expression, f"{base}[{start}:{end}]")
+
     def _post_literal(self, expression: expressions.Literal) -> None:
         set_val(expression, str(expression.value))
 

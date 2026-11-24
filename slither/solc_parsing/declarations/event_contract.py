@@ -25,6 +25,7 @@ class EventContractSolc:
         self._contract_parser = contract_parser
 
         self._event.name = event_data.name
+        self._event.anonymous = event_data.anonymous
         self._elemsNotParsed = event_data.parameters.parameters
 
     def analyze(self) -> None:

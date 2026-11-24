@@ -379,3 +379,70 @@ def test_shadowed_state_variables_keep_their_initializers(slither_from_solidity_
     with slither_from_solidity_source(source, "0.5.17") as slither:
         last = Deployed(slither, "Last")
         assert [last.slot(i) for i in range(4)] == [5, 6, 7, 8]
+
+
+IR_GAPS = """
+contract Root {
+    uint256 public trace;
+    constructor(uint256 x) { trace = trace * 100 + x; }
+}
+contract ViaList is Root(42) {}
+contract Middle is Root {
+    constructor(uint256 y) Root(y + 1) { trace = trace * 100 + 9; }
+}
+contract Leaf is Middle(5) {}
+contract Gaps {
+    event Raw(uint256 indexed value) anonymous;
+    function() external pure returns (uint256) stored;
+    function emitRaw(uint256 value) external { emit Raw(value); }
+    function window(bytes calldata data, uint256 start, uint256 end)
+        external pure returns (bytes memory)
+    {
+        return data[start:end];
+    }
+    function one() external pure returns (uint256) { return 1; }
+    function viaPointer() external returns (uint256) {
+        stored = this.one;
+        return stored();
+    }
+    function zeroInternal() external pure returns (uint256) {
+        function() internal pure returns (uint256) f;
+        return f();
+    }
+    function zeroExternal() external pure returns (uint256) {
+        function() external pure returns (uint256) f;
+        return f();
+    }
+    function constants() external pure returns (bytes4, bytes memory) {
+        return (this.one.selector, hex"ff00");
+    }
+}
+"""
+
+
+def test_inheritance_list_constructor_arguments(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(IR_GAPS, "0.8.19") as slither:
+        via_list = Deployed(slither, "ViaList")
+        assert via_list.deployment.success
+        assert via_list.returns("trace()", [], [], ["uint256"]) == (42,)
+        leaf = Deployed(slither, "Leaf")
+        assert leaf.deployment.success
+        assert leaf.returns("trace()", [], [], ["uint256"]) == (609,)
+
+
+def test_anonymous_events_slices_and_function_pointers(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(IR_GAPS, "0.8.19") as slither:
+        c = Deployed(slither, "Gaps")
+        assert c.call("emitRaw(uint256)", ["uint256"], [7]).logs[0].topics == (word(7),)
+        window = "window(bytes,uint256,uint256)"
+        types = ["bytes", "uint256", "uint256"]
+        assert c.returns(window, types, [b"abcdef", 1, 3], ["bytes"]) == (b"bc",)
+        out_of_bounds = c.call(window, types, [b"abcdef", 1, 7])
+        assert not out_of_bounds.success and out_of_bounds.output == b""
+        assert not c.call(window, types, [b"abcdef", 3, 2]).success
+        assert c.returns("viaPointer()", [], [], ["uint256"]) == (1,)
+        assert c.call("zeroInternal()").output == panic_data(0x51)
+        zero_external = c.call("zeroExternal()")
+        assert not zero_external.success and zero_external.output == b""
+        selector, data = c.returns("constants()", [], [], ["bytes4", "bytes"])
+        assert selector == keccak(text="one()")[:4] and data == b"\xff\x00"

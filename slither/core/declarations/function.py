@@ -77,10 +77,18 @@ class ModifierStatements(Generic[_ModifierT]):
         modifier: _ModifierT,
         entry_point: "Node",
         nodes: list["Node"],
+        in_inheritance_list: bool = False,
     ) -> None:
+        """in_inheritance_list: a base constructor call whose arguments the contract gives in its
+        inheritance list (contract B is A(1)), not on its constructor"""
         self._modifier: _ModifierT = modifier
         self._entry_point = entry_point
         self._nodes = nodes
+        self._in_inheritance_list = in_inheritance_list
+
+    @property
+    def in_inheritance_list(self) -> bool:
+        return self._in_inheritance_list
 
     @property
     def modifier(self) -> _ModifierT:
@@ -198,6 +206,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         # self._expression_modifiers: List["Expression"] = []
         self._modifiers: list[ModifierStatements[Function]] = []
         self._explicit_base_constructor_calls: list[ModifierStatements[Contract]] = []
+        self._is_implicit_constructor = False
         self._contains_assembly: bool = False
 
         self._expressions: list[Expression] | None = None
@@ -434,6 +443,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         bool: True if the function is the constructor
         """
         return self._function_type == FunctionType.CONSTRUCTOR
+
+    @property
+    def is_implicit_constructor(self) -> bool:
+        """
+        bool: True for the constructor slither adds to a contract without one that gives arguments
+        to base constructors in its inheritance list (contract B is A(1) {}), to hold their calls
+        """
+        return self._is_implicit_constructor
+
+    @is_implicit_constructor.setter
+    def is_implicit_constructor(self, implicit: bool) -> None:
+        self._is_implicit_constructor = implicit
 
     @property
     def is_constructor_variables(self) -> bool:

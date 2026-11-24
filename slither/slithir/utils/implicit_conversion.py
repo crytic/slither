@@ -104,7 +104,9 @@ def _typed_literal(constant: Constant, target: Type) -> Constant | None:
         # The original value can be a folded expression (1 + 2): keep it as the source text
         return Constant(str(value), target, original_value=constant.original_value)
     if source.name == "string" and (target.name == "bytes" or _is_fixed_bytes(target.name)):
-        return Constant(constant.original_value, target)
+        value = constant.value
+        assert isinstance(value, str)
+        return Constant(value, target, original_value=constant.original_value)
     return None
 
 

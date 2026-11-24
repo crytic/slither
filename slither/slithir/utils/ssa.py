@@ -35,6 +35,7 @@ from slither.slithir.operations import (
     InternalCall,
     InternalDynamicCall,
     Length,
+    IndexRange,
     LibraryCall,
     LowLevelCall,
     Member,
@@ -476,6 +477,12 @@ def copy_ir(ir: Operation, *instances) -> Operation:
         lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
         value = get_variable(ir, lambda x: x.value, *instances)
         return Length(value, lvalue)
+    if isinstance(ir, IndexRange):
+        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
+        base = get_variable(ir, lambda x: x.base, *instances)
+        start = get_variable(ir, lambda x: x.start, *instances)
+        end = get_variable(ir, lambda x: x.end, *instances)
+        return IndexRange(lvalue, base, start, end)
 
     raise SlithIRError(f"Impossible ir copy on {ir} ({type(ir)})")
 

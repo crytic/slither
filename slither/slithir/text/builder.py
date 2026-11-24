@@ -47,6 +47,7 @@ from slither.slithir.text.syntax import (
     AliasSyntax,
     ContractSyntax,
     Declarations,
+    EventSyntax,
     FileSyntax,
     FunctionSyntax,
     StructSyntax,
@@ -237,10 +238,11 @@ class CompilationUnitBuilder:
         self._locate(variable, declaration.line)
         return variable
 
-    def _event(self, event: Event, name: str, params: list[VariableDeclaration], line: int) -> None:
-        event.name = name
-        self._locate(event, line)
-        for param in params:
+    def _event(self, event: Event, syntax: EventSyntax) -> None:
+        event.name = syntax.name
+        event.anonymous = syntax.anonymous
+        self._locate(event, syntax.line)
+        for param in syntax.params:
             elem = EventVariable()
             elem.name = param.name
             elem.set_type(self.symbols.solidity_type(param.type))
@@ -261,7 +263,7 @@ class CompilationUnitBuilder:
         top = self.syntax.declarations
         for event_syntax in top.events:
             top_event = EventTopLevel(self.file_scope)
-            self._event(top_event, event_syntax.name, event_syntax.params, event_syntax.line)
+            self._event(top_event, event_syntax)
             self.symbols.events.setdefault(event_syntax.name, []).append(top_event)
             self.compilation_unit.events_top_level.append(top_event)
             self.file_scope.events.add(top_event)
@@ -283,7 +285,7 @@ class CompilationUnitBuilder:
         for event_syntax in syntax.declarations.events:
             event = EventContract()
             event.set_contract(contract)
-            self._event(event, event_syntax.name, event_syntax.params, event_syntax.line)
+            self._event(event, event_syntax)
             key = self._key(contract, event_syntax.name)
             self.symbols.events.setdefault(key, []).append(event)
             contract.events_as_dict[event.full_name] = event
@@ -361,6 +363,7 @@ class CompilationUnitBuilder:
         function.is_shadowed = "shadowed" in syntax.flags
         function.shadows = "shadows" in syntax.flags
         function.is_implemented = "unimplemented" not in syntax.flags
+        function.is_implicit_constructor = "implicit" in syntax.flags
         kind = _function_kind(syntax)
         if kind is not None:
             function.function_type = kind

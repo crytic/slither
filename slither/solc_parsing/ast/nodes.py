@@ -333,6 +333,8 @@ class ModifierInvocation(ASTNode):
     modifier_name: Identifier | IdentifierPath
     # None when the modifier is used without parentheses
     arguments: list[Expression] | None
+    # A base constructor call slither builds from the arguments of an inheritance specifier
+    in_inheritance_list: bool = False
 
 
 @dataclass(slots=True, kw_only=True)
@@ -353,6 +355,9 @@ class FunctionDefinition(ASTNode):
     # Contracts listed in "override(A, B)"
     overrides: list[UserDefinedTypeName | IdentifierPath]
     documentation: str | None = None
+    # The constructor slither synthesizes for a contract without one that gives arguments to
+    # its base constructors in its inheritance list
+    implicit: bool = False
 
 
 @dataclass(slots=True, kw_only=True)
@@ -370,6 +375,8 @@ class ModifierDefinition(ASTNode):
 class EventDefinition(ASTNode):
     name: str
     parameters: ParameterList
+    # An anonymous event logs no topic for its signature
+    anonymous: bool = False
 
 
 @dataclass(slots=True, kw_only=True)

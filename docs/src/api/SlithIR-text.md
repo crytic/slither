@@ -73,18 +73,19 @@ member      := alias | struct | enum | event | error | "layout" NUMBER NL
 alias       := "type" NAME "is" type NL
 struct      := "struct" NAME "{" decl ("," decl)* "}" NL
 enum        := "enum" NAME "{" NAME ("," NAME)* "}" NL
-event       := "event" NAME "(" [decl ["indexed"] ("," ...)*] ")" NL
+event       := "event" NAME "(" [decl ["indexed"] ("," ...)*] ")" ["anonymous"] NL
 error       := "error" NAME "(" decls ")" NL
 decl        := [VAR ":"] type [LOCATION] ["from_tuple" (NUMBER|"none")]
 
 function    := ("function"|"modifier") NAME "(" decls ")" ["returns" "(" decls ")"] attribute* "{" NL
                body* "}" NL
 attribute   := VISIBILITY | "view" | "pure" | "payable" | "virtual" | "shadowed" | "shadows"
-             | "unimplemented" | "unlisted" | "kind" KIND | "language" ("solidity"|"vyper"|"yul")
+             | "unimplemented" | "unlisted" | "implicit" | "kind" KIND | "language" ("solidity"|"vyper"|"yul")
              | "scope" "(" STRING,* ")" | "from" CONTRACT
 body        := "var" decl NL                  -- a local listed by the function
              | "local" decl NL                -- a local the IR uses but the function does not list (Yul)
-             | ("modifier_call"|"base_constructor_call") operand "entry" N "nodes" "(" N,* ")" NL
+             | ("modifier_call"|"base_constructor_call") operand "entry" N "nodes" "(" N,* ")"
+               ["inheritance_list"] NL      -- base constructor arguments of the inheritance list
              | "ssa_params" "(" VAR,* ")" "returns" "(" VAR,* ")" NL
              | "entry" N NL
              | node
@@ -96,7 +97,8 @@ son         := N ["args" "(" VAR,* ")"]                -- SSA: arguments of the 
 
 type        := base ("[" [NUMBER] "]")*
 base        := ELEMENTARY | NAME                         -- contract, struct, enum or alias: C, C.S, S
-             | "mapping" "(" type "=>" type ")" | "function" "(" types ")" ["returns" "(" types ")"]
+             | "mapping" "(" type "=>" type ")"
+             | "function" "(" types ")" ["external"] ["returns" "(" types ")"]  -- internal by default
              | "type" "(" type ")" | "(" types ")"       -- tuple
              | "none" | STRING                           -- unknown / the compiler's raw type string
              | "func" funcref                            -- a function used as a type (selectors)
@@ -143,9 +145,10 @@ real name in the header (`contract Lib$1 named "Lib"`).
 | Unary | `LV = ! v`, `LV = ~ v` |
 | Index / Member | `LV = INDEX base, index`, `LV = MEMBER base, "name":string` |
 | Length / CodeSize | `LV = LENGTH v`, `LV = CODESIZE v` |
+| IndexRange | `LV = INDEX_RANGE base [start v] [end v]`: the calldata slice `base[start:end]` (bounds default to 0 and the length; reverts if start > end or end > length) |
 | Delete | `LV = DELETE v` |
 | Condition / Return | `CONDITION v`, `RETURN [v, ...]` |
-| EventCall | `EMIT "Name"(args)` |
+| EventCall | `EMIT "Name"(args)` (an anonymous event logs no signature topic) |
 | InitArray | `LV = INIT_ARRAY [v, ...]` |
 | InternalCall | `[LV =] INTERNAL_CALL funcref(args) type_call T [names(...)]` |
 | InternalDynamicCall | `[LV =] INTERNAL_DYNAMIC_CALL v(args) ftype T [value v] [gas v]` |

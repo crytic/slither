@@ -7,6 +7,8 @@ class Event(SourceMapping):
         super().__init__()
         self._name: str | None = None
         self._elems: list[EventVariable] = []
+        # An anonymous event logs no topic for its signature (no topic0)
+        self.anonymous = False
 
     @property
     def name(self) -> str:

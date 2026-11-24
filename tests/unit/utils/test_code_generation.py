@@ -29,3 +29,11 @@ def test_interface_generation(solc_binary_path) -> None:
         expected = file.read()
 
     assert actual == expected
+
+
+def test_interface_keeps_anonymous_events(slither_from_solidity_source) -> None:
+    source = "contract C { event Raw(uint256 x) anonymous; event Named(uint256 x); }"
+    with slither_from_solidity_source(source, "0.8.19") as slither:
+        interface = generate_interface(slither.get_contract_from_name("C")[0])
+        assert "    event Raw(uint256) anonymous;\n" in interface
+        assert "    event Named(uint256);\n" in interface

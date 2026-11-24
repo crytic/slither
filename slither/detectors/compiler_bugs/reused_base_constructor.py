@@ -123,9 +123,17 @@ The constructor of `A` is called multiple times in `D` and `E`:
                 )
 
             # Find all base constructors explicitly called from the constructor definition with arguments.
-            if current_contract.constructors_declared:
+            # The constructor also holds the calls of the contract definition (inheritance list)
+            constructor = current_contract.constructors_declared
+            if constructor:
                 _add_constructors_with_args(
-                    current_contract.constructors_declared.explicit_base_constructor_calls,
+                    [
+                        c
+                        for s in constructor.explicit_base_constructor_calls_statements
+                        if not s.in_inheritance_list
+                        for c in [s.modifier.constructors_declared]
+                        if c is not None
+                    ],
                     True,
                     current_contract,
                     results,

@@ -615,6 +615,12 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
     return result
 
 
+def _bytecode_constant(bytecode: str | None) -> Constant:
+    """The bytes of a contract's code, given in hex by the compiler."""
+    bytecode = bytecode or ""
+    return Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
+
+
 def _convert_type_contract(ir: Member) -> Assignment:
     variable_left = ir.variable_left
     assert isinstance(variable_left, TemporaryVariable)
@@ -628,7 +634,7 @@ def _convert_type_contract(ir: Member) -> Assignment:
         bytecode = scope.bytecode_init(
             ir.node.compilation_unit.crytic_compile_compilation_unit, contract.name
         )
-        assignment = Assignment(lvalue, Constant(str(bytecode)), ElementaryType("bytes"))
+        assignment = Assignment(lvalue, _bytecode_constant(bytecode), ElementaryType("bytes"))
         assignment.set_expression(ir.expression)
         assignment.set_node(ir.node)
         lvalue.set_type(ElementaryType("bytes"))
@@ -637,7 +643,7 @@ def _convert_type_contract(ir: Member) -> Assignment:
         bytecode = scope.bytecode_runtime(
             ir.node.compilation_unit.crytic_compile_compilation_unit, contract.name
         )
-        assignment = Assignment(lvalue, Constant(str(bytecode)), ElementaryType("bytes"))
+        assignment = Assignment(lvalue, _bytecode_constant(bytecode), ElementaryType("bytes"))
         assignment.set_expression(ir.expression)
         assignment.set_node(ir.node)
         lvalue.set_type(ElementaryType("bytes"))
@@ -2297,6 +2303,57 @@ def _find_source_mapping_references(irs: list[Operation]) -> None:
 ###################################################################################
 
 
+def _replaced(value: object, old: Variable, new: Variable) -> object:
+    if value is old:
+        return new
+    if isinstance(value, list):
+        return [_replaced(item, old, new) for item in value]
+    return value
+
+
+def _contains(value: object, old: Variable) -> bool:
+    if isinstance(value, list):
+        return any(_contains(item, old) for item in value)
+    return value is old
+
+
+def _replace_in_operation(ir: Operation, old: Variable, new: Variable) -> None:
+    """Replace every use of old by new in the operands of ir."""
+    for name, value in list(vars(ir).items()):
+        if name not in ("_node", "_expression") and _contains(value, old):
+            setattr(ir, name, _replaced(value, old, new))
+
+
+def convert_value_references(irs: list[Operation], node: "Node") -> None:
+    """
+    Turn the references that hold plain values into temporaries.
+
+    A member access creates a reference, but some members are values computed by the operation
+    replacing the access (c.f.selector, a.balance, type(C).creationCode...): such a reference
+    is defined by an assignment or a call instead of an Index/Member/Length, and points nowhere.
+    """
+    located: set[ReferenceVariable] = set()
+    for idx, ir in enumerate(irs):
+        lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+        if not isinstance(lvalue, ReferenceVariable):
+            continue
+        if isinstance(ir, (Index, Member, Length)):
+            located.add(lvalue)
+            continue
+        if lvalue in located or not isinstance(ir, (Assignment, SolidityCall)):
+            continue
+        temporary = TemporaryVariable(node)
+        lvalue_type = lvalue.type
+        # A call to balance(address) & co. returns a one element list of types
+        single = lvalue_type[0] if isinstance(lvalue_type, list) and len(lvalue_type) == 1 else None
+        if isinstance(single, Type):
+            temporary.set_type(single)
+        else:
+            temporary.set_type(lvalue_type)
+        for later in irs[idx:]:
+            _replace_in_operation(later, lvalue, temporary)
+
+
 def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -> list[Operation]:
     """
     Apply a set of heuristic to improve slithIR
@@ -2306,6 +2363,7 @@ def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -
 
     irs = propagate_type_and_convert_call(irs, node)
     irs = remove_unused(irs)
+    convert_value_references(irs, node)
     find_references_origin(irs)
 
     # These are heuristics that are only applied to Solidity

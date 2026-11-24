@@ -1,6 +1,6 @@
 interface ITestContract {
     event NoParams();
-    event Anonymous();
+    event Anonymous() anonymous;
     event OneParam(address);
     event OneParamIndexed(address);
     error ErrorWithEnum(SomeEnum);

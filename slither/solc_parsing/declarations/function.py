@@ -200,6 +200,7 @@ class FunctionSolc(CallerContextExpression):
 
         if data.kind == "constructor":
             self._function.function_type = FunctionType.CONSTRUCTOR
+        self._function.is_implicit_constructor = data.implicit
 
         self._add_overrides(data.base_functions)
 
@@ -908,6 +909,7 @@ class FunctionSolc(CallerContextExpression):
             modifier=called,
             entry_point=latest_entry_point,
             nodes=[latest_entry_point, node_parser.underlying_node],
+            in_inheritance_list=modifier.in_inheritance_list,
         )
 
     def _parse_modifier(self, modifier: n.ModifierInvocation) -> None:

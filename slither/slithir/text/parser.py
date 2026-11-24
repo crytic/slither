@@ -56,6 +56,7 @@ FUNCTION_FLAGS = {
     "shadows",
     "unimplemented",
     "unlisted",
+    "implicit",
 }
 BINARY_OPERATORS = {
     "**", "*", "/", "%", "+", "-", "<<", ">>", "&", "^", "|",
@@ -75,7 +76,15 @@ CALL_OPCODES = {
     "NEW_ELEMENTARY",
     "EMIT",
 }
-SINGLE_OPERAND_OPCODES = {"ASSIGN", "LENGTH", "CODESIZE", "DELETE", "CONDITION", "INIT_ARRAY"}
+SINGLE_OPERAND_OPCODES = {
+    "ASSIGN",
+    "LENGTH",
+    "CODESIZE",
+    "DELETE",
+    "CONDITION",
+    "INIT_ARRAY",
+    "INDEX_RANGE",
+}
 PAIR_OPCODES = {"INDEX", "MEMBER"}
 
 
@@ -191,11 +200,12 @@ class Parser:
 
     def _function_type(self) -> FunctionTypeSyntax:
         params = self._type_list()
+        visibility = "external" if self._accept("external") else "internal"
         returns: tuple[TypeSyntax, ...] = ()
         if self._at("returns") and self._peek().text == "(":
             self._advance()
             returns = self._type_list()
-        return FunctionTypeSyntax(params, returns)
+        return FunctionTypeSyntax(params, returns, visibility)
 
     def _keyword_type(self, keyword: str) -> TypeSyntax | None:
         if keyword == "none":
@@ -343,7 +353,7 @@ class Parser:
         return LValueSyntax(variable, lvalue_type, points_to)
 
     def _option(self, op: OperationSyntax, key: str) -> None:
-        if key in ("value", "gas", "salt", "target", "base"):
+        if key in ("value", "gas", "salt", "target", "base", "start", "end"):
             op.options[key] = self.parse_operand()
         elif key in ("type_call", "rtype", "returns", "ftype"):
             parsed = self.parse_type()
@@ -561,7 +571,9 @@ class Parser:
         self._expect("entry")
         entry = self._expect_int()
         self._expect("nodes")
-        return ModifierStatementSyntax(kind, target, entry, self._int_list(), line)
+        statement = ModifierStatementSyntax(kind, target, entry, self._int_list(), line)
+        statement.in_inheritance_list = self._accept("inheritance_list")
+        return statement
 
     def _ssa_signature(self, function: FunctionSyntax) -> None:
         self._expect("(")
@@ -647,7 +659,9 @@ class Parser:
         elif word == "enum":
             declarations.enums.append(self._enum(token.line))
         elif word == "event":
-            declarations.events.append(EventSyntax(self._name(), self._declarations(), token.line))
+            event = EventSyntax(self._name(), self._declarations(), token.line)
+            event.anonymous = self._accept("anonymous")
+            declarations.events.append(event)
         else:
             declarations.errors.append(ErrorSyntax(self._name(), self._declarations(), token.line))
         self._end_of_line()

@@ -1488,9 +1488,12 @@ class Contract(SourceMapping):
 
         # For now, source mapping of the constructor variables is the whole contract
         contract_source_mapping = self.source_mapping
-        if self.state_variables:
+        # Every variable of the inheritance, in declaration order: the variables of the bases
+        # that state_variables leaves out (private or shadowed ones) are initialized too
+        variables = self.state_variables_ordered
+        if variables:
             assert contract_source_mapping is not None, f"Contract {self} has no source mapping"
-            for idx, variable_candidate in enumerate(self.state_variables):
+            for idx, variable_candidate in enumerate(variables):
                 if variable_candidate.expression and not variable_candidate.is_constant:
                     constructor_variable = FunctionContract(self.compilation_unit)
                     constructor_variable.set_function_type(FunctionType.CONSTRUCTOR_VARIABLES)
@@ -1507,7 +1510,7 @@ class Contract(SourceMapping):
                     )
                     variable_candidate.node_initialization = prev_node
                     counter = 1
-                    for v in self.state_variables[idx + 1 :]:
+                    for v in variables[idx + 1 :]:
                         if v.expression and not v.is_constant:
                             next_node = self._create_node(
                                 constructor_variable, counter, v, prev_node.scope

@@ -31,6 +31,7 @@ from slither.core.expressions import (
 from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.index_access import IndexAccess
+from slither.core.expressions.index_range_access import IndexRangeAccess
 from slither.core.expressions.literal import Literal
 from slither.core.expressions.new_array import NewArray
 from slither.core.expressions.new_contract import NewContract
@@ -56,6 +57,7 @@ from slither.slithir.operations import (
     BinaryType,
     Delete,
     Index,
+    IndexRange,
     InitArray,
     InternalCall,
     Member,
@@ -80,6 +82,7 @@ from slither.slithir.variables import (
     TupleVariable,
 )
 from slither.visitors.expression.expression import ExpressionVisitor
+from slither.slithir.utils.utils import RVALUE, is_valid_rvalue
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
@@ -629,13 +632,31 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result.append(operation)
         set_val(expression, val)
 
+    def _post_index_range_access(self, expression: IndexRangeAccess) -> None:
+        base = get(expression.base)
+        assert is_valid_rvalue(base)
+        bounds: list[RVALUE | None] = []
+        for bound in (expression.start, expression.end):
+            value = None if bound is None else get(bound)
+            assert value is None or is_valid_rvalue(value)
+            bounds.append(value)
+        val = TemporaryVariable(self._node)
+        base_type = base.type if isinstance(base, (Variable, SolidityVariable)) else None
+        if isinstance(base_type, Type):
+            val.set_type(base_type)
+        operation = IndexRange(val, base, bounds[0], bounds[1])
+        operation.set_expression(expression)
+        self._result.append(operation)
+        set_val(expression, val)
+
     def _post_literal(self, expression: Literal) -> None:
         expression_type = expression.type
         assert isinstance(expression_type, ElementaryType)
         value = expression.value
         # Constant only supports str values (asserted in its constructor)
         assert isinstance(value, str)
-        cst = Constant(value, expression_type, expression.subdenomination)
+        original = f'hex"{value[2:]}"' if expression.hex_written else None
+        cst = Constant(value, expression_type, expression.subdenomination, original)
         set_val(expression, cst)
 
     def _post_member_access(self, expression: MemberAccess) -> None:

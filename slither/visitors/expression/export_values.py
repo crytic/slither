@@ -5,6 +5,7 @@ from slither.core.expressions import (
     ConditionalExpression,
     ElementaryTypeNameExpression,
     IndexAccess,
+    IndexRangeAccess,
     NewArray,
     NewContract,
     UnaryOperation,
@@ -85,6 +86,10 @@ class ExportValues(ExpressionVisitor):
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = left + right
+        set_val(expression, val)
+
+    def _post_index_range_access(self, expression: IndexRangeAccess) -> None:
+        val = [v for sub_expression in expression.expressions for v in get(sub_expression)]
         set_val(expression, val)
 
     def _post_literal(self, expression: Literal) -> None:

@@ -124,13 +124,39 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
     pointer = interp.read(frame, ir.function)
     if not isinstance(pointer, FunctionValue):
         raise Unsupported(f"call through {pointer!r}")
+    if ir.function_type.is_external:
+        results = _external_pointer_call(interp, frame, ir, pointer)
+        write_results(interp, frame, ir.lvalue, results)
+        return
     if pointer.function is None:
         raise Panic(PanicCodes.ZERO_FUNCTION)
-    if pointer.address is not None:
-        raise Unsupported("external function pointers")
     args = _arguments(interp, frame, ir)
     results = interp.call(pointer.function, args, frame.instance, frame.message)
     write_results(interp, frame, ir.lvalue, results)
+
+
+def _external_pointer_call(
+    interp: "Interpreter", frame: Frame, ir: InternalDynamicCall, pointer: FunctionValue
+) -> list[Value]:
+    """Call through an external function pointer: a message call to its address."""
+    params = [p.type for p in ir.function_type.params if isinstance(p.type, Type)]
+    returns = ir.function_type.return_type
+    args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
+    destination = pointer.address or 0
+    if interp.world.code_at(destination) is None:
+        raise Revert(b"", "call to an account without code")
+    data = (pointer.selector or bytes(4)) + abi_encode(args, params)
+    value = _value_of(interp, frame, ir.call_value)
+    message = Message(frame.instance.address, value, data, frame.message.origin)
+    success, output = interp.message_call(message, destination)
+    if not success:
+        raise Revert(output, "callee reverted")
+    try:
+        return abi_decode(output, returns)
+    except Unsupported:
+        raise
+    except Exception:
+        raise Revert(b"", "malformed return data")
 
 
 def _library_call(interp: "Interpreter", frame: Frame, ir: LibraryCall) -> None:
@@ -297,7 +323,7 @@ def _event_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     args = [interp.materialize(frame.storage, a) for a in _arguments(interp, frame, ir)]
     event = _find_event(frame, ir, args)
     types = _types(event.elems)
-    topics = [keccak(text=signature(event.name, types))]
+    topics = [] if event.anonymous else [keccak(text=signature(event.name, types))]
     data_values: list[Value] = []
     data_types: list[Type] = []
     for elem, t, value in zip(event.elems, types, args, strict=True):

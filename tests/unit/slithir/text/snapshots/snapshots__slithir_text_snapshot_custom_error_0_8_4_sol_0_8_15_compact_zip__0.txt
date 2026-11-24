@@ -100,8 +100,8 @@ contract B is A {
         entry 0
         node 0 ENTRYPOINT -> 1
         node 1 RETURN
-            $REF_3: bytes4 = ASSIGN "816952677":bytes4
-            RETURN $REF_3
+            $TMP_13: bytes4 = ASSIGN "0x30b1b565":bytes4
+            RETURN $TMP_13
     }
 }
 
@@ -118,12 +118,12 @@ contract ContractArgCustomError {
         entry 0
         node 0 ENTRYPOINT -> 1
         node 1 VARIABLE decl %something -> 2
-            $TMP_14: bool = INTERNAL_CALL ContractArgCustomError.h()() type_call "bool"
-            %something = ASSIGN $TMP_14
+            $TMP_15: bool = INTERNAL_CALL ContractArgCustomError.h()() type_call "bool"
+            %something = ASSIGN $TMP_15
         node 2 IF -> 3, 4
             CONDITION %something
         node 3 EXPRESSION -> 4
-            $TMP_15: none = SOLIDITY_CALL revert ContractArgCustomError.E(ContractArgCustomError)(this) type_call "tuple()"
+            $TMP_16: none = SOLIDITY_CALL revert ContractArgCustomError.E(ContractArgCustomError)(this) type_call "tuple()"
         node 4 ENDIF
     }
     function h() returns (%something: bool memory) private {

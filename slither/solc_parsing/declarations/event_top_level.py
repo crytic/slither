@@ -30,6 +30,7 @@ class EventTopLevelSolc(CallerContextExpression):
         self._slither_parser = slither_parser
 
         self._event.name = event_data.name
+        self._event.anonymous = event_data.anonymous
         self._elemsNotParsed = event_data.parameters.parameters
 
     def analyze(self) -> None:
