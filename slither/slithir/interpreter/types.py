@@ -2,6 +2,7 @@
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
+from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.structure import Structure
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
@@ -12,6 +13,9 @@ from slither.core.solidity_types.type_alias import TypeAlias
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.variables.variable import Variable
 from slither.slithir.interpreter.errors import Unsupported
+
+DECIMAL = "fixed168x10"
+DECIMAL_SCALE = 10**10
 
 
 def type_of(var: Variable) -> Type:
@@ -40,8 +44,33 @@ def unalias(t: Type) -> Type:
     return t
 
 
+def is_flag(t: Type) -> bool:
+    """Vyper flags: enums whose values are bit masks (member i is 2**i), stored as uint256."""
+    t = unalias(t)
+    if not isinstance(t, UserDefinedType) or not isinstance(t.type, EnumContract):
+        return False
+    return t.type.contract.compilation_unit.is_vyper
+
+
+def flag_limit(t: Type) -> int:
+    """One past the largest value of a flag type (every member set)."""
+    enum = enum_of(t)
+    if enum is None:
+        raise Unsupported(f"not a flag: {t}")
+    return 1 << len(enum.values)
+
+
+def is_decimal(t: Type) -> bool:
+    """Vyper's decimal: a signed fixed point number with 10 decimals, in 168 bits."""
+    t = unalias(t)
+    return isinstance(t, ElementaryType) and t.name == DECIMAL
+
+
 def int_info(t: Type) -> tuple[int, bool] | None:
-    """Return (bits, signed) for integer-like types (ints, enums), else None."""
+    """Return (bits, signed) for integer-like types (ints, enums, flags, decimals), else None.
+
+    A decimal is represented by its integer value scaled by 10**10.
+    """
     t = unalias(t)
     if isinstance(t, ElementaryType):
         name = t.name
@@ -49,9 +78,9 @@ def int_info(t: Type) -> tuple[int, bool] | None:
             return int(name[4:] or "256"), False
         if name.startswith("int"):
             return int(name[3:] or "256"), True
-        return None
+        return (168, True) if name == DECIMAL else None
     if isinstance(t, UserDefinedType) and isinstance(t.type, Enum):
-        return 8, False
+        return (256, False) if is_flag(t) else (8, False)
     return None
 
 

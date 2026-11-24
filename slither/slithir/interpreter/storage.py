@@ -93,7 +93,7 @@ class Storage:
         self.words[slot & WORD_MASK] = word & WORD_MASK
 
     def copy(self) -> "Storage":
-        clone = Storage()
+        clone = type(self)()
         clone.words = dict(self.words)
         return clone
 

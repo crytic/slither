@@ -17,6 +17,7 @@ from slither.slithir.interpreter.types import (
     is_address,
     is_bool,
     is_dynamic_bytes,
+    is_flag,
     is_string,
     struct_members,
     struct_of,
@@ -30,7 +31,7 @@ AbiValue = int | bool | bytes | str | list["AbiValue"] | tuple["AbiValue", ...]
 def _scalar_abi_type(t: Type) -> str | None:
     """The ABI type of a value type, None for other types."""
     if enum_of(t) is not None:
-        return "uint8"
+        return "uint256" if is_flag(t) else "uint8"
     info = int_info(t)
     if info is not None:
         return f"{'int' if info[1] else 'uint'}{info[0]}"

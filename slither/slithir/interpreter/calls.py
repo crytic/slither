@@ -117,7 +117,7 @@ def _internal_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if ir.is_modifier_call:
         _modifier_call(interp, frame, ir, args)
         return
-    if function.is_constructor and frame.function.is_constructor:
+    if function.is_constructor and frame.function.is_constructor and not interp.vyper:
         if frame.base_constructor_args is not None and isinstance(function, FunctionContract):
             frame.base_constructor_args[function.contract_declarer] = args
         return
@@ -214,6 +214,9 @@ def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None
 def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, LowLevelCall)
     kind = str(ir.function_name)
+    if kind == "raw_call":
+        # Vyper's raw_call (the frontend checks its success when it reverts on failure)
+        kind = "call"
     if kind not in ("call", "staticcall", "delegatecall"):
         raise Unsupported(f"low-level {ir.function_name}")
     args = _arguments(interp, frame, ir) or [BytesValue(b"")]
@@ -292,6 +295,10 @@ def _find_event(frame: Frame, ir: EventCall, args: list[Value]) -> Event:
         candidates += function.contract.events
     candidates += frame.instance.contract.events
     candidates += list(function.compilation_unit.events_top_level)
+    if function.compilation_unit.is_vyper:
+        # Vyper logs the events of interfaces and modules (`log IERC20.Transfer(...)`)
+        for contract in function.compilation_unit.contracts:
+            candidates += contract.events
     matching = [e for e in candidates if e.name == name and len(e.elems) == len(args)]
     if not matching:
         raise Unsupported(f"event {ir.name} not found")

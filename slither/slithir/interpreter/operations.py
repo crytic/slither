@@ -13,6 +13,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
 )
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -42,7 +43,9 @@ from slither.slithir.interpreter.frame import (
 from slither.slithir.interpreter.integers import arithmetic, bitwise, wrap
 from slither.slithir.interpreter.types import (
     fixed_length,
+    flag_limit,
     int_info,
+    is_flag,
     is_dynamic_bytes,
     struct_members,
     struct_of,
@@ -115,7 +118,13 @@ def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
         "block.difficulty": block.prevrandao,
         "block.prevrandao": block.prevrandao,
         "this": frame.instance.address,
+        # Vyper
+        "self": frame.instance.address,
+        "chain.id": block.chain_id,
+        "block.prevhash": block.block_hash(block.number - 1),
     }
+    if name == "self.balance":
+        return interp.world.balances.get(frame.instance.address, 0)
     if name == "msg.data":
         return BytesValue(message.data)
     if name not in values:
@@ -336,6 +345,9 @@ def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     elif isinstance(value, int):
         bits, signed = _int_kind(_var_type(ir.lvalue), _var_type(ir.rvalue))
         result = wrap(~value, bits, signed)
+        lvalue_type = _var_type(ir.lvalue)
+        if lvalue_type is not None and is_flag(lvalue_type):
+            result &= flag_limit(lvalue_type) - 1
     else:
         raise Unsupported(f"unary {ir.type} on {value!r}")
     interp.write(frame, ir.lvalue, result)
@@ -349,6 +361,12 @@ def _condition(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 def _type_conversion(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, TypeConversion)
     value = interp.read(frame, ir.variable)
+    if interp.vyper:
+        from slither.slithir.interpreter.vyper.conversions import vyper_convert
+
+        source = static_type(ir.variable, value) if not isinstance(value, tuple) else None
+        interp.write(frame, ir.lvalue, vyper_convert(value, source, ir.type))
+        return
     interp.write(frame, ir.lvalue, convert(value, ir.type))
 
 
@@ -394,7 +412,7 @@ def index_location(frame: Frame, base: Value, key: Value) -> Location:
     index = _as_index(key)
     if isinstance(base, ArrayValue):
         check_index(index, len(base.items))
-        return MemoryLocation(storage, base, index)
+        return MemoryLocation(storage, base, index, frame.vyper)
     if isinstance(base, BytesValue):
         check_index(index, len(base.data))
         return ByteLocation(base, index)
@@ -438,7 +456,7 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     else:
         base = interp.read(frame, left)
         if isinstance(base, StructValue):
-            location = MemoryLocation(frame.storage, base, name)
+            location = MemoryLocation(frame.storage, base, name, frame.vyper)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
         else:
@@ -448,7 +466,10 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Length)
-    frame.locations[ir.lvalue] = LengthLocation(frame.storage, interp.read(frame, ir.value))
+    array_type = _var_type(ir.value)
+    bound = array_type.max_length if isinstance(array_type, BoundedArrayType) else None
+    location = LengthLocation(frame.storage, interp.read(frame, ir.value), bound)
+    frame.locations[ir.lvalue] = location
 
 
 def _deleted(ir: Delete) -> object:

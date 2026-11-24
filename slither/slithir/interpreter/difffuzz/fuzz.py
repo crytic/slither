@@ -25,7 +25,10 @@ def parse_version(version: str) -> tuple[int, int, int]:
     return major, minor, patch
 
 
-def _deployable(contract: Contract) -> bool:
+def _deployable(contract: Contract, path: Path) -> bool:
+    if contract.compilation_unit.is_vyper:
+        # Modules are compiled into the contract of the file
+        return contract.name == path.stem
     return not (contract.is_interface or contract.is_library or contract.is_abstract)
 
 
@@ -38,6 +41,11 @@ def compile_file(path: Path, version: str, via_ir: bool = False) -> Slither | st
     With `via_ir`, solc generates code through Yul, which evaluates the operands of binary
     operators left to right like SlithIR (the legacy code generator evaluates them right to left).
     """
+    if path.suffix == ".vy":
+        try:
+            return Slither(path.as_posix())
+        except Exception as failure:  # the program does not compile
+            return str(failure).strip().splitlines()[-1] if str(failure).strip() else repr(failure)
     error = ""
     for candidate in AUTO_VERSIONS if version == "auto" else (version,):
         try:
@@ -64,7 +72,7 @@ def run_file(
         return [ProgramReport(path.name, "compile-error", reason=slither)]
     reports: list[ProgramReport] = []
     for contract in slither.contracts_derived:
-        if _deployable(contract):
+        if _deployable(contract, path):
             rng = random.Random(f"{seed}:{contract.name}")
             reports.append(run_contract(contract, rng, transactions, trace, ssa))
     return reports

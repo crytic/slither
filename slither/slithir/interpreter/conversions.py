@@ -6,10 +6,12 @@ from slither.slithir.interpreter.integers import wrap
 from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
+    flag_limit,
     int_info,
     is_address,
     is_bool,
     is_dynamic_bytes,
+    is_flag,
     is_string,
     unalias,
 )
@@ -67,7 +69,8 @@ def _to_integer_type(value: Value, target: Type) -> int:
     number = _to_int(value)
     enum = enum_of(target)
     if enum is not None:
-        if number >= len(enum.values):
+        limit = flag_limit(target) if is_flag(target) else len(enum.values)
+        if not 0 <= number < limit:
             raise Panic(PanicCodes.ENUM_CONVERSION)
         return number
     bits, signed = int_info(target) or (256, False)

@@ -1,7 +1,8 @@
 """A SlithIR interpreter.
 
-`Interpreter` executes the (non-SSA) SlithIR of Solidity contracts with an EVM-faithful state:
-storage words laid out like solc does, ABI-encoded calldata, return data, logs and revert data.
+`Interpreter` executes the SlithIR of Solidity and Vyper contracts with an EVM-faithful state:
+storage words laid out like the compiler does, ABI-encoded calldata, return data, logs and revert
+data. With `ssa=True` it executes the SSA form (node.irs_ssa and block arguments) instead.
 """
 
 from slither.slithir.interpreter.errors import (

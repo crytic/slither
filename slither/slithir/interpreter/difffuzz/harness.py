@@ -25,7 +25,9 @@ from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
     fixed_length,
+    flag_limit,
     int_info,
+    is_flag,
     is_address,
     is_bool,
     is_dynamic_bytes,
@@ -36,6 +38,9 @@ from slither.slithir.interpreter.types import (
     unalias,
 )
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.slithir.interpreter.vyper.entry import callables as vyper_callables
+from slither.slithir.interpreter.vyper.storage import declared_slots as vyper_declared_slots
 
 SENDERS = (0x1000000000000000000000000000000000000001, 0x2000000000000000000000000000000000000002)
 INITIAL_BALANCE = 10**24
@@ -59,6 +64,8 @@ class ProgramReport:
     contract: str
     status: str = "ok"
     transactions: int = 0
+    # Transactions that reverted in the EVM
+    reverts: int = 0
     mismatches: list[Mismatch] = field(default_factory=list)
     reason: str = ""
 
@@ -94,7 +101,7 @@ def _random_int(rng: random.Random, bits: int, signed: bool) -> int:
 def _random_scalar(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue | None:
     enum = enum_of(t)
     if enum is not None:
-        return rng.randrange(len(enum.values))
+        return rng.randrange(flag_limit(t) if is_flag(t) else len(enum.values))
     info = int_info(t)
     if info is not None:
         return _random_int(rng, info[0], info[1])
@@ -118,6 +125,9 @@ def random_abi_value(rng: random.Random, t: Type, addresses: list[int]) -> AbiVa
     if isinstance(t, ArrayType):
         length = fixed_length(t)
         count = length if length is not None else rng.randint(0, 3)
+        if isinstance(t, BoundedArrayType):
+            # Sometimes one past the bound, which Vyper rejects
+            count = rng.randint(0, t.max_length + (1 if rng.random() < 0.1 else 0))
         return [random_abi_value(rng, t.type, addresses) for _ in range(count)]
     struct = struct_of(t)
     if struct is not None:
@@ -175,6 +185,7 @@ class DifferentialRun:
         unit = contract.compilation_unit
         self.interpreters = {mode: Interpreter(unit, BLOCK, ssa=mode == SSA_MODE) for mode in modes}
         self.address: int | None = None
+        self.reverts = 0
         for sender in SENDERS:
             self.evm.set_balance(sender, INITIAL_BALANCE)
             for interpreter in self.interpreters.values():
@@ -201,6 +212,8 @@ class DifferentialRun:
         evm_outcome = self.evm.transact(sender, self.address, data, value)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
             raise EvmOutOfGas(f"{label} ran out of gas in the EVM")
+        if not evm_outcome.result.success:
+            self.reverts += 1
         for mode, interpreter in self.interpreters.items():
             with _naming_mode(mode):
                 result = interpreter.transact(sender, self.address, data, value)
@@ -238,6 +251,8 @@ def _naming_mode(mode: str) -> Generator[None]:
 
 def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set[int]:
     """Every slot statically occupied by the state variables of the instance."""
+    if interpreter.vyper:
+        return vyper_declared_slots(instance.contract)
     slots: set[int] = set()
     for var in instance.contract.storage_variables_ordered:
         ref = interpreter.state_ref(instance, var)
@@ -247,6 +262,8 @@ def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set
 
 def callable_entries(contract: Contract) -> list[tuple[str, list[Type], bool]]:
     """(name, parameter types, payable) of each public function and getter."""
+    if contract.compilation_unit.is_vyper:
+        return vyper_callables(contract)
     entries: list[tuple[str, list[Type], bool]] = []
     for function in contract.functions:
         if _is_public(function):
@@ -289,6 +306,7 @@ def _run_transactions(
         label = f"{name}#{index}"
         mismatch = run.transact(label, rng.choice(SENDERS), data, value)
         report.transactions += 1
+        report.reverts = run.reverts
         if mismatch is not None:
             report.mismatches.append(mismatch)
             return
