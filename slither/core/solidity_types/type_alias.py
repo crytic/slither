@@ -55,7 +55,7 @@ class TypeAliasTopLevel(TypeAlias, TopLevel):
 class TypeAliasContract(TypeAlias, ContractLevel):
     def __init__(self, underlying_type: ElementaryType, name: str, contract: "Contract") -> None:
         super().__init__(underlying_type, name)
-        self._contract: Contract = contract
+        self._contract = contract
 
     def __str__(self) -> str:
         return self.contract.name + "." + self.name

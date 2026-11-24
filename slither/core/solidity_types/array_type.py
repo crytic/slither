@@ -7,21 +7,16 @@ from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.visitors.expression.constants_folding import ConstantFolding
 
-if TYPE_CHECKING:
-    from slither.core.expressions.binary_operation import BinaryOperation
-    from slither.core.expressions.identifier import Identifier
-
 
 class ArrayType(Type):
     def __init__(
         self,
         t: Type,
-        length: Union["Identifier", Literal, "BinaryOperation", int] | None,
+        length: Expression | int | None,
     ) -> None:
         assert isinstance(t, Type)
-        if length:
-            if isinstance(length, int):
-                length = Literal(length, ElementaryType("uint256"))
+        if isinstance(length, int):
+            length = Literal(length, ElementaryType("uint256"))
 
         super().__init__()
         self._type: Type = t

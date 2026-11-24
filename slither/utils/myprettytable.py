@@ -1,9 +1,13 @@
+from collections.abc import Mapping
 from shutil import get_terminal_size
+from typing import Any, Literal
 
 from prettytable import PrettyTable
 from prettytable.colortable import ColorTable, Themes
 
 from slither.utils.colors import Colors
+
+_Alignment = Literal["l", "c", "r"]
 
 
 class MyPrettyTable:
@@ -11,11 +15,11 @@ class MyPrettyTable:
         self,
         field_names: list[str],
         pretty_align: bool = True,
-        max_width: int | None = "max",  # Default value is "max"
+        max_width: int | Literal["max"] | None = "max",  # Default value is "max"
     ):
         self._field_names = field_names
-        self._rows: list = []
-        self._options: dict = {}
+        self._rows: list[list[Any]] = []
+        self._options: dict[str, list[tuple[str, _Alignment]]] = {}
         if pretty_align:
             self._options["set_alignment"] = []
             for field_name in field_names:
@@ -23,7 +27,7 @@ class MyPrettyTable:
         else:
             self._options["set_alignment"] = []
 
-        self.max_width = None
+        self.max_width: int | None = None
         if max_width == "max":
             # We use (0,0) as a fallback to detect if we are not attached to a terminal
             # In this case, we fall back to the default behavior (i.e. printing as much as possible)
@@ -34,7 +38,7 @@ class MyPrettyTable:
         else:
             self.max_width = max_width
 
-    def add_row(self, row: list[str | list[str]]) -> None:
+    def add_row(self, row: list[str | int | list[str]]) -> None:
         self._rows.append(row)
 
     def to_pretty_table(self) -> PrettyTable:
@@ -53,7 +57,7 @@ class MyPrettyTable:
                 table.align[column_header] = value
         return table
 
-    def to_json(self) -> dict:
+    def to_json(self) -> dict[str, Any]:
         return {"fields_names": self._field_names, "rows": self._rows}
 
     def __str__(self) -> str:
@@ -64,7 +68,10 @@ class MyPrettyTable:
 
 
 def make_pretty_table(
-    headers: list, body: dict, totals: bool = False, total_header="TOTAL"
+    headers: list[str],
+    body: Mapping[str, Mapping[str, Any]],
+    totals: bool = False,
+    total_header: str = "TOTAL",
 ) -> MyPrettyTable:
     """
     Converts a dict to a MyPrettyTable.  Dict keys are the row headers.

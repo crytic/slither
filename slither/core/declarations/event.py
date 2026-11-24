@@ -5,11 +5,12 @@ from slither.core.variables.event_variable import EventVariable
 class Event(SourceMapping):
     def __init__(self) -> None:
         super().__init__()
-        self._name = None
+        self._name: str | None = None
         self._elems: list[EventVariable] = []
 
     @property
     def name(self) -> str:
+        assert self._name is not None, "Event name accessed before being set"
         return self._name
 
     @name.setter

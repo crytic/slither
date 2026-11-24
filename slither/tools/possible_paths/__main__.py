@@ -53,7 +53,7 @@ def main() -> None:
     try:
         targets = resolve_functions(slither, args.targets)
     except ResolveFunctionException as resolvefunction:
-        print(red(resolvefunction))
+        print(red(str(resolvefunction)))
         sys.exit(-1)
 
     # Print out all target functions.

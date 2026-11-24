@@ -1,5 +1,7 @@
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification, Output
 from slither.core.scope.scope import FileScope
+from slither.core.declarations.structure_top_level import StructureTopLevel
+from slither.core.variables.top_level_variable import TopLevelVariable
 
 
 class UnusedImport(AbstractDetector):
@@ -49,7 +51,8 @@ class UnusedImport(AbstractDetector):
             if f.file_scope == scope:
                 return False
         for st in scope.structures.values():
-            if st.file_scope == scope:
+            # Contract-level structures (stored here by the Vyper parser) belong to a contract.
+            if isinstance(st, StructureTopLevel) and st.file_scope == scope:
                 return False
         for ct in scope.type_aliases.values():
             if ct.source_mapping and ct.source_mapping.filename == scope.filename:
@@ -58,7 +61,7 @@ class UnusedImport(AbstractDetector):
             if uf.file_scope == scope:
                 return False
         for v in scope.variables.values():
-            if v.file_scope == scope:
+            if isinstance(v, TopLevelVariable) and v.file_scope == scope:
                 return False
         return True
 
@@ -87,7 +90,7 @@ class UnusedImport(AbstractDetector):
                     ):
                         continue
 
-                    imported_path = self.slither.crytic_compile.filename_lookup(i.filename)
+                    imported_path = unit.crytic_compile.filename_lookup(i.filename)
 
                     use_found = False
                     # Search through all references to the imported file
@@ -104,7 +107,11 @@ class UnusedImport(AbstractDetector):
                             break
 
                     if not use_found:
-                        unused_list.append(f"{i.source_mapping.content} ({i.source_mapping})")
+                        source_mapping = i.source_mapping
+                        if source_mapping is None:
+                            unused_list.append(i.filename)
+                        else:
+                            unused_list.append(f"{source_mapping.content} ({source_mapping})")
 
                 if len(unused_list) > 0:
                     info = [

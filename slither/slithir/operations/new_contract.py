@@ -1,10 +1,9 @@
-from typing import Any
-
-from slither.core.declarations import Function
+from slither.core.declarations import Function, SolidityVariable
 from slither.core.declarations.contract import Contract
 from slither.core.variables import Variable
 from slither.core.solidity_types import UserDefinedType
 from slither.slithir.operations import Call, OperationWithLValue
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
@@ -14,7 +13,7 @@ class NewContract(Call, OperationWithLValue):
     def __init__(
         self,
         contract_name: UserDefinedType,
-        lvalue: TemporaryVariableSSA | TemporaryVariable,
+        lvalue: LVALUE,
         names: list[str] | None = None,
     ) -> None:
         """
@@ -31,32 +30,23 @@ class NewContract(Call, OperationWithLValue):
         self._contract_name = contract_name
         # todo create analyze to add the contract instance
         self._lvalue = lvalue
-        self._callid = None  # only used if gas/value != 0
-        self._call_value = None
-        self._call_salt = None
+        self._call_value: Variable | SolidityVariable | None = None
+        self._call_salt: Variable | SolidityVariable | None = None
 
     @property
-    def call_value(self):
+    def call_value(self) -> Variable | SolidityVariable | None:
         return self._call_value
 
     @call_value.setter
-    def call_value(self, v):
+    def call_value(self, v: Variable | SolidityVariable | None) -> None:
         self._call_value = v
 
     @property
-    def call_id(self):
-        return self._callid
-
-    @call_id.setter
-    def call_id(self, c):
-        self._callid = c
-
-    @property
-    def call_salt(self):
+    def call_salt(self) -> Variable | SolidityVariable | None:
         return self._call_salt
 
     @call_salt.setter
-    def call_salt(self, s):
+    def call_salt(self, s: Variable | SolidityVariable | None) -> None:
         self._call_salt = s
 
     @property
@@ -64,14 +54,21 @@ class NewContract(Call, OperationWithLValue):
         return self._contract_name
 
     @property
-    def read(self) -> list[Any]:
-        all_read = [self.call_salt, self.call_value] + self._unroll(self.arguments)
+    def read(self) -> list[CallArgumentValue]:
+        all_read: list[CallArgumentValue | None] = [
+            self.call_salt,
+            self.call_value,
+            *self._unroll(self.arguments),
+        ]
         # remove None
-        return [x for x in all_read if x]
+        return [x for x in all_read if x is not None]
 
     @property
     def contract_created(self) -> Contract:
-        return self.contract_name.type
+        contract = self.contract_name.type
+        # Checked in the constructor
+        assert isinstance(contract, Contract)
+        return contract
 
     ###################################################################################
     ###################################################################################
@@ -113,4 +110,5 @@ class NewContract(Call, OperationWithLValue):
             options += f"salt:{self.call_salt} "
         args = [str(a) for a in self.arguments]
         lvalue = self.lvalue
+        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = new {self.contract_name}({','.join(args)}) {options}"

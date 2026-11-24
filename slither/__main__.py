@@ -3,7 +3,6 @@
 import argparse
 import cProfile
 import glob
-import inspect
 import json
 import logging
 import os
@@ -43,7 +42,7 @@ from slither.utils.command_line import (
 )
 from slither.utils.output import (
     ZIP_TYPES_ACCEPTED,
-    Output,
+    JsonDict,
     output_to_json,
     output_to_sarif,
     output_to_zip,
@@ -69,7 +68,7 @@ def process_single(
     args: argparse.Namespace,
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
-) -> tuple[Slither, list[dict], list[Output], int]:
+) -> tuple[Slither, list[dict[str, Any]], list[JsonDict], int]:
     """
     The core high-level code for running Slither static analysis.
 
@@ -98,9 +97,9 @@ def process_all(
     args: argparse.Namespace,
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
-) -> tuple[list[Slither], list[dict], list[Output], int]:
+) -> tuple[list[Slither], list[dict[str, Any]], list[JsonDict], int]:
     compilations = compile_targets(target, vars(args))
-    slither_instances = []
+    slither_instances: list[Slither] = []
     results_detectors = []
     results_printers = []
     analyzed_contracts_count = 0
@@ -128,7 +127,7 @@ def _process(
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
     warn_unused_ignores: bool = False,
-) -> tuple[Slither, list[dict], list[Output], int]:
+) -> tuple[Slither, list[dict[str, Any]], list[JsonDict], int]:
     for detector_cls in detector_classes:
         slither.register_detector(detector_cls)
 
@@ -137,8 +136,8 @@ def _process(
 
     analyzed_contracts_count = len(slither.contracts)
 
-    results_detectors = []
-    results_printers = []
+    results_detectors: list[dict[str, Any]] = []
+    results_printers: list[JsonDict] = []
 
     if not printer_classes:
         detector_resultss = slither.run_detectors()
@@ -193,11 +192,11 @@ def _process(
 def get_detectors_and_printers() -> tuple[
     list[type[AbstractDetector]], list[type[AbstractPrinter]]
 ]:
-    detectors_ = [getattr(all_detectors, name) for name in dir(all_detectors)]
-    detectors = [d for d in detectors_ if inspect.isclass(d) and issubclass(d, AbstractDetector)]
+    detectors_: list[object] = [getattr(all_detectors, name) for name in dir(all_detectors)]
+    detectors = [d for d in detectors_ if isinstance(d, type) and issubclass(d, AbstractDetector)]
 
-    printers_ = [getattr(all_printers, name) for name in dir(all_printers)]
-    printers = [p for p in printers_ if inspect.isclass(p) and issubclass(p, AbstractPrinter)]
+    printers_: list[object] = [getattr(all_printers, name) for name in dir(all_printers)]
+    printers = [p for p in printers_ if isinstance(p, type) and issubclass(p, AbstractPrinter)]
 
     # Handle plugins!
     entry_points = metadata.entry_points(group="slither_analyzer.plugin")
@@ -217,8 +216,9 @@ def get_detectors_and_printers() -> tuple[
             raise ValueError(f"Error when loading plugin {entry_point}, {printer} is not a printer")
 
         # We convert those to lists in case someone returns a tuple
-        detectors += list(plugin_detectors)
-        printers += list(plugin_printers)
+        # (the filters are always true after the checks above, they only narrow the types)
+        detectors += [d for d in plugin_detectors if issubclass(d, AbstractDetector)]
+        printers += [p for p in plugin_printers if issubclass(p, AbstractPrinter)]
 
     return detectors, printers
 
@@ -278,7 +278,7 @@ def __include_detectors(
         else:
             raise ValueError(f"Error: {detector} is not a detector")
 
-    return detectors_to_run
+    return list(detectors_to_run)
 
 
 def choose_printers(
@@ -311,8 +311,8 @@ def choose_printers(
 
 
 def parse_filter_paths(args: argparse.Namespace, filter_path: bool) -> list[str]:
-    paths = args.filter_paths if filter_path else args.include_paths
-    if paths:
+    paths: object = args.filter_paths if filter_path else args.include_paths
+    if isinstance(paths, str) and paths != "":
         return paths.split(",")
     return []
 
@@ -729,7 +729,7 @@ def parse_args(
     args.include_paths = parse_filter_paths(args, False)
 
     # Verify our json-type output is valid
-    args.json_types = set(args.json_types.split(","))  # type:ignore
+    args.json_types = set(args.json_types.split(","))
     for json_type in args.json_types:
         if json_type not in JSON_OUTPUT_TYPES:
             raise ValueError(f'Error: "{json_type}" is not a valid JSON result output type.')
@@ -763,7 +763,7 @@ class OutputMarkdown(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> None:
@@ -777,7 +777,7 @@ class OutputWiki(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> None:
@@ -798,12 +798,15 @@ class OutputWiki(argparse.Action):
 class FormatterCryticCompile(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         # for i, msg in enumerate(record.msg):
-        if record.msg.startswith("Compilation warnings/errors on "):
-            txt = record.args[1]  # type:ignore
-            txt = txt.split("\n")  # type:ignore
-            txt = [red(x) if "Error" in x else x for x in txt]
-            txt = "\n".join(txt)
-            record.args = (record.args[0], txt)  # type:ignore
+        record_args = record.args
+        if (
+            record.msg.startswith("Compilation warnings/errors on ")
+            and isinstance(record_args, tuple)
+            and len(record_args) > 1
+            and isinstance(record_args[1], str)
+        ):
+            lines = [red(x) if "Error" in x else x for x in record_args[1].split("\n")]
+            record.args = (record_args[0], "\n".join(lines))
         return super().format(record)
 
 
@@ -909,8 +912,8 @@ def main_impl(
     crytic_compile_error.propagate = False
     crytic_compile_error.setLevel(logging.INFO)
 
-    results_detectors: list[dict] = []
-    results_printers: list[Output] = []
+    results_detectors: list[dict[str, Any]] = []
+    results_printers: list[JsonDict] = []
     try:
         filename = args.filename
 
@@ -955,7 +958,7 @@ def main_impl(
             ) = process_all(filename, args, detector_classes, printer_classes)
 
         # Determine if we are outputting JSON
-        if outputting_json or outputting_zip or output_to_sarif:
+        if outputting_json or outputting_zip or outputting_sarif:
             # Add our compilation information to JSON
             if "compilations" in args.json_types:
                 compilation_results = []
@@ -1067,7 +1070,7 @@ def main_impl(
         fail_on_detection = False
 
     # Exit with them appropriate status code
-    if output_error or fail_on_detection:
+    if (output_error is not None and output_error != "") or fail_on_detection:
         sys.exit(-1)
     else:
         sys.exit(0)

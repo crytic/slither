@@ -16,6 +16,7 @@ from slither.core.solidity_types import MappingType, ArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.exceptions import SlitherException
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.slithir.operations import NewContract, TypeConversion, SolidityCall, InternalCall
 from slither.tools.flattening.export.export import (
     Export,
@@ -32,7 +33,7 @@ logger.setLevel(logging.INFO)
 #   - public_to_external: public to external (external-to-public)
 #   - calldata_to_memory: calldata to memory (external-to-public)
 #   - line_removal: remove the line (remove-assert)
-Patch = namedtuple("PatchExternal", ["index", "patch_type"])
+Patch = namedtuple("Patch", ["index", "patch_type"])
 
 
 class Strategy(PythonEnum):
@@ -44,6 +45,14 @@ class Strategy(PythonEnum):
 STRATEGIES_NAMES = ",".join([i.name for i in Strategy])
 
 DEFAULT_EXPORT_PATH = Path("crytic-export/flattening")
+
+
+def _source(element: SourceMapping) -> Source:
+    """Source mapping of a parsed element (always set during parsing)."""
+    source = element.source_mapping
+    if source is None:
+        raise SlitherException(f"{element} has no source mapping")
+    return source
 
 
 class Flattening:
@@ -83,7 +92,7 @@ class Flattening:
 
     def _get_source_code_top_level(self, elems: Sequence[TopLevel]) -> None:
         for elem in elems:
-            self._source_codes_top_level[elem] = elem.source_mapping.content
+            self._source_codes_top_level[elem] = _source(elem).content
 
     def _check_abi_encoder_v2(self):
         """
@@ -103,7 +112,7 @@ class Flattening:
         :param contract:
         :return:
         """
-        src_mapping = contract.source_mapping
+        src_mapping = _source(contract)
         src_bytes = self._compilation_unit.core.source_code[src_mapping.filename.absolute].encode(
             "utf8"
         )
@@ -117,10 +126,9 @@ class Flattening:
                     continue
                 if f.visibility == "external":
                     attributes_start = (
-                        f.parameters_src().source_mapping.start
-                        + f.parameters_src().source_mapping.length
+                        _source(f.parameters_src()).start + _source(f.parameters_src()).length
                     )
-                    attributes_end = f.returns_src().source_mapping.start
+                    attributes_end = _source(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
                     if regex:
@@ -135,9 +143,11 @@ class Flattening:
 
                     for var in f.parameters:
                         if var.location == "calldata":
-                            calldata_start = var.source_mapping.start
-                            calldata_end = calldata_start + var.source_mapping.length
-                            calldata_idx = src_bytes[calldata_start:calldata_end].find(" calldata ")
+                            calldata_start = _source(var).start
+                            calldata_end = calldata_start + _source(var).length
+                            calldata_idx = src_bytes[calldata_start:calldata_end].find(
+                                b" calldata "
+                            )
                             to_patch.append(
                                 Patch(
                                     calldata_start + calldata_idx + 1,
@@ -151,10 +161,9 @@ class Flattening:
                 if f.visibility in ["external", "public"]:
                     visibility = f.visibility
                     attributes_start = (
-                        f.parameters_src().source_mapping["start"]
-                        + f.parameters_src().source_mapping["length"]
+                        _source(f.parameters_src()).start + _source(f.parameters_src()).length
                     )
-                    attributes_end = f.returns_src().source_mapping["start"]
+                    attributes_end = _source(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = (
                         re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
@@ -178,8 +187,8 @@ class Flattening:
         if self._private_to_internal:
             for variable in contract.state_variables_declared:
                 if variable.visibility == "private":
-                    attributes_start = variable.source_mapping.start
-                    attributes_end = attributes_start + variable.source_mapping.length
+                    attributes_start = _source(variable).start
+                    attributes_end = attributes_start + _source(variable).length
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r" private ", attributes)
                     if regex:
@@ -201,7 +210,7 @@ class Flattening:
                         if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
                             "assert(bool)"
                         ):
-                            to_patch.append(Patch(node.source_mapping.start, "line_removal"))
+                            to_patch.append(Patch(_source(node).start, "line_removal"))
                             logger.info(
                                 f"Code commented: {node.expression} ({node.source_mapping})"
                             )
@@ -215,38 +224,18 @@ class Flattening:
             index = patch.index
             index = index - start
             if patch_type == "public_to_external":
-                content = (
-                    content[:index].decode("utf8")
-                    + "public"
-                    + content[index + len("external") :].decode("utf8")
-                )
+                content = content[:index] + b"public" + content[index + len(b"external") :]
             elif patch_type == "external_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("external") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"external") :]
             elif patch_type == "public_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("public") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"public") :]
             elif patch_type == "private_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("private") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"private") :]
             elif patch_type == "calldata_to_memory":
-                content = (
-                    content[:index].decode("utf8")
-                    + "memory"
-                    + content[index + len("calldata") :].decode("utf8")
-                )
+                content = content[:index] + b"memory" + content[index + len(b"calldata") :]
             else:
                 assert patch_type == "line_removal"
-                content = content[:index].decode("utf8") + " // " + content[index:].decode("utf8")
+                content = content[:index] + b" // " + content[index:]
 
         self._source_codes[contract] = content.decode("utf8")
 
@@ -256,7 +245,7 @@ class Flattening:
         :return:
         """
         ret = ""
-        if self._pragma_solidity:
+        if self._pragma_solidity is not None and self._pragma_solidity != "":
             ret += f"pragma solidity {self._pragma_solidity};\n"
         else:
             # TODO support multiple compiler version
@@ -302,9 +291,6 @@ class Flattening:
         list_contract: set[Contract],
         list_top_level: set[TopLevel],
     ):
-        # TODO: investigate why this happen
-        if not isinstance(contract, Contract):
-            return
         if contract.name in exported:
             return
         exported.add(contract.name)
@@ -338,7 +324,11 @@ class Flattening:
 
         for s in contract.structures:
             for elem in s.elems.values():
-                self._export_from_type(elem.type, contract, exported, list_contract, list_top_level)
+                elem_type = elem.type
+                if isinstance(elem_type, Type):
+                    self._export_from_type(
+                        elem_type, contract, exported, list_contract, list_top_level
+                    )
 
         # Find all convert and "new" operation that can lead to use an external contract
         for f in contract.functions_declared:
@@ -467,7 +457,7 @@ class Flattening:
                 exports = self._export_most_derived()
             elif strategy == Strategy.OneFile:
                 exports = self._export_all()
-            elif strategy == Strategy.LocalImport:
+            else:  # Strategy.LocalImport
                 exports = self._export_with_import()
         else:
             contracts = self._compilation_unit.get_contract_from_name(target)
@@ -478,11 +468,12 @@ class Flattening:
             for contract in contracts:
                 exports.append(self._export_contract_with_inheritance(contract))
 
-        if json:
+        if json is not None and json != "":
             export_as_json(exports, json)
 
-        elif zip:
-            save_to_zip(exports, zip, zip_type)
+        elif zip is not None and zip != "":
+            # save_to_zip falls back to lzma for an unknown type
+            save_to_zip(exports, zip, zip_type if zip_type is not None else "lzma")
 
         else:
             save_to_disk(exports)

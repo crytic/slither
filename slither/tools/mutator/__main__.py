@@ -31,7 +31,24 @@ logger.setLevel(logging.INFO)
 ###################################################################################
 
 
-def parse_args() -> argparse.Namespace:
+class MutateArgs(argparse.Namespace):
+    """Typed view of the slither-mutate arguments (crytic-compile's options are only forwarded)"""
+
+    codebase: str
+    test_cmd: str | None
+    test_dir: str | None
+    ignore_dirs: str | None
+    timeout: str | None
+    output_dir: str | None
+    solc_remaps: str | None
+    verbose: bool
+    mutators_to_run: str | None
+    contract_names: str | None
+    target_functions: str | None
+    comprehensive: bool
+
+
+def parse_args() -> MutateArgs:
     """
     Parse the underlying arguments for the program.
     Returns: The arguments for the program.
@@ -110,21 +127,17 @@ def parse_args() -> argparse.Namespace:
         parser.print_help(sys.stderr)
         sys.exit(1)
 
-    return parser.parse_args()
+    return parser.parse_args(namespace=MutateArgs())
 
 
 def _get_mutators(mutators_list: list[str] | None) -> list[type[AbstractMutator]]:
-    detectors_ = [getattr(all_mutators, name) for name in dir(all_mutators)]
-    if mutators_list is not None:
-        detectors = [
-            c
-            for c in detectors_
-            if inspect.isclass(c)
-            and issubclass(c, AbstractMutator)
-            and str(c.NAME) in mutators_list
-        ]
-    else:
-        detectors = [c for c in detectors_ if inspect.isclass(c) and issubclass(c, AbstractMutator)]
+    detectors: list[type[AbstractMutator]] = []
+    for name in dir(all_mutators):
+        c: object = getattr(all_mutators, name)
+        if not (inspect.isclass(c) and issubclass(c, AbstractMutator)):
+            continue
+        if mutators_list is None or str(c.NAME) in mutators_list:
+            detectors.append(c)
     return detectors
 
 
@@ -203,29 +216,36 @@ def main() -> None:
     args = parse_args()
 
     # arguments
+    if args.test_cmd is None:
+        logger.error(red("--test-cmd is required"))
+        sys.exit(1)
     test_command: str = args.test_cmd
     test_directory: str | None = args.test_dir
     paths_to_ignore: str | None = args.ignore_dirs
     output_dir: str | None = args.output_dir
-    timeout: int | None = args.timeout
+    timeout_arg: str | None = args.timeout
     solc_remappings: str | None = args.solc_remaps
-    verbose: bool | None = args.verbose
-    mutators_to_run: list[str] | None = args.mutators_to_run
-    comprehensive_flag: bool | None = args.comprehensive
+    verbose: bool = args.verbose
+    mutators_to_run: list[str] | None = (
+        [name.strip() for name in args.mutators_to_run.split(",")]
+        if args.mutators_to_run is not None
+        else None
+    )
+    comprehensive_flag: bool = args.comprehensive
 
     logger.info(blue(f"Starting mutation campaign in {args.codebase}"))
 
-    if paths_to_ignore:
+    if paths_to_ignore is not None and paths_to_ignore != "":
         paths_to_ignore_list = paths_to_ignore.strip("][").split(",")
     else:
         paths_to_ignore_list = []
 
     contract_names: list[str] = []
-    if args.contract_names:
+    if args.contract_names is not None and args.contract_names != "":
         contract_names = args.contract_names.split(",")
 
     target_selectors: set[int] | None = None
-    if args.target_functions:
+    if args.target_functions is not None and args.target_functions != "":
         target_selectors = parse_target_selectors(args.target_functions)
 
     # get all the contracts as a list from given codebase
@@ -271,10 +291,10 @@ def main() -> None:
 
     # set default timeout
     # default to twice as long as it usually takes to run the test suite
-    if timeout is None:
+    if timeout_arg is None:
         timeout = int(elapsed_time * 2)
     else:
-        timeout = int(timeout)
+        timeout = int(timeout_arg)
         if timeout < elapsed_time:
             logger.info(
                 red(
@@ -339,7 +359,7 @@ def main() -> None:
 
                 # Validate target selectors and collect target modifiers
                 target_modifiers: set[str] | None = None
-                if target_selectors:
+                if target_selectors is not None and len(target_selectors) > 0:
                     from slither.utils.function import get_function_id
 
                     matching_functions = []

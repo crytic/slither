@@ -122,7 +122,7 @@ def test_run_test(caplog):
 
 def test_run_tests_timeout(caplog, monkeypatch):
     def mock_run(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs["timeout"])
 
     monkeypatch.setattr(subprocess, "run", mock_run)
 

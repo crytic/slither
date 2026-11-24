@@ -3,6 +3,7 @@ Module detecting dead code
 """
 
 from slither.core.declarations import Function, FunctionContract
+from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -39,9 +40,9 @@ contract Contract{
     WIKI_RECOMMENDATION = "Remove unused functions."
 
     def _detect(self) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
-        functions_used = set()
+        functions_used: set[str] = set()
         for contract in self.compilation_unit.contracts_derived:
             all_functionss_called = [
                 f.all_internal_calls() for f in contract.functions_entry_points
@@ -53,7 +54,7 @@ contract Contract{
                 f.canonical_name for f in all_functions_called if isinstance(f, Function)
             }
             all_libss_called = [f.all_library_calls() for f in contract.functions_entry_points]
-            all_libs_called: list[Function] = [
+            all_libs_called: list[Function | Variable | None] = [
                 item.function for sublist in all_libss_called for item in sublist
             ]
             functions_used |= {f.canonical_name for f in all_libs_called if isinstance(f, Function)}

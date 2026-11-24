@@ -1,25 +1,14 @@
-from typing import Union, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types.type import Type
-
-if TYPE_CHECKING:
-    from slither.core.expressions.call_expression import CallExpression
-    from slither.core.expressions.identifier import Identifier
-    from slither.core.expressions.literal import Literal
-    from slither.core.expressions.member_access import MemberAccess
-    from slither.core.solidity_types.elementary_type import ElementaryType
-    from slither.core.solidity_types.type_alias import TypeAliasContract
-    from slither.core.solidity_types.user_defined_type import UserDefinedType
 
 
 class TypeConversion(Expression):
     def __init__(
         self,
-        expression: Union[
-            "MemberAccess", "Literal", "CallExpression", "TypeConversion", "Identifier"
-        ],
-        expression_type: Union["ElementaryType", "UserDefinedType", "TypeAliasContract"],
+        expression: Expression,
+        expression_type: Type,
     ) -> None:
         super().__init__()
         assert isinstance(expression, Expression)

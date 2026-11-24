@@ -1,16 +1,13 @@
 from slither.core.declarations import Function
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgument, CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
 
 from slither.slithir.variables.constant import Constant
-from slither.core.variables.local_variable import LocalVariable
-from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.temporary import TemporaryVariable
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 from slither.slithir.variables.tuple import TupleVariable
-from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 
 
 class LowLevelCall(Call, OperationWithLValue):
@@ -23,7 +20,8 @@ class LowLevelCall(Call, OperationWithLValue):
         destination: Variable | SolidityVariable,
         function_name: Constant,
         nbr_arguments: int,
-        result: TupleVariable | TupleVariableSSA,
+        # TemporaryVariable for solc < 0.5, where low level calls only return a bool
+        result: LVALUE,
         type_call: str,
     ) -> None:
         assert isinstance(destination, (Variable, SolidityVariable))
@@ -34,46 +32,38 @@ class LowLevelCall(Call, OperationWithLValue):
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
-        self._callid = None  # only used if gas/value != 0
 
-        self._call_value = None
-        self._call_gas = None
-
-    @property
-    def call_id(self):
-        return self._callid
-
-    @call_id.setter
-    def call_id(self, c):
-        self._callid = c
+        self._call_value: Variable | SolidityVariable | None = None
+        self._call_gas: Variable | SolidityVariable | None = None
 
     @property
-    def call_value(self):
+    def call_value(self) -> Variable | SolidityVariable | None:
         return self._call_value
 
     @call_value.setter
-    def call_value(self, v):
+    def call_value(self, v: Variable | SolidityVariable | None) -> None:
         self._call_value = v
 
     @property
-    def call_gas(self):
+    def call_gas(self) -> Variable | SolidityVariable | None:
         return self._call_gas
 
     @call_gas.setter
-    def call_gas(self, v):
+    def call_gas(self, v: Variable | SolidityVariable | None) -> None:
         self._call_gas = v
 
     @property
-    def read(
-        self,
-    ) -> list[
-        LocalIRVariable | Constant | LocalVariable | TemporaryVariableSSA | TemporaryVariable
-    ]:
-        all_read = [self.destination, self.call_gas, self.call_value] + self.arguments
+    def read(self) -> list[CallArgumentValue]:
+        all_read: list[CallArgument | None] = [
+            self.destination,
+            self.call_gas,
+            self.call_value,
+            *self.arguments,
+        ]
         # remove None
-        return self._unroll([x for x in all_read if x])
+        return self._unroll([x for x in all_read if x is not None])
 
-    def can_reenter(self, _callstack: list[Function | Variable] | None = None) -> bool:
+    def can_reenter(self, callstack: list[Function | Variable] | None = None) -> bool:
         """
         Must be called after slithIR analysis pass
         :return: bool
@@ -90,9 +80,7 @@ class LowLevelCall(Call, OperationWithLValue):
         return self._call_value is not None
 
     @property
-    def destination(
-        self,
-    ) -> Variable | SolidityVariable:
+    def destination(self) -> Variable | SolidityVariable:
         return self._destination
 
     @property
@@ -107,7 +95,7 @@ class LowLevelCall(Call, OperationWithLValue):
     def type_call(self) -> str:
         return self._type_call
 
-    def __str__(self):
+    def __str__(self) -> str:
         value = ""
         gas = ""
         if self.call_value:
@@ -117,14 +105,16 @@ class LowLevelCall(Call, OperationWithLValue):
         arguments = []
         if self.arguments:
             arguments = self.arguments
-        return_type = self.lvalue.type
+        lvalue = self.lvalue
+        assert lvalue is not None
+        return_type = lvalue.type
 
-        if return_type and isinstance(return_type, list):
+        if isinstance(return_type, list) and return_type:
             return_type = ",".join(str(x) for x in return_type)
 
         txt = "{}({}) = LOW_LEVEL_CALL, dest:{}, function:{}, arguments:{} {} {}"
         return txt.format(
-            self.lvalue,
+            lvalue,
             return_type,
             self.destination,
             self.function_name,

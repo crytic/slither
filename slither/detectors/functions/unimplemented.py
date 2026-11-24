@@ -64,7 +64,7 @@ All unimplemented functions must be implemented on a contract that is meant to b
     WIKI_RECOMMENDATION = "Implement all unimplemented functions in any contract you intend to use directly (not simply inherit from)."
 
     @staticmethod
-    def _match_state_variable(contract: Contract, f: FunctionContract) -> bool:
+    def _match_state_variable(contract: Contract, f: Function) -> bool:
         return any(s.full_name == f.full_name for s in contract.state_variables)
 
     def _detect_unimplemented_function(self, contract: Contract) -> set[Function]:
@@ -80,10 +80,8 @@ All unimplemented functions must be implemented on a contract that is meant to b
 
         # Populate our unimplemented functions set with any functions not implemented in this contract, excluding the
         # fallback function and constructor.
-        unimplemented = set()
+        unimplemented: set[Function] = set()
         for f in contract.all_functions_called:
-            if not isinstance(f, Function):
-                continue
             if (
                 not f.is_implemented
                 and not f.is_constructor

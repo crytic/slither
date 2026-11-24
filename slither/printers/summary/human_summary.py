@@ -3,10 +3,11 @@ Module printing summary of the contract
 """
 
 import logging
+from typing import Any
 
 from slither.core.declarations import SolidityFunction, Function
 from slither.core.variables.state_variable import StateVariable
-from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.abstract_printer import AbstractPrinter, source_of
 from slither.printers.summary.loc import compute_loc_metrics
 from slither.slithir.operations import (
     LowLevelCall,
@@ -71,7 +72,7 @@ class PrinterHumanSummary(AbstractPrinter):
 
         return txt
 
-    def _get_detectors_result(self) -> tuple[list[dict], int, int, int, int, int]:
+    def _get_detectors_result(self) -> tuple[list[dict[str, Any]], int, int, int, int, int]:
         # disable detectors logger
         logger = logging.getLogger("Detectors")
         logger.setLevel(logging.ERROR)
@@ -115,7 +116,9 @@ class PrinterHumanSummary(AbstractPrinter):
             len(issues_high),
         )
 
-    def get_detectors_result(self) -> tuple[str, list[dict], int, int, int, int, int]:
+    def get_detectors_result(
+        self,
+    ) -> tuple[str, list[dict[str, Any]], int, int, int, int, int]:
         (
             all_results,
             optimization,
@@ -124,17 +127,17 @@ class PrinterHumanSummary(AbstractPrinter):
             medium,
             high,
         ) = self._get_detectors_result()
-        txt = f"Number of optimization issues: {green(optimization)}\n"
-        txt += f"Number of informational issues: {green(informational)}\n"
-        txt += f"Number of low issues: {green(low)}\n"
+        txt = f"Number of optimization issues: {green(str(optimization))}\n"
+        txt += f"Number of informational issues: {green(str(informational))}\n"
+        txt += f"Number of low issues: {green(str(low))}\n"
         if medium > 0:
-            txt += f"Number of medium issues: {yellow(medium)}\n"
+            txt += f"Number of medium issues: {yellow(str(medium))}\n"
         else:
-            txt += f"Number of medium issues: {green(medium)}\n"
+            txt += f"Number of medium issues: {green(str(medium))}\n"
         if high > 0:
-            txt += f"Number of high issues: {red(high)}\n"
+            txt += f"Number of high issues: {red(str(high))}\n"
         else:
-            txt += f"Number of high issues: {green(high)}\n\n"
+            txt += f"Number of high issues: {green(str(high))}\n\n"
 
         return txt, all_results, optimization, informational, low, medium, high
 
@@ -170,7 +173,9 @@ class PrinterHumanSummary(AbstractPrinter):
                 for node in function.nodes:
                     if node.type == NodeType.ASSEMBLY:
                         inline_asm = node.inline_asm
-                        if inline_asm:
+                        # Only legacy-AST assembly is kept as source text (the Yul AST is
+                        # converted to nodes instead)
+                        if isinstance(inline_asm, str):
                             total_asm_lines += len(inline_asm.splitlines())
         return total_asm_lines
 
@@ -189,7 +194,7 @@ class PrinterHumanSummary(AbstractPrinter):
         libraries = []
         for contract in self.contracts:
             lib = is_standard_library(contract)
-            if lib:
+            if lib is not None:
                 libraries.append(lib)
 
         return libraries
@@ -214,10 +219,7 @@ class PrinterHumanSummary(AbstractPrinter):
 
         for compilation_unit in self.slither.compilation_units:
             for pragma in compilation_unit.pragma_directives:
-                if (
-                    pragma.source_mapping.filename.absolute
-                    == contract.source_mapping.filename.absolute
-                ):
+                if source_of(pragma).filename.absolute == contract.source_mapping.filename.absolute:
                     if pragma.is_abi_encoder_v2:
                         use_abi_encoder = True
 
@@ -278,7 +280,7 @@ class PrinterHumanSummary(AbstractPrinter):
             txt += f"Number of contracts in tests       : {number_contracts_tests}\n"
         return txt
 
-    def _get_number_lines(self, txt: str, results: dict) -> tuple[str, dict]:
+    def _get_number_lines(self, txt: str, results: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         loc = compute_loc_metrics(self.slither)
         txt += "Source lines of code (SLOC) in source files: "
         txt += f"{loc.src.sloc}\n"
@@ -295,17 +297,17 @@ class PrinterHumanSummary(AbstractPrinter):
         results["number_lines_assembly"] = total_asm_lines
         return txt, results
 
-    def output(self, _filename):
+    def output(self, filename: str) -> output.Output:
         """
-        _filename is not used
+        filename is not used
             Args:
-                _filename(string)
+                filename(string)
         """
 
         txt = "\n"
         txt += self._compilation_type()
 
-        results = {
+        results: dict[str, Any] = {
             "contracts": {"elements": []},
             "number_lines": 0,
             "number_lines_in_dependencies": 0,

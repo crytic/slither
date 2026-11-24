@@ -6,6 +6,7 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 """
 
 from collections import defaultdict
+from typing import TypeVar
 
 from slither.analyses.storage_pointer.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
@@ -18,20 +19,28 @@ from slither.slithir.utils.try_catch import try_call
 from slither.utils.output import Output
 
 
-def union_dict(d1: dict, d2: dict) -> dict:
+_K = TypeVar("_K")
+_V = TypeVar("_V")
+
+# A high level call reading a custom value (e.g. balanceOf), or an internal call to a function
+# containing such a high level call
+CustomCall = HighLevelCall | InternalCall
+
+
+def union_dict(d1: dict[_K, set[_V]], d2: dict[_K, set[_V]]) -> defaultdict[_K, set[_V]]:
     d3 = {k: d1.get(k, set()) | d2.get(k, set()) for k in set(list(d1.keys()) + list(d2.keys()))}
     return defaultdict(set, d3)
 
 
-def dict_are_equal(d1: dict, d2: dict) -> bool:
+def dict_are_equal(d1: dict[_K, set[_V]], d2: dict[_K, set[_V]]) -> bool:
     if set(d1.keys()) != set(d2.keys()):
         return False
     return all(set(d1[k]) == set(d2[k]) for k in d1)
 
 
 def is_subset(
-    new_info: dict,
-    old_info: dict,
+    new_info: dict[_K, set[_V]],
+    old_info: dict[_K, set[_V]],
 ) -> bool:
     for k in new_info:
         if k not in old_info:
@@ -41,7 +50,7 @@ def is_subset(
     return True
 
 
-def to_hashable(d: dict[Node, set[Node]]) -> tuple:
+def to_hashable(d: dict[Node, set[Node]]) -> tuple[tuple[Node, tuple[Node, ...]], ...]:
     list_tuple = [(k, tuple(sorted(values, key=lambda x: x.node_id))) for k, values in d.items()]
     return tuple(sorted(list_tuple, key=lambda x: x[0].node_id))
 
@@ -56,8 +65,8 @@ class AbstractState:
         self._calls: dict[Node, set[Node]] = defaultdict(set)
         self._reads: dict[Variable, set[Node]] = defaultdict(set)
         self._reads_prior_calls: dict[Node, set[Variable]] = defaultdict(set)
-        self._high_level_custom_calls: dict[HighLevelCall, set[Node]] = defaultdict(set)
-        self._high_level_custom_calls_prior_calls: dict[Node, set[HighLevelCall]] = defaultdict(set)
+        self._high_level_custom_calls: dict[CustomCall, set[Node]] = defaultdict(set)
+        self._high_level_custom_calls_prior_calls: dict[Node, set[CustomCall]] = defaultdict(set)
         self._events: dict[EventCall, set[Node]] = defaultdict(set)
         self._written: dict[Variable, set[Node]] = defaultdict(set)
 
@@ -102,15 +111,15 @@ class AbstractState:
         return self._reads_prior_calls
 
     @property
-    def high_level_custom_calls(self) -> dict[HighLevelCall, set[Node]]:
+    def high_level_custom_calls(self) -> dict[CustomCall, set[Node]]:
         """
-        Return the dictionary HighLevelCall -> Node call
+        Return the dictionary HighLevelCall (or InternalCall containing it) -> Node call
         :return:
         """
         return self._high_level_custom_calls
 
     @property
-    def high_level_custom_calls_prior_calls(self) -> dict[Node, set[HighLevelCall]]:
+    def high_level_custom_calls_prior_calls(self) -> dict[Node, set[CustomCall]]:
         """
         Return the dictionary Node -> HighLevelCall before any call
         :return:
@@ -209,7 +218,7 @@ class AbstractState:
             if isinstance(ir, InternalCall):
                 function = ir.function
                 if isinstance(function, Function):
-                    for irr in ir.function.all_slithir_operations():
+                    for irr in function.all_slithir_operations():
                         if isinstance(irr, HighLevelCall) and detector.custom_read_high_level_call(
                             irr
                         ):
@@ -288,7 +297,7 @@ class Reentrancy(AbstractDetector):
         return isinstance(ir, Call) and ir.can_send_eth()
 
     @staticmethod
-    def custom_read_high_level_call(_: HighLevelCall) -> bool:
+    def custom_read_high_level_call(_: HighLevelCall, /) -> bool:
         """
         Allow to detect custom HighLevelCall, a reentrancy detector should override this if needed
         """

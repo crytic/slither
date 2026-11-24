@@ -1,13 +1,15 @@
 import logging
+from typing import Any
 
 from slither.core.declarations import Contract
 from slither.slithir.operations import EventCall
+from slither.tools.erc_conformance.erc.ercs import event_argument_type
 from slither.utils import output
 
 logger = logging.getLogger("Slither-conformance")
 
 
-def events_safeBatchTransferFrom(contract: Contract, ret: dict[str, list]) -> None:
+def events_safeBatchTransferFrom(contract: Contract, ret: dict[str, list[dict[str, Any]]]) -> None:
     function = contract.get_function_from_signature(
         "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)"
     )
@@ -29,7 +31,7 @@ def events_safeBatchTransferFrom(contract: Contract, ret: dict[str, list]) -> No
             for ir in function.all_slithir_operations():
                 if isinstance(ir, EventCall) and ir.name == event["name"]:
                     event_counter_name += 1
-                    if event["parameters"] == [str(a.type) for a in ir.arguments]:
+                    if event["parameters"] == [event_argument_type(a) for a in ir.arguments]:
                         event_counter_parameters += 1
     if event_counter_parameters == 1 and event_counter_name == 1:
         txt = "[✓] safeBatchTransferFrom emit TransferSingle or TransferBatch"
@@ -46,8 +48,8 @@ def events_safeBatchTransferFrom(contract: Contract, ret: dict[str, list]) -> No
 
 
 def check_erc1155(
-    contract: Contract, ret: dict[str, list], explored: bool | None = None
-) -> dict[str, list]:
+    contract: Contract, ret: dict[str, list[dict[str, Any]]], explored: set[Contract] | None = None
+) -> dict[str, list[dict[str, Any]]]:
     if explored is None:
         explored = set()
 

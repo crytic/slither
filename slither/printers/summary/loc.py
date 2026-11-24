@@ -23,7 +23,7 @@ class LocPrinter(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#loc"
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         # compute loc metrics
         loc = compute_loc_metrics(self.slither)
 

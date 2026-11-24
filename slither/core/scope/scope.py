@@ -14,10 +14,12 @@ from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.solidity_types import TypeAlias
 from slither.core.variables.top_level_variable import TopLevelVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.core.declarations.structure_contract import StructureContract
 from slither.slithir.variables import Constant
 
 
-def _dict_contain(d1: dict, d2: dict) -> bool:
+def _dict_contain(d1: dict[Any, Any], d2: dict[Any, Any]) -> bool:
     """
     Return true if d1 is included in d2
     """
@@ -45,8 +47,9 @@ class FileScope:
         self.using_for_directives: set[UsingForTopLevel] = set()
         self.imports: set[Import] = set()
         self.pragmas: set[Pragma] = set()
-        self.structures: dict[str, StructureTopLevel] = {}
-        self.variables: dict[str, TopLevelVariable] = {}
+        # The vyper parser also stores contract structures/state variables (for interfaces)
+        self.structures: dict[str, StructureTopLevel | StructureContract] = {}
+        self.variables: dict[str, TopLevelVariable | StateVariable] = {}
 
         # Renamed created by import
         # import A as B
@@ -203,7 +206,7 @@ class FileScope:
         Returns:
 
         """
-        getter: Callable[[SourceUnit], dict[str, list[str]]] = lambda x: x.abis
+        getter: Callable[[SourceUnit], dict[str, Any]] = lambda x: x.abis
         return self._generic_source_unit_getter(
             crytic_compile_compilation_unit, contract_name, getter
         )

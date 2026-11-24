@@ -1,6 +1,6 @@
 import logging
 from enum import Enum
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING, Union
 
 from slither.core.expressions.expression import Expression
 from slither.core.exceptions import SlitherCoreError
@@ -83,7 +83,7 @@ class AssignmentOperation(Expression):
         left_expression: Expression,
         right_expression: Expression,
         expression_type: AssignmentOperationType,
-        expression_return_type: Optional["Type"],
+        expression_return_type: Union["Type", str, None],
     ) -> None:
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
@@ -91,14 +91,15 @@ class AssignmentOperation(Expression):
         left_expression.set_lvalue()
         self._expressions = [left_expression, right_expression]
         self._type: AssignmentOperationType = expression_type
-        self._expression_return_type: Type | None = expression_return_type
+        # Type from the node parsers, typeString (str) from the solc/yul AST parsers
+        self._expression_return_type: Type | str | None = expression_return_type
 
     @property
     def expressions(self) -> list[Expression]:
         return self._expressions
 
     @property
-    def expression_return_type(self) -> Optional["Type"]:
+    def expression_return_type(self) -> Union["Type", str, None]:
         return self._expression_return_type
 
     @property

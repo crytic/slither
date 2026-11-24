@@ -2,7 +2,8 @@
 Compute the data dependency between all the SSA variables
 """
 
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
@@ -19,9 +20,9 @@ from slither.core.declarations.solidity_import_placeholder import SolidityImport
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import Index, OperationWithLValue, InternalCall, Operation
-from slither.slithir.utils.utils import LVALUE
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -31,7 +32,6 @@ from slither.slithir.variables import (
     TemporaryVariableSSA,
     TupleVariableSSA,
 )
-from slither.slithir.variables.variable import SlithIRVariable
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -51,6 +51,13 @@ SUPPORTED_TYPES = Variable | SolidityVariable
 # The deps propagation for top level elements is also not working as expected
 Context_types_API = Contract | Function | Node
 Context_types = Contract | Function
+
+
+def _get_deps(context: Context_types, key: str) -> dict[Variable, set[Variable]]:
+    """
+    Dependencies stored in the (untyped) analysis context of the contract/function
+    """
+    return cast("dict[Variable, set[Variable]]", context.context[key])
 
 
 def is_dependent(
@@ -221,8 +228,8 @@ def get_dependencies(
         context = func.contract if isinstance(func, FunctionContract) else func
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
-        return context.context[KEY_NON_SSA_UNPROTECTED].get(variable, set())
-    return context.context[KEY_NON_SSA].get(variable, set())
+        return _get_deps(context, KEY_NON_SSA_UNPROTECTED).get(variable, set())
+    return _get_deps(context, KEY_NON_SSA).get(variable, set())
 
 
 def get_all_dependencies(
@@ -243,8 +250,8 @@ def get_all_dependencies(
         context = func.contract if isinstance(func, FunctionContract) else func
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
-        return context.context[KEY_NON_SSA_UNPROTECTED]
-    return context.context[KEY_NON_SSA]
+        return _get_deps(context, KEY_NON_SSA_UNPROTECTED)
+    return _get_deps(context, KEY_NON_SSA)
 
 
 def get_dependencies_ssa(
@@ -268,8 +275,8 @@ def get_dependencies_ssa(
         context = func.contract if isinstance(func, FunctionContract) else func
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
-        return context.context[KEY_SSA_UNPROTECTED].get(variable, set())
-    return context.context[KEY_SSA].get(variable, set())
+        return _get_deps(context, KEY_SSA_UNPROTECTED).get(variable, set())
+    return _get_deps(context, KEY_SSA).get(variable, set())
 
 
 def get_all_dependencies_ssa(
@@ -290,8 +297,8 @@ def get_all_dependencies_ssa(
         context = func.contract if isinstance(func, FunctionContract) else func
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
-        return context.context[KEY_SSA_UNPROTECTED]
-    return context.context[KEY_SSA]
+        return _get_deps(context, KEY_SSA_UNPROTECTED)
+    return _get_deps(context, KEY_SSA)
 
 
 # endregion
@@ -464,7 +471,7 @@ def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_prote
         function.context[KEY_SSA][lvalue] = set()
         if not is_protected:
             function.context[KEY_SSA_UNPROTECTED][lvalue] = set()
-    read: list[LVALUE | SolidityVariableComposed] | list[SlithIRVariable]
+    read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
     elif isinstance(ir, InternalCall) and ir.function:

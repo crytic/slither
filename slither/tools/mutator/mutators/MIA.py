@@ -1,6 +1,6 @@
 from slither.core.cfg.node import NodeType
-from slither.tools.mutator.utils.patch import create_patch_with_line
-from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
+from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
+from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator, source_of
 from slither.core.expressions.unary_operation import UnaryOperationType, UnaryOperation
 
 
@@ -8,20 +8,20 @@ class MIA(AbstractMutator):
     NAME = "MIA"
     HELP = '"if" construct around statement'
 
-    def _mutate(self) -> dict:
-        result: dict = {}
+    def _mutate(self) -> MutationResult:
+        result: MutationResult = {}
         for function in self.contract.functions_and_modifiers_declared:
             if not self.should_mutate_function(function):
                 continue
             for node in function.nodes:
                 if not self.should_mutate_node(node):
                     continue
-                if node.type == NodeType.IF:
+                if node.type == NodeType.IF and node.expression is not None:
                     # Get the string
-                    start = node.expression.source_mapping.start
-                    stop = start + node.expression.source_mapping.length
-                    old_str = node.source_mapping.content
-                    line_no = node.source_mapping.lines
+                    start = source_of(node.expression).start
+                    stop = start + source_of(node.expression).length
+                    old_str = source_of(node).content
+                    line_no = source_of(node).lines
                     # Replace the expression with true and false
                     for value in ["true", "false"]:
                         new_str = value

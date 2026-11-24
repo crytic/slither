@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from slither.core.declarations import Contract, FunctionContract
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.slithir.operations import HighLevelCall, InternalCall
+from slither.slithir.operations import HighLevelCall, InternalCall, SolidityCall
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.variables.variable import Variable
 from slither.printers.abstract_printer import AbstractPrinter
@@ -38,7 +38,7 @@ def _solidity_function_node(solidity_function: SolidityFunction) -> str:
 
 
 # return unique id for top level function to use as node name
-def _toplevel_function_node(function: FunctionTopLevel) -> str:
+def _toplevel_function_node(function: Function) -> str:
     return f"toplevel_{function.full_name}"
 
 
@@ -60,7 +60,7 @@ def _node(node: str, label: str | None = None) -> str:
 def _process_internal_call(
     contract: Contract | None,
     function: Function,
-    internal_call: InternalCall,
+    internal_call: InternalCall | SolidityCall,
     contract_calls: dict[Contract, set[str]],
     solidity_functions: set[str],
     solidity_calls: set[str],
@@ -68,7 +68,8 @@ def _process_internal_call(
     toplevel_calls: set[str],
 ) -> None:
     # Determine the caller's node
-    if isinstance(function, FunctionTopLevel):
+    # contract is None only for top-level functions (see _process_functions)
+    if isinstance(function, FunctionTopLevel) or contract is None:
         caller_node = _toplevel_function_node(function)
     else:
         caller_node = _function_node(contract, function)
@@ -82,7 +83,7 @@ def _process_internal_call(
             ),
         )
         toplevel_calls.add(_edge(caller_node, _toplevel_function_node(internal_call.function)))
-    elif isinstance(internal_call.function, FunctionContract):
+    elif isinstance(internal_call.function, FunctionContract) and contract is not None:
         # Call to a contract function
         contract_calls[contract].add(
             _edge(
@@ -162,7 +163,7 @@ def _process_external_call(
 ) -> None:
     external_contract, ir = external_call
 
-    if external_contract not in all_contracts:
+    if external_contract not in all_contracts or ir.function is None:
         return
 
     # add variable as node to respective contract
@@ -198,11 +199,10 @@ def _process_function(
         toplevel_functions.add(
             _node(_toplevel_function_node(function), function.full_name),
         )
-    else:
+    elif contract is not None:
         # Use full_name as label to distinguish overloaded functions
-        label = function.full_name if isinstance(function, Function) else function.name
         contract_functions[contract].add(
-            _node(_function_node(contract, function), label),
+            _node(_function_node(contract, function), function.full_name),
         )
 
     for internal_call in function.internal_calls:

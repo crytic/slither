@@ -4,7 +4,10 @@ Cheatcode printer
 This printer prints the usage of cheatcode in the code.
 """
 
-from slither.printers.abstract_printer import AbstractPrinter
+from slither.core.declarations import FunctionContract
+from slither.core.expressions import Literal
+from slither.core.variables.state_variable import StateVariable
+from slither.printers.abstract_printer import AbstractPrinter, source_of
 from slither.slithir.operations import HighLevelCall
 from slither.utils import output
 
@@ -31,11 +34,8 @@ class CheatcodePrinter(AbstractPrinter):
             # Check that the IS_TEST variable is set. (Only works for Foundry)
             is_test_var = contract.variables_as_dict.get("IS_TEST", None)
             is_test = False
-            if is_test_var is not None:
-                try:
-                    is_test = is_test_var.expression.value == "true"
-                except AttributeError:
-                    pass
+            if is_test_var is not None and isinstance(is_test_var.expression, Literal):
+                is_test = is_test_var.expression.value == "true"
 
             if not is_test:
                 continue
@@ -49,18 +49,19 @@ class CheatcodePrinter(AbstractPrinter):
                     for op in node.all_slithir_operations():
                         if (
                             isinstance(op, HighLevelCall)
+                            and isinstance(op.function, (FunctionContract, StateVariable))
                             and op.function.contract == vm
                             and op.function.visibility == "external"
                         ):
                             found_function = True
                             function_info += (
-                                f"\t\t{op.function.name} - ({node.source_mapping.to_detailed_str()})\n"
+                                f"\t\t{op.function.name} - ({source_of(node).to_detailed_str()})\n"
                                 f"\t\t{node.expression}\n\n"
                             )
 
                 if found_function:
                     if found_contract is False:
-                        contract_info = f"{contract} ({contract.source_mapping.filename.short})\n"
+                        contract_info = f"{contract} ({source_of(contract).filename.short})\n"
                         found_contract = True
 
                     contract_info += function_info

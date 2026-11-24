@@ -7,6 +7,7 @@ from typing import Optional, TYPE_CHECKING, Union
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
     from slither.core.expressions.expression import Expression
@@ -18,7 +19,7 @@ class Variable(SourceMapping):
         super().__init__()
         self._name: str | None = None
         self._initial_expression: Expression | None = None
-        self._type: list | Type | Function | str | None = None
+        self._type: Type | list[Type] | Function | None = None
         self._initialized: bool | None = None
         self._visibility: str | None = None
         self._is_constant = False
@@ -65,7 +66,7 @@ class Variable(SourceMapping):
         """
         boolean: True if the variable is not initialized
         """
-        return not self._initialized
+        return self._initialized is not True
 
     @property
     def name(self) -> str | None:
@@ -79,7 +80,7 @@ class Variable(SourceMapping):
         self._name = name
 
     @property
-    def type(self) -> Union[list, Type, "Function", str] | None:
+    def type(self) -> Union[Type, list[Type], "Function"] | None:
         return self._type
 
     @type.setter
@@ -122,11 +123,16 @@ class Variable(SourceMapping):
     def visibility(self, v: str) -> None:
         self._visibility = v
 
-    def set_type(self, t: Union[list, Type, "Function", str] | None) -> None:
+    def set_type(self, t: Union[Type, list[Type], "Function", str] | None) -> None:
+        """
+        A Function type is used by slithIR to track function selectors (this.f, C.f)
+        """
+        from slither.core.declarations import Function
+
         if isinstance(t, str):
             self._type = ElementaryType(t)
             return
-        assert isinstance(t, (Type, list)) or t is None
+        assert isinstance(t, (Type, list, Function)) or t is None
         self._type = t
 
     @property
@@ -160,10 +166,13 @@ class Variable(SourceMapping):
             export_return_type_from_variable,
         )
 
+        name = self.name
+        if name is None:
+            raise SlitherException(f"Variable without a name has no signature: {self}")
         return (
-            self.name,
-            [str(x) for x in export_nested_types_from_variable(self)],  # type: ignore
-            [str(x) for x in export_return_type_from_variable(self)],  # type: ignore
+            name,
+            [str(x) for x in export_nested_types_from_variable(self)],
+            [str(x) for x in export_return_type_from_variable(self)],
         )
 
     @property

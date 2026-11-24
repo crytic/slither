@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from slither.utils.colors import bold
 from slither.core.declarations import Contract
 from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
-from slither.utils.martin import MartinMetrics
+from slither.utils.martin import MartinContractMetrics, MartinMetrics
 from slither.slithir.operations.high_level_call import HighLevelCall
 
 
@@ -85,10 +85,10 @@ class CKContractMetrics:
     contract: Contract
 
     # Used to calculate CBO - should be passed in as a constructor arg
-    martin_metrics: dict
+    martin_metrics: dict[str, MartinContractMetrics]
 
     # Used to calculate NOC
-    dependents: dict
+    dependents: dict[str, set[str]]
 
     state_variables: int = 0
     constants: int = 0
@@ -206,7 +206,7 @@ class CKContractMetrics:
         # self.public is used count public functions not public variables
         self.rfc = public_getter_count
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, int]:
         """Return the metrics as a dictionary."""
         return OrderedDict(
             {
@@ -254,14 +254,15 @@ class CKMetrics:
     """
 
     contracts: list[Contract] = field(default_factory=list)
-    contract_metrics: OrderedDict = field(default_factory=OrderedDict)
+    contract_metrics: OrderedDict[str, CKContractMetrics] = field(default_factory=OrderedDict)
     title: str = "CK complexity metrics"
     full_text: str = ""
-    auxiliary1: SectionInfo = field(default=SectionInfo)
-    auxiliary2: SectionInfo = field(default=SectionInfo)
-    auxiliary3: SectionInfo = field(default=SectionInfo)
-    auxiliary4: SectionInfo = field(default=SectionInfo)
-    core: SectionInfo = field(default=SectionInfo)
+    # Set by __post_init__ for each entry of SECTIONS
+    auxiliary1: SectionInfo = field(init=False)
+    auxiliary2: SectionInfo = field(init=False)
+    auxiliary3: SectionInfo = field(init=False)
+    auxiliary4: SectionInfo = field(init=False)
+    core: SectionInfo = field(init=False)
     AUXILIARY1_KEYS = (
         "State variables",
         "Constants",
@@ -290,7 +291,7 @@ class CKMetrics:
         "DIT",
         "CBO",
     )
-    SECTIONS: tuple[tuple[str, str, tuple[str]]] = (
+    SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("Variables", "auxiliary1", AUXILIARY1_KEYS),
         ("Function visibility", "auxiliary2", AUXILIARY2_KEYS),
         ("State mutability", "auxiliary3", AUXILIARY3_KEYS),

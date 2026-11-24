@@ -3,11 +3,17 @@ Module detecting dangerous strict equality
 
 """
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TypeGuard
+
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.core.declarations import Function
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.detectors.abstract_detector import (
+    AbstractDetector,
+    DetectorClassification,
+    DETECTOR_INFO,
+)
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -17,6 +23,9 @@ from slither.slithir.operations import (
 )
 
 from slither.core.solidity_types import MappingType, ElementaryType
+from slither.core.solidity_types.type import Type
+from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.variables.variable import Variable
 
 from slither.core.variables.state_variable import StateVariable
 from slither.core.declarations.solidity_variables import (
@@ -28,9 +37,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.operation import Operation
-from slither.slithir.variables.constant import Constant
-from slither.slithir.variables.local_variable import LocalIRVariable
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
+from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.utils.output import Output
 from slither.utils.type import is_underlying_type_address
 
@@ -71,7 +78,7 @@ contract Crowdsale{
     ]
 
     @staticmethod
-    def is_direct_comparison(ir: Operation) -> bool:
+    def is_direct_comparison(ir: Operation) -> TypeGuard[Binary]:
         return isinstance(ir, Binary) and ir.type == BinaryType.EQUAL
 
     @staticmethod
@@ -80,8 +87,13 @@ contract Crowdsale{
         Comparing addresses strictly should not be flagged.
         """
 
-        if is_underlying_type_address(ir.variable_left.type) and is_underlying_type_address(
-            ir.variable_right.type
+        left_type = ir.variable_left.type
+        right_type = ir.variable_right.type
+        if (
+            isinstance(left_type, Type)
+            and isinstance(right_type, Type)
+            and is_underlying_type_address(left_type)
+            and is_underlying_type_address(right_type)
         ):
             return False
 
@@ -89,29 +101,27 @@ contract Crowdsale{
 
     @staticmethod
     def is_any_tainted(
-        variables: list[
-            Constant
-            | LocalIRVariable
-            | TemporaryVariableSSA
-            | SolidityVariableComposed
-            | SolidityVariable
-        ],
-        taints: list[
-            LocalIRVariable | SolidityVariable | SolidityVariableComposed | TemporaryVariableSSA
-        ],
+        variables: Sequence[SourceMapping | None],
+        taints: list[Variable | SolidityVariable],
         function: FunctionContract,
     ) -> bool:
         return any(
-            is_dependent_ssa(var, taint, function.contract) for var in variables for taint in taints
+            is_dependent_ssa(var, taint, function.contract)
+            for var in variables
+            # Only variables can have data dependencies
+            if isinstance(var, (Variable, SolidityVariable))
+            for taint in taints
         )
 
     def taint_balance_equalities(
-        self, functions: list[FunctionContract | Any]
-    ) -> list[LocalIRVariable | TemporaryVariableSSA | Any]:
-        taints = []
+        self, functions: list[Function]
+    ) -> list[Variable | SolidityVariable]:
+        taints: list[Variable | SolidityVariable] = []
         for func in functions:
             for node in func.nodes:
                 for ir in node.irs_ssa:
+                    if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+                        continue
                     if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
                         "balance(address)"
                     ):
@@ -138,15 +148,16 @@ contract Crowdsale{
     # Retrieve all tainted (node, function) pairs
     def tainted_equality_nodes(
         self,
-        funcs: list[FunctionContract | Any],
-        taints: list[LocalIRVariable | TemporaryVariableSSA | Any],
+        funcs: list[Function],
+        taints: list[Variable | SolidityVariable],
     ) -> dict[FunctionContract, list[Node]]:
-        results = {}
+        results: dict[FunctionContract, list[Node]] = {}
         taints += self.sources_taint
 
         for func in funcs:
             # Disable the detector on top level function until we have good taint on those
-            if isinstance(func, FunctionTopLevel):
+            # (functions are either top level functions or FunctionContract)
+            if not isinstance(func, FunctionContract):
                 continue
             for node in func.nodes:
                 for ir in node.irs_ssa:
@@ -164,7 +175,7 @@ contract Crowdsale{
         return results
 
     def detect_strict_equality(self, contract: Contract) -> dict[FunctionContract, list[Node]]:
-        funcs = contract.all_functions_called + contract.modifiers
+        funcs: list[Function] = [*contract.all_functions_called, *contract.modifiers]
 
         # Taint all BALANCE accesses
         taints = self.taint_balance_equalities(funcs)
@@ -175,15 +186,14 @@ contract Crowdsale{
         return results
 
     def _detect(self) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
         for c in self.compilation_unit.contracts_derived:
             ret = self.detect_strict_equality(c)
 
             # sort ret to get deterministic results
-            ret = sorted(ret.items(), key=lambda x: x[0].name)
-            for f, nodes in ret:
-                func_info = [f, " uses a dangerous strict equality:\n"]
+            for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
+                func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
 
                 # sort the nodes to get deterministic results
                 nodes.sort(key=lambda x: x.node_id)

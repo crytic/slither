@@ -26,7 +26,7 @@ def _get_indexes(path_to_triage: Path) -> list[tuple[int, int]]:
     except json.decoder.JSONDecodeError:
         return []
 
-    resultIdToNotes: dict[str, dict] = triage.get("resultIdToNotes", {})
+    resultIdToNotes: dict[str, dict[str, Any]] = triage.get("resultIdToNotes", {})
 
     indexes: list[tuple[int, int]] = []
     for key, data in resultIdToNotes.items():
@@ -51,7 +51,7 @@ def read_triage_info(path_to_sarif: Path, path_to_triage: Path) -> list[str]:
     if len(runs) != 1:
         return []
 
-    run_results: list[dict] = runs[0].get("results", [])
+    run_results: list[dict[str, Any]] = runs[0].get("results", [])
 
     indexes = _get_indexes(path_to_triage)
 

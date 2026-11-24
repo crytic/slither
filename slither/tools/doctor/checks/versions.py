@@ -1,7 +1,7 @@
 from importlib import metadata
 import json
 from typing import Any
-import urllib
+import urllib.request
 
 from packaging.version import parse, Version
 
@@ -17,7 +17,6 @@ def get_installed_version(name: str) -> Version | None:
 
 def get_github_version(name: str) -> Version | None:
     try:
-        # type: ignore
         with urllib.request.urlopen(
             f"https://api.github.com/repos/crytic/{name}/releases/latest"
         ) as response:

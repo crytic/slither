@@ -3,14 +3,16 @@ Module detecting usage of more than one dynamic type in abi.encodePacked() argum
 """
 
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
-from slither.core.declarations import Contract, SolidityFunction
+from slither.core.cfg.node import Node
+from slither.core.declarations import Contract, Function, SolidityFunction
+from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables import Variable
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types import ArrayType
 
 
-def _is_dynamic_type(arg: Variable):
+def _is_dynamic_type(arg: Variable | SolidityVariable) -> bool:
     """
     Args:
         arg (function argument)
@@ -25,21 +27,26 @@ def _is_dynamic_type(arg: Variable):
     return False
 
 
-def _detect_abi_encodePacked_collision(contract: Contract):
+def _detect_abi_encodePacked_collision(contract: Contract) -> list[tuple[Function, Node]]:
     """
     Args:
         contract (Contract)
     Returns:
         list((Function), (list (Node)))
     """
-    ret = []
+    ret: list[tuple[Function, Node]] = []
 
     for f in contract.functions_and_modifiers_declared:
         for ir in f.solidity_calls:
             if ir.function == SolidityFunction("abi.encodePacked()"):
                 dynamic_type_count = 0
                 for arg in ir.arguments:
-                    if is_tainted(arg, contract) and _is_dynamic_type(arg):
+                    # Other arguments (e.g. inline arrays, represented as lists) cannot be tainted
+                    if (
+                        isinstance(arg, (Variable, SolidityVariable))
+                        and is_tainted(arg, contract)
+                        and _is_dynamic_type(arg)
+                    ):
                         dynamic_type_count += 1
                     elif dynamic_type_count > 1:
                         ret.append((f, ir.node))

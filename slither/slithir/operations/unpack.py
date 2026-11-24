@@ -33,5 +33,7 @@ class Unpack(OperationWithLValue):
     def index(self) -> int:
         return self._idx
 
-    def __str__(self):
-        return f"{self.lvalue}({self.lvalue.type})= UNPACK {self.tuple} index: {self.index} "
+    def __str__(self) -> str:
+        lvalue = self.lvalue
+        assert lvalue is not None
+        return f"{lvalue}({lvalue.type})= UNPACK {self.tuple} index: {self.index} "

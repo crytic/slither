@@ -23,6 +23,9 @@ def info(args: argparse.Namespace) -> None:
         contract, fname = parse_target(args.fname)
 
         if filename is None and contract is None and fname is None:
+            if model is None:
+                logger.error("Model file %s not found", args.model)
+                sys.exit(-1)
             logger.info("%s uses the following words:", args.model)
             for word in model.get_words():
                 logger.info(word)

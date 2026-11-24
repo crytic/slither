@@ -3,7 +3,8 @@ from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, SolidityVariableComposed, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.slithir.operations import HighLevelCall, LibraryCall
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import LibraryCall
 
 
 class ArbitrarySendErc20:
@@ -33,7 +34,9 @@ class ArbitrarySendErc20:
                 for _, ir in f.high_level_calls
                 if isinstance(ir.function, Function)
             ]
-            all_library_calls = [ir.function.solidity_signature for ir in f.library_calls]
+            all_library_calls = [
+                ir.function.solidity_signature for ir in f.library_calls if ir.function is not None
+            ]
             if (
                 "transferFrom(address,address,uint256)" in all_high_level_calls
                 or "safeTransferFrom(address,address,address,uint256)" in all_library_calls
@@ -52,8 +55,10 @@ class ArbitrarySendErc20:
         for _, ir in function.high_level_calls:
             if (
                 isinstance(ir, LibraryCall)
+                and ir.function is not None
                 and ir.function.solidity_signature
                 == "safeTransferFrom(address,address,address,uint256)"
+                and isinstance(ir.arguments[1], (Variable, SolidityVariable))
                 and not (
                     is_dependent(
                         ir.arguments[1],
@@ -69,9 +74,9 @@ class ArbitrarySendErc20:
             ):
                 results.append(ir.node)
             elif (
-                isinstance(ir, HighLevelCall)
-                and isinstance(ir.function, Function)
+                isinstance(ir.function, Function)
                 and ir.function.solidity_signature == "transferFrom(address,address,uint256)"
+                and isinstance(ir.arguments[0], (Variable, SolidityVariable))
                 and not (
                     is_dependent(
                         ir.arguments[0],

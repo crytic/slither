@@ -8,8 +8,9 @@ class SlithIRVariable(Variable):
 
     @property
     def ssa_name(self) -> str:
-        assert self.name
-        return self.name
+        name = self.name
+        assert name is not None and name != ""
+        return name
 
     def __str__(self) -> str:
         return self.ssa_name

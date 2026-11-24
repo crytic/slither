@@ -20,11 +20,15 @@ class PhaseTimer:
 
     @classmethod
     def get(cls) -> "PhaseTimer":
-        if cls._instance is None:
+        instance = cls._instance
+        if instance is None:
             with cls._lock:
-                if cls._instance is None:
-                    cls._instance = PhaseTimer()
-        return cls._instance
+                # Re-read under the lock: another thread may have created it meanwhile
+                instance = PhaseTimer._instance
+                if instance is None:
+                    instance = PhaseTimer()
+                    cls._instance = instance
+        return instance
 
     @contextmanager
     def phase(self, name: str) -> Generator[None, None, None]:
@@ -38,7 +42,7 @@ class PhaseTimer:
         finally:
             self.timings[name].append(time.perf_counter() - start)
 
-    def report(self) -> dict[str, dict]:
+    def report(self) -> dict[str, dict[str, int | float]]:
         """Return timing statistics sorted by total time."""
         return {
             name: {

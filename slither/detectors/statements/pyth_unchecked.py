@@ -26,8 +26,9 @@ class PythUnchecked(AbstractDetector):
                     #   IRs:
                     #      TMP_0(PythStructs.Price) = HIGH_LEVEL_CALL, dest:pyth(IPyth), function:getEmaPriceNoOlderThan, arguments:['id', 'age']
                     #      price(PythStructs.Price) := TMP_0(PythStructs.Price)
-                    assert isinstance(ir.node.irs[len(ir.node.irs) - 1], Assignment)
-                    return_variable = ir.node.irs[len(ir.node.irs) - 1].lvalue
+                    last_ir = ir.node.irs[len(ir.node.irs) - 1]
+                    assert isinstance(last_ir, Assignment)
+                    return_variable = last_ir.lvalue
                     checked = False
 
                     possible_unchecked_variable_ir = None

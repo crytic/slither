@@ -3,8 +3,13 @@ from slither.core.declarations import Function
 from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
 from slither.core.solidity_types import ArrayType
 from slither.core.variables import StateVariable
-from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.detectors.abstract_detector import (
+    AbstractDetector,
+    DetectorClassification,
+    DETECTOR_INFO,
+)
 from slither.slithir.operations import Length, Delete, HighLevelCall
+from slither.utils.output import Output
 
 
 class CacheArrayLength(AbstractDetector):
@@ -78,7 +83,7 @@ contract C
         )
 
     @staticmethod
-    def _extract_array_from_length_member_access(exp: MemberAccess) -> StateVariable:
+    def _extract_array_from_length_member_access(exp: MemberAccess) -> StateVariable | None:
         """
         Given a member access `exp`, it returns state array which `length` member is accessed through `exp`.
         If array is not a state array or its `length` member is not referenced, it returns `None`.
@@ -96,7 +101,7 @@ contract C
     @staticmethod
     def _is_loop_referencing_array_length(
         node: Node, visited: set[Node], array: StateVariable, depth: int
-    ) -> True:
+    ) -> bool:
         """
         For a given loop, checks if it references `array.length` at some point.
         Will also return True if `array.length` is referenced but not changed.
@@ -163,15 +168,17 @@ contract C
                 exp: BinaryOperation = if_node.expression
                 if not CacheArrayLength._is_identifier_member_access_comparison(exp):
                     continue
-                array: StateVariable
+                array: StateVariable | None
                 if isinstance(exp.expression_right, MemberAccess):
                     array = CacheArrayLength._extract_array_from_length_member_access(
                         exp.expression_right
                     )
-                else:  # isinstance(exp.expression_left, MemberAccess) == True
+                elif isinstance(exp.expression_left, MemberAccess):
                     array = CacheArrayLength._extract_array_from_length_member_access(
                         exp.expression_left
                     )
+                else:  # cannot happen: one side is a MemberAccess
+                    continue
                 if array is None:
                     continue
 
@@ -205,14 +212,14 @@ contract C
 
         return non_optimal_array_len_usages
 
-    def _detect(self):
-        results = []
+    def _detect(self) -> list[Output]:
+        results: list[Output] = []
 
         non_optimal_array_len_usages = CacheArrayLength._get_non_optimal_array_len_usages(
             self.compilation_unit.functions
         )
         for usage in non_optimal_array_len_usages:
-            info = [
+            info: DETECTOR_INFO = [
                 "Loop condition ",
                 usage,
                 " should use cached array length instead of referencing `length` member "

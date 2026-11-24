@@ -43,6 +43,7 @@ def test_functions(solc_binary_path):
     assert f.is_empty is False
     assert f.parameters[0].name == "_a"
     assert f.parameters[0].type == ElementaryType("uint256")
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("uint256")
 
     f = functions["public_reenter()"]
@@ -134,6 +135,7 @@ def test_functions(solc_binary_path):
     assert f.is_empty is False
     assert f.parameters[0].name == "_d"
     assert f.parameters[0].type == ElementaryType("bytes")
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("uint256")
 
     f = functions["fallback()"]
@@ -223,6 +225,7 @@ def test_functions(solc_binary_path):
     assert f.is_implemented is True
     assert f.is_empty is False
     assert f.parameters == []
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("bool")
 
     f = functions["public_pure()"]
@@ -245,6 +248,7 @@ def test_functions(solc_binary_path):
     assert f.is_implemented is True
     assert f.is_empty is False
     assert f.parameters == []
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("bool")
 
     f = functions["q()"]
@@ -369,6 +373,7 @@ def __default__():
         assert f.parameters[0].type == ElementaryType("int128")
         assert f.parameters[1].name == "y"
         assert f.parameters[1].type == ElementaryType("int128")
+        assert f.return_type is not None
         assert f.return_type[0] == ElementaryType("int128")
 
         f = functions["__init__()"]

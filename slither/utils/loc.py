@@ -70,7 +70,7 @@ def count_lines(contract_lines: list[str]) -> tuple[int, int, int]:
     return cloc, sloc, loc
 
 
-def _update_lines(loc_info: LoCInfo, lines: list) -> None:
+def _update_lines(loc_info: LoCInfo, lines: list[str]) -> None:
     """An internal function used to update (mutate in place) the loc_info.
 
     Args:

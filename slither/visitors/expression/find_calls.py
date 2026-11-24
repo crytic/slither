@@ -1,4 +1,4 @@
-from typing import Any
+from typing import cast
 
 from slither.core.expressions import NewElementaryType
 from slither.core.expressions.expression import Expression
@@ -21,23 +21,23 @@ from slither.core.expressions.unary_operation import UnaryOperation
 key = "FindCall"
 
 
-def get(expression: Expression) -> list[Any | CallExpression]:
-    val = expression.context[key]
+def get(expression: Expression) -> list[CallExpression]:
+    val = cast("list[CallExpression]", expression.context[key])
     # we delete the item to reduce memory use
     del expression.context[key]
     return val
 
 
-def set_val(expression: Expression, val: list[Any | CallExpression]) -> None:
+def set_val(expression: Expression, val: list[CallExpression]) -> None:
     expression.context[key] = val
 
 
 class FindCalls(ExpressionVisitor):
     def __init__(self, expression: Expression) -> None:
-        self._result: list[Expression] | None = None
+        self._result: list[CallExpression] | None = None
         super().__init__(expression)
 
-    def result(self) -> list[Expression]:
+    def result(self) -> list[CallExpression]:
         if self._result is None:
             self._result = list(set(get(self.expression)))
         return self._result

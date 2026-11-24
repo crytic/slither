@@ -2,8 +2,11 @@
 Module detecting unused state variables
 """
 
+from typing import Any
+
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function
+from slither.core.expressions.expression import Expression
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -19,16 +22,12 @@ from slither.utils.output import Output
 from slither.visitors.expression.export_values import ExportValues
 
 
-def detect_unused(contract: Contract) -> list[StateVariable] | None:
+def detect_unused(contract: Contract) -> list[StateVariable]:
     # Get all the variables read in all the functions and modifiers
 
-    all_functions = [
-        f
-        for f in contract.all_functions_called + list(contract.modifiers)
-        if isinstance(f, Function)
-    ]
-    variables_used = [x.state_variables_read for x in all_functions]
-    variables_used += [
+    all_functions: list[Function] = [*contract.all_functions_called, *contract.modifiers]
+    variables_used_ = [x.state_variables_read for x in all_functions]
+    variables_used_ += [
         x.state_variables_written for x in all_functions if not x.is_constructor_variables
     ]
 
@@ -50,7 +49,7 @@ def detect_unused(contract: Contract) -> list[StateVariable] | None:
     array_candidates = [v for v in array_candidates if isinstance(v, StateVariable)]
 
     # Flat list
-    variables_used = [item for sublist in variables_used for item in sublist]
+    variables_used: list[StateVariable] = [item for sublist in variables_used_ for item in sublist]
     variables_used = list(set(variables_used + array_candidates))
 
     # If the contract is abstract, only consider private variables as other visibilities may be used in dependencies
@@ -86,7 +85,7 @@ class UnusedStateVars(AbstractDetector):
 
     def _detect(self) -> list[Output]:
         """Detect unused state variables"""
-        results = []
+        results: list[Output] = []
         for c in self.compilation_unit.contracts_derived:
             if c.is_signature_only() or c.is_library:
                 continue
@@ -100,5 +99,5 @@ class UnusedStateVars(AbstractDetector):
         return results
 
     @staticmethod
-    def _format(compilation_unit: SlitherCompilationUnit, result: dict) -> None:
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
         custom_format(compilation_unit, result)

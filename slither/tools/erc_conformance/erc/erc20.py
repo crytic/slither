@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from slither.core.declarations import Contract
 from slither.utils import output
@@ -6,7 +7,7 @@ from slither.utils import output
 logger = logging.getLogger("Slither-conformance")
 
 
-def approval_race_condition(contract: Contract, ret: dict[str, list]) -> None:
+def approval_race_condition(contract: Contract, ret: dict[str, list[dict[str, Any]]]) -> None:
     increaseAllowance = contract.get_function_from_signature("increaseAllowance(address,uint256)")
 
     if not increaseAllowance:
@@ -29,8 +30,8 @@ def approval_race_condition(contract: Contract, ret: dict[str, list]) -> None:
 
 
 def check_erc20(
-    contract: Contract, ret: dict[str, list], explored: bool | None = None
-) -> dict[str, list]:
+    contract: Contract, ret: dict[str, list[dict[str, Any]]], explored: set[Contract] | None = None
+) -> dict[str, list[dict[str, Any]]]:
     if explored is None:
         explored = set()
 

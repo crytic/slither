@@ -31,7 +31,7 @@ class MartinContractMetrics:
             self.i = float(self.ce / (self.ce + self.ca))
             self.d = float(abs(self.i - self.abstractness))
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, int | str]:
         return {
             "Dependents": self.ca,
             "Dependencies": self.ce,
@@ -53,17 +53,18 @@ class SectionInfo:
 class MartinMetrics:
     contracts: list[Contract] = field(default_factory=list)
     abstractness: float = 0.0
-    contract_metrics: OrderedDict = field(default_factory=OrderedDict)
+    contract_metrics: OrderedDict[str, MartinContractMetrics] = field(default_factory=OrderedDict)
     title: str = "Martin complexity metrics"
     full_text: str = ""
-    core: SectionInfo = field(default=SectionInfo)
+    # Set by __post_init__ for each entry of SECTIONS
+    core: SectionInfo = field(init=False)
     CORE_KEYS = (
         "Dependents",
         "Dependencies",
         "Instability",
         "Distance from main sequence",
     )
-    SECTIONS: tuple[tuple[str, str, tuple[str]]] = (("Core", "core", CORE_KEYS),)
+    SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (("Core", "core", CORE_KEYS),)
 
     def __post_init__(self) -> None:
         self.update_abstractness()

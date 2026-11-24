@@ -133,7 +133,7 @@ class Binary(OperationWithLValue):
         assert is_valid_lvalue(result)
         assert isinstance(operation_type, BinaryType)
         super().__init__()
-        self._variables = [left_variable, right_variable]
+        self._variables: list[RVALUE | Function] = [left_variable, right_variable]
         self._type = operation_type
         self._lvalue = result
         if BinaryType.return_bool(operation_type):
@@ -151,11 +151,11 @@ class Binary(OperationWithLValue):
 
     @property
     def variable_left(self) -> RVALUE | Function:
-        return self._variables[0]  # type: ignore
+        return self._variables[0]
 
     @property
     def variable_right(self) -> RVALUE | Function:
-        return self._variables[1]  # type: ignore
+        return self._variables[1]
 
     @property
     def type(self) -> BinaryType:

@@ -1,5 +1,6 @@
 from slither.core.declarations import Contract
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -8,7 +9,6 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
-from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 from slither.slithir.variables.tuple import TupleVariable
@@ -21,10 +21,10 @@ class HighLevelCall(Call, OperationWithLValue):
 
     def __init__(
         self,
-        destination: SourceMapping,
+        destination: Variable | SolidityVariable | Contract,
         function_name: Constant,
         nbr_arguments: int,
-        result: TemporaryVariable | TupleVariable | TemporaryVariableSSA | None,
+        result: LVALUE | None,
         type_call: str,
         names: list[str] | None = None,
     ) -> None:
@@ -39,16 +39,15 @@ class HighLevelCall(Call, OperationWithLValue):
         self._check_destination(destination)
         super().__init__(names=names)
         # Contract is only possible for library call, which inherits from highlevelcall
-        self._destination: Variable | SolidityVariable | Contract = destination  # type: ignore
+        self._destination: Variable | SolidityVariable | Contract = destination
         self._function_name = function_name
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
-        self._callid = None  # only used if gas/value != 0
-        self._function_instance = None
+        self._function_instance: Function | Variable | None = None
 
-        self._call_value = None
-        self._call_gas = None
+        self._call_value: Variable | SolidityVariable | None = None
+        self._call_gas: Variable | SolidityVariable | None = None
 
     # Development function, to be removed once the code is stable
     # It is overridden by LibraryCall
@@ -56,34 +55,31 @@ class HighLevelCall(Call, OperationWithLValue):
         assert isinstance(destination, (Variable, SolidityVariable))
 
     @property
-    def call_id(self):
-        return self._callid
-
-    @call_id.setter
-    def call_id(self, c):
-        self._callid = c
-
-    @property
-    def call_value(self):
+    def call_value(self) -> Variable | SolidityVariable | None:
         return self._call_value
 
     @call_value.setter
-    def call_value(self, v):
+    def call_value(self, v: Variable | SolidityVariable | None) -> None:
         self._call_value = v
 
     @property
-    def call_gas(self):
+    def call_gas(self) -> Variable | SolidityVariable | None:
         return self._call_gas
 
     @call_gas.setter
-    def call_gas(self, v):
+    def call_gas(self, v: Variable | SolidityVariable | None) -> None:
         self._call_gas = v
 
     @property
-    def read(self) -> list[SourceMapping]:
-        all_read = [self.destination, self.call_gas, self.call_value] + self._unroll(self.arguments)
+    def read(self) -> list[CallArgumentValue]:
+        all_read: list[CallArgumentValue | None] = [
+            self.destination,
+            self.call_gas,
+            self.call_value,
+            *self._unroll(self.arguments),
+        ]
         # remove None
-        return [x for x in all_read if x]
+        return [x for x in all_read if x is not None]
 
     @property
     def destination(self) -> Variable | SolidityVariable | Contract:
@@ -101,7 +97,7 @@ class HighLevelCall(Call, OperationWithLValue):
         return self._function_name
 
     @property
-    def function(self) -> Function | Variable:
+    def function(self) -> Function | Variable | None:
         """
         The callee: a function, or a public state variable whose getter is called.
         It is None until the IR conversion resolves it, or if it could not be resolved.
@@ -162,15 +158,17 @@ class HighLevelCall(Call, OperationWithLValue):
         # We can check that the function called is
         # reentrancy-safe
         if self.destination == SolidityVariable("this"):
-            if isinstance(self.function, Variable):
+            function = self.function
+            if isinstance(function, Variable):
                 return False
-            # In case of recursion, return False
-            callstack = [] if callstack is None else callstack
-            if self.function in callstack:
-                return False
-            callstack = callstack + [self.function]
-            if self.function.can_reenter(callstack):
-                return True
+            if isinstance(function, Function):
+                # In case of recursion, return False
+                callstack = [] if callstack is None else callstack
+                if function in callstack:
+                    return False
+                callstack = callstack + [function]
+                if function.can_reenter(callstack):
+                    return True
         if isinstance(self.destination, Variable):
             if not self.destination.is_reentrant:
                 return False
@@ -191,7 +189,7 @@ class HighLevelCall(Call, OperationWithLValue):
     ###################################################################################
     ###################################################################################
 
-    def __str__(self):
+    def __str__(self) -> str:
         value = ""
         gas = ""
         if self.call_value:
@@ -209,10 +207,13 @@ class HighLevelCall(Call, OperationWithLValue):
             lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
+        destination = self.destination
+        # A Contract destination only happens for LibraryCall, which overrides __str__
+        assert not isinstance(destination, Contract)
         return txt.format(
             lvalue,
-            self.destination,
-            self.destination.type,
+            destination,
+            destination.type,
             self.function_name,
             [str(x) for x in arguments],
             value,

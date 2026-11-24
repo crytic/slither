@@ -1,11 +1,11 @@
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 from slither.slithir.utils.utils import is_valid_lvalue
 
 from slither.core.declarations.structure import Structure
-from slither.core.declarations.structure_contract import StructureContract
-from slither.slithir.variables.constant import Constant
+from slither.core.variables.variable import Variable
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
@@ -14,7 +14,7 @@ class NewStructure(Call, OperationWithLValue):
     def __init__(
         self,
         structure: Structure,
-        lvalue: TemporaryVariableSSA | TemporaryVariable,
+        lvalue: LVALUE,
         names: list[str] | None = None,
     ) -> None:
         """
@@ -31,7 +31,7 @@ class NewStructure(Call, OperationWithLValue):
         self._lvalue = lvalue
 
     @property
-    def read(self) -> list[TemporaryVariableSSA | TemporaryVariable | Constant]:
+    def read(self) -> list[CallArgumentValue]:
         return self._unroll(self.arguments)
 
     @property
@@ -39,10 +39,11 @@ class NewStructure(Call, OperationWithLValue):
         return self._structure
 
     @property
-    def structure_name(self):
+    def structure_name(self) -> str:
         return self.structure.name
 
-    def __str__(self):
+    def __str__(self) -> str:
         args = [str(a) for a in self.arguments]
         lvalue = self.lvalue
+        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = new {self.structure_name}({','.join(args)})"

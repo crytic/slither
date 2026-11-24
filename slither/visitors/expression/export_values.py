@@ -1,4 +1,4 @@
-from typing import Any
+from typing import cast
 
 from slither.core.expressions import (
     AssignmentOperation,
@@ -12,7 +12,7 @@ from slither.core.expressions import (
 )
 from slither.visitors.expression.expression import ExpressionVisitor
 from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.identifier import Identifier
+from slither.core.expressions.identifier import Identifier, IdentifierValue
 from slither.core.expressions.literal import Literal
 from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.expressions.expression import Expression
@@ -24,23 +24,25 @@ from slither.core.expressions.type_conversion import TypeConversion
 key = "ExportValues"
 
 
-def get(expression: Expression) -> list[Any]:
-    val = expression.context[key]
+def get(expression: Expression) -> list[IdentifierValue]:
+    # Only set_val writes this key
+    val = cast("list[IdentifierValue]", expression.context[key])
     # we delete the item to reduce memory use
     del expression.context[key]
     return val
 
 
-def set_val(expression: Expression, val: list[Any]) -> None:
+def set_val(expression: Expression, val: list[IdentifierValue]) -> None:
     expression.context[key] = val
 
 
 class ExportValues(ExpressionVisitor):
     def __init__(self, expression: Expression) -> None:
-        self._result: list[Expression] | None = None
+        # The values of the identifiers used in the expression
+        self._result: list[IdentifierValue] | None = None
         super().__init__(expression)
 
-    def result(self) -> list[Expression]:
+    def result(self) -> list[IdentifierValue]:
         if self._result is None:
             self._result = list(set(get(self.expression)))
         return self._result

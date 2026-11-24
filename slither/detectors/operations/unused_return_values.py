@@ -4,14 +4,20 @@ Module detecting unused return values from external calls
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
-from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import HighLevelCall, Assignment, Unpack, Operation
+from slither.slithir.operations import (
+    HighLevelCall,
+    Assignment,
+    Unpack,
+    Operation,
+    OperationWithLValue,
+)
 from slither.slithir.variables import TupleVariable
 from slither.utils.output import Output
 
@@ -68,7 +74,7 @@ contract MyConc{
             )
         ) or (ir.node.type is NodeType.CATCH_NORMAL and isinstance(ir, (Assignment, Unpack)))
 
-    def detect_unused_return_values(self, f: FunctionContract) -> list[Node]:
+    def detect_unused_return_values(self, f: Function) -> list[Node]:
         """
             Return the nodes where the return value of a call is unused
         Args:
@@ -76,22 +82,27 @@ contract MyConc{
         Returns:
             list(Node)
         """
-        values_returned = []
-        nodes_origin = {}
+        values_returned: list[tuple[Variable, int | None]] = []
+        nodes_origin: dict[Variable, Operation] = {}
 
         for n in f.nodes:
             for ir in n.irs:
-                if self._is_instance(ir):
+                # The operations matched by _is_instance all have an lvalue
+                if self._is_instance(ir) and isinstance(ir, OperationWithLValue):
+                    lvalue = ir.lvalue
                     # if a return value is stored in a state variable, it's ok
-                    if ir.lvalue and not isinstance(ir.lvalue, StateVariable):
-                        values_returned.append((ir.lvalue, None))
-                        nodes_origin[ir.lvalue] = ir
-                        if isinstance(ir.lvalue, TupleVariable):
+                    if lvalue and not isinstance(lvalue, StateVariable):
+                        values_returned.append((lvalue, None))
+                        nodes_origin[lvalue] = ir
+                        if isinstance(lvalue, TupleVariable) and isinstance(lvalue.type, list):
                             # we iterate the number of elements the tuple has
                             # and add a (variable, index) in values_returned for each of them
-                            for index in range(len(ir.lvalue.type)):
-                                values_returned.append((ir.lvalue, index))
+                            for index in range(len(lvalue.type)):
+                                values_returned.append((lvalue, index))
                 for read in ir.read:
+                    # Only variables can be in values_returned
+                    if not isinstance(read, Variable):
+                        continue
                     remove = (read, ir.index) if isinstance(ir, Unpack) else (read, None)
                     if remove in values_returned:
                         # this is needed to remove the tuple variable when the first time one of its element is used
@@ -100,7 +111,12 @@ contract MyConc{
                         values_returned.remove(remove)
                         # When a tuple is used as a whole (e.g., return A()), remove all
                         # individual tuple element entries to avoid false positives
-                        if remove[1] is None and isinstance(read, TupleVariable) and read.type:
+                        if (
+                            remove[1] is None
+                            and isinstance(read, TupleVariable)
+                            and isinstance(read.type, list)
+                            and len(read.type) > 0
+                        ):
                             for index in range(len(read.type)):
                                 tuple_elem = (read, index)
                                 if tuple_elem in values_returned:
@@ -109,7 +125,7 @@ contract MyConc{
 
     def _detect(self) -> list[Output]:
         """Detect high level calls which return a value that are never used"""
-        results = []
+        results: list[Output] = []
         for c in self.compilation_unit.contracts_derived:
             for f in c.functions_and_modifiers:
                 unused_return = self.detect_unused_return_values(f)

@@ -1,6 +1,7 @@
 import io
 import logging
 import sys
+from typing import TextIO
 
 
 class CapturingStringIO(io.StringIO):
@@ -8,14 +9,15 @@ class CapturingStringIO(io.StringIO):
     I/O implementation which captures output, and optionally mirrors it to the original I/O stream it replaces.
     """
 
-    def __init__(self, original_io=None):
+    def __init__(self, original_io: TextIO | None = None) -> None:
         super().__init__()
         self.original_io = original_io
 
-    def write(self, s):
-        super().write(s)
+    def write(self, s: str) -> int:
+        written = super().write(s)
         if self.original_io:
             self.original_io.write(s)
+        return written
 
 
 class StandardOutputCapture:
@@ -23,9 +25,9 @@ class StandardOutputCapture:
     Redirects and captures standard output/errors.
     """
 
-    original_stdout = None
-    original_stderr = None
-    original_logger_handlers = None
+    original_stdout: TextIO | None = None
+    original_stderr: TextIO | None = None
+    original_logger_handlers: list[logging.Handler] | None = None
 
     @staticmethod
     def enable(block_original: bool = True) -> None:
@@ -84,7 +86,7 @@ class StandardOutputCapture:
         :return: Returns stdout output as a string
         """
         sys.stdout.seek(0)
-        return sys.stdout.read()
+        return str(sys.stdout.read())
 
     @staticmethod
     def get_stderr_output() -> str:
@@ -93,4 +95,4 @@ class StandardOutputCapture:
         :return: Returns stderr output as a string
         """
         sys.stderr.seek(0)
-        return sys.stderr.read()
+        return str(sys.stderr.read())

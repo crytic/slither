@@ -55,6 +55,7 @@ contract C {
             if (
                 ir.destination == SolidityVariable("this")
                 and ir.is_static_call()
+                and ir.function is not None
                 and ir.function.visibility == "public"
             ):
                 results.append(ir.node)

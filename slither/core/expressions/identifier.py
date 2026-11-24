@@ -8,22 +8,43 @@ from slither.core.variables.variable import Variable
 
 if TYPE_CHECKING:
     from slither.core.solidity_types.type import Type
-    from slither.core.declarations import Contract, SolidityVariable, SolidityFunction
+    from slither.core.declarations import (
+        Contract,
+        CustomError,
+        Enum,
+        Event,
+        Function,
+        SolidityFunction,
+        SolidityVariable,
+        Structure,
+    )
+    from slither.core.solidity_types.type_alias import TypeAlias
     from slither.solc_parsing.yul.evm_functions import YulBuiltin
+
+
+# Function, Event, Enum, Structure, CustomError and TypeAlias are listed for the parsers' sake:
+# concrete instances are always TopLevel or ContractLevel subclasses
+IdentifierValue = Union[
+    Variable,
+    "TopLevel",
+    "ContractLevel",
+    "Contract",
+    "SolidityVariable",
+    "SolidityFunction",
+    "YulBuiltin",
+    "Function",
+    "Event",
+    "Enum",
+    "Structure",
+    "CustomError",
+    "TypeAlias",
+]
 
 
 class Identifier(Expression):
     def __init__(
         self,
-        value: Union[
-            Variable,
-            "TopLevel",
-            "ContractLevel",
-            "Contract",
-            "SolidityVariable",
-            "SolidityFunction",
-            "YulBuiltin",
-        ],
+        value: "IdentifierValue",
     ) -> None:
         super().__init__()
 
@@ -43,15 +64,7 @@ class Identifier(Expression):
             ),
         )
 
-        self._value: (
-            Variable
-            | TopLevel
-            | ContractLevel
-            | Contract
-            | SolidityVariable
-            | SolidityFunction
-            | YulBuiltin
-        ) = value
+        self._value: IdentifierValue = value
         self._type: Type | None = None
 
     @property
@@ -63,22 +76,12 @@ class Identifier(Expression):
         self._type = new_type
 
     @property
-    def value(
-        self,
-    ) -> Union[
-        Variable,
-        "TopLevel",
-        "ContractLevel",
-        "Contract",
-        "SolidityVariable",
-        "SolidityFunction",
-        "YulBuiltin",
-    ]:
+    def value(self) -> "IdentifierValue":
         return self._value
 
     def __str__(self) -> str:
         return str(self._value)
 
     @property
-    def expression(self):
+    def expression(self) -> "Identifier":
         return self

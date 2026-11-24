@@ -2,7 +2,7 @@
 Function module
 """
 
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 from slither.core.declarations import Function
 from slither.core.declarations.top_level import TopLevel
@@ -31,7 +31,7 @@ class FunctionTopLevel(Function, TopLevel):
         """
 
         if self._using_for_complete is None:
-            result = {}
+            result: USING_FOR = {}
             for uftl in self.file_scope.using_for_directives:
                 result = merge_using_for(result, uftl.using_for)
             self._using_for_complete = result

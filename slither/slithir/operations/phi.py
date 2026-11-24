@@ -9,6 +9,8 @@ from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
+PhiRValue = SolidityVariableComposed | LocalIRVariable | TemporaryVariableSSA | StateIRVariable
+
 
 class Phi(OperationWithLValue):
     def __init__(
@@ -23,26 +25,26 @@ class Phi(OperationWithLValue):
         assert isinstance(nodes, set)
         super().__init__()
         self._lvalue = left_variable
-        self._rvalues = []
+        self._rvalues: list[PhiRValue] = []
         self._nodes = nodes
 
     @property
-    def read(
-        self,
-    ) -> list[SolidityVariableComposed | LocalIRVariable | TemporaryVariableSSA | StateIRVariable]:
+    def read(self) -> list[PhiRValue]:
         return self.rvalues
 
     @property
-    def rvalues(self):
+    def rvalues(self) -> list[PhiRValue]:
         return self._rvalues
 
     @rvalues.setter
-    def rvalues(self, vals):
+    def rvalues(self, vals: list[PhiRValue]) -> None:
         self._rvalues = vals
 
     @property
     def nodes(self) -> set["Node"]:
         return self._nodes
 
-    def __str__(self):
-        return f"{self.lvalue}({self.lvalue.type}) := \u03d5({[str(v) for v in self.rvalues]})"
+    def __str__(self) -> str:
+        lvalue = self.lvalue
+        assert lvalue is not None
+        return f"{lvalue}({lvalue.type}) := ϕ({[str(v) for v in self.rvalues]})"

@@ -22,6 +22,7 @@ from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasTopLevel
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
@@ -37,7 +38,7 @@ class Language(Enum):
     VYPER = "vyper"
 
     @staticmethod
-    def from_str(label: str):
+    def from_str(label: str) -> "Language":
         if label == "solc":
             return Language.SOLIDITY
         if label == "vyper":
@@ -389,13 +390,14 @@ class SlitherCompilationUnit(Context):
             slot = 0
             self._transient_storage_layouts[contract_name] = {}
         else:
-            slot = custom_storage_layout if custom_storage_layout else 0
+            slot = custom_storage_layout if custom_storage_layout is not None else 0
             self._persistent_storage_layouts[contract_name] = {}
 
         offset = 0
         for var in state_variables_ordered:
-            assert var.type
-            size, new_slot = var.type.storage_size
+            var_type = var.type
+            assert isinstance(var_type, Type)
+            size, new_slot = var_type.storage_size
 
             if new_slot:
                 if offset > 0:

@@ -33,6 +33,7 @@ def test_yul_parser_assembly_slot(solc_binary_path) -> None:
         value = call.arguments[1]
         assert isinstance(memory_location, Literal)
         assert isinstance(value, Identifier)
+        assert isinstance(memory_location.value, str)
         assert value.value.name == data[memory_location.value]
         if value.value.name == "_counters":
             assert isinstance(value.value, StateVariable)

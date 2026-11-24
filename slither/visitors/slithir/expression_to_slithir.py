@@ -141,8 +141,8 @@ _signed_to_unsigned = {
 def convert_assignment(
     left: LocalVariable | StateVariable | ReferenceVariable,
     right: LocalVariable | StateVariable | ReferenceVariable,
-    t: AssignmentOperationType,
-    return_type: Type,
+    t: AssignmentOperationType | None,
+    return_type: Type | list[Type] | Function | str | None,
 ) -> Binary | Assignment:
     if t == AssignmentOperationType.ASSIGN:
         return Assignment(left, right, return_type)
@@ -290,16 +290,18 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 assert len(left) == len(right)
                 right = self._snapshot_tuple_components(left, right, expression)
                 for idx, _ in enumerate(left):
+                    expression_return_type = expression.expression_return_type
                     if (
                         left[idx] is not None
                         and expression.type
-                        and expression.expression_return_type
+                        and expression_return_type is not None
+                        and expression_return_type != ""
                     ):
                         operation = convert_assignment(
                             left[idx],
                             right[idx],
                             expression.type,
-                            expression.expression_return_type,
+                            expression_return_type,
                         )
                         operation.set_expression(expression)
                         self._result.append(operation)
@@ -352,7 +354,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 args = []
                 for idx, elem in enumerate(left.type.type.elems.values()):
                     temp = TemporaryVariable(self._node)
-                    temp.type = elem.type
+                    elem_type = elem.type
+                    assert isinstance(elem_type, Type)
+                    temp.type = elem_type
                     args.append(temp)
                     operation = Unpack(temp, right, idx)
                     operation.set_expression(expression)
@@ -624,7 +628,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def _post_literal(self, expression: Literal) -> None:
         expression_type = expression.type
         assert isinstance(expression_type, ElementaryType)
-        cst = Constant(expression.value, expression_type, expression.subdenomination)
+        value = expression.value
+        # Constant only supports str values (asserted in its constructor)
+        assert isinstance(value, str)
+        cst = Constant(value, expression_type, expression.subdenomination)
         set_val(expression, cst)
 
     def _post_member_access(self, expression: MemberAccess) -> None:
@@ -654,21 +661,26 @@ class ExpressionToSlithIR(ExpressionVisitor):
                     else:
                         # type(enum).max/min
                         # Case when enum is in another contract e.g. type(C.E).max
+                        type_found_in_expression: Enum | None = None
                         if isinstance(type_expression_found, MemberAccess):
-                            contract = type_expression_found.expression.value
+                            contract_expression = type_expression_found.expression
+                            assert isinstance(contract_expression, Identifier)
+                            contract = contract_expression.value
                             assert isinstance(contract, Contract)
                             for enum in contract.enums:
                                 if enum.name == type_expression_found.member_name:
                                     type_found_in_expression = enum
-                                    type_found = UserDefinedType(enum)
                                     break
                         else:
                             assert isinstance(type_expression_found, Identifier)
-                            type_found_in_expression = type_expression_found.value
-                            assert isinstance(
-                                type_found_in_expression, (EnumContract, EnumTopLevel)
+                            identifier_value = type_expression_found.value
+                            assert isinstance(identifier_value, (EnumContract, EnumTopLevel))
+                            type_found_in_expression = identifier_value
+                        if type_found_in_expression is None:
+                            raise SlithIRError(
+                                f"Enum not found for {type_expression_found} in {expression}"
                             )
-                            type_found = UserDefinedType(type_found_in_expression)
+                        type_found = UserDefinedType(type_found_in_expression)
                         constant_type = None
                         min_value = type_found_in_expression.min
                         max_value = type_found_in_expression.max

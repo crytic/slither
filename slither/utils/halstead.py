@@ -30,6 +30,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from slither.core.declarations import Contract
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.utils.encoding import encode_ir_for_halstead
 from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
@@ -39,9 +40,10 @@ from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
 class HalsteadContractMetrics:
     """Class to hold the Halstead metrics for a single contract."""
 
-    contract: Contract
+    # None for the aggregated "ALL CONTRACTS" metrics, built from the given operators/operands
+    contract: Contract | None
     all_operators: list[str] = field(default_factory=list)
-    all_operands: list[str] = field(default_factory=list)
+    all_operands: list[SourceMapping | None] = field(default_factory=list)
     n1: int = 0
     n2: int = 0
     N1: int = 0
@@ -60,13 +62,13 @@ class HalsteadContractMetrics:
         them based on the contract. Useful for computing metrics for ALL_CONTRACTS"""
 
         if len(self.all_operators) == 0:
-            if not hasattr(self.contract, "functions"):
+            if self.contract is None:
                 return
             self.populate_operators_and_operands()
         if len(self.all_operators) > 0:
             self.compute_metrics()
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, int | str]:
         """Return the metrics as a dictionary."""
         return OrderedDict(
             {
@@ -87,8 +89,10 @@ class HalsteadContractMetrics:
 
     def populate_operators_and_operands(self) -> None:
         """Populate the operators and operands lists."""
-        operators = []
-        operands = []
+        operators: list[str] = []
+        operands: list[SourceMapping | None] = []
+        if self.contract is None:
+            return
 
         for func in self.contract.functions:
             for node in func.nodes:
@@ -104,10 +108,15 @@ class HalsteadContractMetrics:
         self.all_operators.extend(operators)
         self.all_operands.extend(operands)
 
-    def compute_metrics(self, all_operators=None, all_operands=None) -> None:
+    def compute_metrics(
+        self,
+        all_operators: list[str] | None = None,
+        all_operands: list[SourceMapping | None] | None = None,
+    ) -> None:
         """Compute the Halstead metrics."""
         if all_operators is None:
             all_operators = self.all_operators
+        if all_operands is None:
             all_operands = self.all_operands
 
         # core metrics
@@ -152,12 +161,13 @@ class HalsteadMetrics:
     """
 
     contracts: list[Contract] = field(default_factory=list)
-    contract_metrics: OrderedDict = field(default_factory=OrderedDict)
+    contract_metrics: OrderedDict[str, HalsteadContractMetrics] = field(default_factory=OrderedDict)
     title: str = "Halstead complexity metrics"
     full_text: str = ""
-    core: SectionInfo = field(default=SectionInfo)
-    extended1: SectionInfo = field(default=SectionInfo)
-    extended2: SectionInfo = field(default=SectionInfo)
+    # Set by __post_init__ for each entry of SECTIONS
+    core: SectionInfo = field(init=False)
+    extended1: SectionInfo = field(init=False)
+    extended2: SectionInfo = field(init=False)
     CORE_KEYS = (
         "Total Operators",
         "Unique Operators",
@@ -176,7 +186,7 @@ class HalsteadMetrics:
         "Time",
         "Estimated Bugs",
     )
-    SECTIONS: tuple[tuple[str, str, tuple[str]]] = (
+    SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("Core", "core", CORE_KEYS),
         ("Extended 1/2", "extended1", EXTENDED1_KEYS),
         ("Extended 2/2", "extended2", EXTENDED2_KEYS),

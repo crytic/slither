@@ -10,14 +10,14 @@ class CFG(AbstractPrinter):
 
     def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         info = ""
         all_files = []
-        for contract in self.contracts:  # type: ignore
+        for contract in self.contracts:
             for function in contract.functions + list(contract.modifiers):
                 if filename:
                     new_filename = f"{filename}-{contract.name}-{function.full_name}.dot"

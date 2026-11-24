@@ -63,6 +63,9 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
 """
     # endregion wiki_recommendation
 
+    # Memoization of _variable_written_in_proxy
+    _variables_written_in_proxy_cache: list[str | None] | None = None
+
     @staticmethod
     def _written_variables(contract: Contract) -> list[StateVariable]:
         """
@@ -80,18 +83,17 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
 
         return ret
 
-    def _variable_written_in_proxy(self):
-        # Hack to memoize without having it define in the init
-        if hasattr(self, "__variables_written_in_proxy"):
-            return self.__variables_written_in_proxy
+    def _variable_written_in_proxy(self) -> list[str | None]:
+        if self._variables_written_in_proxy_cache is not None:
+            return self._variables_written_in_proxy_cache
 
-        variables_written_in_proxy = []
+        variables_written_in_proxy: list[Variable] = []
         for c in self.compilation_unit.contracts:
             if c.is_upgradeable_proxy:
                 variables_written_in_proxy += self._written_variables(c)
 
-        self.__variables_written_in_proxy = list({v.name for v in variables_written_in_proxy})
-        return self.__variables_written_in_proxy
+        self._variables_written_in_proxy_cache = list({v.name for v in variables_written_in_proxy})
+        return self._variables_written_in_proxy_cache
 
     def _written_variables_in_proxy(self, contract: Contract) -> list[StateVariable]:
         variables: list[StateVariable] = []
@@ -101,16 +103,16 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
                 variables_in_contract = [
                     contract.get_state_variable_from_name(v)
                     for v in variables_name_written_in_proxy
+                    if v is not None
                 ]
                 variables += [v for v in variables_in_contract if v]
         return list(set(variables))
 
     @staticmethod
     def _read_variables(contract: Contract) -> list[StateVariable]:
-        ret = []
+        ret: list[StateVariable] = []
         for f in contract.all_functions_called:
-            if isinstance(f, Function):
-                ret += f.state_variables_read
+            ret += f.state_variables_read
         for m in contract.modifiers:
             ret += m.state_variables_read
         return ret
@@ -134,7 +136,7 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
         Returns:
             dict: [contract name] = set(state variable uninitialized)
         """
-        results = []
+        results: list[Output] = []
         for c in self.compilation_unit.contracts_derived:
             ret = self._detect_uninitialized(c)
             for variable, functions in ret:

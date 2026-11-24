@@ -470,6 +470,10 @@ def parse_type(
             length = parse_expression(t.length, caller_context)
         return ArrayType(parse_type(t.base_type, scope.next_context), length)
 
-    return MappingType(
-        parse_type(t.key_type, scope.next_context), parse_type(t.value_type, scope.next_context)
-    )
+    if isinstance(t, n.Mapping):
+        return MappingType(
+            parse_type(t.key_type, scope.next_context),
+            parse_type(t.value_type, scope.next_context),
+        )
+
+    raise ParsingError(f"Type name not found {type(t).__name__} at {t.src}")

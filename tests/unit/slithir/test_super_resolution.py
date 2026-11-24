@@ -7,6 +7,7 @@ inheriting contract's C3 linearization, not the declaring contract's linearizati
 from pathlib import Path
 
 from slither import Slither
+from slither.core.declarations import FunctionContract
 from slither.slithir.operations import InternalCall
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
@@ -46,26 +47,32 @@ def test_super_resolution_diamond_inheritance(solc_binary_path) -> None:
     d_set_value = set_value_funcs["DiamondD"]
     d_internal_calls = [op for op in d_set_value.slithir_operations if isinstance(op, InternalCall)]
     assert len(d_internal_calls) == 1
-    assert d_internal_calls[0].function.contract_declarer.name == "DiamondC", (
-        f"D.setValue super should call C.setValue, got {d_internal_calls[0].function.contract_declarer.name}"
+    d_callee = d_internal_calls[0].function
+    assert isinstance(d_callee, FunctionContract)
+    assert d_callee.contract_declarer.name == "DiamondC", (
+        f"D.setValue super should call C.setValue, got {d_callee.contract_declarer.name}"
     )
 
     # Verify C.setValue (in D's context) super -> B.setValue
     c_set_value = set_value_funcs["DiamondC"]
     c_internal_calls = [op for op in c_set_value.slithir_operations if isinstance(op, InternalCall)]
     assert len(c_internal_calls) == 1
-    assert c_internal_calls[0].function.contract_declarer.name == "DiamondB", (
+    c_callee = c_internal_calls[0].function
+    assert isinstance(c_callee, FunctionContract)
+    assert c_callee.contract_declarer.name == "DiamondB", (
         f"C.setValue super (in D's context) should call B.setValue, got "
-        f"{c_internal_calls[0].function.contract_declarer.name}"
+        f"{c_callee.contract_declarer.name}"
     )
 
     # Verify B.setValue (in D's context) super -> A.setValue
     b_set_value = set_value_funcs["DiamondB"]
     b_internal_calls = [op for op in b_set_value.slithir_operations if isinstance(op, InternalCall)]
     assert len(b_internal_calls) == 1
-    assert b_internal_calls[0].function.contract_declarer.name == "DiamondA", (
+    b_callee = b_internal_calls[0].function
+    assert isinstance(b_callee, FunctionContract)
+    assert b_callee.contract_declarer.name == "DiamondA", (
         f"B.setValue super (in D's context) should call A.setValue, got "
-        f"{b_internal_calls[0].function.contract_declarer.name}"
+        f"{b_callee.contract_declarer.name}"
     )
 
 
@@ -86,9 +93,11 @@ def test_super_resolution_simple_inheritance(solc_binary_path) -> None:
     c_internal_calls = [op for op in c_set_value.slithir_operations if isinstance(op, InternalCall)]
 
     assert len(c_internal_calls) == 1
-    assert c_internal_calls[0].function.contract_declarer.name == "DiamondA", (
+    c_callee = c_internal_calls[0].function
+    assert isinstance(c_callee, FunctionContract)
+    assert c_callee.contract_declarer.name == "DiamondA", (
         f"C.setValue super (in C's own context) should call A.setValue, got "
-        f"{c_internal_calls[0].function.contract_declarer.name}"
+        f"{c_callee.contract_declarer.name}"
     )
 
     # In B's own context, super should go to A
@@ -97,7 +106,9 @@ def test_super_resolution_simple_inheritance(solc_binary_path) -> None:
     b_internal_calls = [op for op in b_set_value.slithir_operations if isinstance(op, InternalCall)]
 
     assert len(b_internal_calls) == 1
-    assert b_internal_calls[0].function.contract_declarer.name == "DiamondA", (
+    b_callee = b_internal_calls[0].function
+    assert isinstance(b_callee, FunctionContract)
+    assert b_callee.contract_declarer.name == "DiamondA", (
         f"B.setValue super (in B's own context) should call A.setValue, got "
-        f"{b_internal_calls[0].function.contract_declarer.name}"
+        f"{b_callee.contract_declarer.name}"
     )

@@ -41,11 +41,13 @@ def train(args: argparse.Namespace) -> None:
         logger.info("Saving model")
         model.save_model(model_filename)
 
-        for i, (filename, contract, function, irs) in enumerate(cache):
-            cache[i] = ((filename, contract, function), model.get_sentence_vector(irs))
+        vectors = [
+            ((filename, contract, function), model.get_sentence_vector(irs))
+            for (filename, contract, function, irs) in cache
+        ]
 
         logger.info("Saving cache in cache.npz")
-        save_cache(cache, "cache.npz")
+        save_cache(vectors, "cache.npz")
         logger.info("Done!")
 
     except Exception:

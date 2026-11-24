@@ -5,6 +5,7 @@ from slither.utils.type import (
     convert_type_for_solidity_signature_to_string,
     export_nested_types_from_variable,
     export_return_type_from_variable,
+    variable_solidity_type,
 )
 from slither.core.solidity_types import (
     Type,
@@ -57,7 +58,10 @@ def generate_interface(
             interface += f"    enum {enum.name} {{ {', '.join(enum.values)} }}\n"
     if include_structs:
         # Include structures defined in this contract and at the top level
-        structs = contract.structures + contract.compilation_unit.structures_top_level
+        structs: list[Structure] = [
+            *contract.structures,
+            *contract.compilation_unit.structures_top_level,
+        ]
         # Function signatures may reference other structures as well
         # Include structures defined in libraries used for them
         for _for in contract.using_for:
@@ -163,33 +167,34 @@ def generate_interface_function_signature(
     """
 
     def format_var(var: "LocalVariable", unroll: bool) -> str:
+        var_type = variable_solidity_type(var)
         if unroll:
             return (
-                convert_type_for_solidity_signature_to_string(var.type)
+                convert_type_for_solidity_signature_to_string(var_type)
                 .replace("(", "")
                 .replace(")", "")
             )
-        if var.type.is_dynamic:
-            return f"{_handle_dynamic_struct_elem(var.type)} {var.location}"
-        if isinstance(var.type, ArrayType) and isinstance(
-            var.type.type, (UserDefinedType, ElementaryType)
+        if var_type.is_dynamic:
+            return f"{_handle_dynamic_struct_elem(var_type)} {var.location}"
+        if isinstance(var_type, ArrayType) and isinstance(
+            var_type.type, (UserDefinedType, ElementaryType)
         ):
             return (
-                convert_type_for_solidity_signature_to_string(var.type)
+                convert_type_for_solidity_signature_to_string(var_type)
                 .replace("(", "")
                 .replace(")", "")
                 + f" {var.location}"
             )
-        if isinstance(var.type, UserDefinedType):
-            if isinstance(var.type.type, Structure):
-                return f"{var.type.type!s} memory"
-            if isinstance(var.type.type, Enum):
-                return str(var.type.type)
-            if isinstance(var.type.type, Contract):
-                return "address"
-        if isinstance(var.type, TypeAlias):
-            return str(var.type.type)
-        return str(var.type)
+        if isinstance(var_type, UserDefinedType):
+            if isinstance(var_type.type, Structure):
+                return f"{var_type.type!s} memory"
+            if isinstance(var_type.type, Enum):
+                return str(var_type.type)
+            # Otherwise a Contract
+            return "address"
+        if isinstance(var_type, TypeAlias):
+            return str(var_type.type)
+        return str(var_type)
 
     name, _, _ = func.signature
     if (
@@ -238,17 +243,18 @@ def generate_struct_interface_str(struct: "Structure", indent: int = 0) -> str:
         spaces += " "
     definition = f"{spaces}struct {struct.name} {{\n"
     for elem in struct.elems_ordered:
-        if elem.type.is_dynamic:
-            definition += f"{spaces}    {_handle_dynamic_struct_elem(elem.type)} {elem.name};\n"
-        elif isinstance(elem.type, UserDefinedType):
-            if isinstance(elem.type.type, Structure):
-                definition += f"{spaces}    {elem.type.type} {elem.name};\n"
+        elem_type = variable_solidity_type(elem)
+        if elem_type.is_dynamic:
+            definition += f"{spaces}    {_handle_dynamic_struct_elem(elem_type)} {elem.name};\n"
+        elif isinstance(elem_type, UserDefinedType):
+            if isinstance(elem_type.type, Structure):
+                definition += f"{spaces}    {elem_type.type} {elem.name};\n"
             else:
-                definition += f"{spaces}    {convert_type_for_solidity_signature_to_string(elem.type)} {elem.name};\n"
-        elif isinstance(elem.type, TypeAlias):
-            definition += f"{spaces}    {elem.type.type} {elem.name};\n"
+                definition += f"{spaces}    {convert_type_for_solidity_signature_to_string(elem_type)} {elem.name};\n"
+        elif isinstance(elem_type, TypeAlias):
+            definition += f"{spaces}    {elem_type.type} {elem.name};\n"
         else:
-            definition += f"{spaces}    {elem.type} {elem.name};\n"
+            definition += f"{spaces}    {elem_type} {elem.name};\n"
     definition += f"{spaces}}}\n"
     return definition
 
@@ -285,7 +291,9 @@ def generate_custom_error_interface(
     error: "CustomErrorContract", unroll_structs: bool = True
 ) -> str:
     args = [
-        convert_type_for_solidity_signature_to_string(arg.type).replace("(", "").replace(")", "")
+        convert_type_for_solidity_signature_to_string(variable_solidity_type(arg))
+        .replace("(", "")
+        .replace(")", "")
         if unroll_structs
         else str(arg.type.type)
         if isinstance(arg.type, UserDefinedType) and isinstance(arg.type.type, (Structure, Enum))

@@ -6,6 +6,7 @@ from collections.abc import Callable
 import dataclasses
 
 from eth_abi import decode, encode
+from eth_typing import HexStr
 from eth_typing.evm import ChecksumAddress
 from eth_utils import keccak, to_checksum_address
 from web3 import Web3
@@ -23,7 +24,9 @@ from slither.core.solidity_types import (
 )
 from slither.core.solidity_types.type import Type
 from slither.core.cfg.node import NodeType
+from slither.core.expressions.expression import Expression
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
 from slither.core.variables.structure_variable import StructureVariable
 from slither.core.expressions import (
     AssignmentOperation,
@@ -38,7 +41,7 @@ from slither.core.expressions import (
 from slither.utils.myprettytable import MyPrettyTable
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
-from .utils import coerce_type, get_offset_value, get_storage_data
+from .utils import coerce_int, coerce_type, get_offset_value, get_storage_data
 
 logging.basicConfig()
 logger = logging.getLogger("Slither-read-storage")
@@ -57,11 +60,26 @@ class SlotInfo:
     offset: int
     value: int | bool | str | ChecksumAddress | None = None
     # For structure and array, str->SlotInfo
-    elems: Elem | NestedElem = dataclasses.field(default_factory=lambda: {})  # type: ignore[assignment]
+    elems: Elem | NestedElem = dataclasses.field(default_factory=lambda: {})
 
 
 class SlitherReadStorageException(Exception):
     pass
+
+
+def _variable_name(var: Variable) -> str:
+    """Name of a state or structure variable (always set once parsed)."""
+    name = var.name
+    if name is None:
+        raise SlitherReadStorageException(f"Variable without a name: {var}")
+    return name
+
+
+def _size_in_bits(type_: ElementaryType) -> int:
+    """Size in bits a value of this type takes in a storage slot.
+    Dynamic types (string, bytes) take a full slot (their length or short value)."""
+    byte_size, _ = type_.storage_size
+    return byte_size * 8
 
 
 class RpcInfo:
@@ -92,7 +110,9 @@ class RpcInfo:
 
 
 class SlitherReadStorage:
-    def __init__(self, contracts: list[Contract], max_depth: int, rpc_info: RpcInfo = None) -> None:
+    def __init__(
+        self, contracts: list[Contract], max_depth: int, rpc_info: RpcInfo | None = None
+    ) -> None:
         self._checksum_address: ChecksumAddress | None = None
         self._contracts: list[Contract] = contracts
         self._log: str = ""
@@ -126,9 +146,9 @@ class SlitherReadStorage:
 
     @property
     def checksum_address(self) -> ChecksumAddress:
-        if not self.storage_address:
+        if self.storage_address is None or self.storage_address == "":
             raise ValueError
-        if not self._checksum_address:
+        if self._checksum_address is None:
             self._checksum_address = to_checksum_address(self.storage_address)
         return self._checksum_address
 
@@ -163,14 +183,13 @@ class SlitherReadStorage:
         for contract, var in self.target_variables:
             type_ = var.type
             info = self.get_storage_slot(var, contract)
-            if info:
-                tmp[var.name] = info
+            if info is not None:
+                tmp[_variable_name(var)] = info
                 if isinstance(type_, UserDefinedType) and isinstance(type_.type, Structure):
-                    tmp[var.name].elems = self._all_struct_slots(var, type_.type, contract)
+                    info.elems = self._all_struct_slots(var, type_.type, contract)
 
                 elif isinstance(type_, ArrayType):
-                    elems = self._all_array_slots(var, contract, type_, info.slot)
-                    tmp[var.name].elems = elems
+                    info.elems = self._all_array_slots(var, contract, type_, info.slot)
         if self.unstructured:
             tmp.update(self.get_unstructured_layout())
         if self.include_immutable:
@@ -180,7 +199,7 @@ class SlitherReadStorage:
     def get_unstructured_layout(self) -> dict[str, SlotInfo]:
         tmp: dict[str, SlotInfo] = {}
         for _, var in self.constant_slots:
-            var_name = var.name
+            var_name = _variable_name(var)
             try:
                 exp = var.expression
                 if isinstance(
@@ -196,13 +215,14 @@ class SlitherReadStorage:
                 ):
                     exp = ConstantFolding(exp, "bytes32").result()
                 if isinstance(exp, Literal):
-                    slot = coerce_type("int", exp.value)
+                    slot = coerce_int(exp.value)
                 else:
                     continue
                 offset = 0
                 type_string, size = self.find_constant_slot_storage_type(var)
-                if type_string:
-                    tmp[var.name] = SlotInfo(
+                # size is always known when the type is
+                if type_string is not None and type_string != "" and size is not None:
+                    tmp[var_name] = SlotInfo(
                         name=var_name,
                         type_string=type_string,
                         slot=slot,
@@ -232,11 +252,11 @@ class SlitherReadStorage:
         tmp: dict[str, SlotInfo] = {}
 
         # Process immutable variables
-        for contract, var in self.immutable_variables:
-            var_name = var.name
+        for _contract, var in self.immutable_variables:
+            var_name = _variable_name(var)
             type_ = var.type
-            type_string = str(type_) if type_ else "unknown"
-            byte_size, _ = type_.storage_size if type_ else (32, 0)
+            type_string = str(type_) if isinstance(type_, Type) else "unknown"
+            byte_size = type_.storage_size[0] if isinstance(type_, Type) else 32
             size = byte_size * 8
 
             value = self._get_immutable_value(var)
@@ -254,11 +274,11 @@ class SlitherReadStorage:
             self.log = ""
 
         # Process constant variables
-        for contract, var in self.constant_variables:
-            var_name = var.name
+        for _contract, var in self.constant_variables:
+            var_name = _variable_name(var)
             type_ = var.type
-            type_string = str(type_) if type_ else "unknown"
-            byte_size, _ = type_.storage_size if type_ else (32, 0)
+            type_string = str(type_) if isinstance(type_, Type) else "unknown"
+            byte_size = type_.storage_size[0] if isinstance(type_, Type) else 32
             size = byte_size * 8
 
             value = self._get_constant_value(var)
@@ -292,19 +312,21 @@ class SlitherReadStorage:
             return None
 
         # Try to get value via RPC for public variables
-        if self.rpc_info:
+        if self.rpc_info is not None:
             try:
                 # Call the getter function
                 func_signature = f"{var.name}()"
                 selector = keccak(func_signature.encode())[:4]
                 result = self.rpc_info.web3.eth.call(
-                    {"to": self.checksum_address, "data": "0x" + selector.hex()},
+                    {"to": self.checksum_address, "data": HexStr("0x" + selector.hex())},
                     self.rpc_info.block,
                 )
                 if result:
                     type_ = var.type
                     if isinstance(type_, ElementaryType):
-                        return self.convert_value_to_type(result, type_.size, 0, type_.name)
+                        return self.convert_value_to_type(
+                            result, _size_in_bits(type_), 0, type_.name
+                        )
             except (ValueError, TypeError) as e:
                 logger.warning(f"Could not retrieve immutable {var.name} via RPC: {e}")
 
@@ -333,7 +355,7 @@ class SlitherReadStorage:
                     CallExpression,
                 ),
             ):
-                type_str = str(type_) if type_ else "uint256"
+                type_str = str(type_) if isinstance(type_, Type) else "uint256"
                 exp = ConstantFolding(exp, type_str).result()
 
             if isinstance(exp, Literal):
@@ -342,12 +364,20 @@ class SlitherReadStorage:
                     type_name = type_.name
                     # Handle different types
                     if "int" in type_name:
+                        if isinstance(value, bytes):
+                            return int.from_bytes(value, "big")
                         return int(value) if isinstance(value, str) else value
                     if type_name == "bool":
                         return value.lower() == "true" if isinstance(value, str) else bool(value)
                     if type_name == "address":
-                        return to_checksum_address(value) if value else None
+                        if not value:
+                            return None
+                        if isinstance(value, (str, bytes)):
+                            return to_checksum_address(value)
+                        return to_checksum_address(hex(value))
                     if "bytes" in type_name:
+                        if isinstance(value, bytes):
+                            return "0x" + value.hex()
                         return value if isinstance(value, str) else hex(value)
                     return str(value)
                 return str(value)
@@ -357,13 +387,16 @@ class SlitherReadStorage:
             logger.debug(f"Could not fold constant {var.name}: {e}")
 
         # Return raw expression as string if we can't fold it
-        return str(var.expression) if var.expression else None
+        return str(var.expression)
 
     def get_storage_slot(
         self,
         target_variable: StateVariable,
         contract: Contract,
-        **kwargs: Any,
+        key: int | str | None = None,
+        deep_key: int | str | None = None,
+        struct_var: str | None = None,
+        **_kwargs: Any,
     ) -> SlotInfo | None:
         """
         Finds the storage slot of a variable in a given contract.
@@ -379,11 +412,8 @@ class SlitherReadStorage:
             (`SlotInfo`) | None : A dictionary of the slot information.
         """
 
-        key: int | None = kwargs.get("key")
-        deep_key: int | None = kwargs.get("deep_key")
-        struct_var: str | None = kwargs.get("struct_var")
         info: str
-        var_log_name = target_variable.name
+        var_log_name = _variable_name(target_variable)
         try:
             int_slot, size, offset, type_to = self.get_variable_info(contract, target_variable)
         except KeyError:
@@ -423,7 +453,7 @@ class SlitherReadStorage:
             info, type_to, slot, size, offset = self._find_struct_var_slot(elems, slot, struct_var)
             self.log += info
 
-        elif isinstance(target_variable_type, MappingType) and key:
+        elif isinstance(target_variable_type, MappingType) and key is not None:
             info, type_to, slot, size, offset = self._find_mapping_slot(
                 target_variable_type,
                 slot,
@@ -446,7 +476,7 @@ class SlitherReadStorage:
             offset=offset,
         )
 
-    def get_target_variables(self, **kwargs) -> None:
+    def get_target_variables(self, **kwargs: Any) -> None:
         """
         Retrieves every instance of a given variable in a list of contracts.
         Should be called after setting `target_variables` with `get_all_storage_variables()`.
@@ -457,7 +487,7 @@ class SlitherReadStorage:
         """
         for contract, var in self.target_variables:
             slot_info = self.get_storage_slot(var, contract, **kwargs)
-            if slot_info:
+            if slot_info is not None:
                 self._slot_info[f"{contract.name}.{var.name}"] = slot_info
 
     def find_constant_slot_storage_type(self, var: StateVariable) -> tuple[str | None, int | None]:
@@ -514,24 +544,29 @@ class SlitherReadStorage:
                 ):
                     if func.is_fallback:
                         return "address", 160
-                    storage_type = exp.expression_left.value.type.name
-                    size, _ = exp.expression_left.value.type.storage_size
-                    return storage_type, size * 8
+                    left = exp.expression_left.value
+                    if isinstance(left, Variable) and isinstance(left.type, ElementaryType):
+                        storage_type = left.type.name
+                        size, _ = left.type.storage_size
+                        return storage_type, size * 8
                 # Look for variable storage in assembly stored to a hardcoded slot
                 if (
                     isinstance(exp, CallExpression)
                     and "sstore" in str(exp.called)
                     and isinstance(exp.arguments[0], Identifier)
                     and isinstance(exp.arguments[1], Identifier)
+                    and isinstance(exp.arguments[0].value, Variable)
                     and str(exp.arguments[0].value.expression) == str(var.expression)
                 ):
-                    storage_type = exp.arguments[1].value.type.name
-                    size, _ = exp.arguments[1].value.type.storage_size
-                    return storage_type, size * 8
+                    stored = exp.arguments[1].value
+                    if isinstance(stored, Variable) and isinstance(stored.type, ElementaryType):
+                        storage_type = stored.type.name
+                        size, _ = stored.type.storage_size
+                        return storage_type, size * 8
         return storage_type, size
 
-    def walk_slot_info(self, func: Callable) -> None:
-        stack = list(self.slot_info.values())
+    def walk_slot_info(self, func: Callable[[SlotInfo], None]) -> None:
+        stack: list[SlotInfo | Elem] = list(self.slot_info.values())
         while stack:
             slot_info = stack.pop()
             if isinstance(slot_info, dict):  # NestedElem
@@ -562,7 +597,9 @@ class SlitherReadStorage:
         )
         logger.info(f"\nValue: {slot_info.value}\n")
 
-    def get_all_storage_variables(self, func: Callable = lambda x: x) -> None:
+    def get_all_storage_variables(
+        self, func: Callable[[StateVariable], bool] = lambda _: True
+    ) -> None:
         """
         Fetches all storage variables from a list of contracts.
         kwargs:
@@ -637,18 +674,19 @@ class SlitherReadStorage:
             if "sload(" in asm:  # Only handle literals
                 arg = asm.split("sload(")[1].split(")")[0]
                 if arg.startswith("0x"):
-                    exp = Literal(arg, ElementaryType("bytes32"))
+                    slot_type = ElementaryType("bytes32")
+                    exp = Literal(arg, slot_type)
                     sv = StateVariable()
                     sv.name = "fallback_sload_hardcoded"
                     sv.expression = exp
                     sv.is_constant = True
-                    sv.type = exp.type
+                    sv.type = slot_type
                     sv.set_contract(contract)
                     return sv
         return None
 
     def find_hardcoded_slot_in_exp(
-        self, exp: "Expression", contract: Contract
+        self, exp: Expression | None, contract: Contract
     ) -> StateVariable | None:
         """
         Parses an expression to see if it contains a sload from a literal storage slot,
@@ -729,7 +767,7 @@ class SlitherReadStorage:
             self.table = MyPrettyTable(field_names)
         self.table.add_row([getattr(slot_info, field) for field in field_names])
 
-    def to_json(self) -> dict:
+    def to_json(self) -> dict[str, dict[str, Any]]:
         return {key: dataclasses.asdict(value) for key, value in self.slot_info.items()}
 
     @staticmethod
@@ -759,7 +797,7 @@ class SlitherReadStorage:
             if isinstance(var_type, TypeAlias):
                 var_type = var_type.underlying_type
             if isinstance(var_type, ElementaryType):
-                size = var_type.size
+                size = _size_in_bits(var_type)
                 if size > (256 - offset):
                     slot += 1
                     offset = 0
@@ -842,8 +880,8 @@ class SlitherReadStorage:
     def _find_array_slot(
         target_variable_type: ArrayType,
         slot: bytes,
-        key: int,
-        deep_key: int | None = None,
+        key: int | str,
+        deep_key: int | str | None = None,
         struct_var: str | None = None,
     ) -> tuple[str, str, bytes, int, int]:
         """
@@ -871,23 +909,23 @@ class SlitherReadStorage:
             target_variable_type_type, ArrayType
         ):  # multidimensional array uint[i][], , uint[][i], or uint[][]
             if isinstance(target_variable_type_type.type, TypeAlias):
-                size = target_variable_type_type.type.underlying_type.size
+                size = _size_in_bits(target_variable_type_type.type.underlying_type)
                 type_to = target_variable_type_type.type.underlying_type.name
             else:
                 assert isinstance(target_variable_type_type.type, ElementaryType)
-                size = target_variable_type_type.type.size
+                size = _size_in_bits(target_variable_type_type.type)
                 type_to = target_variable_type_type.type.name
 
             if target_variable_type.is_fixed_array:  # uint[][i]
                 slot_int = int.from_bytes(slot, "big") + int(key)
             else:
                 slot = keccak(slot)
-                key = int(key)
+                index = int(key)
                 if target_variable_type_type.is_fixed_array:  # arr[i][]
-                    key *= int(str(target_variable_type_type.length))
-                slot_int = int.from_bytes(slot, "big") + key
+                    index *= int(str(target_variable_type_type.length))
+                slot_int = int.from_bytes(slot, "big") + index
 
-            if not deep_key:
+            if deep_key is None:
                 return info, type_to, int.to_bytes(slot_int, 32, "big"), size, offset
 
             info += f"\nDeep Key: {deep_key}"
@@ -905,7 +943,7 @@ class SlitherReadStorage:
                 target_variable_type_type.type, Structure
             ):  # struct[i]
                 type_to = target_variable_type_type.type.name
-                if not struct_var:
+                if struct_var is None or struct_var == "":
                     return (
                         info,
                         type_to,
@@ -925,7 +963,7 @@ class SlitherReadStorage:
                     target_variable_type_type = target_variable_type_type.underlying_type
                 assert isinstance(target_variable_type_type, ElementaryType)
                 type_to = target_variable_type_type.name
-                size = target_variable_type_type.size  # bits
+                size = _size_in_bits(target_variable_type_type)
 
         elif isinstance(target_variable_type_type, UserDefinedType) and isinstance(
             target_variable_type_type.type, Structure
@@ -933,7 +971,7 @@ class SlitherReadStorage:
             slot = keccak(slot)
             slot_int = int.from_bytes(slot, "big") + int(key)
             type_to = target_variable_type_type.type.name
-            if not struct_var:
+            if struct_var is None or struct_var == "":
                 return info, type_to, int.to_bytes(slot_int, 32, "big"), size, offset
             elems = target_variable_type_type.type.elems_ordered
             slot = int.to_bytes(slot_int, 32, byteorder="big")
@@ -950,7 +988,7 @@ class SlitherReadStorage:
             slot = keccak(slot)
             slot_int = int.from_bytes(slot, "big") + int(key)
             type_to = target_variable_type_type.name
-            size = target_variable_type_type.size  # bits
+            size = _size_in_bits(target_variable_type_type)
 
         slot = int.to_bytes(slot_int, 32, byteorder="big")
 
@@ -980,23 +1018,21 @@ class SlitherReadStorage:
 
         """
 
-        def unwrap_type_alias(type: TypeAlias | ElementaryType) -> ElementaryType:
-            if isinstance(type, TypeAlias):
-                return type.underlying_type
-            return type
+        def unwrap_type_alias(type_: Type) -> Type:
+            if isinstance(type_, TypeAlias):
+                return type_.underlying_type
+            return type_
 
         info = ""
         offset = 0
-        if key:
-            info += f"\nKey: {key}"
-        if deep_key:
+        info += f"\nKey: {key}"
+        if deep_key is not None:
             info += f"\nDeep Key: {deep_key}"
 
         type_from = unwrap_type_alias(target_variable_type.type_from)
 
         assert isinstance(type_from, ElementaryType)
         key_type = type_from.name
-        assert key
         if "int" in key_type:  # without this eth_utils encoding fails
             key = int(key)
         key = coerce_type(key_type, key)
@@ -1005,7 +1041,7 @@ class SlitherReadStorage:
         if isinstance(target_variable_type.type_to, UserDefinedType) and isinstance(
             target_variable_type.type_to.type, Structure
         ):  # mapping(elem => struct)
-            assert struct_var
+            assert struct_var is not None and struct_var != ""
             elems = target_variable_type.type_to.type.elems_ordered
             info_tmp, type_to, slot, size, offset = SlitherReadStorage._find_struct_var_slot(
                 elems, slot, struct_var
@@ -1015,7 +1051,7 @@ class SlitherReadStorage:
         elif isinstance(
             target_variable_type.type_to, MappingType
         ):  # mapping(elem => mapping(elem => ???))
-            assert deep_key
+            assert deep_key is not None
             type_from = unwrap_type_alias(target_variable_type.type_to.type_from)
             assert isinstance(type_from, ElementaryType)
             key_type = type_from.name
@@ -1038,7 +1074,7 @@ class SlitherReadStorage:
             if isinstance(target_variable_type_type_to_type_to, UserDefinedType) and isinstance(
                 target_variable_type_type_to_type_to.type, Structure
             ):  # mapping(elem => mapping(elem => struct))
-                assert struct_var
+                assert struct_var is not None and struct_var != ""
                 elems = target_variable_type_type_to_type_to.type.elems_ordered
                 # If map struct, will be bytes32(uint256(keccak256(abi.encode(key1, keccak256(abi.encode(key0, uint(slot)))))) + structFieldDepth);
                 info_tmp, type_to, slot, size, offset = SlitherReadStorage._find_struct_var_slot(
@@ -1051,6 +1087,7 @@ class SlitherReadStorage:
         # mapping(elem => elem)
         elif isinstance(target_variable_type.type_to, (TypeAlias, ElementaryType)):
             unwrapped_type_to = unwrap_type_alias(target_variable_type.type_to)
+            assert isinstance(unwrapped_type_to, ElementaryType)
             type_to = unwrapped_type_to.name  # the value's elementary type
             byte_size, _ = unwrapped_type_to.storage_size
             size = byte_size * 8  # bits
@@ -1110,8 +1147,8 @@ class SlitherReadStorage:
                 key=key,
                 struct_var=elem.name,
             )
-            if info:
-                data[elem.name] = info
+            if info is not None:
+                data[_variable_name(elem)] = info
 
         return data
 
@@ -1138,21 +1175,22 @@ class SlitherReadStorage:
                 contract,
                 key=str(i),
             )
-            if info:
+            if info is not None:
                 elems[str(i)] = info
 
                 if isinstance(target_variable_type, ArrayType):  # multidimensional array
-                    array_length = self._get_array_length(target_variable_type, info.slot)
-
-                    for j in range(min(array_length, self.max_depth)):
-                        info = self.get_storage_slot(
+                    inner_length = self._get_array_length(target_variable_type, info.slot)
+                    inner_elems: Elem = {}
+                    for j in range(min(inner_length, self.max_depth)):
+                        inner_info = self.get_storage_slot(
                             var,
                             contract,
                             key=str(i),
                             deep_key=str(j),
                         )
-                        if info:
-                            elems[str(i)].elems[str(j)] = info
+                        if inner_info is not None:
+                            inner_elems[str(j)] = inner_info
+                    info.elems = inner_elems
         return elems
 
     def _get_array_length(self, type_: Type, slot: int) -> int:

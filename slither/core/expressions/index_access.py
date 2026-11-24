@@ -1,18 +1,14 @@
-from typing import Union
-
 from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.literal import Literal
 
 
 class IndexAccess(Expression):
     def __init__(
         self,
-        left_expression: Union["IndexAccess", Identifier],
-        right_expression: Literal | Identifier,
+        left_expression: Expression,
+        right_expression: Expression,
     ) -> None:
         super().__init__()
-        self._expressions = [left_expression, right_expression]
+        self._expressions: list[Expression] = [left_expression, right_expression]
 
     @property
     def expressions(self) -> list["Expression"]:

@@ -1,19 +1,16 @@
 from slither.core.solidity_types import ElementaryType
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue
-from slither.core.variables.local_variable import LocalVariable
-from slither.core.variables.state_variable import StateVariable
-from slither.slithir.variables.local_variable import LocalIRVariable
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
 from slither.slithir.variables.reference import ReferenceVariable
-from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
-from slither.slithir.variables.state_variable import StateIRVariable
 
 
 class Length(OperationWithLValue):
     def __init__(
         self,
-        value: StateVariable | LocalIRVariable | LocalVariable | StateIRVariable,
-        lvalue: ReferenceVariable | ReferenceVariableSSA,
+        value: Variable | SolidityVariable,
+        lvalue: ReferenceVariable,
     ) -> None:
         super().__init__()
         assert is_valid_rvalue(value)
@@ -23,12 +20,12 @@ class Length(OperationWithLValue):
         lvalue.set_type(ElementaryType("uint256"))
 
     @property
-    def read(self) -> list[LocalVariable | StateVariable | LocalIRVariable | StateIRVariable]:
+    def read(self) -> list[Variable | SolidityVariable]:
         return [self._value]
 
     @property
-    def value(self) -> StateVariable | LocalVariable:
+    def value(self) -> Variable | SolidityVariable:
         return self._value
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.lvalue} -> LENGTH {self.value}"

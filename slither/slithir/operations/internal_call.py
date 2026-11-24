@@ -1,9 +1,10 @@
-from typing import Any
 from slither.core.declarations import Modifier
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
+from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 from slither.slithir.variables.tuple import TupleVariable
@@ -13,9 +14,9 @@ from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 class InternalCall(Call, OperationWithLValue):
     def __init__(
         self,
-        function: Function | tuple[str, str],
+        function: Function | tuple[str | Constant, str],
         nbr_arguments: int,
-        result: TupleVariableSSA | TemporaryVariableSSA | TupleVariable | TemporaryVariable | None,
+        result: LVALUE | None,
         type_call: str,
         names: list[str] | None = None,
     ) -> None:
@@ -45,7 +46,7 @@ class InternalCall(Call, OperationWithLValue):
         self.function_candidates: list[Function] | None = None
 
     @property
-    def read(self) -> list[Any]:
+    def read(self) -> list[CallArgumentValue]:
         return list(self._unroll(self.arguments))
 
     @property
@@ -81,14 +82,14 @@ class InternalCall(Call, OperationWithLValue):
         return self._type_call
 
     @property
-    def is_modifier_call(self):
+    def is_modifier_call(self) -> bool:
         """
         Check if the destination is a modifier
         :return: bool
         """
         return isinstance(self.function, Modifier)
 
-    def __str__(self):
+    def __str__(self) -> str:
         args = [str(a) for a in self.arguments]
         if not self.lvalue:
             lvalue = ""
@@ -100,4 +101,11 @@ class InternalCall(Call, OperationWithLValue):
             txt = "{}MODIFIER_CALL, {}({})"
         else:
             txt = "{}INTERNAL_CALL, {}({})"
-        return txt.format(lvalue, self.function.canonical_name, ",".join(args))
+        if self.function is not None:
+            function_name = self.function.canonical_name
+        elif self.contract_name:
+            # Not yet resolved (see function_candidates)
+            function_name = f"{self.contract_name}.{self.function_name}"
+        else:
+            function_name = self.function_name
+        return txt.format(lvalue, function_name, ",".join(args))

@@ -1,12 +1,13 @@
 import os
 import difflib
 from collections import defaultdict
+from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 
 
 def create_patch(
-    result: dict,
+    result: dict[str, Any],
     file: str,
     start: int,
     end: int,
@@ -24,14 +25,17 @@ def create_patch(
         result["patches"][file].append(p)
 
 
-def apply_patch(original_txt: bytes, patch: dict, offset: int) -> tuple[bytes, int]:
-    patched_txt = original_txt[: int(patch["start"] + offset)]
-    patched_txt += patch["new_string"].encode("utf8")
-    patched_txt += original_txt[int(patch["end"] + offset) :]
+def apply_patch(original_txt: bytes, patch: dict[str, Any], offset: int) -> tuple[bytes, int]:
+    start = int(patch["start"])
+    end = int(patch["end"])
+    new_string = str(patch["new_string"]).encode("utf8")
+    patched_txt = original_txt[: start + offset]
+    patched_txt += new_string
+    patched_txt += original_txt[end + offset :]
 
     # Keep the diff of text added or sub, in case of multiple patches
     # Note: must use byte length since patch offsets are byte offsets from solc
-    patch_length_diff = len(patch["new_string"].encode("utf8")) - (patch["end"] - patch["start"])
+    patch_length_diff = len(new_string) - (end - start)
     return patched_txt, patch_length_diff + offset
 
 

@@ -4,18 +4,22 @@ import subprocess
 from pathlib import Path
 import crytic_compile
 from slither.tools.mutator.utils.file_handling import create_mutant_file, reset_file
+from slither.tools.mutator.utils.patch import MutationPatch
 from slither.utils.colors import green, red, yellow
 
 logger = logging.getLogger("Slither-Mutate")
 
 
-def compile_generated_mutant(file_path: str, mappings: str) -> bool:
+def compile_generated_mutant(file_path: str, mappings: str | None) -> bool:
     """
     function to compile the generated mutant
     returns: status of compilation
     """
     try:
-        crytic_compile.CryticCompile(file_path, solc_remaps=mappings)
+        if mappings is None:
+            crytic_compile.CryticCompile(file_path)
+        else:
+            crytic_compile.CryticCompile(file_path, solc_remaps=mappings)
         return True
     except Exception:
         return False
@@ -68,7 +72,8 @@ def run_test_cmd(
             return True
 
     # If tests fail in verbose-mode, print both stdout and stderr for easier debugging
-    if verbose:
+    # (there is no output to print when the tests timed out)
+    if verbose and result is not None:
         logger.info(yellow(result.stdout.decode("utf8")))
         logger.info(red(result.stderr.decode("utf8")))
 
@@ -79,7 +84,7 @@ def run_test_cmd(
 def test_patch(
     output_folder: Path,
     file: str,
-    patch: dict,
+    patch: MutationPatch,
     command: str,
     generator_name: str,
     timeout: int,

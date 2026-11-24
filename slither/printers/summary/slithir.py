@@ -4,6 +4,7 @@ Module printing summary of the contract
 
 from slither.core.declarations import Function
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 
 
 def _print_function(function: Function) -> str:
@@ -27,11 +28,11 @@ class PrinterSlithIR(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#slithir"
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""

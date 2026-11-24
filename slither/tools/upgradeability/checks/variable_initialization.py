@@ -42,7 +42,7 @@ Using initialize functions to write initial values in state variables.
     def _check(self) -> list[Output]:
         results = []
         for s in self.contract.storage_variables_ordered:
-            if s.initialized:
+            if s.initialized is True:
                 info: CHECK_INFO = [s, " is a state variable with an initial value.\n"]
                 json = self.generate_result(info)
                 results.append(json)

@@ -4,7 +4,7 @@ Node module
 
 from collections.abc import Iterable
 from enum import Enum
-from typing import Optional, Union, TYPE_CHECKING
+from typing import Any, Optional, Union, TYPE_CHECKING
 
 from slither.all_exceptions import SlitherException
 from slither.core.declarations import Contract, Function, FunctionContract
@@ -13,8 +13,9 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityFunction,
 )
+from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.expression import Expression
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, UserDefinedType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -154,13 +155,13 @@ class Node(SourceMapping):
         self._ssa_vars_written: list[SlithIRVariable] = []
         self._ssa_vars_read: list[SlithIRVariable] = []
 
-        self._internal_calls: list[InternalCall] = []  # contains solidity calls
+        self._internal_calls: list[InternalCall | SolidityCall] = []  # contains solidity calls
         self._solidity_calls: list[SolidityCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []  # contains library calls
         self._library_calls: list[LibraryCall] = []
         self._low_level_calls: list[LowLevelCall] = []
-        self._external_calls_as_expressions: list[Expression] = []
-        self._internal_calls_as_expressions: list[Expression] = []
+        self._external_calls_as_expressions: list[CallExpression] = []
+        self._internal_calls_as_expressions: list[CallExpression] = []
         self._irs: list[Operation] = []
         self._all_slithir_operations: list[Operation] | None = None
         self._irs_ssa: list[Operation] = []
@@ -175,22 +176,22 @@ class Node(SourceMapping):
         self._local_vars_read: list[LocalVariable] = []
         self._local_vars_written: list[LocalVariable] = []
 
-        self._slithir_vars: set[
-            SlithIRVariable | ReferenceVariable | TemporaryVariable | TupleVariable
-        ] = set()  # non SSA
+        self._slithir_vars: set[ReferenceVariable | TemporaryVariable | TupleVariable] = (
+            set()
+        )  # non SSA
 
         self._ssa_local_vars_read: list[LocalIRVariable] = []
         self._ssa_local_vars_written: list[LocalIRVariable] = []
 
         self._expression_vars_written: list[Expression] = []
         self._expression_vars_read: list[Expression] = []
-        self._expression_calls: list[Expression] = []
+        self._expression_calls: list[CallExpression] = []
 
         # Computed on the fly, can be True of False
         self._can_reenter: bool | None = None
         self._can_send_eth: bool | None = None
 
-        self._asm_source_code: str | dict | None = None
+        self._asm_source_code: str | dict[str, Any] | None = None
 
         self.scope: Scope | Function = scope
         self.file_scope: FileScope = file_scope
@@ -240,6 +241,8 @@ class Node(SourceMapping):
 
     @property
     def function(self) -> "Function":
+        if self._function is None:
+            raise SlitherException(f"Node {self.node_id} is not attached to a function")
         return self._function
 
     @property
@@ -324,7 +327,7 @@ class Node(SourceMapping):
     @property
     def slithir_variables(
         self,
-    ) -> list[Union["SlithIRVariable", ReferenceVariable, TemporaryVariable, TupleVariable]]:
+    ) -> list[ReferenceVariable | TemporaryVariable | TupleVariable]:
         return list(self._slithir_vars)
 
     @property
@@ -385,7 +388,7 @@ class Node(SourceMapping):
     ###################################################################################
 
     @property
-    def internal_calls(self) -> list[InternalCall]:
+    def internal_calls(self) -> list[InternalCall | SolidityCall]:
         """
         list(InternalCall): List of IR operations with internal/solidity function calls
         """
@@ -399,9 +402,10 @@ class Node(SourceMapping):
         return list(self._solidity_calls)
 
     @property
-    def high_level_calls(self) -> list[HighLevelCall]:
+    def high_level_calls(self) -> list[tuple[Contract, HighLevelCall]]:
         """
-        list(HighLevelCall): List of IR operations with high level calls (external calls).
+        list((Contract, HighLevelCall)): List of IR operations with high level calls
+        (external calls), with the destination contract.
         Include library calls
         """
         return list(self._high_level_calls)
@@ -421,33 +425,33 @@ class Node(SourceMapping):
         return list(self._low_level_calls)
 
     @property
-    def external_calls_as_expressions(self) -> list[Expression]:
+    def external_calls_as_expressions(self) -> list[CallExpression]:
         """
         list(CallExpression): List of message calls (that creates a transaction)
         """
         return self._external_calls_as_expressions
 
     @external_calls_as_expressions.setter
-    def external_calls_as_expressions(self, exprs: list[Expression]) -> None:
+    def external_calls_as_expressions(self, exprs: list[CallExpression]) -> None:
         self._external_calls_as_expressions = exprs
 
     @property
-    def internal_calls_as_expressions(self) -> list[Expression]:
+    def internal_calls_as_expressions(self) -> list[CallExpression]:
         """
         list(CallExpression): List of internal calls (that dont create a transaction)
         """
         return self._internal_calls_as_expressions
 
     @internal_calls_as_expressions.setter
-    def internal_calls_as_expressions(self, exprs: list[Expression]) -> None:
+    def internal_calls_as_expressions(self, exprs: list[CallExpression]) -> None:
         self._internal_calls_as_expressions = exprs
 
     @property
-    def calls_as_expression(self) -> list[Expression]:
+    def calls_as_expression(self) -> list[CallExpression]:
         return list(self._expression_calls)
 
     @calls_as_expression.setter
-    def calls_as_expression(self, exprs: list[Expression]) -> None:
+    def calls_as_expression(self, exprs: list[CallExpression]) -> None:
         self._expression_calls = exprs
 
     def can_reenter(self, callstack: list[Function | Variable] | None = None) -> bool:
@@ -535,7 +539,8 @@ class Node(SourceMapping):
             bool: True if the node has a require or assert call
         """
         return any(
-            ir.function.name
+            ir.function is not None
+            and ir.function.name
             in ["require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"]
             for ir in self.internal_calls
         )
@@ -576,10 +581,10 @@ class Node(SourceMapping):
     ###################################################################################
 
     @property
-    def inline_asm(self) -> str | dict | None:
+    def inline_asm(self) -> str | dict[str, Any] | None:
         return self._asm_source_code
 
-    def add_inline_asm(self, asm: str | dict) -> None:
+    def add_inline_asm(self, asm: str | dict[str, Any]) -> None:
         self._asm_source_code = asm
 
     # endregion
@@ -735,13 +740,13 @@ class Node(SourceMapping):
         """
         Use to place phi operation
         """
-        ir.set_node(self)  # type: ignore
+        ir.set_node(self)
         self._irs_ssa.append(ir)
 
     def slithir_generation(self) -> None:
         if self.expression:
             expression = self.expression
-            self._irs = convert_expression(expression, self)  # type:ignore
+            self._irs = convert_expression(expression, self)
 
         self._find_read_write_call()
 
@@ -757,13 +762,13 @@ class Node(SourceMapping):
         if self._all_slithir_operations is None:
             irs = list(self.irs)
             for ir in self.irs:
-                if isinstance(ir, InternalCall):
+                if isinstance(ir, InternalCall) and ir.function is not None:
                     irs += ir.function.all_slithir_operations()
             self._all_slithir_operations = irs
         return self._all_slithir_operations
 
     @staticmethod
-    def _is_non_slithir_var(var: Variable) -> bool:
+    def _is_non_slithir_var(var: object) -> bool:
         return not isinstance(var, (Constant, ReferenceVariable, TemporaryVariable, TupleVariable))
 
     @staticmethod
@@ -879,23 +884,32 @@ class Node(SourceMapping):
 
     def _find_read_write_call(self) -> None:
         for ir in self.irs:
-            self._slithir_vars |= {v for v in ir.read if self._is_valid_slithir_var(v)}
+            self._slithir_vars |= {
+                v
+                for v in ir.read
+                if isinstance(v, (ReferenceVariable, TemporaryVariable, TupleVariable))
+            }
 
             if isinstance(ir, OperationWithLValue):
                 var = ir.lvalue
-                if var and self._is_valid_slithir_var(var):
-                    # The type is checked by is_valid_slithir_var
-                    self._slithir_vars.add(var)  # type: ignore
+                if isinstance(var, (ReferenceVariable, TemporaryVariable, TupleVariable)):
+                    self._slithir_vars.add(var)
 
+            # Only variables are stored in _vars_read: ir.read can also contain a Contract
+            # (library call destination, or member access on a contract name)
             if not isinstance(ir, (Phi, Index, Member)):
-                self._vars_read += [v for v in ir.read if self._is_non_slithir_var(v)]
+                self._vars_read += [
+                    v
+                    for v in ir.read
+                    if isinstance(v, (Variable, SolidityVariable)) and self._is_non_slithir_var(v)
+                ]
                 for var in ir.read:
                     if isinstance(var, ReferenceVariable):
                         self._vars_read.append(var.points_to_origin)
             elif isinstance(ir, (Member, Index)):
                 # TODO investigate types for member variable left
                 var = ir.variable_left if isinstance(ir, Member) else ir.variable_right
-                if var and self._is_non_slithir_var(var):
+                if isinstance(var, (Variable, SolidityVariable)) and self._is_non_slithir_var(var):
                     self._vars_read.append(var)
                 if isinstance(var, ReferenceVariable):
                     origin = var.points_to_origin
@@ -921,23 +935,25 @@ class Node(SourceMapping):
                 assert isinstance(ir.destination, (Variable, SolidityVariable))
                 self._low_level_calls.append(ir)
             elif isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
-                # Todo investigate this if condition
-                # It does seem right to compare against a contract
-                # This might need a refactoring
-                if isinstance(ir.destination.type, Contract):
-                    self._high_level_calls.append((ir.destination.type, ir))
-                elif ir.destination == SolidityVariable("this"):
+                destination = ir.destination
+                if destination == SolidityVariable("this"):
                     func = self.function
                     # Can't use this in a top level function
                     assert isinstance(func, FunctionContract)
                     self._high_level_calls.append((func.contract, ir))
                 else:
-                    try:
-                        # Todo this part needs more tests and documentation
-                        self._high_level_calls.append((ir.destination.type.type, ir))
-                    except AttributeError as error:
+                    dest_type = (
+                        destination.type
+                        if isinstance(destination, (Variable, SolidityVariable))
+                        else None
+                    )
+                    if isinstance(dest_type, UserDefinedType) and isinstance(
+                        dest_type.type, Contract
+                    ):
+                        self._high_level_calls.append((dest_type.type, ir))
+                    else:
                         raise SlitherException(
-                            f"Function not found on IR: {ir}.\nNode: {self} ({self.source_mapping})\nFunction: {self.function}\nPlease try compiling with a recent Solidity version. {error}"
+                            f"Function not found on IR: {ir}.\nNode: {self} ({self.source_mapping})\nFunction: {self.function}\nPlease try compiling with a recent Solidity version. Destination type: {dest_type}"
                         )
             elif isinstance(ir, LibraryCall):
                 assert isinstance(ir.destination, Contract)
@@ -965,12 +981,12 @@ class Node(SourceMapping):
         non_ssa_var: StateVariable | LocalVariable | None
         if isinstance(v, StateIRVariable):
             contract = v.contract
-            assert v.name
+            assert v.name is not None and v.name != ""
             non_ssa_var = contract.get_state_variable_from_name(v.name)
             return non_ssa_var
         assert isinstance(v, LocalIRVariable)
         function = v.function
-        assert v.name
+        assert v.name is not None and v.name != ""
         non_ssa_var = function.get_local_variable_from_name(v.name)
         return non_ssa_var
 
@@ -1061,8 +1077,12 @@ class Node(SourceMapping):
             self._update_write_using_ssa(ir)
 
         self._ssa_vars_read = list(set(self._ssa_vars_read))
-        self._ssa_state_vars_read = [v for v in self._ssa_vars_read if isinstance(v, StateVariable)]
-        self._ssa_local_vars_read = [v for v in self._ssa_vars_read if isinstance(v, LocalVariable)]
+        self._ssa_state_vars_read = [
+            v for v in self._ssa_vars_read if isinstance(v, StateIRVariable)
+        ]
+        self._ssa_local_vars_read = [
+            v for v in self._ssa_vars_read if isinstance(v, LocalIRVariable)
+        ]
         self._ssa_vars_written = list(set(self._ssa_vars_written))
         self._ssa_state_vars_written = [
             v for v in self._ssa_vars_written if v and isinstance(v, StateIRVariable)

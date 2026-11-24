@@ -2,6 +2,8 @@
 Check that the same pragma is used in all the files
 """
 
+from typing import Any
+
 from collections import OrderedDict
 
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -57,5 +59,5 @@ class ConstantPragma(AbstractDetector):
         return results
 
     @staticmethod
-    def _format(slither: SlitherCompilationUnit, result: dict) -> None:
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

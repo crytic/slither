@@ -7,7 +7,7 @@ from slither.core.solidity_types.elementary_type import ElementaryType
 
 from slither.core.declarations.structure import Structure
 
-if TYPE_CHECKING:  # type: ignore
+if TYPE_CHECKING:
     from slither.core.declarations import Function
 
 

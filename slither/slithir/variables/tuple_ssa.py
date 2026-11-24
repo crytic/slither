@@ -14,5 +14,5 @@ class TupleVariableSSA(TupleVariable):
         self._non_ssa_version = t
 
     @property
-    def non_ssa_version(self):
+    def non_ssa_version(self) -> TupleVariable:
         return self._non_ssa_version

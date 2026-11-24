@@ -17,7 +17,7 @@ def run_transitive_closure(deps: dict[Any, set[Any]]) -> dict[Any, set[Any]]:
     from slither.analyses.data_dependency.data_dependency import _compute_transitive_closure
 
     deps = deepcopy(deps)
-    _compute_transitive_closure(deps)  # type: ignore[arg-type]  # Test uses strings, prod uses Variables
+    _compute_transitive_closure(deps)
     return deps
 
 

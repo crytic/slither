@@ -52,6 +52,32 @@ jobs:
           fi
           echo "✅ Formatting check passed"
 
+  ty:
+    name: ty
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa  # v10.3.1
+        with:
+          enable-cache: true
+
+      - name: Run ty
+        run: |
+          echo "::group::Type checking with ty"
+          uv run --frozen --no-default-groups --group lint ty check || TY_EXIT=$?
+          echo "::endgroup::"
+          if [ "${TY_EXIT:-0}" -ne 0 ]; then
+            echo "❌ Type check failed. Run 'make typecheck' locally to reproduce."
+            exit "$TY_EXIT"
+          fi
+          echo "✅ Type check passed"
+
   yamllint:
     name: yamllint
     runs-on: ubuntu-slim

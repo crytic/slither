@@ -33,7 +33,7 @@ class TypeConversion(OperationWithLValue):
     @property
     def type(
         self,
-    ) -> TypeAlias | UserDefinedType | ElementaryType:
+    ) -> TypeAlias | UserDefinedType | ElementaryType | ArrayType:
         return self._type
 
     @property

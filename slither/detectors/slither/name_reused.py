@@ -92,11 +92,8 @@ As a result, the second contract cannot be analyzed.
 
         for contract_name, files in names_reused.items():
             info: DETECTOR_INFO = [contract_name, " is re-used:\n"]
-            for file in files:
-                if file is None:
-                    info += ["\t- In an file not found, most likely in\n"]
-                else:
-                    info += ["\t- ", file, "\n"]
+            for contract in files:
+                info += ["\t- ", contract, "\n"]
 
             if contract_name in inheritance_corrupted:
                 info += ["\tAs a result, the inherited contracts are not correctly analyzed:\n"]

@@ -24,11 +24,11 @@ class PrinterWhenNotPaused(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#when-not-paused"
 
-    def output(self, _filename: str) -> output.Output:
+    def output(self, filename: str) -> output.Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         modifier_name: str = "whenNotPaused"

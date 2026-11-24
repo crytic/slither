@@ -44,7 +44,9 @@ class UserDefinedType(Type):
             slot = 0
             offset = 0
             for elem in self._type.elems_ordered:
-                size, new_slot = elem.type.storage_size
+                elem_type = elem.type
+                assert isinstance(elem_type, Type)
+                size, new_slot = elem_type.storage_size
                 if new_slot:
                     if offset > 0:
                         slot += 1

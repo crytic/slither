@@ -4,11 +4,10 @@ This expression does nothing, if a contract used it, its probably a bug
 
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.elementary_type import ElementaryType
 
 
 class ElementaryTypeNameExpression(Expression):
-    def __init__(self, t: ElementaryType) -> None:
+    def __init__(self, t: Type) -> None:
         assert isinstance(t, Type)
         super().__init__()
         self._type = t

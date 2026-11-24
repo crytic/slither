@@ -1,4 +1,4 @@
-from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.abstract_printer import AbstractPrinter, source_of
 from slither.utils.output import Output
 from slither.utils.source_mapping import get_definition, get_implementation, get_references
 
@@ -9,24 +9,26 @@ class Declaration(AbstractPrinter):
 
     WIKI = "TODO"
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""
         for compilation_unit in self.slither.compilation_units:
-            if not compilation_unit.has_crytic_compile:
+            crytic_compile = compilation_unit.core.crytic_compile
+            if not compilation_unit.has_crytic_compile or crytic_compile is None:
+                # get_definition reads the source text through crytic-compile
                 txt += "\nNo source declarations: the IR was loaded from SlithIR text\n"
                 continue
             txt += "\n# Contracts\n"
             for contract in compilation_unit.contracts:
                 txt += f"# {contract.name}\n"
-                contract_def = get_definition(contract, compilation_unit.core.crytic_compile)
+                contract_def = get_definition(contract, crytic_compile)
                 txt += f"\t- Declaration: {contract_def.to_detailed_str()}\n"
-                txt += f"\t- Implementation(s): {[x.to_detailed_str() for x in list(self.slither.offset_to_implementations(contract.source_mapping.filename.absolute, contract_def.start))]}\n"
+                txt += f"\t- Implementation(s): {[x.to_detailed_str() for x in list(self.slither.offset_to_implementations(source_of(contract).filename.absolute, contract_def.start))]}\n"
                 txt += (
                     f"\t- References: {[x.to_detailed_str() for x in get_references(contract)]}\n"
                 )
@@ -35,16 +37,16 @@ class Declaration(AbstractPrinter):
 
                 for func in contract.functions_declared:
                     txt += f"\t\t- {func.canonical_name}\n"
-                    function_def = get_definition(func, compilation_unit.core.crytic_compile)
+                    function_def = get_definition(func, crytic_compile)
                     txt += f"\t\t\t- Declaration: {function_def.to_detailed_str()}\n"
-                    txt += f"\t\t\t- Implementation(s): {[x.to_detailed_str() for x in list(self.slither.offset_to_implementations(func.source_mapping.filename.absolute, function_def.start))]}\n"
+                    txt += f"\t\t\t- Implementation(s): {[x.to_detailed_str() for x in list(self.slither.offset_to_implementations(source_of(func).filename.absolute, function_def.start))]}\n"
                     txt += f"\t\t\t- References: {[x.to_detailed_str() for x in get_references(func)]}\n"
 
                 txt += "\n\t## State variables\n"
 
                 for var in contract.state_variables:
                     txt += f"\t\t- {var.name}\n"
-                    txt += f"\t\t\t- Declaration: {get_definition(var, compilation_unit.core.crytic_compile).to_detailed_str()}\n"
+                    txt += f"\t\t\t- Declaration: {get_definition(var, crytic_compile).to_detailed_str()}\n"
                     txt += f"\t\t\t- Implementation: {get_implementation(var).to_detailed_str()}\n"
                     txt += f"\t\t\t- References: {[x.to_detailed_str() for x in get_references(var)]}\n"
 
@@ -52,7 +54,7 @@ class Declaration(AbstractPrinter):
 
                 for st in contract.structures:
                     txt += f"\t\t- {st.name}\n"
-                    txt += f"\t\t\t- Declaration: {get_definition(st, compilation_unit.core.crytic_compile).txt}\n"
+                    txt += f"\t\t\t- Declaration: {get_definition(st, crytic_compile).to_detailed_str()}\n"
                     txt += f"\t\t\t- Implementation: {get_implementation(st).to_detailed_str()}\n"
                     txt += (
                         f"\t\t\t- References: {[x.to_detailed_str() for x in get_references(st)]}\n"

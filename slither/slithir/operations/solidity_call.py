@@ -1,7 +1,9 @@
-from typing import Any
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.type_information import TypeInformation
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 
@@ -10,8 +12,8 @@ class SolidityCall(Call, OperationWithLValue):
         self,
         function: SolidityFunction,
         nbr_arguments: int,
-        result,
-        type_call: str | list[ElementaryType],
+        result: LVALUE | None,
+        type_call: str | list[TypeInformation | ElementaryType],
     ) -> None:
         assert isinstance(function, SolidityFunction)
         super().__init__()
@@ -21,7 +23,7 @@ class SolidityCall(Call, OperationWithLValue):
         self._lvalue = result
 
     @property
-    def read(self) -> list[Any]:
+    def read(self) -> list[CallArgumentValue]:
         return self._unroll(self.arguments)
 
     @property
@@ -33,10 +35,10 @@ class SolidityCall(Call, OperationWithLValue):
         return self._nbr_arguments
 
     @property
-    def type_call(self) -> str | list[ElementaryType]:
+    def type_call(self) -> str | list[TypeInformation | ElementaryType]:
         return self._type_call
 
-    def __str__(self):
+    def __str__(self) -> str:
         if (
             self.function == SolidityFunction("abi.decode()")
             and len(self.arguments) == 2
