@@ -13,6 +13,7 @@ from slither.core.declarations.function import (
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.expressions import AssignmentOperation
+from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
@@ -32,7 +33,6 @@ from slither.visitors.expression.has_conditional import HasConditional
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.core.expressions.expression import Expression
     from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
 
@@ -1108,82 +1108,91 @@ class FunctionSolc(CallerContextExpression):
     def _split_ternary_node(
         self,
         node: Node,
-        condition: "Expression",
-        true_expr: "Expression",
-        false_expr: "Expression",
-    ):
+        condition: Expression,
+        true_expr: Expression,
+        false_expr: Expression,
+    ) -> None:
         if node.type is NodeType.TRY:
             self._split_ternary_try_node(node, condition, true_expr, false_expr)
             return
         if node.type in (NodeType.IF, NodeType.IFLOOP):
             self._split_ternary_branching_node(node, condition, true_expr, false_expr)
             return
+        self._split_ternary_expression_node(node, condition, true_expr, false_expr)
 
-        source_mapping = node.source_mapping
-        assert source_mapping is not None
-        condition_node = self._new_node(NodeType.IF, source_mapping, node.scope)
+    def _new_ternary_condition(self, node: Node, condition: Expression) -> NodeSolc:
+        """The IF node evaluating the condition of a ternary found in node"""
+        source = node.source_mapping
+        if source is None:
+            raise ParsingError(f"Ternary without source mapping {node.expression}")
+        condition_node = self._new_node(NodeType.IF, source, node.scope)
         condition_node.underlying_node.add_expression(condition)
         condition_node.analyze_expressions(self)
+        return condition_node
 
-        if node.type == NodeType.VARIABLE:
+    def _new_ternary_branch(self, node: Node, expression: Expression) -> NodeSolc:
+        """A branch of the expression node split on a ternary: a return node for a return"""
+        source = node.source_mapping
+        assert source is not None
+        branch = self._new_node(NodeType.EXPRESSION, source, node.scope)
+        if node.type is NodeType.VARIABLE:
+            assert isinstance(expression, AssignmentOperation)
+        elif node.type is NodeType.RETURN:
+            branch.underlying_node.type = NodeType.RETURN
+        branch.underlying_node.add_expression(expression)
+        branch.analyze_expressions(self)
+        return branch
+
+    @staticmethod
+    def _redirect_fathers(node: Node, new_node: Node) -> None:
+        for father in node.fathers:
+            father.replace_son(node, new_node)
+            new_node.add_father(father)
+
+    def _delete_node(self, node: Node) -> None:
+        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
+        del self._node_to_nodesolc[node]
+
+    def _split_ternary_expression_node(
+        self,
+        node: Node,
+        condition: Expression,
+        true_expr: Expression,
+        false_expr: Expression,
+    ) -> None:
+        condition_node = self._new_ternary_condition(node, condition)
+        if node.type is NodeType.VARIABLE:
             variable_declaration = node.variable_declaration
             assert variable_declaration is not None
             condition_node.underlying_node.add_variable_declaration(variable_declaration)
 
-        true_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
-        if node.type == NodeType.VARIABLE:
-            assert isinstance(true_expr, AssignmentOperation)
-            # true_expr = true_expr.expression_right
-        elif node.type == NodeType.RETURN:
-            true_node_parser.underlying_node.type = NodeType.RETURN
-        true_node_parser.underlying_node.add_expression(true_expr)
-        true_node_parser.analyze_expressions(self)
+        branches = [self._new_ternary_branch(node, e) for e in (true_expr, false_expr)]
+        source = node.source_mapping
+        assert source is not None
+        endif_node = self._new_node(NodeType.ENDIF, source, node.scope)
 
-        false_node_parser = self._new_node(NodeType.EXPRESSION, source_mapping, node.scope)
-        if node.type == NodeType.VARIABLE:
-            assert isinstance(false_expr, AssignmentOperation)
-        elif node.type == NodeType.RETURN:
-            false_node_parser.underlying_node.type = NodeType.RETURN
-            # false_expr = false_expr.expression_right
-        false_node_parser.underlying_node.add_expression(false_expr)
-        false_node_parser.analyze_expressions(self)
-
-        endif_node = self._new_node(NodeType.ENDIF, source_mapping, node.scope)
-
-        for father in node.fathers:
-            father.replace_son(node, condition_node.underlying_node)
-            condition_node.underlying_node.add_father(father)
+        self._redirect_fathers(node, condition_node.underlying_node)
 
         for son in node.sons:
             son.remove_father(node)
             son.add_father(endif_node.underlying_node)
             endif_node.underlying_node.add_son(son)
 
-        link_underlying_nodes(condition_node, true_node_parser)
-        link_underlying_nodes(condition_node, false_node_parser)
-
-        if true_node_parser.underlying_node.type not in [
-            NodeType.THROW,
-            NodeType.RETURN,
-        ]:
-            link_underlying_nodes(true_node_parser, endif_node)
-        if false_node_parser.underlying_node.type not in [
-            NodeType.THROW,
-            NodeType.RETURN,
-        ]:
-            link_underlying_nodes(false_node_parser, endif_node)
+        for branch in branches:
+            link_underlying_nodes(condition_node, branch)
+        for branch in branches:
+            if branch.underlying_node.type is not NodeType.RETURN:
+                link_underlying_nodes(branch, endif_node)
 
         self._replace_in_call_statements(
             node,
             [
                 condition_node.underlying_node,
-                true_node_parser.underlying_node,
-                false_node_parser.underlying_node,
+                *(branch.underlying_node for branch in branches),
                 endif_node.underlying_node,
             ],
         )
-        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
-        del self._node_to_nodesolc[node]
+        self._delete_node(node)
 
     def _replace_in_call_statements(self, node: Node, replacement: list[Node]) -> None:
         """Keep the modifier and base constructor calls on the nodes that replace a split node.
@@ -1206,21 +1215,18 @@ class FunctionSolc(CallerContextExpression):
     def _split_ternary_branching_node(
         self,
         node: Node,
-        condition: "Expression",
-        true_expr: "Expression",
-        false_expr: "Expression",
+        condition: Expression,
+        true_expr: Expression,
+        false_expr: Expression,
     ) -> None:
         """`if (c ? a : b)` becomes `if (c) { if (a) } else { if (b) }`.
 
         Both inner branching nodes keep the successors of the original node, so the
         branch taken still depends on the value of the whole condition.
         """
+        condition_node = self._new_ternary_condition(node, condition)
         source = node.source_mapping
-        if source is None:
-            raise ParsingError(f"Ternary condition without source mapping {node.expression}")
-        condition_node = self._new_node(NodeType.IF, source, node.scope)
-        condition_node.underlying_node.add_expression(condition)
-        condition_node.analyze_expressions(self)
+        assert source is not None
 
         branches = []
         for expression in (true_expr, false_expr):
@@ -1230,9 +1236,7 @@ class FunctionSolc(CallerContextExpression):
             link_underlying_nodes(condition_node, branch)
             branches.append(branch.underlying_node)
 
-        for father in node.fathers:
-            father.replace_son(node, condition_node.underlying_node)
-            condition_node.underlying_node.add_father(father)
+        self._redirect_fathers(node, condition_node.underlying_node)
 
         for son in node.sons:
             son.remove_father(node)
@@ -1240,15 +1244,14 @@ class FunctionSolc(CallerContextExpression):
                 son.add_father(branch_node)
                 branch_node.add_son(son)
 
-        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
-        del self._node_to_nodesolc[node]
+        self._delete_node(node)
 
     def _split_ternary_try_node(
         self,
         node: Node,
-        condition: "Expression",
-        true_expr: "Expression",
-        false_expr: "Expression",
+        condition: Expression,
+        true_expr: Expression,
+        false_expr: Expression,
     ) -> None:
         """
         A conditional expression in the try call is evaluated before the call, so each branch
@@ -1258,41 +1261,44 @@ class FunctionSolc(CallerContextExpression):
                -> TRY(false_expr) -> CATCH_NORMAL -+
             (both TRY nodes) -> CATCH_ERROR clauses
         """
-        source = node.source_mapping
         success = node.son_try_success
-        assert source is not None and success is not None
-        success_source = success.source_mapping
-        assert success_source is not None and success.try_catch_clause is not None
+        if success is None or success.try_catch_clause is None:
+            raise ParsingError(f"Try without success clause {node.source_mapping}")
 
-        condition_node = self._new_node(NodeType.IF, source, node.scope)
-        condition_node.underlying_node.add_expression(condition)
-        condition_node.analyze_expressions(self)
-        for father in node.fathers:
-            father.replace_son(node, condition_node.underlying_node)
-            condition_node.underlying_node.add_father(father)
+        condition_node = self._new_ternary_condition(node, condition)
+        self._redirect_fathers(node, condition_node.underlying_node)
 
         catches = node.sons_try_catch
         for son in node.sons:
             son.remove_father(node)
 
         for expression in (true_expr, false_expr):
-            try_node = self._new_node(NodeType.TRY, source, node.scope)
-            try_node.underlying_node.add_expression(expression)
-            try_node.analyze_expressions(self)
-            link_underlying_nodes(condition_node, try_node)
-
-            branch_success = self._new_node(NodeType.CATCH_NORMAL, success_source, success.scope)
-            branch_success.underlying_node.set_try_catch_clause(success.try_catch_clause)
-            link_underlying_nodes(try_node, branch_success)
-            link_nodes(branch_success.underlying_node, success)
+            try_node = self._new_try_branch(node, expression, condition_node, success)
             for catch in catches:
-                link_nodes(try_node.underlying_node, catch)
+                link_nodes(try_node, catch)
 
         # The original success clause entry now joins the two branches
         success.type = NodeType.ENDIF
         success.set_try_catch_clause(None)
 
-        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
-        del self._node_to_nodesolc[node]
+        self._delete_node(node)
+
+    def _new_try_branch(
+        self, node: Node, expression: Expression, condition_node: NodeSolc, success: Node
+    ) -> Node:
+        """A copy of the TRY node calling expression, with its own entry to the success clause"""
+        source = node.source_mapping
+        success_source = success.source_mapping
+        assert source is not None and success_source is not None
+        try_node = self._new_node(NodeType.TRY, source, node.scope)
+        try_node.underlying_node.add_expression(expression)
+        try_node.analyze_expressions(self)
+        link_underlying_nodes(condition_node, try_node)
+
+        branch_success = self._new_node(NodeType.CATCH_NORMAL, success_source, success.scope)
+        branch_success.underlying_node.set_try_catch_clause(success.try_catch_clause)
+        link_underlying_nodes(try_node, branch_success)
+        link_nodes(branch_success.underlying_node, success)
+        return try_node.underlying_node
 
     # endregion
