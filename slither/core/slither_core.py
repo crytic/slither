@@ -114,6 +114,8 @@ class SlitherCore(Context):
         self.no_fail = False
 
         self.skip_data_dependency = False
+        # Use the faster context- and field-insensitive data dependency
+        self.context_insensitive_data_dependency = False
 
     @property
     def compilation_units(self) -> list[SlitherCompilationUnit]:

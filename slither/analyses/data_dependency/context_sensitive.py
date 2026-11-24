@@ -1,0 +1,187 @@
+"""
+Fill the data dependency API with the context- and field-sensitive analysis.
+
+The results use the same context keys as the context-insensitive analysis, so
+`is_dependent`, `is_tainted`, `get_dependencies` and the other functions of
+`data_dependency` work unchanged. Differences from the insensitive analysis:
+
+- the callers of an internal function do not share dependencies (#1742): a call's
+  result depends only on its own arguments;
+- fields and elements are kept apart: reading `s.y` does not depend on writes to
+  `s.x` in the same transaction or in other functions;
+- a function's table already holds transitive dependencies, so only storage
+  (`StorageRead`) is closed over at the contract level.
+"""
+
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
+
+from slither.analyses.dataflow.access_path import AccessPath, Formal, StorageRead
+from slither.analyses.dataflow.dependency import DependencyDriver
+from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Source
+from slither.analyses.dataflow.engine import Strategy
+from slither.analyses.dataflow.ssa import parameter_entry_versions
+from slither.core.declarations import Function
+from slither.core.variables.variable import Variable
+
+if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
+
+KEY_DRIVER = "DATA_DEPENDENCY_DRIVER"
+
+Table = dict[Variable, set[Dep]]
+
+
+def compute_context_sensitive(
+    compilation_unit: "SlitherCompilationUnit",
+    keys: tuple[str, str],
+    strategy: Strategy = Strategy.WTO,
+) -> DependencyDriver:
+    """Store the SSA dependency tables under `keys` (all functions, unprotected functions)."""
+    key_ssa, key_unprotected = keys
+    driver = DependencyDriver(strategy)
+    compilation_unit.context[KEY_DRIVER] = driver
+    functions = _all_functions(compilation_unit)
+    raw, raw_unprotected = _function_tables(driver, functions)
+    for function in functions:
+        function.context[key_ssa] = _finish(raw[function], None)
+        function.context[key_unprotected] = _finish(raw_unprotected[function], None)
+    for contract in compilation_unit.contracts:
+        members = contract.functions + list(contract.modifiers)
+        protected = [f for f in members if not f.is_protected()]
+        contract.context[key_ssa] = _contract_table(driver, raw, members)
+        contract.context[key_unprotected] = _contract_table(driver, raw_unprotected, protected)
+    return driver
+
+
+def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
+    seen: dict[Function, None] = {}
+    for contract in compilation_unit.contracts:
+        for function in contract.functions + list(contract.modifiers):
+            seen[function] = None
+    for function in compilation_unit.functions_top_level:
+        seen[function] = None
+    return list(seen)
+
+
+def _function_tables(
+    driver: DependencyDriver, functions: list[Function]
+) -> tuple[dict[Function, Table], dict[Function, Table]]:
+    raw: dict[Function, Table] = {f: {} for f in functions}
+    raw_unprotected: dict[Function, Table] = {f: {} for f in functions}
+    protected = {f: f.is_protected() for f in functions}
+    for root in functions:
+        for view in driver.views(root):
+            target = view.function
+            _merge(raw.setdefault(target, {}), view.table)
+            if not protected[root] and not protected.get(target, target.is_protected()):
+                _merge(raw_unprotected.setdefault(target, {}), view.table)
+    return raw, raw_unprotected
+
+
+def _merge(table: Table, view: dict[Variable, Deps]) -> None:
+    for var, deps in view.items():
+        canonical = _canonical(deps)
+        if var in table:
+            table[var] |= canonical
+        else:
+            table[var] = set(canonical)
+
+
+def _canonical(deps: Iterable[Dep]) -> set[Dep]:
+    """Replace formals by the parameter variables they stand for."""
+    result: set[Dep] = set()
+    for dep in deps:
+        if isinstance(dep, Formal):
+            entries = parameter_entry_versions(dep.function)
+            param = entries[dep.index] if dep.index < len(entries) else None
+            if param is not None:
+                result.add(param)
+        else:
+            result.add(dep)
+    return result
+
+
+def _finish(
+    table: Table, resolved: dict[StorageRead, set[Source]] | None
+) -> dict[Variable, set[Source]]:
+    result: dict[Variable, set[Source]] = {}
+    for var, deps in table.items():
+        values: set[Source] = set()
+        for dep in deps:
+            if isinstance(dep, StorageRead):
+                if resolved is not None:
+                    values |= resolved.get(dep, set())
+            elif not isinstance(dep, Formal):
+                values.add(dep)
+        values.discard(var)
+        result[var] = values
+    return result
+
+
+def _contract_table(
+    driver: DependencyDriver, raw: dict[Function, Table], members: Sequence[Function]
+) -> dict[Variable, set[Source]]:
+    merged: Table = {}
+    for function in members:
+        for var, deps in raw.get(function, {}).items():
+            merged.setdefault(var, set()).update(deps)
+    storage = _storage_writes(driver, members)
+    markers = {d for deps in merged.values() for d in deps if isinstance(d, StorageRead)}
+    return _finish(merged, resolve_storage(markers, storage))
+
+
+def _storage_writes(
+    driver: DependencyDriver, members: Sequence[Function]
+) -> dict[AccessPath, set[Dep]]:
+    writes: dict[AccessPath, set[Dep]] = {}
+    for function in members:
+        for path, deps in driver.analyze(function).exit_paths.items():
+            if isinstance(path.root, Variable):
+                writes.setdefault(path, set()).update(_canonical(deps))
+    return writes
+
+
+def resolve_storage(
+    markers: set[StorageRead], writes: dict[AccessPath, set[Dep]]
+) -> dict[StorageRead, set[Source]]:
+    """Variables each storage read may depend on, through any chain of storage writes."""
+    direct: dict[StorageRead, tuple[set[Source], set[StorageRead]]] = {}
+    pending = list(markers)
+    while pending:
+        marker = pending.pop()
+        if marker not in direct:
+            direct[marker] = _direct_sources(marker, writes)
+            pending.extend(direct[marker][1])
+    resolved = {marker: set(entry[0]) for marker, entry in direct.items()}
+    changed = True
+    while changed:
+        changed = False
+        for marker, (_, nested) in direct.items():
+            before = len(resolved[marker])
+            for other in nested:
+                resolved[marker] |= resolved[other]
+            changed = changed or len(resolved[marker]) != before
+    return resolved
+
+
+def _direct_sources(
+    marker: StorageRead, writes: dict[AccessPath, set[Dep]]
+) -> tuple[set[Source], set[StorageRead]]:
+    """What the writes overlapping a storage read stored: sources and further storage reads."""
+    variables: set[Source] = set()
+    nested: set[StorageRead] = set()
+    for path, deps in writes.items():
+        if not marker.path.overlaps(path):
+            continue
+        for dep in deps:
+            if isinstance(dep, StorageRead):
+                nested.add(dep)
+            elif not isinstance(dep, Formal):
+                variables.add(dep)
+    return variables, nested
+
+
+def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:
+    driver = compilation_unit.context.get(KEY_DRIVER)
+    return driver if isinstance(driver, DependencyDriver) else None

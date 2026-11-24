@@ -66,6 +66,7 @@ defaults_flag_in_config = {
     "generate_patches": False,
     # debug command
     "skip_assembly": False,
+    "context_insensitive_data_dependency": False,
     "legacy_ast": False,
     "zip": None,
     "zip_type": "lzma",

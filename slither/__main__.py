@@ -684,6 +684,13 @@ def parse_args(
     )
 
     parser.add_argument(
+        "--context-insensitive-data-dependency",
+        help="Use the faster context- and field-insensitive data dependency analysis",
+        action="store_true",
+        default=defaults_flag_in_config["context_insensitive_data_dependency"],
+    )
+
+    parser.add_argument(
         "--skip-assembly",
         help=argparse.SUPPRESS,
         action="store_true",
