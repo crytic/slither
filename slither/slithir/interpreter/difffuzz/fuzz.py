@@ -9,6 +9,7 @@ from slither import Slither
 from slither.core.declarations.contract import Contract
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions, ProgramGenerator
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport, run_contract
+from slither.slithir.interpreter.difffuzz.vyper_generator import VyperProgramGenerator
 
 
 def solc_path(version: str) -> str:
@@ -102,6 +103,28 @@ def run_generated(
     reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir, ssa=ssa)
     reports = [r for r in reports if r.contract != "FuzzBase"]
     report = reports[0] if reports else ProgramReport("Fuzz", "skipped", reason="no contract")
+    if keep is None:
+        path.unlink()
+        directory.rmdir()
+    return report, source
+
+
+def run_generated_vyper(
+    seed: int,
+    transactions: int,
+    *,
+    keep: Path | None = None,
+    trace: bool = False,
+    ssa: bool = False,
+) -> tuple[ProgramReport, str]:
+    """Generate the Vyper program for `seed`, then compare the EVM and the interpreter on it."""
+    source = VyperProgramGenerator(seed).program()
+    directory = keep or Path(tempfile.mkdtemp(prefix="slithir-vyper-fuzz-"))
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"fuzz_{seed}.vy"
+    path.write_text(source)
+    reports = run_file(path, "vyper", seed, transactions, trace=trace, ssa=ssa)
+    report = reports[0] if reports else ProgramReport(path.stem, "skipped", reason="no contract")
     if keep is None:
         path.unlink()
         directory.rmdir()

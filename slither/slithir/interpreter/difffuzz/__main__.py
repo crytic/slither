@@ -6,7 +6,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from slither.slithir.interpreter.difffuzz.fuzz import report_json, run_file, run_generated
+from slither.slithir.interpreter.difffuzz.fuzz import (
+    report_json,
+    run_file,
+    run_generated,
+    run_generated_vyper,
+)
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport
 
@@ -25,9 +30,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="allow calls with side effects on the right of && and ||",
     )
-    files = sub.add_parser("files", help="test the deployable contracts of Solidity files")
+    vyper = sub.add_parser("vyper", help="fuzz with generated Vyper programs")
+    vyper.add_argument("--seed", type=int, default=0, help="first seed")
+    vyper.add_argument("--count", type=int, default=20, help="number of programs")
+    vyper.add_argument("--keep", type=Path, help="directory where programs are kept")
+    files = sub.add_parser("files", help="test the deployable contracts of Solidity or Vyper files")
     files.add_argument("paths", nargs="+", type=Path)
-    for sub_parser in (generate, files):
+    for sub_parser in (generate, files, vyper):
         sub_parser.add_argument(
             "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
         )
@@ -65,7 +74,14 @@ def _print(report: ProgramReport, label: str, as_json: bool) -> None:
 def main() -> int:
     args = _parser().parse_args()
     statuses: Counter[str] = Counter()
-    if args.mode == "generate":
+    if args.mode == "vyper":
+        for seed in range(args.seed, args.seed + args.count):
+            report, _ = run_generated_vyper(
+                seed, args.txs, keep=args.keep, trace=args.trace, ssa=args.ssa
+            )
+            statuses[report.status] += 1
+            _print(report, f"seed {seed}", args.json)
+    elif args.mode == "generate":
         options = GeneratorOptions(
             side_effects_in_short_circuit=args.short_circuit_side_effects, ssa_stress=args.ssa
         )
