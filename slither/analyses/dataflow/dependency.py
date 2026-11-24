@@ -170,8 +170,12 @@ class DependencyDriver:
         bases = caller.paths_of(arg)
         if bases:
             caller.write(tuple(path.rebase(base) for base in bases), deps, work, weak=True)
-        elif isinstance(arg, Variable) and not isinstance(arg, Constant):
+        if isinstance(arg, Variable) and not isinstance(arg, Constant):
+            # Like a store through a reference: the argument (a state variable passed to a
+            # storage parameter, as in "s.set(v)") depends on what the callee stored in it
             work.variables[arg] = work.variables.get(arg, EMPTY) | deps
+            if caller.replay is not None:
+                caller.replay.table[arg] = work.variables[arg]
 
     def _record_call(
         self,
