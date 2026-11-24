@@ -11,7 +11,6 @@ from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.type import Type
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.interpreter.abi import (
