@@ -8,6 +8,7 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, LVALUE, RVALUE
 from slither.slithir.variables import ReferenceVariable
+from slither.slithir.variables.constant import Constant
 
 logger = logging.getLogger("BinaryOperationIR")
 
@@ -47,6 +48,11 @@ class BinaryType(Enum):
         ]
 
     @staticmethod
+    def keeps_left_type(operation_type: "BinaryType") -> bool:
+        """Shifts and exponentiation have the type of their left operand, whatever the right one"""
+        return operation_type in (BinaryType.POWER, BinaryType.LEFT_SHIFT, BinaryType.RIGHT_SHIFT)
+
+    @staticmethod
     def get_type(operation_type: str) -> "BinaryType":
         try:
             return BinaryType(operation_type)
@@ -71,13 +77,7 @@ def binary_type_operand(
     A literal operand is converted to the type of the other operand, so `-5 * x` with `x` an
     int16 is an int16. Shifts and exponentiation keep the type of their left operand.
     """
-    from slither.slithir.variables.constant import Constant
-
-    keeps_left_type = operation_type in (
-        BinaryType.POWER,
-        BinaryType.LEFT_SHIFT,
-        BinaryType.RIGHT_SHIFT,
-    )
+    keeps_left_type = BinaryType.keeps_left_type(operation_type)
     if isinstance(left, Constant) and not isinstance(right, Constant) and not keeps_left_type:
         if right.type is not None:
             return right
