@@ -1,10 +1,11 @@
 """
 Compilation of Vyper targets for Slither.
 
-crytic-compile's Vyper platform only requests the untyped AST of the compilation target and
-fails on the object source map emitted by Vyper >= 0.4. This platform asks the compiler for the
-annotated (typed) AST of the target and of every module it imports, which the Vyper frontend
-relies on.
+The Vyper frontend relies on the annotated (typed) AST of the target and of every module it
+imports, and on the storage layout. crytic-compile's Vyper platform returns them for Vyper >= 0.4
+from the release that defines VYPER_MODULES_MIN_VERSION; with older releases, which only request
+the untyped AST of the target and fail on the object source map of Vyper >= 0.4, this platform
+compiles the target itself.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import crytic_compile.platform.vyper as crytic_compile_vyper
 from crytic_compile.compilation_unit import CompilationUnit
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.platform.exceptions import InvalidCompilation
@@ -29,6 +31,9 @@ if TYPE_CHECKING:
     from crytic_compile import CryticCompile
 
 MIN_VYPER_VERSION = (0, 4, 0)
+
+# Whether the installed crytic-compile compiles Vyper >= 0.4 modules with their annotated ASTs
+CRYTIC_COMPILE_COMPILES_MODULES = hasattr(crytic_compile_vyper, "VYPER_MODULES_MIN_VERSION")
 
 # One line of JSON (or hex) is printed per requested output, in this order
 _OUTPUT_FORMATS = (
@@ -156,7 +161,10 @@ def _runtime_source_map(raw: Any) -> list[str]:
 
 
 class VyperPlatform(VyperStandardJson):
-    """Vyper (>= 0.4) platform producing the annotated AST of every compiled module."""
+    """
+    Vyper (>= 0.4) platform producing the annotated AST of every compiled module: crytic-compile's
+    own when it supports Vyper 0.4 modules, else compiling the target itself.
+    """
 
     HIDE = True
 
@@ -165,6 +173,12 @@ class VyperPlatform(VyperStandardJson):
         version = vyper_version(vyper_bin)
         if not version.is_supported:
             raise InvalidCompilation(unsupported_version_message(version, vyper_bin))
+        if CRYTIC_COMPILE_COMPILES_MODULES:
+            # Decimals are opt-in; enabling them does not change the compilation of other code.
+            # crytic-compile annotates its options as str, whatever their type
+            options: dict[str, Any] = {**kwargs, "vyper_enable_decimals": True}
+            super().compile(crytic_compile, **options)
+            return
 
         outputs = run_vyper(vyper_bin, self._target)
         compilation_unit = CompilationUnit(crytic_compile, self._target)

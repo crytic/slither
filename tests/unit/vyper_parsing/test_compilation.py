@@ -1,9 +1,12 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from crytic_compile import CryticCompile
 from crytic_compile.platform.exceptions import InvalidCompilation
+from crytic_compile.platform.vyper import VyperStandardJson
 
+from slither.vyper_parsing import compilation
 from slither.vyper_parsing.compilation import (
     MIN_VYPER_VERSION,
     VyperPlatform,
@@ -64,3 +67,93 @@ def test_platform_selection(tmp_path: Path) -> None:
     assert vyper_platform_for(str(target), {"compile_force_framework": "solc"}) is None
     assert vyper_platform_for(str(tmp_path / "missing.vy"), {}) is None
     assert vyper_platform_for(str(tmp_path / "c.sol"), {}) is None
+
+
+def _fake_vyper(tmp_path: Path, version: str) -> Path:
+    fake_vyper = tmp_path / "vyper"
+    fake_vyper.write_text(f"#!/bin/sh\necho {version}\n")
+    fake_vyper.chmod(0o755)
+    return fake_vyper
+
+
+def test_compiles_with_crytic_compile_when_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options: list[dict[str, Any]] = []
+
+    def crytic_compile_platform(_self: VyperStandardJson, _cc: Any, **kwargs: Any) -> None:
+        options.append(kwargs)
+
+    monkeypatch.setattr(compilation, "CRYTIC_COMPILE_COMPILES_MODULES", True)
+    monkeypatch.setattr(VyperStandardJson, "compile", crytic_compile_platform)
+    target = tmp_path / "c.vy"
+    target.write_text("x: uint256\n")
+    fake_vyper = _fake_vyper(tmp_path, "0.4.3+commit.bff19ea2")
+    CryticCompile(VyperPlatform(target), vyper=str(fake_vyper))
+    assert options == [{"vyper": str(fake_vyper), "vyper_enable_decimals": True}]
+
+
+_MODULE = """
+owner: public(address)
+
+@internal
+def check_owner():
+    assert msg.sender == self.owner
+"""
+
+_MAIN = """
+from ethereum.ercs import IERC20
+import ownable
+from . import IVault
+
+initializes: ownable
+exports: ownable.owner
+
+token: public(IERC20)
+rate: decimal
+
+@external
+def deposit(vault: IVault, amount: uint256):
+    ownable.check_owner()
+    extcall vault.deposit(amount)
+"""
+
+
+def _compiled(target: Path) -> dict[str, Any]:
+    unit = next(iter(CryticCompile(VyperPlatform(target)).compilation_units.values()))
+    return {
+        "version": unit.compiler_version.version,
+        "asts": {Path(path).name: ast for path, ast in unit.asts.items()},
+        "contracts": {
+            Path(filename.absolute).name: {
+                name: (
+                    source_unit.abi(name),
+                    source_unit.bytecode_init(name),
+                    source_unit.bytecode_runtime(name),
+                    source_unit.srcmap_runtime(name),
+                )
+                for name in source_unit.contracts_names
+            }
+            for filename, source_unit in unit.source_units.items()
+        },
+    }
+
+
+@pytest.mark.skipif(
+    not compilation.CRYTIC_COMPILE_COMPILES_MODULES,
+    reason="the installed crytic-compile does not compile Vyper modules",
+)
+def test_crytic_compile_matches_the_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "ownable.vy").write_text(_MODULE)
+    (tmp_path / "IVault.vyi").write_text("@external\ndef deposit(amount: uint256):\n    ...\n")
+    target = tmp_path / "main.vy"
+    target.write_text(_MAIN)
+
+    with_crytic_compile = _compiled(target)
+    monkeypatch.setattr(compilation, "CRYTIC_COMPILE_COMPILES_MODULES", False)
+    fallback = _compiled(target)
+
+    assert set(with_crytic_compile["asts"]) == {"main.vy", "ownable.vy", "IVault.vyi", "IERC20.vyi"}
+    assert with_crytic_compile == fallback
