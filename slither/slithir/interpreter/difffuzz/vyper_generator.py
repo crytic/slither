@@ -53,6 +53,8 @@ class VyperProgramGenerator:
         self.counter = 0
         self.helpers: list[tuple[str, list[str], int, str]] = []
         self.calls_allowed = True
+        # Depth of the expression being generated (1: a whole right-hand side)
+        self.nesting = 0
 
     def fresh(self, prefix: str) -> str:
         self.counter += 1
@@ -96,7 +98,11 @@ class VyperProgramGenerator:
         if depth <= 0 or self.rng.random() < 0.25:
             return self.leaf(t, scope)
         if t == DECIMAL:
-            return self.decimal_expr(scope, depth)
+            self.nesting += 1
+            try:
+                return self.decimal_expr(scope, depth)
+            finally:
+                self.nesting -= 1
         builders: list[Callable[[str, Scope, int], str]] = [
             self.arithmetic,
             self.arithmetic,
@@ -114,7 +120,11 @@ class VyperProgramGenerator:
             builders += [self.bitwise, self.shift, self.length]
         if is_signed(t):
             builders.append(self.negation)
-        return self.rng.choice(builders)(t, scope, depth)
+        self.nesting += 1
+        try:
+            return self.rng.choice(builders)(t, scope, depth)
+        finally:
+            self.nesting -= 1
 
     def operand(self, t: str, scope: Scope, depth: int) -> str:
         """An operand that is not a literal: Vyper folds literal operations at compile time."""
@@ -187,7 +197,9 @@ class VyperProgramGenerator:
 
     def call(self, t: str, scope: Scope, depth: int) -> str:
         helpers = [h for h in self.helpers if h[3] == t]
-        if not helpers or not self.calls_allowed or scope.iterating:
+        # Only whole right-hand sides call: Vyper 0.4.3 evaluates the operands of an operator
+        # (self.f() & self.x) in an order of its own, SlithIR from left to right
+        if not helpers or not self.calls_allowed or scope.iterating or self.nesting > 1:
             return self.leaf(t, scope)
         name, params, defaults, _ = self.rng.choice(helpers)
         count = self.rng.randint(len(params) - defaults, len(params))
