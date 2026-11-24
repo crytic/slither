@@ -162,6 +162,9 @@ contract C {
 """
 
 
+COUNTER_SSA = (TEST_DATA / "counter_ssa.slithir").read_text()
+
+
 def test_minimal_text_round_trips() -> None:
     assert print_compilation_unit(build_compilation_unit(MINIMAL)) == MINIMAL
 
@@ -179,6 +182,27 @@ def test_minimal_text_round_trips() -> None:
                 "        node 1 EXPRESSION\n", "        node 1 EXPRESSION\n        ssa\n"
             ),
             "start the file with 'slithir 1 ssa'",
+        ),
+        (MINIMAL.replace("1:uint256", "1:uint257"), "line 10: unknown elementary type uint257"),
+        (MINIMAL.replace(") public {", ") {"), "line 6: C.f needs a visibility"),
+        (MINIMAL.replace("@C.x =", "@C.x#1 ="), "line 10: @C.x#1 is only valid in SSA code"),
+        (
+            MINIMAL.replace("contract C {", "const K: uint256\ncontract C {").replace(
+                "1:uint256", "@K#1"
+            ),
+            "line 11: top level variable @K has no SSA version",
+        ),
+        (
+            COUNTER_SSA.replace(
+                "@Counter.count#2 = @Counter.count#1 + %step#0",
+                "@Counter.count#2 = PHI_CALLBACK(@Counter.count#1) nodes() callee 7"
+                " base @Counter.count#1",
+            ),
+            "line 23: PHI_CALLBACK: callee 7 is not an SSA operation",
+        ),
+        (
+            COUNTER_SSA.replace("RETURN @Counter.count#3", "RETURN @Counter.count"),
+            "line 29: @Counter.count needs an SSA index in SSA code",
         ),
     ],
 )

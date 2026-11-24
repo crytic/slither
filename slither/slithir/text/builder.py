@@ -390,6 +390,10 @@ class CompilationUnitBuilder:
         modifiers: dict[str, Modifier] = {}
         state_ssa: StateSSATable = {}
         for function_syntax in syntax.declarations.functions:
+            if function_syntax.visibility is None:
+                raise IRTextBuildError(
+                    f"{syntax.name}.{function_syntax.name} needs a visibility", function_syntax.line
+                )
             is_modifier = function_syntax.keyword == "modifier"
             function = (
                 Modifier(self.compilation_unit)

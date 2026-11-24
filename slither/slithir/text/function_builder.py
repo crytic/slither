@@ -32,6 +32,7 @@ from slither.core.solidity_types import (
     TypeInformation,
     UserDefinedType,
 )
+from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.core.solidity_types.type import Type
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
@@ -181,14 +182,34 @@ class FunctionBodyBuilder:
             )
         return target
 
-    def _state(self, ref: VariableRef) -> Variable:
-        if "." not in ref.name:
-            if ref.name not in self.symbols.top_level_variables:
-                raise IRTextBuildError(f"unknown top level variable @{ref.name}", ref.line)
-            return self.symbols.top_level_variables[ref.name]
+    def _check_ssa_index(self, ref: VariableRef) -> None:
+        """Local and state variables have an SSA index in SSA code, and only there."""
+        if ref.index is None and self._ssa:
+            raise IRTextBuildError(
+                f"{ref.sigil}{ref.name} needs an SSA index in SSA code", ref.line
+            )
+        if ref.index is not None and not self._ssa:
+            raise IRTextBuildError(
+                f"{ref.sigil}{ref.name}#{ref.index} is only valid in SSA code", ref.line
+            )
+
+    def _top_level_variable(self, ref: VariableRef) -> Variable:
+        if ref.name not in self.symbols.top_level_variables:
+            raise IRTextBuildError(f"unknown top level variable @{ref.name}", ref.line)
+        if ref.index is not None:
+            raise IRTextBuildError(f"top level variable @{ref.name} has no SSA version", ref.line)
+        return self.symbols.top_level_variables[ref.name]
+
+    def _state_variable(self, ref: VariableRef) -> StateVariable:
         if ref.name not in self.symbols.state_variables:
             raise IRTextBuildError(f"unknown state variable @{ref.name}", ref.line)
-        variable = self.symbols.state_variables[ref.name]
+        return self.symbols.state_variables[ref.name]
+
+    def _state(self, ref: VariableRef) -> Variable:
+        if "." not in ref.name:
+            return self._top_level_variable(ref)
+        variable = self._state_variable(ref)
+        self._check_ssa_index(ref)
         if ref.index is None:
             return variable
         key = (ref.name, ref.index)
@@ -236,12 +257,9 @@ class FunctionBodyBuilder:
             return self._ir_variable(ref)
         if ref.sigil == "@":
             return self._state(ref)
+        self._check_ssa_index(ref)
         if ref.index is None:
-            if self._ssa:
-                raise IRTextBuildError(f"%{ref.name} needs an SSA index in SSA code", ref.line)
             return self._local(ref)
-        if not self._ssa:
-            raise IRTextBuildError(f"%{ref.name}#{ref.index} is only valid in SSA code", ref.line)
         return self._ssa_local(ref, ref.index)
 
     # endregion
@@ -250,6 +268,8 @@ class FunctionBodyBuilder:
     ###############################################################################
 
     def _constant(self, syntax: ConstantSyntax) -> Constant:
+        if syntax.type_name not in ElementaryTypeName:
+            raise IRTextBuildError(f"unknown elementary type {syntax.type_name}", syntax.line)
         constant_type = ElementaryType(syntax.type_name)
         literal = str(syntax.value)
         if isinstance(syntax.value, bool):
@@ -354,6 +374,13 @@ class FunctionBodyBuilder:
 
     def option(self, op: OperationSyntax, key: str) -> object:
         return self.operand(op.options[key]) if key in op.options else None
+
+    def call_target(self, op: OperationSyntax) -> object:
+        """The target option of a call; a getter's state variable is never an SSA version."""
+        syntax = op.options.get("target")
+        if isinstance(syntax, VariableRef) and syntax.sigil == "@" and syntax.index is None:
+            return self._state_variable(syntax)
+        return self.option(op, "target")
 
     def set_call_options(self, ir: Operation, op: OperationSyntax) -> None:
         for key in ("value", "gas", "salt"):
@@ -705,7 +732,7 @@ def _high_level_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable |
         if not isinstance(destination, (Variable, SolidityVariable)):
             raise _fail(op, "a variable", destination)
         ir = HighLevelCall(destination, name, _nargs(op), _call_result(op, lv), type_call, op.names)
-    target = b.option(op, "target")
+    target = b.call_target(op)
     if target is not None:
         if not isinstance(target, (Function, StateVariable)):
             raise _fail(op, "a function or state variable target", target)
@@ -857,7 +884,7 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
         return phi
     if (op.number is None and not op.no_callee) or b.current_node is None:
         raise IRTextBuildError("PHI_CALLBACK needs the index of its call", op.line)
-    callee = None if op.number is None else b.current_node.irs_ssa[op.number]
+    callee = None if op.number is None else _callee(op, b.current_node, op.number)
     calls = (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
     if callee is not None and not isinstance(callee, calls):
         raise _fail(op, "a call", callee)
@@ -868,6 +895,12 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
     phi_callback = PhiCallback(lvalue, nodes, callee, base)
     phi_callback.rvalues = phi_rvalues
     return phi_callback
+
+
+def _callee(op: OperationSyntax, node: Node, index: int) -> Operation:
+    if not 0 <= index < len(node.irs_ssa):
+        raise IRTextBuildError(f"PHI_CALLBACK: callee {index} is not an SSA operation", op.line)
+    return node.irs_ssa[index]
 
 
 def _length(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
