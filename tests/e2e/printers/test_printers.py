@@ -14,6 +14,7 @@ from slither.printers.inheritance.inheritance_graph import PrinterInheritanceGra
 from slither.printers.inheritance.c3_linearization import PrinterC3Linearization
 from slither.printers.summary.cheatcodes import CheatcodePrinter
 from slither.printers.summary.slithir import PrinterSlithIR
+from slither.printers.summary.slithir_ssa import PrinterSlithIRSSA
 
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
@@ -216,3 +217,24 @@ def test_c3_linearization_printer(solc_binary_path) -> None:
     # Check constructor order is reverse of linearization
     d_constructors = linearizations["D"]["constructor_order"]
     assert d_constructors == ["A", "B", "C", "D"]
+
+
+def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
+    solc_path = solc_binary_path("0.8.0")
+    standard_json = SolcStandardJson()
+    standard_json.add_source_file(
+        Path(TEST_DATA_DIR, "test_printer_slithir_ssa", "free_function.sol").as_posix()
+    )
+    compilation = CryticCompile(standard_json, solc=solc_path)
+    slither = Slither(compilation)
+
+    slither.register_printer(PrinterSlithIRSSA)
+    printer = slither._printers[0]
+    output = printer.output("")
+
+    description = output.data["description"]
+    assert "Top level functions" in description
+    assert "Function square(uint256)" in description
+    # The parameter of square receives the argument of its caller
+    assert "val_1(uint256) := \u03d5(['x_0'])" in description
+    assert "= val_1 (c)* val_1" in description
