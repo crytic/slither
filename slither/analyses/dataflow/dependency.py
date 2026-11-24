@@ -215,13 +215,13 @@ class DependencyDriver:
     def returned_variables(self, function: Function) -> list[Variable]:
         cached = self._returned.get(function)
         if cached is None:
-            cached = [
+            cached: list[Variable] = [
                 value
                 for node in function.nodes
                 for ir in node.irs_ssa
                 if isinstance(ir, Return)
                 for value in ir.values
-                if not isinstance(value, Constant)
+                if isinstance(value, Variable) and not isinstance(value, Constant)
             ]
             self._returned[function] = cached
         return cached

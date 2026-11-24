@@ -57,7 +57,6 @@ if TYPE_CHECKING:
     )
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
-    from slither.vyper_parsing.ast.types import ASTNode
 
 LOGGER = logging.getLogger("Function")
 ReacheableNode = namedtuple("ReacheableNode", ["node", "ir"])
@@ -173,9 +172,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._parameters: list[LocalVariable] = []
         self._parameters_ssa: list[LocalIRVariable] = []
         self._parameters_src: SourceMapping = SourceMapping()
-        # This is used for vyper calls with default arguments
-        # vyper AST nodes, parsed at each call site
-        self._default_args_as_expressions: list[ASTNode] = []
+        # This is used for vyper calls with default arguments: the parsed default values
+        self._default_args_as_expressions: list["Expression"] = []
         self._returns: list[LocalVariable] = []
         self._returns_ssa: list[LocalIRVariable] = []
         self._returns_src: SourceMapping = SourceMapping()
@@ -1939,11 +1937,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     assert isinstance(lvalue, StateIRVariable)
                     if isinstance(callee_ir, InternalCall):
                         # The callee may leave the variable unchanged on some paths
-                        last_ssa = callee_ir.function.get_last_ssa_state_variables_instances()
-                        written = last_ssa.get(ir.lvalue.canonical_name, set())
+                        callee = callee_ir.function
+                        assert callee is not None, f"Unresolved internal call {callee_ir}"
+                        last_ssa = callee.get_last_ssa_state_variables_instances()
+                        written = last_ssa.get(lvalue.canonical_name, set())
                         ir.rvalues = _ordered_merge([ir.rvalue_no_callback, *written])
                     else:
-                        additional = last_state_variables_instances[ir.lvalue.canonical_name]
+                        additional = last_state_variables_instances[lvalue.canonical_name]
                         ir.rvalues = _ordered_merge(additional + ir.rvalues)
 
                 # Propage storage ref information if it does not exist

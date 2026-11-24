@@ -145,7 +145,7 @@ contract A {
                         if isinstance(ir.variable_left, Constant):
                             cval = ir.variable_left.value
                             rtype = str(right.type if isinstance(right, Variable) else None)
-                            if rtype in allInts:
+                            if rtype in allInts and isinstance(cval, int):
                                 (low, high) = typeRange(rtype)
                                 if _detect_tautology_or_contradiction(
                                     low, high, cval, self.flip_table[ir.type]
@@ -155,7 +155,7 @@ contract A {
                         if isinstance(ir.variable_right, Constant):
                             cval = ir.variable_right.value
                             ltype = str(left.type if isinstance(left, Variable) else None)
-                            if ltype in allInts:
+                            if ltype in allInts and isinstance(cval, int):
                                 (low, high) = typeRange(ltype)
                                 if _detect_tautology_or_contradiction(low, high, cval, ir.type):
                                     f_results.add(node)

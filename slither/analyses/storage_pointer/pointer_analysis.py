@@ -355,7 +355,7 @@ class PointerAnalysis:
         """
         node = ir.node
         for argument in ir.arguments:
-            if is_reference_type(argument.type):
+            if isinstance(argument, Variable) and is_reference_type(argument.type):
                 locations = self.roots(argument)
                 info.node_writes[node] |= locations
                 info.node_reads[node] |= locations

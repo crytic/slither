@@ -36,6 +36,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.slithir.utils.utils import CallArgument
 
 
 if TYPE_CHECKING:
@@ -230,8 +231,7 @@ def node_state_variables_written_through_parameters(node: Node) -> frozenset[Sta
     State variables node writes only through the storage parameters of its function:
     which of them a call writes depends on the arguments of that call site
     """
-    function = node.function
-    result = storage_pointer_result(function) if isinstance(function, Function) else None
+    result = storage_pointer_result(node.function)
     if result is None:
         return frozenset()
     locations = result.info.node_writes.get(node, set())
@@ -292,7 +292,9 @@ def _paired_ssa_calls(function: Function) -> list[tuple[StorageCall, StorageCall
     return pairs
 
 
-def storage_call_dependencies(function: Function) -> list[tuple[StateVariable, list[Variable]]]:
+def storage_call_dependencies(
+    function: Function,
+) -> list[tuple[StateVariable, list[CallArgument]]]:
     """
     Values stored into state variables by the calls of function through storage
     parameters, as (state variable, SSA arguments of the call whose value is stored)
@@ -300,7 +302,7 @@ def storage_call_dependencies(function: Function) -> list[tuple[StateVariable, l
     result = storage_pointer_result(function)
     if result is None:
         return []
-    dependencies: list[tuple[StateVariable, list[Variable]]] = []
+    dependencies: list[tuple[StateVariable, list[CallArgument]]] = []
     for ir, ssa in _paired_ssa_calls(function):
         for location, indexes in result.info.call_write_dependencies.get(ir, {}).items():
             arguments = [ssa.arguments[index] for index in sorted(indexes)]

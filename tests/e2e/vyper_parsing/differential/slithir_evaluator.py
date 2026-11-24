@@ -118,7 +118,9 @@ def default_value(t: Type | None) -> Any:
 
 def _bounds(t: Type | None) -> tuple[int, int] | None:
     if isinstance(t, ElementaryType) and t.name.startswith(("int", "uint")):
-        return int(MinValues[t.name]), int(MaxValues[t.name])
+        low, high = MinValues[t.name], MaxValues[t.name]
+        assert low is not None and high is not None, t.name
+        return low, high
     if isinstance(t, ElementaryType) and t.name == "address":
         return 0, 2**160 - 1
     return None

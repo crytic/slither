@@ -34,23 +34,20 @@ def detect_unused(contract: Contract) -> list[StateVariable]:
     array_candidates_ = [x.variables for x in all_functions]
     array_candidates: list[Variable] = [i for sl in array_candidates_ for i in sl]
     array_candidates += contract.state_variables
-    array_lengths = [
-        x.type.length for x in array_candidates if isinstance(x.type, ArrayType) and x.type.length
-    ]
-    # Vyper's DynArray[T, N]: N can be a constant
-    array_lengths += [
-        x.type.max_length_expression
-        for x in array_candidates
-        if isinstance(x.type, BoundedArrayType) and x.type.max_length_expression
-    ]
-    array_candidates = array_lengths
-    array_candidates = [ExportValues(x).result() for x in array_candidates]
-    array_candidates = [i for sl in array_candidates for i in sl]
-    array_candidates = [v for v in array_candidates if isinstance(v, StateVariable)]
+    array_lengths: list[Expression] = []
+    for x in array_candidates:
+        if isinstance(x.type, BoundedArrayType):
+            # Vyper's DynArray[T, N]: N can be a constant
+            if x.type.max_length_expression:
+                array_lengths.append(x.type.max_length_expression)
+        elif isinstance(x.type, ArrayType) and x.type.length:
+            array_lengths.append(x.type.length)
+    exported = [value for length in array_lengths for value in ExportValues(length).result()]
+    array_state_variables = [v for v in exported if isinstance(v, StateVariable)]
 
     # Flat list
     variables_used: list[StateVariable] = [item for sublist in variables_used_ for item in sublist]
-    variables_used = list(set(variables_used + array_candidates))
+    variables_used = list(set(variables_used + array_state_variables))
 
     # If the contract is abstract, only consider private variables as other visibilities may be used in dependencies
     if contract.is_abstract:

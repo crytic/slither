@@ -1350,12 +1350,13 @@ class Contract(SourceMapping):
     ###################################################################################
 
     def is_from_dependency(self) -> bool:
-        if not self.compilation_unit.has_crytic_compile:
+        crytic_compile = self.compilation_unit.core.crytic_compile
+        if not self.compilation_unit.has_crytic_compile or crytic_compile is None:
             # Loaded from SlithIR text: there is no dependency information
             return False
-        return self.compilation_unit.core.crytic_compile.is_dependency(
-            self.source_mapping.filename.absolute
-        )
+        source_mapping = self.source_mapping
+        assert source_mapping is not None, f"Contract {self} has no source mapping"
+        return crytic_compile.is_dependency(source_mapping.filename.absolute)
 
     # endregion
     ###################################################################################
@@ -1370,10 +1371,11 @@ class Contract(SourceMapping):
         Return true if the contract is the Migrations contract needed for Truffle
         :return:
         """
-        if not self.compilation_unit.has_crytic_compile:
+        crytic_compile = self.compilation_unit.core.crytic_compile
+        if not self.compilation_unit.has_crytic_compile or crytic_compile is None:
             return False
-        if self.compilation_unit.core.crytic_compile.platform == PlatformType.TRUFFLE:
-            if self.name == "Migrations":
+        if crytic_compile.platform == PlatformType.TRUFFLE:
+            if self.name == "Migrations" and self.source_mapping is not None:
                 paths = Path(self.source_mapping.filename.absolute).parts
                 if len(paths) >= 2:
                     return paths[-2] == "contracts" and paths[-1] == "migrations.sol"

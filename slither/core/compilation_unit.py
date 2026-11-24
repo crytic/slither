@@ -141,7 +141,10 @@ class SlitherCompilationUnit(Context):
     @property
     def solc_version(self) -> str:
         # TODO: make version a non optional argument of compiler version in cc
-        return self._compiler_version.version  # type:ignore
+        version = self._compiler_version.version
+        if version is None:
+            raise SlitherException("The compiler version is unknown")
+        return version
 
     @property
     def has_crytic_compile(self) -> bool:

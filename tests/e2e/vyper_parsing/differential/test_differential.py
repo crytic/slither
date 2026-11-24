@@ -43,6 +43,7 @@ REVERT = "revert"
 
 def _integer_values(name: str, rng: random.Random) -> int:
     low, high = MinValues[name], MaxValues[name]
+    assert low is not None and high is not None, name
     boundaries = [low, low + 1, high, high - 1, 0, 1, 2, 3, 7, 9, 10, 100, 1000]
     boundaries = [b for b in boundaries if low <= b <= high]
     if rng.random() < 0.5:

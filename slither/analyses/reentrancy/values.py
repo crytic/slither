@@ -70,8 +70,11 @@ def literal_value(variable: StateVariable) -> SymValue:
         return TOP
     if isinstance(expression.type, ElementaryType) and expression.type.name == "bool":
         return Const(expression.value == "true")
+    value = expression.converted_value
+    if isinstance(value, bytes):
+        return TOP
     try:
-        return Const(convert_string_to_int(expression.converted_value))
+        return Const(convert_string_to_int(value))
     except ValueError:
         return TOP
 

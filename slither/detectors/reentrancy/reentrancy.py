@@ -14,7 +14,14 @@ from slither.core.declarations import Function, Contract
 from slither.core.expressions import UnaryOperation, UnaryOperationType
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
-from slither.slithir.operations import Call, EventCall, Operation, HighLevelCall, InternalCall
+from slither.slithir.operations import (
+    Call,
+    EventCall,
+    HighLevelCall,
+    InternalCall,
+    LibraryCall,
+    Operation,
+)
 from slither.slithir.utils.try_catch import try_call
 from slither.utils.output import Output
 
@@ -181,7 +188,7 @@ class AbstractState:
         for ir in node.internal_calls + node.library_calls:
             # Filter to Function, as internal_call can be a solidity call
             function = ir.function
-            if isinstance(function, Function):
+            if isinstance(function, Function) and isinstance(ir, (InternalCall, LibraryCall)):
                 reads, writes = call_state_variable_nodes(ir)
                 for read, read_nodes in reads.items():
                     state_vars_read[read] |= read_nodes

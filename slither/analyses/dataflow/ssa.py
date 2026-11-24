@@ -16,6 +16,7 @@ after a call, and the new version of a variable written through a reference.
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
+from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import BlockArgumentPhi, Phi, PhiCallback
 from slither.slithir.operations.operation import Operation
@@ -51,10 +52,12 @@ def block_arguments(node: Node, parameter: Variable) -> list[Variable]:
     return result
 
 
-def phi_incoming(ir: Phi | PhiCallback) -> list[Variable]:
+def phi_incoming(ir: Phi | PhiCallback) -> list[Variable | SolidityVariableComposed]:
     """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi."""
     if isinstance(ir, BlockArgumentPhi):
-        return block_arguments(ir.block, ir.parameter)
+        arguments: list[Variable | SolidityVariableComposed] = []
+        arguments += block_arguments(ir.block, ir.parameter)
+        return arguments
     return [v for v in ir.rvalues if not isinstance(v, Constant)]
 
 
