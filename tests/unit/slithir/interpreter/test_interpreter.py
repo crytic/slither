@@ -573,3 +573,10 @@ def test_enum_arguments_out_of_range_revert(slither_from_solidity_source) -> Non
         assert c.returns("color(uint8)", ["uint8"], [2], ["uint256"]) == (2,)
         out_of_range = c.call("color(uint8)", ["uint8"], [3])
         assert not out_of_range.success and out_of_range.output == b""
+
+
+def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        log = Deployed(slither, "Tryer").call("emitSigned()").logs[0]
+        assert log.topics == (keccak(text="Ev(int256)"),)
+        assert log.data == encode(["int256"], [-1])

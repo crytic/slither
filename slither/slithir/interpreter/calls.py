@@ -330,10 +330,28 @@ def _find_event(frame: Frame, ir: EventCall, args: list[Value]) -> Event:
         # Vyper logs the events of interfaces and modules (`log IERC20.Transfer(...)`)
         for contract in function.compilation_unit.contracts:
             candidates += contract.events
-    matching = [e for e in candidates if e.name == name and len(e.elems) == len(args)]
+    matching: dict[str, Event] = {}
+    for event in candidates:
+        if event.name == name and len(event.elems) == len(args):
+            matching.setdefault(signature(event.name, _types(event.elems)), event)
     if not matching:
         raise Unsupported(f"event {ir.name} not found")
-    return matching[0]
+    if len(matching) == 1:
+        return next(iter(matching.values()))
+    return _event_overload(ir, args, list(matching.values()))
+
+
+def _event_overload(ir: EventCall, args: list[Value], overloads: list[Event]) -> Event:
+    """The overload whose parameter types are the types of the emitted arguments."""
+    from slither.slithir.interpreter.operations import static_type
+
+    arg_types = [
+        str(static_type(var, value)) for var, value in zip(ir.arguments, args, strict=True)
+    ]
+    exact = [e for e in overloads if [str(t) for t in _types(e.elems)] == arg_types]
+    if len(exact) != 1:
+        raise Unsupported(f"cannot tell which overload of event {ir.name} {ir} emits")
+    return exact[0]
 
 
 def _event_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
