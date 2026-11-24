@@ -1785,11 +1785,9 @@ def convert_type_of_high_and_internal_level_call(
                         if f.name == ir.function_name and len(f.parameters) == len(ir.arguments)
                     ]
 
+        # An internal call always targets a function: a state variable is never called
+        # internally (function-typed variables are InternalDynamicCall)
         func = _find_function_from_parameter(ir.arguments, candidates, False)
-
-        if not func:
-            assert contract
-            func = contract.get_state_variable_from_name(ir.function_name)
     else:
         assert isinstance(ir, HighLevelCall)
         assert contract
@@ -1817,12 +1815,19 @@ def convert_type_of_high_and_internal_level_call(
     if not func:
         to_log = f"Function not found {ir.function_name}"
         logger.error(to_log)
-    ir.function = func
+    if isinstance(ir, InternalCall):
+        assert not isinstance(func, StateVariable), "internal calls only target functions"
+        ir.function = func
+    else:
+        ir.function = func
     if isinstance(func, Function):
         return_type = func.return_type
         # if its not a tuple; return a singleton
         if return_type and len(return_type) == 1:
             return_type = return_type[0]
+    elif func is None:
+        # The caller reports the function as impossible to convert, as it always did
+        raise AttributeError(f"Function not found {ir.function_name}")
     else:
         # otherwise its a variable (getter)
         # If its a mapping or a array

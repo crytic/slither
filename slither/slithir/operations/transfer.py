@@ -1,4 +1,5 @@
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import RVALUE
 from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.local_variable import LocalVariable
@@ -7,7 +8,7 @@ from slither.slithir.variables.local_variable import LocalIRVariable
 
 
 class Transfer(Call):
-    def __init__(self, destination: LocalVariable | LocalIRVariable, value: Constant) -> None:
+    def __init__(self, destination: Variable | SolidityVariable, value: RVALUE) -> None:
         assert isinstance(destination, (Variable, SolidityVariable))
         self._destination = destination
         super().__init__()
@@ -18,15 +19,15 @@ class Transfer(Call):
         return True
 
     @property
-    def call_value(self) -> Constant:
+    def call_value(self) -> RVALUE:
         return self._call_value
 
     @property
-    def read(self) -> list[Constant | LocalIRVariable | LocalVariable]:
+    def read(self) -> list[Variable | SolidityVariable]:
         return [self.destination, self.call_value]
 
     @property
-    def destination(self) -> LocalVariable | LocalIRVariable:
+    def destination(self) -> Variable | SolidityVariable:
         return self._destination
 
     def __str__(self):

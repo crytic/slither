@@ -14,28 +14,29 @@ class Assignment(OperationWithLValue):
         self,
         left_variable: LVALUE,
         right_variable: RVALUE | Function | TupleVariable,
-        variable_return_type: Type,
+        variable_return_type: Type | str,
     ) -> None:
         assert is_valid_lvalue(left_variable)
         assert is_valid_rvalue(right_variable) or isinstance(
             right_variable, (Function, TupleVariable)
         )
         super().__init__()
-        self._variables = [left_variable, right_variable]
         self._lvalue: LVALUE = left_variable
         self._rvalue: RVALUE | Function | TupleVariable = right_variable
         self._variable_return_type = variable_return_type
 
     @property
     def variables(self) -> list[LVALUE | RVALUE | Function | TupleVariable]:
-        return list(self._variables)
+        # Derived from the fields: the SSA conversion replaces the lvalue after construction
+        return [self._lvalue, self._rvalue]
 
     @property
     def read(self) -> list[RVALUE | Function | TupleVariable]:
         return [self.rvalue]
 
     @property
-    def variable_return_type(self) -> Type:
+    def variable_return_type(self) -> Type | str:
+        # A str when the conversion kept the compiler's type string
         return self._variable_return_type
 
     @property

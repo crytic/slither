@@ -13,7 +13,7 @@ from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 class NewStructure(Call, OperationWithLValue):
     def __init__(
         self,
-        structure: StructureContract,
+        structure: Structure,
         lvalue: TemporaryVariableSSA | TemporaryVariable,
         names: list[str] | None = None,
     ) -> None:
@@ -35,7 +35,7 @@ class NewStructure(Call, OperationWithLValue):
         return self._unroll(self.arguments)
 
     @property
-    def structure(self) -> StructureContract:
+    def structure(self) -> Structure:
         return self._structure
 
     @property

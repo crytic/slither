@@ -415,7 +415,11 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | None:
     fallback = proxy.fallback_function
     for node in fallback.all_nodes():
         for ir in node.irs:
-            if isinstance(ir, LowLevelCall) and ir.function_name == "delegatecall":
+            if (
+                isinstance(ir, LowLevelCall)
+                and ir.function_name == "delegatecall"
+                and isinstance(ir.destination, Variable)
+            ):
                 delegate = ir.destination
         if delegate is not None:
             break

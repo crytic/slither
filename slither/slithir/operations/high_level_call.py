@@ -1,6 +1,7 @@
 from slither.core.declarations import Contract
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.lvalue import OperationWithLValue
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.declarations.function import Function
@@ -101,11 +102,29 @@ class HighLevelCall(Call, OperationWithLValue):
 
     @property
     def function(self) -> Function | Variable:
+        """
+        The callee: a function, or a public state variable whose getter is called.
+        It is None until the IR conversion resolves it, or if it could not be resolved.
+        Prefer called_function / called_getter, which say which kind of callee they return.
+        """
         return self._function_instance
 
     @function.setter
-    def function(self, function):
+    def function(self, function: Function | Variable | None) -> None:
+        assert function is None or isinstance(function, (Function, StateVariable))
         self._function_instance = function
+
+    @property
+    def called_function(self) -> Function | None:
+        """The called function, or None if the call targets a state variable getter."""
+        target = self._function_instance
+        return target if isinstance(target, Function) else None
+
+    @property
+    def called_getter(self) -> StateVariable | None:
+        """The state variable whose getter is called, or None if the call targets a function."""
+        target = self._function_instance
+        return target if isinstance(target, StateVariable) else None
 
     @property
     def nbr_arguments(self) -> int:

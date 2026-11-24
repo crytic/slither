@@ -1,6 +1,6 @@
 from slither.slithir.operations.lvalue import OperationWithLValue
 
-from slither.slithir.utils.utils import is_valid_lvalue
+from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.variables.reference import ReferenceVariable
 from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
@@ -15,8 +15,8 @@ class Delete(OperationWithLValue):
 
     def __init__(
         self,
-        lvalue: StateIRVariable | StateVariable | ReferenceVariable,
-        variable: StateIRVariable | StateVariable | ReferenceVariable | ReferenceVariableSSA,
+        lvalue: LVALUE,
+        variable: LVALUE,
     ) -> None:
         assert is_valid_lvalue(variable)
         super().__init__()
@@ -26,13 +26,13 @@ class Delete(OperationWithLValue):
     @property
     def read(
         self,
-    ) -> list[StateIRVariable | ReferenceVariable | ReferenceVariableSSA | StateVariable]:
+    ) -> list[LVALUE]:
         return [self.variable]
 
     @property
     def variable(
         self,
-    ) -> StateIRVariable | StateVariable | ReferenceVariable | ReferenceVariableSSA:
+    ) -> LVALUE:
         return self._variable
 
     def __str__(self) -> str:

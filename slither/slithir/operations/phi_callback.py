@@ -5,6 +5,8 @@ from slither.slithir.operations.phi import Phi
 
 from slither.slithir.operations.high_level_call import HighLevelCall
 from slither.slithir.operations.internal_call import InternalCall
+from slither.slithir.operations.internal_dynamic_call import InternalDynamicCall
+from slither.slithir.operations.low_level_call import LowLevelCall
 from slither.slithir.variables.state_variable import StateIRVariable
 
 if TYPE_CHECKING:
@@ -16,7 +18,7 @@ class PhiCallback(Phi):
         self,
         left_variable: StateIRVariable,
         nodes: set["Node"],
-        call_ir: InternalCall | HighLevelCall,
+        call_ir: InternalCall | HighLevelCall | InternalDynamicCall | LowLevelCall,
         rvalue: StateIRVariable,
     ) -> None:
         assert is_valid_lvalue(left_variable)
@@ -27,7 +29,7 @@ class PhiCallback(Phi):
         self._rvalue_no_callback = rvalue
 
     @property
-    def callee_ir(self) -> InternalCall | HighLevelCall:
+    def callee_ir(self) -> InternalCall | HighLevelCall | InternalDynamicCall | LowLevelCall:
         return self._call_ir
 
     @property
