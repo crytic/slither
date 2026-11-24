@@ -329,8 +329,10 @@ class FunctionBodyBuilder:
         return [self.operand(a) for a in op.arguments or []]
 
     def type_call(self, op: OperationSyntax) -> VariableType:
+        # type_call only records the compiler's type string of the call: hand-written IR can
+        # leave it out
         if op.type_call is None:
-            raise IRTextBuildError(f"{op.opcode} needs a type_call", op.line)
+            return ""
         return self.symbols.variable_type(op.type_call)
 
     def option(self, op: OperationSyntax, key: str) -> object:

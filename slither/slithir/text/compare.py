@@ -282,6 +282,7 @@ def describe_compilation_unit(
         ),
         "variables": sorted(f"{v.name}:{v.type}" for v in compilation_unit.variables_top_level),
         "functions": [describe_function(f, ssa) for f in compilation_unit.functions_top_level],
+        "listed": sorted(_function_key(f) for f in compilation_unit.functions_and_modifiers),
     }
 
 

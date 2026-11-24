@@ -55,6 +55,14 @@ from slither.slithir.text.syntax import (
 
 SUPPORTED_VERSION = 1
 SLITHIR_EXTENSION = ".slithir"
+_CONSTRUCTOR_VARIABLES = {
+    FunctionKind.CONSTRUCTOR_VARIABLES,
+    FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
+}
+_CONSTRUCTOR_VARIABLES = {
+    FunctionKind.CONSTRUCTOR_VARIABLES,
+    FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
+}
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
 
 
@@ -390,7 +398,9 @@ class CompilationUnitBuilder:
                 self.compilation_unit.add_modifier(function)
             else:
                 functions[key] = function
-                self.compilation_unit.add_function(function)
+                # Like Contract.add_constructor_variables, which does not register them
+                if function.function_type not in _CONSTRUCTOR_VARIABLES:
+                    self.compilation_unit.add_function(function)
             self._bodies.append((function, function_syntax, state_ssa))
         contract.set_functions(functions)
         contract.set_modifiers(modifiers)
