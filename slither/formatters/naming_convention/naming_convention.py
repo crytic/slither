@@ -131,6 +131,10 @@ SOLIDITY_KEYWORDS += [
 SOLIDITY_KEYWORDS += ElementaryTypeName
 
 
+def _variable_names(variables: Sequence[Variable]) -> set[str]:
+    return {v.name for v in variables if v.name is not None and v.name != ""}
+
+
 def _name_already_use(slither: SlitherCompilationUnit, name: str) -> bool:
     # Do not convert to a name used somewhere else
     if KEY not in slither.context:
@@ -139,14 +143,10 @@ def _name_already_use(slither: SlitherCompilationUnit, name: str) -> bool:
             all_names = all_names.union({st.name for st in contract.structures})
             all_names = all_names.union({f.name for f in contract.functions_and_modifiers})
             all_names = all_names.union({e.name for e in contract.enums})
-            all_names = all_names.union(
-                {s.name for s in contract.state_variables if s.name is not None and s.name != ""}
-            )
+            all_names = all_names.union(_variable_names(contract.state_variables))
 
             for function in contract.functions:
-                all_names = all_names.union(
-                    {v.name for v in function.variables if v.name is not None and v.name != ""}
-                )
+                all_names = all_names.union(_variable_names(function.variables))
 
         slither.context[KEY] = all_names
     return name in slither.context[KEY]
@@ -291,25 +291,10 @@ def _patch(
         target = function.get_local_variable_from_name(param_name)
 
     elif _target in ["variable", "variable_constant"]:
-        # Local variable
-        if element["type_specific_fields"]["parent"] == "function":
-            contract_name = element["type_specific_fields"]["parent"]["type_specific_fields"][
-                "parent"
-            ]["name"]
-            function_sig = element["type_specific_fields"]["parent"]["type_specific_fields"][
-                "signature"
-            ]
-            var_name = element["name"]
-            contract = scope.get_contract_from_name(contract_name)
-            assert contract
-            function = contract.get_function_from_full_name(function_sig)
-            assert function
-            target = function.get_local_variable_from_name(var_name)
-        # State variable
-        else:
-            target = _get_from_contract(
-                compilation_unit, element, element["name"], "get_state_variable_from_name"
-            )
+        # The detector reports only state variables with these targets
+        target = _get_from_contract(
+            compilation_unit, element, element["name"], "get_state_variable_from_name"
+        )
 
     elif _target == "enum":
         target = _get_from_contract(
@@ -405,62 +390,65 @@ def _explore_type(
             )
 
     if isinstance(custom_type, MappingType):
-        # Mapping has three steps:
-        # Convert the "from" type
-        # Convert the "to" type
-        # Convert nested type in the "to"
-        # Ex: mapping (mapping (badName => uint) => uint)
+        _explore_mapping_type(
+            slither,
+            result,
+            target,
+            convert,
+            mapping=custom_type,
+            filename_source_code=filename_source_code,
+            start=start,
+            end=end,
+        )
 
-        # Do the comparison twice, so we can factor together the re matching
-        # type_from/type_to are types, while target is a declaration
-        type_from = custom_type.type_from
-        type_to = custom_type.type_to
-        type_from_is_target = isinstance(type_from, UserDefinedType) and type_from.type == target
-        type_to_is_target = isinstance(type_to, UserDefinedType) and type_to.type == target
-        if (
-            isinstance(type_to, (UserDefinedType, MappingType))
-            or type_from_is_target
-            or type_to_is_target
-        ):
-            full_txt_start = start
-            full_txt_end = end
-            full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-                full_txt_start:full_txt_end
-            ]
-            re_match = re.match(RE_MAPPING, full_txt)
-            assert re_match
 
-            if isinstance(type_from, UserDefinedType) and type_from_is_target:
-                old_str = type_from.type.name
-                new_str = convert(old_str, slither)
+def _target_type_name(custom_type: Type, target: TARGET_TYPE) -> str | None:
+    """Name of custom_type when it is the user-defined type declared by target"""
+    if isinstance(custom_type, UserDefinedType) and custom_type.type == target:
+        return custom_type.type.name
+    return None
 
-                loc_start = start + re_match.start(1)
-                loc_end = loc_start + len(old_str)
 
-                create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
+def _explore_mapping_type(
+    slither: SlitherCompilationUnit,
+    result: dict[str, Any],
+    target: TARGET_TYPE,
+    convert: CONVENTION_F_TYPE,
+    *,
+    mapping: MappingType,
+    filename_source_code: str,
+    start: int,
+    end: int,
+) -> None:
+    # Mapping has three steps:
+    # Convert the "from" type
+    # Convert the "to" type
+    # Convert nested type in the "to"
+    # Ex: mapping (mapping (badName => uint) => uint)
+    type_to = mapping.type_to
+    from_name = _target_type_name(mapping.type_from, target)
+    to_name = _target_type_name(type_to, target)
+    nested = isinstance(type_to, (UserDefinedType, MappingType))
+    if not nested and from_name is None and to_name is None:
+        return
+    full_txt = slither.core.source_code[filename_source_code].encode("utf8")[start:end]
+    re_match = re.match(RE_MAPPING, full_txt)
+    assert re_match
 
-            if isinstance(type_to, UserDefinedType) and type_to_is_target:
-                old_str = type_to.type.name
-                new_str = convert(old_str, slither)
+    for name, group in ((from_name, 1), (to_name, 2)):
+        if name is not None:
+            loc_start = start + re_match.start(group)
+            new_str = convert(name, slither)
+            create_patch(
+                result, filename_source_code, loc_start, loc_start + len(name), name, new_str
+            )
 
-                loc_start = start + re_match.start(2)
-                loc_end = loc_start + len(old_str)
-
-                create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
-
-            if isinstance(custom_type.type_to, (UserDefinedType, MappingType)):
-                loc_start = start + re_match.start(2)
-                loc_end = start + re_match.end(2)
-                _explore_type(
-                    slither,
-                    result,
-                    target,
-                    convert,
-                    custom_type.type_to,
-                    filename_source_code,
-                    loc_start,
-                    loc_end,
-                )
+    if nested:
+        loc_start = start + re_match.start(2)
+        loc_end = start + re_match.end(2)
+        _explore_type(
+            slither, result, target, convert, type_to, filename_source_code, loc_start, loc_end
+        )
 
 
 def _explore_variables_declaration(
@@ -507,44 +495,44 @@ def _explore_variables_declaration(
             # Patch comment only makes sense for local variable declaration in the parameter list
             if patch_comment and isinstance(variable, LocalVariable):
                 if variable_source_mapping.lines:
-                    func = variable.function
-                    func_source_mapping = source_of(func)
-                    end_line = func_source_mapping.lines[0]
-                    if variable in func.parameters:
-                        idx = len(func.parameters) - func.parameters.index(variable) + 1
-                        first_line = end_line - idx - 2
+                    _patch_param_comment(slither, result, variable, old_str, new_str)
 
-                        potential_comments_ = slither.core.source_code[filename_source_code].encode(
-                            "utf8"
-                        )
-                        potential_comments = potential_comments_.splitlines(keepends=True)[
-                            first_line : end_line - 1
-                        ]
 
-                        idx_beginning = func_source_mapping.start
-                        idx_beginning += -func_source_mapping.starting_column + 1
-                        idx_beginning += -sum(len(c) for c in potential_comments)
+def _patch_param_comment(
+    slither: SlitherCompilationUnit,
+    result: dict[str, Any],
+    variable: LocalVariable,
+    old_str: str,
+    new_str: str,
+) -> None:
+    """Rename the @param tag of a parameter in the comment above its function"""
+    func = variable.function
+    if variable not in func.parameters:
+        return
+    func_source_mapping = source_of(func)
+    filename_source_code = source_of(variable).filename.absolute
+    end_line = func_source_mapping.lines[0]
+    idx = len(func.parameters) - func.parameters.index(variable) + 1
+    first_line = end_line - idx - 2
 
-                        old_comment = f"@param {old_str}".encode()
+    potential_comments_ = slither.core.source_code[filename_source_code].encode("utf8")
+    potential_comments = potential_comments_.splitlines(keepends=True)[first_line : end_line - 1]
 
-                        for line in potential_comments:
-                            idx = line.find(old_comment)
-                            if idx >= 0:
-                                loc_start = idx + idx_beginning
-                                loc_end = loc_start + len(old_comment)
-                                new_comment = f"@param {new_str}".encode()
+    idx_beginning = func_source_mapping.start
+    idx_beginning += -func_source_mapping.starting_column + 1
+    idx_beginning += -sum(len(c) for c in potential_comments)
 
-                                create_patch(
-                                    result,
-                                    filename_source_code,
-                                    loc_start,
-                                    loc_end,
-                                    old_comment,
-                                    new_comment,
-                                )
+    old_comment = f"@param {old_str}".encode()
 
-                                break
-                            idx_beginning += len(line)
+    for line in potential_comments:
+        idx = line.find(old_comment)
+        if idx >= 0:
+            loc_start = idx + idx_beginning
+            loc_end = loc_start + len(old_comment)
+            new_comment = f"@param {new_str}".encode()
+            create_patch(result, filename_source_code, loc_start, loc_end, old_comment, new_comment)
+            return
+        idx_beginning += len(line)
 
 
 def _explore_structures_declaration(
@@ -614,45 +602,49 @@ def _explore_irs(
                 and isinstance(v, Function)
                 and v.canonical_name == target.canonical_name
             ):
-                if ir.expression is None:
-                    raise FormatError(f"No expression for {ir}")
-                source_mapping = source_of(ir.expression)
-                filename_source_code = source_mapping.filename.absolute
-                full_txt_start = source_mapping.start
-                full_txt_end = full_txt_start + source_mapping.length
-                full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-                    full_txt_start:full_txt_end
-                ]
+                _patch_ir_expression(slither, result, target, convert, ir)
 
-                target_name = target.name
-                if target_name is None:
-                    raise FormatError(f"{target} has no name")
-                old_str = target_name.encode("utf8")
-                if old_str not in full_txt:
-                    raise FormatError(f"{target} not found in {full_txt!r} ({source_mapping}")
 
-                new_name = convert(target_name, slither)
+def _patch_ir_expression(
+    slither: SlitherCompilationUnit,
+    result: dict[str, Any],
+    target: TARGET_TYPE,
+    convert: CONVENTION_F_TYPE,
+    ir: Operation,
+) -> None:
+    """Patch every occurrence of the target's name in the source of ir's expression"""
+    if ir.expression is None:
+        raise FormatError(f"No expression for {ir}")
+    source_mapping = source_of(ir.expression)
+    filename_source_code = source_mapping.filename.absolute
+    full_txt_start = source_mapping.start
+    full_txt_end = full_txt_start + source_mapping.length
+    full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
+        full_txt_start:full_txt_end
+    ]
 
-                counter = 0
-                # Can be found multiple time on the same IR
-                # We patch one by one
-                while old_str in full_txt:
-                    target_found_at = full_txt.find(old_str)
+    target_name = target.name
+    if target_name is None:
+        raise FormatError(f"{target} has no name")
+    old_str = target_name.encode("utf8")
+    if old_str not in full_txt:
+        raise FormatError(f"{target} not found in {full_txt!r} ({source_mapping}")
 
-                    full_txt = full_txt[target_found_at + 1 :]
-                    counter += target_found_at
+    new_name = convert(target_name, slither)
 
-                    loc_start = full_txt_start + counter
-                    loc_end = loc_start + len(old_str)
+    counter = 0
+    # Can be found multiple time on the same IR
+    # We patch one by one
+    while old_str in full_txt:
+        target_found_at = full_txt.find(old_str)
 
-                    create_patch(
-                        result,
-                        filename_source_code,
-                        loc_start,
-                        loc_end,
-                        target_name,
-                        new_name,
-                    )
+        full_txt = full_txt[target_found_at + 1 :]
+        counter += target_found_at
+
+        loc_start = full_txt_start + counter
+        loc_end = loc_start + len(old_str)
+
+        create_patch(result, filename_source_code, loc_start, loc_end, target_name, new_name)
 
 
 def _explore_functions(
