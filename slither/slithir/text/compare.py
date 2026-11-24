@@ -258,7 +258,7 @@ def _describe_structure(structure: Structure) -> Description:
 
 def describe_contract(contract: Contract, ssa: bool = True) -> Description:
     # Legacy ASTs of old compilers have no contract kind; the text format writes "contract"
-    kind = contract.contract_kind or "contract"
+    kind = contract.contract_kind or ("interface" if contract.is_interface else "contract")
     return {
         "name": contract.name,
         "kind": [kind, contract.is_interface, contract.is_library, contract.is_abstract],

@@ -36,6 +36,8 @@ class RawType:
 class ArrayTypeSyntax:
     base: "TypeSyntax"
     length: int | None
+    # Dynamic array bounded to max_length elements (Vyper's DynArray): "T[max N]"
+    max_length: int | None = None
 
 
 @dataclass(frozen=True)

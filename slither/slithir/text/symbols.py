@@ -6,6 +6,7 @@ from typing import TypeVar
 
 from slither.core.declarations import Contract, Enum, Event, Function, FunctionContract, Structure
 from slither.core.declarations.custom_error import CustomError
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
@@ -128,6 +129,8 @@ class SymbolTable:
         if isinstance(syntax, NamedType):
             return self._named_type(syntax)
         if isinstance(syntax, ArrayTypeSyntax):
+            if syntax.max_length is not None:
+                return BoundedArrayType(self.solidity_type(syntax.base), syntax.max_length)
             return ArrayType(self.solidity_type(syntax.base), syntax.length)
         if isinstance(syntax, MappingTypeSyntax):
             return MappingType(self.solidity_type(syntax.key), self.solidity_type(syntax.value))

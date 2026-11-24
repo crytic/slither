@@ -176,6 +176,10 @@ class Parser:
         result = self._base_type()
         while self._at("["):
             self._advance()
+            if self._accept("max"):
+                result = ArrayTypeSyntax(result, None, self._expect_int())
+                self._expect("]")
+                continue
             length = None if self._at("]") else self._expect_int()
             self._expect("]")
             result = ArrayTypeSyntax(result, length)

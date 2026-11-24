@@ -334,7 +334,9 @@ class CompilationUnitBuilder:
             variable.visibility = declaration.visibility
             variable.is_constant = "constant" in declaration.flags
             variable.is_immutable = "immutable" in declaration.flags
-            variable.set_location(declaration.location or "default")
+            # Vyper state variables have no location unless they are transient
+            default_location = "default" if self.compilation_unit.is_solidity else None
+            variable.set_location(declaration.location or default_location)
             self._locate(variable, declaration.line)
             key = self._key(contract, declaration.name)
             self.symbols.declare(self.symbols.state_variables, key, variable, declaration.line)
@@ -372,6 +374,9 @@ class CompilationUnitBuilder:
                 function.add_parameters(variable)
             elif role == "return":
                 function.add_return(variable)
+                if function.function_language is FunctionLanguage.Vyper:
+                    # The Vyper frontend does not list return values (they have no name)
+                    continue
             # Like the solc frontend, unnamed variables share the "" key
             function.variables_as_dict[variable.name or ""] = variable
 
@@ -466,7 +471,9 @@ class CompilationUnitBuilder:
                 function.generate_slithir_ssa({})
         compilation_unit.finish_ssa(fix_phi=not has_ssa)
         compute_dependency(compilation_unit)
-        compilation_unit.compute_storage_layout()
+        if compilation_unit.is_solidity:
+            # Vyper storage slots come from the compiler's layout, which the text does not hold
+            compilation_unit.compute_storage_layout()
 
     # endregion
 

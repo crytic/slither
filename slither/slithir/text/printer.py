@@ -42,6 +42,7 @@ from slither.core.solidity_types import (
     TypeInformation,
     UserDefinedType,
 )
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
 from slither.core.variables.local_variable import LocalVariable
@@ -183,6 +184,8 @@ def _format_function_type(t: FunctionType) -> str:
 def _format_solidity_type(t: Type) -> str:
     if isinstance(t, ElementaryType):
         return str(t)
+    if isinstance(t, BoundedArrayType):
+        return f"{format_type(t.type)}[max {t.max_length}]"
     if isinstance(t, ArrayType):
         length = "" if t.length_value is None else str(t.length_value)
         return f"{format_type(t.type)}[{length}]"
@@ -771,7 +774,8 @@ def _top_level_functions(compilation_unit: SlitherCompilationUnit) -> list[Funct
 
 
 def _contract_header(contract: Contract) -> str:
-    kind = contract.contract_kind or "contract"
+    # Vyper interfaces have no contract kind
+    kind = contract.contract_kind or ("interface" if contract.is_interface else "contract")
     name = contract_text_name(contract)
     text = ("abstract " if contract.is_abstract else "") + f"{kind} {name}"
     if name != contract.name:

@@ -596,9 +596,10 @@ def _assignment(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None
     if not isinstance(rvalue, (RVALUE, Function, TupleVariable)):
         raise _fail(op, "a value", rvalue)
     return_type = b.symbols.variable_type(op.type) if op.type is not None else lvalue.type
-    if not isinstance(return_type, (Type, str)):
+    if return_type is not None and not isinstance(return_type, (Type, str)):
         raise _fail(op, "a return type", return_type)
-    return Assignment(lvalue, rvalue, return_type)
+    # The Vyper frontend builds assignments without a return type
+    return Assignment(lvalue, rvalue, return_type)  # ty: ignore[invalid-argument-type]
 
 
 def _binary_operand(op: OperationSyntax, value: object) -> RVALUE | Function:
