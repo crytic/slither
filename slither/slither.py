@@ -1,17 +1,20 @@
 import logging
+from typing import Any
 
 from crytic_compile import CryticCompile, InvalidCompilation
 
 
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.slither_core import SlitherCore
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
-from slither.utils.output import Output
+from slither.utils.output import JsonDict
 from slither.vyper_parsing.ast.ast import parse
+from slither.vyper_parsing.ast.types import Module
 
 logger = logging.getLogger("Slither")
 logging.basicConfig()
@@ -21,7 +24,10 @@ logger_printer = logging.getLogger("Printers")
 
 
 def _check_common_things(
-    thing_name: str, cls: type, base_cls: type, instances_list: list[type[AbstractDetector]]
+    thing_name: str,
+    cls: type,
+    base_cls: type,
+    instances_list: list[AbstractDetector] | list[AbstractPrinter],
 ) -> None:
     if not issubclass(cls, base_cls) or cls is base_cls:
         raise SlitherError(
@@ -58,12 +64,15 @@ def _update_file_scopes(
             elif refId in sol_parser.functions_by_id:
                 functions = sol_parser.functions_by_id[refId]
                 assert len(functions) == 1
+                # Only top level functions are exported at the file level
+                assert isinstance(functions[0], FunctionTopLevel)
                 scope.functions.add(functions[0])
             elif refId in sol_parser.imports_by_id:
                 import_directive = sol_parser.imports_by_id[refId]
                 scope.imports.add(import_directive)
             elif refId in sol_parser.top_level_variables_by_id:
                 top_level_variable = sol_parser.top_level_variables_by_id[refId]
+                assert top_level_variable.name is not None
                 scope.variables[top_level_variable.name] = top_level_variable
             elif refId in sol_parser.top_level_events_by_id:
                 top_level_event = sol_parser.top_level_events_by_id[refId]
@@ -123,7 +132,7 @@ class Slither(SlitherCore):
 
         self.no_fail = kwargs.get("no_fail", False)
 
-        self._parsers: list[SlitherCompilationUnitSolc] = []
+        self._parsers: list[SlitherCompilationUnitSolc | VyperCompilationUnit] = []
         try:
             if isinstance(target, CryticCompile):
                 crytic_compile = target
@@ -140,6 +149,7 @@ class Slither(SlitherCore):
                 vyper_parser = VyperCompilationUnit(compilation_unit_slither)
                 for path, ast in compilation_unit.asts.items():
                     ast_nodes = parse(ast["ast"])
+                    assert isinstance(ast_nodes, Module)
                     vyper_parser.parse_module(ast_nodes, path)
                 self._parsers.append(vyper_parser)
             else:
@@ -169,8 +179,8 @@ class Slither(SlitherCore):
 
         self._markdown_root = kwargs.get("markdown_root", "")
 
-        self._detectors = []
-        self._printers = []
+        self._detectors: list[AbstractDetector] = []
+        self._printers: list[AbstractPrinter] = []
 
         filter_paths = kwargs.get("filter_paths", [])
         for p in filter_paths:
@@ -182,7 +192,7 @@ class Slither(SlitherCore):
 
         self._exclude_dependencies = kwargs.get("exclude_dependencies", False)
 
-        triage_mode = kwargs.get("triage_mode", False)
+        triage_mode: bool = bool(kwargs.get("triage_mode", False))
         triage_database = kwargs.get("triage_database", "slither.db.json")
         self._triage_mode = triage_mode
         self._previous_results_filename = triage_database
@@ -222,27 +232,27 @@ class Slither(SlitherCore):
                     raise e
 
     @property
-    def detectors(self):
+    def detectors(self) -> list[AbstractDetector]:
         return self._detectors
 
     @property
-    def detectors_high(self):
+    def detectors_high(self) -> list[AbstractDetector]:
         return [d for d in self.detectors if d.IMPACT == DetectorClassification.HIGH]
 
     @property
-    def detectors_medium(self):
+    def detectors_medium(self) -> list[AbstractDetector]:
         return [d for d in self.detectors if d.IMPACT == DetectorClassification.MEDIUM]
 
     @property
-    def detectors_low(self):
+    def detectors_low(self) -> list[AbstractDetector]:
         return [d for d in self.detectors if d.IMPACT == DetectorClassification.LOW]
 
     @property
-    def detectors_informational(self):
+    def detectors_informational(self) -> list[AbstractDetector]:
         return [d for d in self.detectors if d.IMPACT == DetectorClassification.INFORMATIONAL]
 
     @property
-    def detectors_optimization(self):
+    def detectors_optimization(self) -> list[AbstractDetector]:
         return [d for d in self.detectors if d.IMPACT == DetectorClassification.OPTIMIZATION]
 
     def register_detector(self, detector_class: type[AbstractDetector]) -> None:
@@ -284,16 +294,16 @@ class Slither(SlitherCore):
                 self._printers.remove(obj)
                 return
 
-    def run_detectors(self) -> list[dict]:
+    def run_detectors(self) -> list[list[dict[str, Any]]]:
         """
-        :return: List of registered detectors results.
+        :return: List of registered detectors results (one list per detector).
         """
         from slither.utils.timing import PhaseTimer
 
         timer = PhaseTimer.get()
 
         self.load_previous_results()
-        results = []
+        results: list[list[dict[str, Any]]] = []
         for d in self._detectors:
             with timer.phase(f"detector:{d.ARGUMENT}"):
                 results.append(d.detect())
@@ -301,12 +311,13 @@ class Slither(SlitherCore):
         self.write_results_to_hide()
         return results
 
-    def run_printers(self) -> list[Output]:
+    def run_printers(self) -> list[JsonDict]:
         """
-        :return: List of registered printers outputs.
+        :return: List of registered printers outputs (Output.data).
         """
-
-        return [p.output(self._crytic_compile.target).data for p in self._printers]
+        crytic_compile = self._crytic_compile
+        assert crytic_compile is not None
+        return [p.output(crytic_compile.target).data for p in self._printers]
 
     @property
     def triage_mode(self) -> bool:

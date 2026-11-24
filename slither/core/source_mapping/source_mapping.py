@@ -29,7 +29,7 @@ class Source:
         self.end: int = 0
         self.compilation_unit = compilation_unit
 
-    def to_json(self) -> dict:
+    def to_json(self) -> dict[str, Any]:
         return {
             "start": self.start,
             "length": self.length,
@@ -136,13 +136,11 @@ def _compute_line(
     Not done in an efficient way
     """
 
-    start_line, starting_column = compilation_unit.core.crytic_compile.get_line_from_offset(
-        filename, start
-    )
+    crytic_compile = compilation_unit.core.crytic_compile
+    assert crytic_compile is not None
+    start_line, starting_column = crytic_compile.get_line_from_offset(filename, start)
     try:
-        end_line, ending_column = compilation_unit.core.crytic_compile.get_line_from_offset(
-            filename, start + length
-        )
+        end_line, ending_column = crytic_compile.get_line_from_offset(filename, start + length)
     except KeyError:
         # This error may occur when the build is not synchronised with the source code on disk.
         # See the GitHub issue https://github.com/crytic/slither/issues/2296
@@ -232,6 +230,7 @@ class SourceMapping(Context):
     def pattern(self) -> str:
         if self._pattern is None:
             # Add " " to look after the first solidity keyword
-            return f" {self.name}"
+            # name is defined by the subclasses
+            return f" {getattr(self, 'name')}"  # noqa: B009 (name is not declared on SourceMapping)
 
         return self._pattern

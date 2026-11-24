@@ -6,7 +6,7 @@ import logging
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING, Union, Any
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from crytic_compile.platform import Type as PlatformType
 
@@ -33,6 +33,7 @@ from slither.utils.tests_pattern import is_test_contract
 if TYPE_CHECKING:
     from slither.core.declarations import (
         Enum,
+        Event,
         EventContract,
         Modifier,
         EnumContract,
@@ -41,7 +42,12 @@ if TYPE_CHECKING:
         CustomErrorContract,
     )
     from slither.slithir.operations import HighLevelCall, LibraryCall
-    from slither.slithir.variables.variable import SlithIRVariable
+    from slither.slithir.variables import (
+        ReferenceVariable,
+        StateIRVariable,
+        TemporaryVariable,
+        TupleVariable,
+    )
     from slither.core.variables import Variable, StateVariable
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
@@ -105,7 +111,7 @@ class Contract(SourceMapping):
         self._is_upgradeable_proxy: bool | None = None
         self._upgradeable_version: str | None = None
 
-        self._initial_state_variables: list[StateVariable] = []  # ssa
+        self._initial_state_variables: list[StateIRVariable] = []  # ssa
 
         self._is_incorrectly_parsed: bool = False
 
@@ -131,7 +137,7 @@ class Contract(SourceMapping):
     @property
     def name(self) -> str:
         """str: Name of the contract."""
-        assert self._name
+        assert self._name is not None and self._name != ""
         return self._name
 
     @name.setter
@@ -510,11 +516,13 @@ class Contract(SourceMapping):
         return [s for s in self.state_variables if s.contract == self]
 
     @property
-    def slithir_variables(self) -> list["SlithIRVariable"]:
+    def slithir_variables(
+        self,
+    ) -> list[Union["ReferenceVariable", "TemporaryVariable", "TupleVariable"]]:
         """
         List all of the slithir variables (non SSA)
         """
-        slithir_variabless = [f.slithir_variables for f in self.functions + self.modifiers]  # type: ignore
+        slithir_variabless = [f.slithir_variables for f in self.functions + self.modifiers]
         slithir_variables = [item for sublist in slithir_variabless for item in sublist]
         return list(set(slithir_variables))
 
@@ -726,25 +734,25 @@ class Contract(SourceMapping):
         return [m for m in self.modifiers if m.contract_declarer == self]
 
     @property
-    def functions_and_modifiers(self) -> list["Function"]:
+    def functions_and_modifiers(self) -> list["FunctionContract"]:
         """
         list(Function|Modifier): List of the functions and modifiers
         """
-        return self.functions + self.modifiers  # type: ignore
+        return self.functions + self.modifiers
 
     @property
-    def functions_and_modifiers_inherited(self) -> list["Function"]:
+    def functions_and_modifiers_inherited(self) -> list["FunctionContract"]:
         """
         list(Function|Modifier): List of the inherited functions and modifiers
         """
-        return self.functions_inherited + self.modifiers_inherited  # type: ignore
+        return self.functions_inherited + self.modifiers_inherited
 
     @property
-    def functions_and_modifiers_declared(self) -> list["Function"]:
+    def functions_and_modifiers_declared(self) -> list["FunctionContract"]:
         """
         list(Function|Modifier): List of the functions and modifiers defined within the contract (not inherited)
         """
-        return self.functions_declared + self.modifiers_declared  # type: ignore
+        return self.functions_declared + self.modifiers_declared
 
     @property
     def fallback_function(self) -> Optional["FunctionContract"]:
@@ -766,7 +774,7 @@ class Contract(SourceMapping):
 
     def available_elements_from_inheritances(
         self,
-        elements: dict[str, "Function"],
+        elements: Mapping[str, "Function"],
         getter_available: Callable[["Contract"], list["FunctionContract"]],
     ) -> dict[str, "Function"]:
         """
@@ -1006,7 +1014,7 @@ class Contract(SourceMapping):
         """
         return next((e for e in self.enums if e.canonical_name == enum_name), None)
 
-    def get_functions_overridden_by(self, function: "Function") -> list["Function"]:
+    def get_functions_overridden_by(self, function: "Function") -> list["FunctionContract"]:
         """
             Return the list of functions overridden by the function
         Args:
@@ -1030,16 +1038,14 @@ class Contract(SourceMapping):
         list(Function): List of functions reachable from the contract
         Includes super, and private/internal functions not shadowed
         """
-        from slither.slithir.operations import Operation
+        from slither.core.declarations.solidity_variables import SolidityFunction
 
         if self._all_functions_called is None:
-            all_functions = [f for f in self.functions + self.modifiers if not f.is_shadowed]  # type: ignore
-            all_callss = [f.all_internal_calls() for f in all_functions] + [list(all_functions)]
-            all_calls = [
-                item.function if isinstance(item, Operation) else item
-                for sublist in all_callss
-                for item in sublist
+            all_functions = [f for f in self.functions + self.modifiers if not f.is_shadowed]
+            all_calls: list[Function | SolidityFunction | None] = [
+                ir.function for f in all_functions for ir in f.all_internal_calls()
             ]
+            all_calls += all_functions
             all_calls = list(set(all_calls))
 
             all_constructors = [c.constructor for c in self.inheritance if c.constructor]
@@ -1056,8 +1062,7 @@ class Contract(SourceMapping):
         list(StateVariable): List all of the state variables written
         """
         all_state_variables_writtens = [
-            f.all_state_variables_written()
-            for f in self.functions + self.modifiers  # type: ignore
+            f.all_state_variables_written() for f in self.functions + self.modifiers
         ]
         all_state_variables_written = [
             item for sublist in all_state_variables_writtens for item in sublist
@@ -1070,8 +1075,7 @@ class Contract(SourceMapping):
         list(StateVariable): List all of the state variables read
         """
         all_state_variables_reads = [
-            f.all_state_variables_read()
-            for f in self.functions + self.modifiers  # type: ignore
+            f.all_state_variables_read() for f in self.functions + self.modifiers
         ]
         all_state_variables_read = [
             item for sublist in all_state_variables_reads for item in sublist
@@ -1083,7 +1087,7 @@ class Contract(SourceMapping):
         """
         list(LibraryCall): List all of the libraries func called
         """
-        all_high_level_callss = [f.all_library_calls() for f in self.functions + self.modifiers]  # type: ignore
+        all_high_level_callss = [f.all_library_calls() for f in self.functions + self.modifiers]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
         return list(set(all_high_level_calls))
 
@@ -1092,7 +1096,7 @@ class Contract(SourceMapping):
         """
         list(Tuple("Contract", "HighLevelCall")): List all of the external high level calls
         """
-        all_high_level_callss = [f.all_high_level_calls() for f in self.functions + self.modifiers]  # type: ignore
+        all_high_level_callss = [f.all_high_level_calls() for f in self.functions + self.modifiers]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
         return list(set(all_high_level_calls))
 
@@ -1105,7 +1109,13 @@ class Contract(SourceMapping):
 
     def get_summary(
         self, include_shadowed: bool = True
-    ) -> tuple[str, list[str], list[str], list, list]:
+    ) -> tuple[
+        str,
+        list[str],
+        list[str],
+        list[tuple[str, str, str, list[str], list[str], list[str], list[str], list[str], int]],
+        list[tuple[str, str, str, list[str], list[str], list[str], list[str], list[str], int]],
+    ]:
         """Return the function summary
 
         :param include_shadowed: boolean to indicate if shadowed functions should be included (default True)
@@ -1332,9 +1342,11 @@ class Contract(SourceMapping):
     ###################################################################################
 
     def is_from_dependency(self) -> bool:
-        return self.compilation_unit.core.crytic_compile.is_dependency(
-            self.source_mapping.filename.absolute
-        )
+        source_mapping = self.source_mapping
+        assert source_mapping is not None, f"Contract {self} has no source mapping"
+        crytic_compile = self.compilation_unit.core.crytic_compile
+        assert crytic_compile is not None
+        return crytic_compile.is_dependency(source_mapping.filename.absolute)
 
     # endregion
     ###################################################################################
@@ -1349,8 +1361,9 @@ class Contract(SourceMapping):
         Return true if the contract is the Migrations contract needed for Truffle
         :return:
         """
-        if self.compilation_unit.core.crytic_compile.platform == PlatformType.TRUFFLE:
-            if self.name == "Migrations":
+        crytic_compile = self.compilation_unit.core.crytic_compile
+        if crytic_compile is not None and crytic_compile.platform == PlatformType.TRUFFLE:
+            if self.name == "Migrations" and self.source_mapping is not None:
                 paths = Path(self.source_mapping.filename.absolute).parts
                 if len(paths) >= 2:
                     return paths[-2] == "contracts" and paths[-1] == "migrations.sol"
@@ -1358,7 +1371,7 @@ class Contract(SourceMapping):
 
     @property
     def is_test(self) -> bool:
-        return is_test_contract(self) or self.is_truffle_migration  # type: ignore
+        return is_test_contract(self) or self.is_truffle_migration
 
     # endregion
     ###################################################################################
@@ -1421,7 +1434,7 @@ class Contract(SourceMapping):
                                 return self._is_upgradeable_proxy
                         if node.type == NodeType.ASSEMBLY:
                             inline_asm = node.inline_asm
-                            if inline_asm:
+                            if inline_asm is not None:
                                 if "delegatecall" in inline_asm:
                                     self._is_upgradeable_proxy = True
                                     return self._is_upgradeable_proxy
@@ -1461,17 +1474,20 @@ class Contract(SourceMapping):
     def add_constructor_variables(self) -> None:
         from slither.core.declarations.function_contract import FunctionContract
 
+        # For now, source mapping of the constructor variables is the whole contract
+        contract_source_mapping = self.source_mapping
         if self.state_variables:
+            assert contract_source_mapping is not None, f"Contract {self} has no source mapping"
             for idx, variable_candidate in enumerate(self.state_variables):
                 if variable_candidate.expression and not variable_candidate.is_constant:
                     constructor_variable = FunctionContract(self.compilation_unit)
                     constructor_variable.set_function_type(FunctionType.CONSTRUCTOR_VARIABLES)
-                    constructor_variable.set_contract(self)  # type: ignore
-                    constructor_variable.set_contract_declarer(self)  # type: ignore
+                    constructor_variable.set_contract(self)
+                    constructor_variable.set_contract_declarer(self)
                     constructor_variable.set_visibility("internal")
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
-                    constructor_variable.set_offset(self.source_mapping, self.compilation_unit)
+                    constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)
                     self._functions[constructor_variable.canonical_name] = constructor_variable
 
                     prev_node = self._create_node(
@@ -1497,12 +1513,12 @@ class Contract(SourceMapping):
                     constructor_variable.set_function_type(
                         FunctionType.CONSTRUCTOR_CONSTANT_VARIABLES
                     )
-                    constructor_variable.set_contract(self)  # type: ignore
-                    constructor_variable.set_contract_declarer(self)  # type: ignore
+                    constructor_variable.set_contract(self)
+                    constructor_variable.set_contract_declarer(self)
                     constructor_variable.set_visibility("internal")
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
-                    constructor_variable.set_offset(self.source_mapping, self.compilation_unit)
+                    constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)
                     self._functions[constructor_variable.canonical_name] = constructor_variable
 
                     prev_node = self._create_node(
@@ -1534,19 +1550,26 @@ class Contract(SourceMapping):
         )
 
         # Function uses to create node for state variable declaration statements
+        from slither.core.solidity_types.type import Type
+
+        source_mapping = variable.source_mapping
+        assert source_mapping is not None, f"Variable {variable} has no source mapping"
         node = Node(NodeType.OTHER_ENTRYPOINT, counter, scope, func.file_scope)
-        node.set_offset(variable.source_mapping, self.compilation_unit)
+        node.set_offset(source_mapping, self.compilation_unit)
         node.set_function(func)
         func.add_node(node)
         assert variable.expression
+        variable_type = variable.type
+        # A state variable's type is always a solidity Type
+        assert variable_type is None or isinstance(variable_type, Type)
         expression = AssignmentOperation(
             Identifier(variable),
             variable.expression,
             AssignmentOperationType.ASSIGN,
-            variable.type,
+            variable_type,
         )
 
-        expression.set_offset(variable.source_mapping, self.compilation_unit)
+        expression.set_offset(source_mapping, self.compilation_unit)
         node.add_expression(expression)
         return node
 
@@ -1583,8 +1606,8 @@ class Contract(SourceMapping):
             func.generate_slithir_ssa(all_ssa_state_variables_instances)
 
     def fix_phi(self) -> None:
-        last_state_variables_instances: dict[str, list[StateVariable]] = {}
-        initial_state_variables_instances: dict[str, StateVariable] = {}
+        last_state_variables_instances: dict[str, list[StateIRVariable]] = {}
+        initial_state_variables_instances: dict[str, StateIRVariable] = {}
         for v in self._initial_state_variables:
             last_state_variables_instances[v.canonical_name] = []
             initial_state_variables_instances[v.canonical_name] = v
@@ -1619,6 +1642,6 @@ class Contract(SourceMapping):
         return self.name
 
     def __hash__(self) -> int:
-        return self._id  # type:ignore
+        return self.id
 
     # endregion

@@ -21,11 +21,13 @@ from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasTopLevel
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.operations import InternalCall
 from slither.slithir.variables import Constant
+from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
     from slither.core.slither_core import SlitherCore
@@ -36,7 +38,7 @@ class Language(Enum):
     VYPER = "vyper"
 
     @staticmethod
-    def from_str(label: str):
+    def from_str(label: str) -> "Language":
         if label == "solc":
             return Language.SOLIDITY
         if label == "vyper":
@@ -125,7 +127,10 @@ class SlitherCompilationUnit(Context):
     @property
     def solc_version(self) -> str:
         # TODO: make version a non optional argument of compiler version in cc
-        return self._crytic_compile_compilation_unit.compiler_version.version  # type:ignore
+        version = self._crytic_compile_compilation_unit.compiler_version.version
+        if version is None:
+            raise SlitherException("The compiler version is unknown")
+        return version
 
     @property
     def crytic_compile_compilation_unit(self) -> CompilationUnit:
@@ -345,13 +350,14 @@ class SlitherCompilationUnit(Context):
             slot = 0
             self._transient_storage_layouts[contract_name] = {}
         else:
-            slot = custom_storage_layout if custom_storage_layout else 0
+            slot = custom_storage_layout if custom_storage_layout is not None else 0
             self._persistent_storage_layouts[contract_name] = {}
 
         offset = 0
         for var in state_variables_ordered:
-            assert var.type
-            size, new_slot = var.type.storage_size
+            var_type = var.type
+            assert isinstance(var_type, Type)
+            size, new_slot = var_type.storage_size
 
             if new_slot:
                 if offset > 0:

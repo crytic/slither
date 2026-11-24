@@ -16,4 +16,5 @@ class StructureVariable(Variable):
 
     @property
     def structure(self) -> "Structure":
+        assert self._structure is not None, "Structure of the variable accessed before being set"
         return self._structure

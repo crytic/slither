@@ -2,13 +2,13 @@ from slither.core.expressions.expression import Expression
 
 
 class TupleExpression(Expression):
-    def __init__(self, expressions: list[Expression]) -> None:
-        assert all(isinstance(x, Expression) for x in expressions if x)
+    def __init__(self, expressions: list[Expression | None]) -> None:
+        assert all(isinstance(x, Expression) for x in expressions if x is not None)
         super().__init__()
         self._expressions = expressions
 
     @property
-    def expressions(self) -> list[Expression]:
+    def expressions(self) -> list[Expression | None]:
         return self._expressions
 
     def __str__(self) -> str:

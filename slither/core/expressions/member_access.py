@@ -1,15 +1,14 @@
 from slither.core.expressions.expression import Expression
 
-from slither.core.solidity_types.type import Type
-
 
 class MemberAccess(Expression):
-    def __init__(self, member_name: str, member_type: str, expression: Expression) -> None:
+    def __init__(self, member_name: str, member_type: str | None, expression: Expression) -> None:
         # assert isinstance(member_type, Type)
         # TODO member_type is not always a Type
         assert isinstance(expression, Expression)
         super().__init__()
-        self._type: Type = member_type
+        # solc typeString of the member (None for some vyper members)
+        self._type: str | None = member_type
         self._member_name: str = member_name
         self._expression: Expression = expression
 
@@ -22,7 +21,7 @@ class MemberAccess(Expression):
         return self._member_name
 
     @property
-    def type(self) -> Type:
+    def type(self) -> str | None:
         return self._type
 
     def __str__(self) -> str:

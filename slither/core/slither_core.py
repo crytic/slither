@@ -9,7 +9,7 @@ import pathlib
 import posixpath
 import re
 from collections import defaultdict
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from crytic_compile import CryticCompile
 from crytic_compile.utils.naming import Filename
@@ -54,8 +54,8 @@ class SlitherCore(Context):
         # TODO: add cli flag to set these variables
         self.sarif_input: str = "export.sarif"
         self.sarif_triage: str = "export.sarif.sarifexplorer"
-        self._results_to_hide: list = []
-        self._previous_results: list = []
+        self._results_to_hide: list[dict[str, Any]] = []
+        self._previous_results: list[dict[str, Any]] = []
         # From triaged result
         self._previous_results_ids: set[str] = set()
         # Every slither object has a list of result from detector
@@ -80,7 +80,8 @@ class SlitherCore(Context):
 
         # Maps from file to detector name to the start/end ranges for that detector.
         # Infinity is used to signal a detector has no end range.
-        self._ignore_ranges: dict[str, dict[str, list[tuple[int, ...]]]] = defaultdict(
+        # (start, end): end is infinite while no slither-disable-end was found
+        self._ignore_ranges: dict[str, dict[str, list[tuple[int, float]]]] = defaultdict(
             lambda: defaultdict(lambda: [(-1, -1)])
         )
 
@@ -98,11 +99,13 @@ class SlitherCore(Context):
         self._contracts: list[Contract] = []
         self._contracts_derived: list[Contract] = []
 
-        self._offset_to_min_offset: dict[Filename, dict[int, set[int]]] | None = None
-        self._offset_to_objects: dict[Filename, dict[int, set[SourceMapping]]] | None = None
-        self._offset_to_references: dict[Filename, dict[int, set[Source]]] | None = None
-        self._offset_to_implementations: dict[Filename, dict[int, set[Source]]] | None = None
-        self._offset_to_definitions: dict[Filename, dict[int, set[Source]]] | None = None
+        # Computed lazily by _compute_offsets_to_ref_impl_decl
+        self._offsets_computed: bool = False
+        self._offset_to_min_offset: dict[Filename, dict[int, set[int]]] = {}
+        self._offset_to_objects: dict[Filename, dict[int, set[SourceMapping]]] = {}
+        self._offset_to_references: dict[Filename, dict[int, set[Source]]] = {}
+        self._offset_to_implementations: dict[Filename, dict[int, set[Source]]] = {}
+        self._offset_to_definitions: dict[Filename, dict[int, set[Source]]] = {}
 
         # Line prefix is used during the source mapping generation
         # By default we generate file.sol#1
@@ -155,7 +158,7 @@ class SlitherCore(Context):
         Returns:
             Contract
         """
-        contracts = []
+        contracts: list[Contract] = []
         for compilation_unit in self._compilation_units:
             contracts += compilation_unit.get_contract_from_name(contract_name)
         return contracts
@@ -206,8 +209,10 @@ class SlitherCore(Context):
                 for f in c.functions:
                     f.cfg_to_dot(os.path.join(d, f"{c.name}.{f.name}.dot"))
 
-    def _compute_offsets_from_thing(self, thing: SourceMapping):
-        definition = get_definition(thing, self.crytic_compile)
+    def _compute_offsets_from_thing(self, thing: SourceMapping) -> None:
+        crytic_compile = self.crytic_compile
+        assert crytic_compile is not None
+        definition = get_definition(thing, crytic_compile)
         references = get_references(thing)
         implementations = get_all_implementations(thing, self.contracts)
 
@@ -249,12 +254,11 @@ class SlitherCore(Context):
                 self._offset_to_objects[definition.filename][ref.start].add(thing)
 
             if is_declared_function:
+                assert isinstance(thing, FunctionContract)
+                contract_source_mapping = thing.contract.source_mapping
+                assert contract_source_mapping is not None
                 # Only show the nearest lexical definition for declared contract-level functions
-                if (
-                    thing.contract.source_mapping.start
-                    < ref.start
-                    < thing.contract.source_mapping.end
-                ):
+                if contract_source_mapping.start < ref.start < contract_source_mapping.end:
                     self._offset_to_definitions[ref.filename][ref.start].add(definition)
 
             else:
@@ -263,12 +267,13 @@ class SlitherCore(Context):
             self._offset_to_implementations[ref.filename][ref.start].update(implementations)
             self._offset_to_references[ref.filename][ref.start] |= set(references)
 
-    def _compute_offsets_to_ref_impl_decl(self):
-        self._offset_to_references = defaultdict(lambda: defaultdict(lambda: set()))
-        self._offset_to_definitions = defaultdict(lambda: defaultdict(lambda: set()))
-        self._offset_to_implementations = defaultdict(lambda: defaultdict(lambda: set()))
-        self._offset_to_objects = defaultdict(lambda: defaultdict(lambda: set()))
-        self._offset_to_min_offset = defaultdict(lambda: defaultdict(lambda: set()))
+    def _compute_offsets_to_ref_impl_decl(self) -> None:
+        self._offsets_computed = True
+        self._offset_to_references = defaultdict(lambda: defaultdict(set))
+        self._offset_to_definitions = defaultdict(lambda: defaultdict(set))
+        self._offset_to_implementations = defaultdict(lambda: defaultdict(set))
+        self._offset_to_objects = defaultdict(lambda: defaultdict(set))
+        self._offset_to_min_offset = defaultdict(lambda: defaultdict(set))
 
         for compilation_unit in self._compilation_units:
             for contract in compilation_unit.contracts:
@@ -336,39 +341,41 @@ class SlitherCore(Context):
         :raises IndexError: When the start offset is not found
         :return: The corresponding set of Source/SourceMapping
         """
-        filename: Filename = self.crytic_compile.filename_lookup(filename_str)
+        crytic_compile = self.crytic_compile
+        assert crytic_compile is not None
+        filename: Filename = crytic_compile.filename_lookup(filename_str)
 
         start_offsets = self._offset_to_min_offset[filename][offset]
         if not start_offsets:
             msg = f"Unable to find reference for offset {offset}"
             raise IndexError(msg)
 
-        results = set()
+        results: set[SlitherCore.T] = set()
         for start_offset in start_offsets:
             results |= mapping[filename][start_offset]
 
         return results
 
     def offset_to_references(self, filename_str: str, offset: int) -> set[Source]:
-        if self._offset_to_references is None:
+        if not self._offsets_computed:
             self._compute_offsets_to_ref_impl_decl()
 
         return self._get_offset(self._offset_to_references, filename_str, offset)
 
     def offset_to_implementations(self, filename_str: str, offset: int) -> set[Source]:
-        if self._offset_to_implementations is None:
+        if not self._offsets_computed:
             self._compute_offsets_to_ref_impl_decl()
 
         return self._get_offset(self._offset_to_implementations, filename_str, offset)
 
     def offset_to_definitions(self, filename_str: str, offset: int) -> set[Source]:
-        if self._offset_to_definitions is None:
+        if not self._offsets_computed:
             self._compute_offsets_to_ref_impl_decl()
 
         return self._get_offset(self._offset_to_definitions, filename_str, offset)
 
     def offset_to_objects(self, filename_str: str, offset: int) -> set[SourceMapping]:
-        if self._offset_to_objects is None:
+        if not self._offsets_computed:
             self._compute_offsets_to_ref_impl_decl()
 
         return self._get_offset(self._offset_to_objects, filename_str, offset)
@@ -382,9 +389,11 @@ class SlitherCore(Context):
 
     def parse_ignore_comments(self, file: str) -> None:
         # The first time we check a file, find all start/end ignore comments and memoize them.
+        crytic_compile = self.crytic_compile
+        assert crytic_compile is not None
         line_number = 1
         while True:
-            line_text = self.crytic_compile.get_code_from_line(file, line_number)
+            line_text = crytic_compile.get_code_from_line(file, line_number)
             if line_text is None:
                 break
 
@@ -431,13 +440,14 @@ class SlitherCore(Context):
 
             line_number += 1
 
-    def has_ignore_comment(self, r: dict) -> bool:
+    def has_ignore_comment(self, r: dict[str, Any]) -> bool:
         """
         Check if the result has an ignore comment in the file or on the preceding line, in which
         case, it is not valid.
         Also tracks which ignore comments were used for unused ignore detection.
         """
-        if not self.crytic_compile:
+        crytic_compile = self.crytic_compile
+        if crytic_compile is None:
             return False
         mapping_elements_with_lines = (
             (
@@ -467,8 +477,8 @@ class SlitherCore(Context):
 
             # Check for next-line matchers.
             ignore_line_index = min(lines) - 1
-            ignore_line_text = self.crytic_compile.get_code_from_line(file, ignore_line_index)
-            if ignore_line_text:
+            ignore_line_text = crytic_compile.get_code_from_line(file, ignore_line_index)
+            if ignore_line_text is not None and ignore_line_text != b"":
                 match = re.findall(
                     r"^\s*//\s*slither-disable-next-line\s*([a-zA-Z0-9_,-]*)",
                     ignore_line_text.decode("utf8"),
@@ -484,7 +494,7 @@ class SlitherCore(Context):
 
         return False
 
-    def valid_result(self, r: dict) -> bool:
+    def valid_result(self, r: dict[str, Any]) -> bool:
         """
         Check if the result is valid
         A result is invalid if:
@@ -588,7 +598,7 @@ class SlitherCore(Context):
             results = self._results_to_hide + self._previous_results
             json.dump(results, f)
 
-    def save_results_to_hide(self, results: list[dict]) -> None:
+    def save_results_to_hide(self, results: list[dict[str, Any]]) -> None:
         self._results_to_hide += results
         self.write_results_to_hide()
 
@@ -615,14 +625,14 @@ class SlitherCore(Context):
     def warn_unused_ignores(self, value: bool) -> None:
         self._warn_unused_ignores = value
 
-    def get_unused_ignore_comments(self) -> list[dict]:
+    def get_unused_ignore_comments(self) -> list[dict[str, Any]]:
         """
         Get a list of slither-disable comments that were not used to suppress any findings.
 
         Returns:
             List of dicts with keys: file, line, comment_type, detectors, unused_detectors
         """
-        unused_comments: list[dict] = []
+        unused_comments: list[dict[str, Any]] = []
 
         for file, comments in self._all_ignore_comments.items():
             for line_number, comment_type, detectors in comments:
@@ -656,8 +666,8 @@ class SlitherCore(Context):
     ###################################################################################
 
     @property
-    def crytic_compile(self) -> CryticCompile:
-        return self._crytic_compile  # type: ignore
+    def crytic_compile(self) -> CryticCompile | None:
+        return self._crytic_compile
 
     # endregion
     ###################################################################################

@@ -14,7 +14,10 @@ _NUMERIC_TYPES: frozenset[str] = frozenset(Int + Uint + Fixed + Ufixed + ["addre
 
 class Literal(Expression):
     def __init__(
-        self, value: int | str, custom_type: "Type", subdenomination: str | None = None
+        self,
+        value: int | str | bytes,
+        custom_type: "Type | str",
+        subdenomination: str | None = None,
     ) -> None:
         super().__init__()
         self._value = value
@@ -25,22 +28,28 @@ class Literal(Expression):
         # Only cache when custom_type is a string to preserve original __str__ behavior:
         # ElementaryType inputs bypass conversion (self.type in list fails for objects)
         self._cached_str: str | None = None
-        if not subdenomination and isinstance(custom_type, str) and custom_type in _NUMERIC_TYPES:
+        if (
+            (subdenomination is None or subdenomination == "")
+            and isinstance(custom_type, str)
+            and custom_type in _NUMERIC_TYPES
+            and not isinstance(value, bytes)
+        ):
             self._cached_str = str(convert_string_to_int(value))
 
     @property
-    def value(self) -> int | str:
+    def value(self) -> int | str | bytes:
         return self._value
 
     @property
-    def converted_value(self) -> int | str:
+    def converted_value(self) -> int | str | bytes:
         """Return the value of the literal, accounting for subdenomination e.g. ether"""
-        if self.subdenomination:
-            return convert_subdenomination(self._value, self.subdenomination)
+        subdenomination = self.subdenomination
+        if subdenomination is not None and subdenomination != "":
+            return convert_subdenomination(str(self._value), subdenomination)
         return self._value
 
     @property
-    def type(self) -> "Type":
+    def type(self) -> "Type | str":
         return self._type
 
     @property
@@ -48,7 +57,7 @@ class Literal(Expression):
         return self._subdenomination
 
     def __str__(self) -> str:
-        if self.subdenomination:
+        if self.subdenomination is not None and self.subdenomination != "":
             return str(self.converted_value)
 
         if self._cached_str is not None:

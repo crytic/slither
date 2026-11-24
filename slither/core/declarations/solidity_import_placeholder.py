@@ -3,8 +3,6 @@ Special variable to model import with renaming
 """
 
 from slither.core.declarations import Import
-from slither.core.declarations.contract import Contract
-from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.variable import Variable
 
@@ -26,14 +24,11 @@ class SolidityImportPlaceHolder(Variable):
         self._visibility = "private"
         self._is_constant = True
 
-    @property
-    def type(self) -> ElementaryType:
-        return ElementaryType("string")
-
-    def __eq__(self, other: Contract | SolidityVariable) -> bool:
+    def __eq__(self, other: object) -> bool:
         return (
-            self.__class__ == other.__class__
-            and self._import_directive.filename == self._import_directive.filename
+            isinstance(other, SolidityImportPlaceHolder)
+            and self.__class__ == other.__class__
+            and self._import_directive.filename == other.import_directive.filename
         )
 
     @property

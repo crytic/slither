@@ -1,22 +1,12 @@
-from typing import Union
-
-from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.tuple_expression import TupleExpression
-from slither.core.expressions.type_conversion import TypeConversion
-from slither.core.expressions.unary_operation import UnaryOperation
 
 
 class ConditionalExpression(Expression):
     def __init__(
         self,
-        if_expression: BinaryOperation | Identifier | Literal,
-        then_expression: Union[
-            "ConditionalExpression", TypeConversion, Literal, TupleExpression, Identifier
-        ],
-        else_expression: TupleExpression | UnaryOperation | Identifier | Literal,
+        if_expression: Expression,
+        then_expression: Expression,
+        else_expression: Expression,
     ) -> None:
         assert isinstance(if_expression, Expression)
         assert isinstance(then_expression, Expression)

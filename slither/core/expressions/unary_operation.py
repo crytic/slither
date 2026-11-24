@@ -3,10 +3,6 @@ from enum import Enum
 
 from slither.core.expressions.expression import Expression
 from slither.core.exceptions import SlitherCoreError
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.tuple_expression import TupleExpression
 
 
 logger = logging.getLogger("UnaryOperation")
@@ -92,7 +88,7 @@ class UnaryOperationType(Enum):
 class UnaryOperation(Expression):
     def __init__(
         self,
-        expression: Literal | Identifier | IndexAccess | TupleExpression,
+        expression: Expression,
         expression_type: UnaryOperationType,
     ) -> None:
         assert isinstance(expression, Expression)
