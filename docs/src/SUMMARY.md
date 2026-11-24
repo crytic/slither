@@ -7,6 +7,7 @@
   - [API](./api/api.md)
   - [SlithIR](./api/SlithIR.md)
   - [SSA](./api/SlithIR-SSA.md)
+  - [SlithIR text format](./api/SlithIR-text.md)
   - [Data dependency](./api/Data-dependency.md)
   - [JSON output](./api/JSON-output.md)
 - [Detectors](./detectors/Detector-Documentation.md)
