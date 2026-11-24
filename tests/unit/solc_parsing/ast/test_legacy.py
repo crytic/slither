@@ -339,3 +339,21 @@ def test_call_without_parentheses_in_solc_0_7() -> None:
     definition = _contract({}, [function]).nodes[0]
     assert isinstance(definition, n.FunctionDefinition)
     assert definition.modifiers[0].arguments is None
+
+
+def test_state_variable_with_override_specifier() -> None:
+    # uint public override x;
+    raw: JsonDict = {
+        "name": "VariableDeclaration",
+        "src": "0:25:0",
+        "id": 1,
+        "attributes": {"name": "x", "type": "uint256", "visibility": "public"},
+        "children": [
+            {"name": "ElementaryTypeName", "src": "0:4:0", "attributes": {"name": "uint256"}},
+            {"name": "OverrideSpecifier", "src": "12:8:0", "id": 2, "attributes": {}},
+        ],
+    }
+    variable = _contract({}, [raw]).nodes[0]
+    assert isinstance(variable, n.VariableDeclaration)
+    assert isinstance(variable.type_name, n.ElementaryTypeName)
+    assert variable.value is None
