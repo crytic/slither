@@ -11,8 +11,10 @@ from slither.analyses.reentrancy.values import (
 )
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import BinaryType
+from slither.slithir.operations.nop import Nop
 
 OWNER = state_path(StateVariable())
+CALL = Nop()
 
 
 def test_constants_fold() -> None:
@@ -41,15 +43,15 @@ def test_attackers_are_not_privileged() -> None:
 
 def test_comparing_a_slot_with_an_earlier_copy() -> None:
     before = Stored(OWNER, frozenset())
-    after = Stored(OWNER, frozenset({"call"}))
+    after = Stored(OWNER, frozenset({(CALL,)}))
     assert fold_binary(BinaryType.EQUAL, before, after, False) == Unchanged(
-        OWNER, frozenset({"call"})
+        OWNER, frozenset({(CALL,)})
     )
 
 
 def test_call_success_flags() -> None:
-    success = CallSuccess("call")
-    assert negate(success) == CallSuccess("call", positive=False)
+    success = CallSuccess(CALL)
+    assert negate(success) == CallSuccess(CALL, positive=False)
     assert fold_binary(BinaryType.EQUAL, success, Const(False), False) == negate(success)
 
 
