@@ -441,7 +441,7 @@ class FunctionDependency:
     def assign(self, ir: Operation, lvalue: Variable, deps: Deps, work: Work) -> None:
         """Bind `lvalue` to `deps`, storing through it if it is a reference."""
         if isinstance(lvalue, ReferenceVariable):
-            self._store(ir, lvalue, deps, work)
+            self._store(lvalue, deps, work)
         elif isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
             return
         else:
@@ -455,7 +455,7 @@ class FunctionDependency:
             if paths and len(paths) == 1 and not paths[0].steps:
                 self.write(paths, deps, work)
 
-    def _store(self, ir: Operation, lvalue: ReferenceVariable, deps: Deps, work: Work) -> None:
+    def _store(self, lvalue: ReferenceVariable, deps: Deps, work: Work) -> None:
         work.variables[lvalue] = deps
         paths = self.ref_paths.get(lvalue, ())
         if paths:
