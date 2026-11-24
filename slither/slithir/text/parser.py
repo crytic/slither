@@ -531,9 +531,8 @@ class Parser:
                 setattr(node, word, True)
             elif word == "decl":
                 node.declaration = self._variable_ref()
-            elif word in ("asm", "asm_json"):
-                text = self._expect_kind(TokenKind.STRING, "the assembly code").text
-                setattr(node, "inline_asm" if word == "asm" else "inline_asm_json", text)
+            elif word == "asm":
+                node.inline_asm = self._expect_kind(TokenKind.STRING, "the assembly code").text
             elif word == "clause":
                 node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
                 self._expect("(")

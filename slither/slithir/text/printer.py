@@ -635,7 +635,9 @@ def _node_header(node: Node, ssa: bool) -> str:
     if node.variable_declaration is not None:
         text += f" decl {format_operand(node.variable_declaration)}"
     if node.inline_asm is not None:
-        text += f" asm {json.dumps(node.inline_asm, sort_keys=True)}"
+        if not isinstance(node.inline_asm, str):
+            raise IRTextPrintError(f"node {node.node_id}: inline assembly is not source text")
+        text += f" asm {json.dumps(node.inline_asm)}"
     text += _clause(node)
     if ssa and node.ssa_block_params:
         text += " params(" + ", ".join(format_operand(p) for p in node.ssa_block_params) + ")"
