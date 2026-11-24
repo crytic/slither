@@ -67,6 +67,16 @@ def _detect_tautology_or_contradiction(low: int, high: int, cval: int, op: Binar
     return False
 
 
+def _constant_comparison_decided(constant: Constant, operand: object, op: BinaryType) -> bool:
+    """True if "operand op constant" has the same result for every value of operand's type"""
+    value = constant.value
+    operand_type = str(operand.type if isinstance(operand, Variable) else None)
+    if operand_type not in Int + Uint or not isinstance(value, int):
+        return False
+    low, high = typeRange(operand_type)
+    return _detect_tautology_or_contradiction(low, high, value, op)
+
+
 class TypeBasedTautology(AbstractDetector):
     """
     Type-based tautology or contradiction
@@ -119,6 +129,22 @@ contract A {
         BinaryType.LESS_EQUAL: BinaryType.GREATER_EQUAL,
     }
 
+    def _is_tautology(self, ir: Binary, node: Node) -> bool:
+        """True if ir compares an integer with a constant outside or bounding its type range"""
+        if ir.type not in self.flip_table:
+            return False
+        # Reason on the range of the operand before solc widened it to the common type of
+        # the comparison
+        left = value_before_widening(ir.variable_left, node)
+        right = value_before_widening(ir.variable_right, node)
+        if isinstance(ir.variable_left, Constant) and _constant_comparison_decided(
+            ir.variable_left, right, self.flip_table[ir.type]
+        ):
+            return True
+        return isinstance(ir.variable_right, Constant) and _constant_comparison_decided(
+            ir.variable_right, left, ir.type
+        )
+
     def detect_type_based_tautologies(self, contract: Contract) -> list[tuple[Function, set[Node]]]:
         """
         Detects and returns all nodes with tautology/contradiction comparisons (based on type alone).
@@ -126,39 +152,14 @@ contract A {
         :return: A list of nodes with tautolgies/contradictions.
         """
 
-        # Create our result set.
         results: list[tuple[Function, set[Node]]] = []
-        allInts = Int + Uint
-
-        # Loop for each function and modifier.
         for function in contract.functions_declared:
-            f_results: set[Node] = set()
-
-            for node in function.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, Binary) and ir.type in self.flip_table:
-                        # If neither side is a constant, we can't do much
-                        # Reason on the range of the operand before solc widened it to the
-                        # common type of the comparison
-                        left = value_before_widening(ir.variable_left, node)
-                        right = value_before_widening(ir.variable_right, node)
-                        if isinstance(ir.variable_left, Constant):
-                            cval = ir.variable_left.value
-                            rtype = str(right.type if isinstance(right, Variable) else None)
-                            if rtype in allInts and isinstance(cval, int):
-                                (low, high) = typeRange(rtype)
-                                if _detect_tautology_or_contradiction(
-                                    low, high, cval, self.flip_table[ir.type]
-                                ):
-                                    f_results.add(node)
-
-                        if isinstance(ir.variable_right, Constant):
-                            cval = ir.variable_right.value
-                            ltype = str(left.type if isinstance(left, Variable) else None)
-                            if ltype in allInts and isinstance(cval, int):
-                                (low, high) = typeRange(ltype)
-                                if _detect_tautology_or_contradiction(low, high, cval, ir.type):
-                                    f_results.add(node)
+            f_results = {
+                node
+                for node in function.nodes
+                for ir in node.irs
+                if isinstance(ir, Binary) and self._is_tautology(ir, node)
+            }
             results.append((function, f_results))
 
         # Return the resulting set of nodes with tautologies and contradictions
