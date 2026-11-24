@@ -132,6 +132,11 @@ ALL_TESTS = [
         "0.8.10",
     ),
     Test(
+        all_detectors.TransactionOrderDependence,
+        "transaction_order_dependence.sol",
+        "0.5.16",
+    ),
+    Test(
         all_detectors.ReentrancyNoGas,
         "reentrancy_unlimited_gas.sol",
         "0.8.10",

@@ -19,6 +19,7 @@ from .reentrancy.reentrancy_no_gas import ReentrancyNoGas
 from .reentrancy.reentrancy_events import ReentrancyEvent
 from .reentrancy.reentrancy_balance import ReentrancyBalance
 from .reentrancy.read_only_reentrancy import ReadOnlyReentrancy
+from .reentrancy.transaction_order_dependence import TransactionOrderDependence
 from .variables.unused_state_variables import UnusedStateVars
 from .variables.could_be_constant import CouldBeConstant
 from .variables.could_be_immutable import CouldBeImmutable

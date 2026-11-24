@@ -1,0 +1,14 @@
+Transaction order dependence in Splitter.claim() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#27-29):
+	Ether transfers:
+	- msg.sender.transfer(allowance[msg.sender]) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#28)
+	depend on state variables that other users can write first:
+	- allowance, written by:
+		- Splitter.grant(address,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#13-15)
+
+Transaction order dependence in Splitter.pay(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#32-36):
+	Ether transfers:
+	- beneficiary.transfer(amount) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#34)
+	depend on state variables that other users can write first:
+	- beneficiary, written by:
+		- Splitter.setBeneficiary(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.16/transaction_order_dependence.sol#17-19)
+
