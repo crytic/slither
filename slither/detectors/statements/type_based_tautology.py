@@ -6,8 +6,10 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.elementary_type import Int, Uint
+from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import Binary, BinaryType
+from slither.slithir.utils.implicit_conversion import value_before_widening
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
@@ -132,9 +134,13 @@ contract A {
                 for ir in node.irs:
                     if isinstance(ir, Binary) and ir.type in self.flip_table:
                         # If neither side is a constant, we can't do much
+                        # Reason on the range of the operand before solc widened it to the
+                        # common type of the comparison
+                        left = value_before_widening(ir.variable_left, node)
+                        right = value_before_widening(ir.variable_right, node)
                         if isinstance(ir.variable_left, Constant):
                             cval = ir.variable_left.value
-                            rtype = str(ir.variable_right.type)
+                            rtype = str(right.type if isinstance(right, Variable) else None)
                             if rtype in allInts:
                                 (low, high) = typeRange(rtype)
                                 if _detect_tautology_or_contradiction(
@@ -144,7 +150,7 @@ contract A {
 
                         if isinstance(ir.variable_right, Constant):
                             cval = ir.variable_right.value
-                            ltype = str(ir.variable_left.type)
+                            ltype = str(left.type if isinstance(left, Variable) else None)
                             if ltype in allInts:
                                 (low, high) = typeRange(ltype)
                                 if _detect_tautology_or_contradiction(low, high, cval, ir.type):

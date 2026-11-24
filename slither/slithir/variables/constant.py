@@ -54,6 +54,11 @@ class Constant(SlithIRVariable):
         return self._val
 
     @property
+    def subdenomination(self) -> str | None:
+        """The unit of the literal (ether, days, ...), or None"""
+        return self._subdenomination
+
+    @property
     def original_value(self) -> str:
         """
         Return the string representation of the value
