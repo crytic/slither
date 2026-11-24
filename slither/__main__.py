@@ -830,6 +830,60 @@ def main() -> None:
     main_impl(all_detector_classes=detectors, all_printer_classes=printers)
 
 
+def _add_json_results(
+    json_results: dict[str, Any],
+    args: argparse.Namespace,
+    slither_instances: list[Slither],
+    results_detectors: list[dict[str, Any]],
+    results_printers: list[JsonDict],
+) -> None:
+    """Add the results of the --json-types selected by the user to the JSON output"""
+    # Add our compilation information to JSON
+    if "compilations" in args.json_types:
+        compilation_results = []
+        for slither_instance in slither_instances:
+            assert slither_instance.crytic_compile
+            compilation_results.append(generate_standard_export(slither_instance.crytic_compile))
+        json_results["compilations"] = compilation_results
+
+    # Add our detector results to JSON if desired.
+    if results_detectors and "detectors" in args.json_types:
+        json_results["detectors"] = results_detectors
+
+    # Add our printer results to JSON if desired.
+    if results_printers and "printers" in args.json_types:
+        json_results["printers"] = results_printers
+
+    # Add our detector types to JSON
+    if "list-detectors" in args.json_types:
+        detectors, _ = get_detectors_and_printers()
+        json_results["list-detectors"] = output_detectors_json(detectors)
+
+    # Add our detector types to JSON
+    if "list-printers" in args.json_types:
+        _, printers = get_detectors_and_printers()
+        json_results["list-printers"] = output_printers_json(printers)
+
+    # Add timing data to JSON if requested
+    if "timing" in args.json_types and args.timing:
+        from slither.utils.timing import PhaseTimer
+
+        json_results["timing"] = PhaseTimer.get().report()
+
+
+def _fail_on_detection(fail_on: FailOnLevel, results_detectors: list[dict[str, Any]]) -> bool:
+    """Whether the detector results reach the --fail-on level"""
+    if fail_on is FailOnLevel.HIGH:
+        return any(result["impact"] == "High" for result in results_detectors)
+    if fail_on is FailOnLevel.MEDIUM:
+        return any(result["impact"] in ["Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.LOW:
+        return any(result["impact"] in ["Low", "Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.PEDANTIC:
+        return bool(results_detectors)
+    return False
+
+
 def main_impl(
     all_detector_classes: list[type[AbstractDetector]],
     all_printer_classes: list[type[AbstractPrinter]],
@@ -962,39 +1016,9 @@ def main_impl(
 
         # Determine if we are outputting JSON
         if outputting_json or outputting_zip or outputting_sarif:
-            # Add our compilation information to JSON
-            if "compilations" in args.json_types:
-                compilation_results = []
-                for slither_instance in slither_instances:
-                    assert slither_instance.crytic_compile
-                    compilation_results.append(
-                        generate_standard_export(slither_instance.crytic_compile)
-                    )
-                json_results["compilations"] = compilation_results
-
-            # Add our detector results to JSON if desired.
-            if results_detectors and "detectors" in args.json_types:
-                json_results["detectors"] = results_detectors
-
-            # Add our printer results to JSON if desired.
-            if results_printers and "printers" in args.json_types:
-                json_results["printers"] = results_printers
-
-            # Add our detector types to JSON
-            if "list-detectors" in args.json_types:
-                detectors, _ = get_detectors_and_printers()
-                json_results["list-detectors"] = output_detectors_json(detectors)
-
-            # Add our detector types to JSON
-            if "list-printers" in args.json_types:
-                _, printers = get_detectors_and_printers()
-                json_results["list-printers"] = output_printers_json(printers)
-
-            # Add timing data to JSON if requested
-            if "timing" in args.json_types and args.timing:
-                from slither.utils.timing import PhaseTimer
-
-                json_results["timing"] = PhaseTimer.get().report()
+            _add_json_results(
+                json_results, args, slither_instances, results_detectors, results_printers
+            )
 
         # Output our results to markdown if we wish to compile a checklist.
         if args.checklist:
@@ -1056,21 +1080,7 @@ def main_impl(
         if not outputting_json_stdout:
             print("\n" + PhaseTimer.get().report_text())
 
-    fail_on = FailOnLevel(args.fail_on)
-    if fail_on == FailOnLevel.HIGH:
-        fail_on_detection = any(result["impact"] == "High" for result in results_detectors)
-    elif fail_on == FailOnLevel.MEDIUM:
-        fail_on_detection = any(
-            result["impact"] in ["Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.LOW:
-        fail_on_detection = any(
-            result["impact"] in ["Low", "Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.PEDANTIC:
-        fail_on_detection = bool(results_detectors)
-    else:
-        fail_on_detection = False
+    fail_on_detection = _fail_on_detection(FailOnLevel(args.fail_on), results_detectors)
 
     # Exit with them appropriate status code
     if (output_error is not None and output_error != "") or fail_on_detection:
