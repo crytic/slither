@@ -95,6 +95,28 @@ def test_ecrecover_function_of_inherited_contract(slither_from_solidity_source) 
     assert any("without replay protection" in d for d in descriptions)
 
 
+ECRECOVER_JOIN = """
+pragma solidity 0.8.30;
+contract J {
+    address owner;
+    function joined(bytes32 d, uint8 v, bytes32 r, bytes32 s, bool c) external view returns (bool) {
+        address signer;
+        if (c) { signer = ecrecover(d, v, r, s); } else { signer = ecrecover(d, v, s, r); }
+        return signer == owner;
+    }
+}
+"""
+
+
+def test_ecrecover_result_merged_at_a_join(slither_from_solidity_source) -> None:
+    """The recovered address is followed through the SSA join of the branches."""
+    with slither_from_solidity_source(ECRECOVER_JOIN, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    assert len(descriptions) == 1
+    assert descriptions[0].startswith("J.joined(")
+    assert "without a zero check" in descriptions[0]
+
+
 UNINITIALIZED_FIELDS = """
 pragma solidity 0.8.30;
 contract U {

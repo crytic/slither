@@ -35,6 +35,7 @@ from slither.slithir.operations import (
     InternalCall,
     Member,
     OperationWithLValue,
+    Phi,
     Return,
     SolidityCall,
     TypeConversion,
@@ -90,8 +91,8 @@ class _Recovered:
             changed = False
             for node in function.nodes:
                 for ir in node.irs_ssa:
-                    copied = _copied_value(ir)
-                    if copied in sources and isinstance(ir, OperationWithLValue):
+                    copied = _copied_values(ir)
+                    if any(v in sources for v in copied) and isinstance(ir, OperationWithLValue):
                         lvalue = ir.lvalue
                         if lvalue is not None and lvalue not in sources:
                             sources.add(lvalue)
@@ -99,14 +100,17 @@ class _Recovered:
         return sources
 
 
-def _copied_value(ir: Operation) -> object:
+def _copied_values(ir: Operation) -> list[object]:
+    """Values ir copies into its lvalue (any of them, for a join)"""
     if isinstance(ir, Assignment) and not isinstance(
         ir.lvalue, (ReferenceVariable, StateIRVariable)
     ):
-        return ir.rvalue
+        return [ir.rvalue]
     if isinstance(ir, TypeConversion):
-        return ir.variable
-    return None
+        return [ir.variable]
+    if isinstance(ir, Phi):
+        return list(ir.read)
+    return []
 
 
 def _nonzero(value: object) -> bool:
