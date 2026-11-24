@@ -48,46 +48,10 @@ class BinaryType(Enum):
 
     @staticmethod
     def get_type(operation_type: str) -> "BinaryType":
-        if operation_type == "**":
-            return BinaryType.POWER
-        if operation_type == "*":
-            return BinaryType.MULTIPLICATION
-        if operation_type == "/":
-            return BinaryType.DIVISION
-        if operation_type == "%":
-            return BinaryType.MODULO
-        if operation_type == "+":
-            return BinaryType.ADDITION
-        if operation_type == "-":
-            return BinaryType.SUBTRACTION
-        if operation_type == "<<":
-            return BinaryType.LEFT_SHIFT
-        if operation_type == ">>":
-            return BinaryType.RIGHT_SHIFT
-        if operation_type == "&":
-            return BinaryType.AND
-        if operation_type == "^":
-            return BinaryType.CARET
-        if operation_type == "|":
-            return BinaryType.OR
-        if operation_type == "<":
-            return BinaryType.LESS
-        if operation_type == ">":
-            return BinaryType.GREATER
-        if operation_type == "<=":
-            return BinaryType.LESS_EQUAL
-        if operation_type == ">=":
-            return BinaryType.GREATER_EQUAL
-        if operation_type == "==":
-            return BinaryType.EQUAL
-        if operation_type == "!=":
-            return BinaryType.NOT_EQUAL
-        if operation_type == "&&":
-            return BinaryType.ANDAND
-        if operation_type == "||":
-            return BinaryType.OROR
-
-        raise SlithIRError(f"get_type: Unknown operation type {operation_type})")
+        try:
+            return BinaryType(operation_type)
+        except ValueError as error:
+            raise SlithIRError(f"get_type: Unknown operation type {operation_type}") from error
 
     def can_be_checked_for_overflow(self) -> bool:
         return self in [
