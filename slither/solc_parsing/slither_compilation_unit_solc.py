@@ -226,32 +226,47 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
     def _parse_top_level_item(self, top_level_data: n.SourceUnitPart, scope: FileScope) -> None:
         match top_level_data:
-            case n.ContractDefinition():
-                self._parse_contract(top_level_data, scope)
             case n.PragmaDirective():
-                pragma = Pragma(top_level_data.literals, scope)
-                scope.pragmas.add(pragma)
-                pragma.set_offset(top_level_data.src, self._compilation_unit)
-                self._compilation_unit.pragma_directives.append(pragma)
+                self._parse_pragma(top_level_data, scope)
             case n.UsingForDirective():
                 self._parse_using_for(top_level_data, scope)
             case n.ImportDirective():
                 self._parse_import(top_level_data, scope)
-            case n.StructDefinition():
-                self._parse_struct(top_level_data, scope)
-            case n.EnumDefinition():
-                # Note enum don't need a complex parser, so everything is directly done
-                self._parse_enum(top_level_data, scope)
             case n.VariableDeclaration():
                 self._parse_variable(top_level_data, scope)
             case n.FunctionDefinition():
                 self._parse_function(top_level_data, scope)
             case n.ErrorDefinition():
                 self._parse_custom_error(top_level_data, scope)
-            case n.UserDefinedValueTypeDefinition():
-                self._parse_type_alias(top_level_data, scope)
             case n.EventDefinition():
                 self._parse_event(top_level_data, scope)
+            case _:
+                self._parse_top_level_type(top_level_data, scope)
+
+    def _parse_top_level_type(
+        self,
+        top_level_data: n.ContractDefinition
+        | n.StructDefinition
+        | n.EnumDefinition
+        | n.UserDefinedValueTypeDefinition,
+        scope: FileScope,
+    ) -> None:
+        match top_level_data:
+            case n.ContractDefinition():
+                self._parse_contract(top_level_data, scope)
+            case n.StructDefinition():
+                self._parse_struct(top_level_data, scope)
+            case n.EnumDefinition():
+                # Note enum don't need a complex parser, so everything is directly done
+                self._parse_enum(top_level_data, scope)
+            case n.UserDefinedValueTypeDefinition():
+                self._parse_type_alias(top_level_data, scope)
+
+    def _parse_pragma(self, top_level_data: n.PragmaDirective, scope: FileScope) -> None:
+        pragma = Pragma(top_level_data.literals, scope)
+        scope.pragmas.add(pragma)
+        pragma.set_offset(top_level_data.src, self._compilation_unit)
+        self._compilation_unit.pragma_directives.append(pragma)
 
     def _parse_contract(self, top_level_data: n.ContractDefinition, scope: FileScope) -> None:
         contract = Contract(self._compilation_unit, scope)
