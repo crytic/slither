@@ -83,6 +83,7 @@ from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
 from slither.slithir.utils.implicit_conversion import insert_implicit_conversions
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
+from slither.slithir.operations.binary import binary_type_operand
 from slither.utils.function import get_function_id, get_event_id
 from slither.utils.type import export_nested_types_from_variable
 from slither.utils.using_for import USING_FOR
@@ -630,6 +631,14 @@ def propagate_types(ir: Operation, node: "Node"):
         using_for = node_function.using_for_complete
 
     if isinstance(ir, OperationWithLValue) and ir.lvalue:
+        if (
+            isinstance(ir, Binary)
+            and isinstance(ir.variable_left, Constant)
+            and not BinaryType.return_bool(ir.type)
+        ):
+            # The other operand (e.g. the reference of `-a[0]`) is only typed now
+            operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+            ir.lvalue.set_type(operand.type)
         # Force assignment in case of missing previous correct type
         if not ir.lvalue.type:
             if isinstance(ir, Assignment):
@@ -638,7 +647,8 @@ def propagate_types(ir: Operation, node: "Node"):
                 if BinaryType.return_bool(ir.type):
                     ir.lvalue.set_type(ElementaryType("bool"))
                 else:
-                    ir.lvalue.set_type(ir.variable_left.type)
+                    operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+                    ir.lvalue.set_type(operand.type)
             elif isinstance(ir, Delete):
                 # nothing to propagate
                 pass
@@ -1974,6 +1984,14 @@ def remove_unused(result: list[Operation]) -> list[Operation]:
 ###################################################################################
 
 
+def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
+    return (
+        isinstance(ir, Binary)
+        and operand is ir.variable_right
+        and ir.type in (BinaryType.LEFT_SHIFT, BinaryType.RIGHT_SHIFT, BinaryType.POWER)
+    )
+
+
 def convert_constant_types(irs: list[Operation]) -> None:
     """
     late conversion of uint -> type for constant (Literal)
@@ -1991,6 +2009,9 @@ def convert_constant_types(irs: list[Operation]) -> None:
                     and ir.lvalue.type.type in ElementaryTypeInt
                 ):
                     for r in ir.read:
+                        if _is_shift_amount_or_exponent(ir, r):
+                            # Unsigned, whatever the type of the shifted value or the base
+                            continue
                         if isinstance(r, Constant) and r.type.type not in ElementaryTypeInt:
                             r.set_type(ElementaryType(ir.lvalue.type.type))
                             was_changed = True

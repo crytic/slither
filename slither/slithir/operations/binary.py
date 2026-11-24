@@ -99,6 +99,27 @@ class BinaryType(Enum):
         ]
 
 
+def binary_type_operand(
+    left: RVALUE | Function, right: RVALUE | Function, operation_type: BinaryType
+) -> RVALUE | Function:
+    """The operand whose type is the type of an arithmetic or bitwise operation.
+
+    A literal operand is converted to the type of the other operand, so `-5 * x` with `x` an
+    int16 is an int16. Shifts and exponentiation keep the type of their left operand.
+    """
+    from slither.slithir.variables.constant import Constant
+
+    keeps_left_type = operation_type in (
+        BinaryType.POWER,
+        BinaryType.LEFT_SHIFT,
+        BinaryType.RIGHT_SHIFT,
+    )
+    if isinstance(left, Constant) and not isinstance(right, Constant) and not keeps_left_type:
+        if right.type is not None:
+            return right
+    return left
+
+
 class Binary(OperationWithLValue):
     def __init__(
         self,
@@ -118,7 +139,7 @@ class Binary(OperationWithLValue):
         if BinaryType.return_bool(operation_type):
             result.set_type(ElementaryType("bool"))
         else:
-            result.set_type(left_variable.type)
+            result.set_type(binary_type_operand(left_variable, right_variable, operation_type).type)
 
     @property
     def read(self) -> list[RVALUE | LVALUE | Function]:

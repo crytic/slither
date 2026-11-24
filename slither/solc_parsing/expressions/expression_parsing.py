@@ -294,6 +294,105 @@ def _parse_unary_operation(
     return unary_op
 
 
+_SHORT_CIRCUIT = (BinaryOperationType.ANDAND, BinaryOperationType.OROR)
+
+# Binary operators that can neither revert nor have side effects on their own
+_SAFE_BINARY_OPERATIONS = (
+    BinaryOperationType.LESS,
+    BinaryOperationType.GREATER,
+    BinaryOperationType.LESS_EQUAL,
+    BinaryOperationType.GREATER_EQUAL,
+    BinaryOperationType.EQUAL,
+    BinaryOperationType.NOT_EQUAL,
+    BinaryOperationType.ANDAND,
+    BinaryOperationType.OROR,
+    BinaryOperationType.AND,
+    BinaryOperationType.OR,
+    BinaryOperationType.CARET,
+)
+
+
+_CHECKED_OPERATIONS = (
+    BinaryOperationType.ADDITION,
+    BinaryOperationType.SUBTRACTION,
+    BinaryOperationType.MULTIPLICATION,
+    BinaryOperationType.POWER,
+)
+
+
+def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
+    """Whether the operator itself may revert (not its operands)."""
+    if expression.type in _SAFE_BINARY_OPERATIONS:
+        return False
+    if expression.type in _CHECKED_OPERATIONS:
+        return checked
+    if expression.type in (BinaryOperationType.DIVISION, BinaryOperationType.MODULO):
+        divisor = expression.expression_right
+        return not (
+            isinstance(divisor, Literal)
+            and str(divisor.value).isdigit()
+            and int(str(divisor.value)) > 0
+        )
+    return expression.type not in (
+        BinaryOperationType.LEFT_SHIFT,
+        BinaryOperationType.RIGHT_SHIFT,
+        BinaryOperationType.RIGHT_SHIFT_ARITHMETIC,
+    )
+
+
+def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool:
+    """Conservative: False only for reads, comparisons and operations that cannot revert.
+
+    `checked` tells whether arithmetic reverts on overflow (solc >= 0.8.0).
+    """
+    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
+        return False
+    if isinstance(expression, UnaryOperation):
+        operands = [expression.expression]
+        reverts = expression.type not in (UnaryOperationType.BANG, UnaryOperationType.TILD)
+    elif isinstance(expression, BinaryOperation):
+        operands = expression.expressions
+        reverts = _binary_may_revert(expression, checked)
+    elif isinstance(expression, MemberAccess):
+        operands, reverts = [expression.expression], False
+    elif isinstance(expression, TupleExpression):
+        operands, reverts = [e for e in expression.expressions if e], False
+    else:
+        return True
+    return reverts or any(_may_revert_or_have_effects(e, checked) for e in operands)
+
+
+def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:
+    version = caller_context.compilation_unit.solc_version
+    if not version:
+        return True
+    major, minor = (int(part) for part in version.split(".")[:2])
+    return (major, minor) >= (0, 8)
+
+
+def _short_circuit(
+    left: "Expression",
+    right: "Expression",
+    operation_type: BinaryOperationType,
+    src: str,
+    caller_context: CallerContextExpression,
+) -> ConditionalExpression:
+    """`a && b` evaluates `b` only when `a` holds: it is `a ? b : false` (`a ? true : b` for ||).
+
+    Used when `b` may revert or has side effects, so that SlithIR does not evaluate it
+    unconditionally.
+    """
+    is_and = operation_type == BinaryOperationType.ANDAND
+    constant = Literal("false" if is_and else "true", ElementaryType("bool"))
+    constant.set_offset(src, caller_context.compilation_unit)
+    if is_and:
+        conditional = ConditionalExpression(left, right, constant)
+    else:
+        conditional = ConditionalExpression(left, constant, right)
+    conditional.set_offset(src, caller_context.compilation_unit)
+    return conditional
+
+
 @_parse.register
 def _parse_binary_operation(
     expression: n.BinaryOperation, caller_context: CallerContextExpression
@@ -304,6 +403,9 @@ def _parse_binary_operation(
         return _user_defined_op_call(caller_context, expression, expression.function, [left, right])
 
     operation_type = BinaryOperationType.get_type(expression.operator)
+    checked = _has_checked_arithmetic(caller_context)
+    if operation_type in _SHORT_CIRCUIT and _may_revert_or_have_effects(right, checked):
+        return _short_circuit(left, right, operation_type, expression.src, caller_context)
     binary_op = BinaryOperation(left, right, operation_type)
     binary_op.common_type = _elementary_common_type(expression.common_type)
     binary_op.set_offset(expression.src, caller_context.compilation_unit)

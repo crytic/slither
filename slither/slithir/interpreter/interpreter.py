@@ -1,0 +1,613 @@
+"""Execute SlithIR (non-SSA) of Solidity contracts against an explicit EVM-like state."""
+
+from collections.abc import Callable, Sequence
+
+from slither.core.cfg.node import Node
+from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
+from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.mapping_type import MappingType
+from slither.core.solidity_types.type import Type
+from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
+from slither.slithir.interpreter.abi import abi_decode, abi_encode, selector_of
+from slither.slithir.interpreter.conversions import coerce
+from slither.slithir.interpreter.errors import (
+    InterpreterError,
+    SelfDestructed,
+    Panic,
+    Revert,
+    StepLimitExceeded,
+    Unsupported,
+    panic_data,
+)
+from slither.slithir.interpreter.frame import Frame, ValueLocation, to_memory_value
+from slither.slithir.interpreter.machine import (
+    BlockEnv,
+    ContractInstance,
+    Message,
+    TxResult,
+    World,
+    create_address,
+)
+from slither.slithir.interpreter.storage import Storage
+from slither.slithir.interpreter.types import (
+    bytes_n,
+    int_info,
+    is_value_type,
+    name_of,
+    struct_members,
+    struct_of,
+    type_of,
+    unalias,
+)
+from slither.slithir.interpreter.values import (
+    BytesValue,
+    StorageRef,
+    Value,
+    default_value,
+)
+from slither.slithir.operations.operation import Operation
+from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
+
+ENTRY = Function | StateVariable
+UINT256 = ElementaryType("uint256")
+MAX_CODE_SIZE = 24576
+
+
+def parse_version(version: str) -> tuple[int, int, int]:
+    parts = [int(p) for p in version.split("+")[0].split(".")[:3]]
+    return parts[0], parts[1], parts[2]
+
+
+class Interpreter:
+    """A SlithIR interpreter for one compilation unit.
+
+    Contracts are deployed and called with ABI-encoded data, exactly like transactions, so
+    results can be compared byte for byte with an EVM running the compiled bytecode.
+    """
+
+    def __init__(
+        self,
+        compilation_unit: SlitherCompilationUnit,
+        block: BlockEnv | None = None,
+        max_steps: int = 1_000_000,
+    ) -> None:
+        self.compilation_unit = compilation_unit
+        self.block = block or BlockEnv()
+        self.world = World()
+        self.version = parse_version(compilation_unit.solc_version)
+        self.max_steps = max_steps
+        self.steps = 0
+        self.constants: dict[Variable, Value] = {}
+        self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
+        self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
+
+    # Transactions ------------------------------------------------------------------------
+
+    def deploy(
+        self,
+        contract: Contract,
+        sender: int,
+        address: int | None = None,
+        args_data: bytes = b"",
+        value: int = 0,
+    ) -> tuple[TxResult, int]:
+        """Create `contract` (constructor arguments ABI-encoded in `args_data`)."""
+        self.steps = 0
+        if address is None:
+            nonce = self.world.nonces.get(sender, 0)
+            address = create_address(sender, nonce)
+        self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
+        log_start = len(self.world.logs)
+        params = contract.constructor.parameters if contract.constructor else []
+        try:
+            args = abi_decode(args_data, [_typed(p) for p in params])
+        except Exception:  # malformed constructor arguments: the EVM reverts
+            return TxResult(False, b"", ()), address
+        message = Message(sender, value, args_data, sender)
+        success, output = self.create(contract, args, message, address)
+        self.world.end_transaction()
+        return TxResult(success, output, tuple(self.world.logs[log_start:])), address
+
+    def transact(self, sender: int, to: int, data: bytes, value: int = 0) -> TxResult:
+        self.steps = 0
+        self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
+        log_start = len(self.world.logs)
+        success, output = self.message_call(Message(sender, value, data, sender), to)
+        self.world.end_transaction()
+        return TxResult(success, output, tuple(self.world.logs[log_start:]))
+
+    def storage_of(self, address: int) -> Storage:
+        return self.world.instances[address].storage
+
+    # Message calls -----------------------------------------------------------------------
+
+    def revert_data(self, error: Revert | Panic) -> bytes:
+        if isinstance(error, Revert):
+            return error.data
+        return panic_data(error.code) if self.version >= (0, 8, 0) else b""
+
+    def message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
+        snapshot = self.world.snapshot()
+        if not self.world.transfer(message.sender, to, message.value):
+            return False, b""
+        instance = self.world.code_at(to)
+        if instance is None:
+            return True, b""
+        try:
+            return True, self.dispatch(instance, message)
+        except SelfDestructed:
+            return True, b""
+        except (Revert, Panic) as error:
+            self.world.restore(snapshot)
+            return False, self.revert_data(error)
+
+    def delegate_call(
+        self, instance: ContractInstance, message: Message, to: int
+    ) -> tuple[bool, bytes]:
+        """Run the code at `to` on the storage of `instance`, keeping the message."""
+        code = self.world.code_at(to)
+        if code is None:
+            return True, b""
+        view = ContractInstance(code.contract, instance.address, instance.storage, code.immutables)
+        snapshot = self.world.snapshot()
+        try:
+            return True, self.dispatch(view, message)
+        except SelfDestructed:
+            return True, b""
+        except (Revert, Panic) as error:
+            self.world.restore(snapshot)
+            return False, self.revert_data(error)
+
+    def runtime_code_size(self, contract: Contract) -> int:
+        unit = contract.compilation_unit.crytic_compile_compilation_unit
+        for source_unit in unit.source_units.values():
+            if contract.name in source_unit.contracts_names:
+                return len(source_unit.bytecode_runtime(contract.name)) // 2
+        return 0
+
+    def runtime_code(self, address: int) -> bytes:
+        """Deployed code of an account (empty for accounts without code)."""
+        instance = self.world.code_at(address)
+        if instance is None:
+            return b""
+        if any(v.is_immutable for v in instance.contract.state_variables):
+            raise Unsupported(f"code of {instance.contract.name}, which has immutables")
+        unit = instance.contract.compilation_unit.crytic_compile_compilation_unit
+        for source_unit in unit.source_units.values():
+            if instance.contract.name in source_unit.contracts_names:
+                return bytes.fromhex(source_unit.bytecode_runtime(instance.contract.name))
+        raise Unsupported(f"no runtime bytecode for {instance.contract.name}")
+
+    def create(
+        self, contract: Contract, args: list[Value], message: Message, address: int
+    ) -> tuple[bool, bytes]:
+        snapshot = self.world.snapshot()
+        instance = ContractInstance(contract, address, deployed=False)
+        self.world.instances[address] = instance
+        self.world.nonces[address] = 1
+        self.world.created.add(address)
+        try:
+            if not self.world.transfer(message.sender, address, message.value):
+                raise Revert(b"", "insufficient balance")
+            self.construct(instance, args, message)
+            if self.runtime_code_size(contract) > MAX_CODE_SIZE:
+                raise Revert(b"", "code size limit (EIP-170)")
+            instance.deployed = True
+            return True, b""
+        except SelfDestructed:
+            return True, b""
+        except (Revert, Panic) as error:
+            self.world.restore(snapshot)
+            return False, self.revert_data(error)
+
+    def entry_points(self, contract: Contract) -> dict[bytes, ENTRY]:
+        cached = self._entry_points.get(contract)
+        if cached is not None:
+            return cached
+        entries: dict[bytes, ENTRY] = {}
+        for function in contract.functions:
+            if _is_entry_point(function) and function.is_implemented:
+                types = [_typed(p) for p in function.parameters]
+                entries[selector_of(function.name, types)] = function
+        for var in contract.state_variables:
+            if var.visibility == "public":
+                # a public variable can implement an interface function
+                params, _ = getter_types(var)
+                entries.setdefault(selector_of(name_of(var), params), var)
+        self._entry_points[contract] = entries
+        return entries
+
+    def dispatch(self, instance: ContractInstance, message: Message) -> bytes:
+        entry = self.entry_points(instance.contract).get(message.data[:4])
+        if len(message.data) < 4 or entry is None:
+            return self.fallback(instance, message)
+        if isinstance(entry, StateVariable):
+            return self.run_getter(instance, entry, message)
+        if message.value and not entry.payable:
+            raise Revert(b"", "non-payable function received value")
+        try:
+            args = abi_decode(message.data[4:], [_typed(p) for p in entry.parameters])
+        except Unsupported:
+            raise
+        except Exception:  # the ABI decoder of solc reverts on malformed calldata
+            raise Revert(b"", "invalid calldata")
+        results = self.call(entry, args, instance, message)
+        results = [self.materialize(instance.storage, value) for value in results]
+        return abi_encode(results, [_typed(r) for r in entry.returns])
+
+    def fallback(self, instance: ContractInstance, message: Message) -> bytes:
+        contract = instance.contract
+        receive = next((f for f in contract.functions if f.is_receive), None)
+        fallback = next((f for f in contract.functions if f.is_fallback), None)
+        target = receive if not message.data and receive is not None else fallback
+        if target is None:
+            raise Revert(b"", "no function matches the selector")
+        if message.value and not target.payable:
+            raise Revert(b"", "non-payable fallback received value")
+        if target.parameters:
+            raise Unsupported("fallback with parameters")
+        self.call(target, [], instance, message)
+        return b""
+
+    def run_getter(self, instance: ContractInstance, var: StateVariable, message: Message) -> bytes:
+        params, returns = getter_types(var)
+        if var.is_constant:
+            return abi_encode([self.constant_of(instance, message, var)], returns)
+        if var.is_immutable:
+            value = instance.immutables.get(var, default_value(_typed(var)))
+            return abi_encode([value], returns)
+        try:
+            args = abi_decode(message.data[4:], params)
+        except Exception:
+            raise Revert(b"", "invalid calldata")
+        storage = instance.storage
+        ref = self.state_ref(instance, var)
+        for arg in args:
+            if isinstance(unalias(ref.type), MappingType):
+                ref = storage.mapping_entry(ref, arg)
+            elif isinstance(arg, int) and not isinstance(arg, bool) and arg < storage.length(ref):
+                ref = storage.element(ref, arg)
+            else:
+                raise Revert(b"", "getter index out of bounds")
+        struct = struct_of(unalias(ref.type))
+        if struct is None:
+            values = [storage.to_memory(ref)]
+        else:
+            members = _getter_members(var)
+            values = [storage.to_memory(storage.member(ref, name)) for name, _ in members]
+        return abi_encode(values, returns)
+
+    # Functions ---------------------------------------------------------------------------
+
+    def resolve(self, function: Function, contract: Contract) -> Function:
+        """The copy of `function` that belongs to `contract` (virtual dispatch happens in IR)."""
+        if not isinstance(function, FunctionContract) or function.contract == contract:
+            return function
+        copies = self._copies.get(contract)
+        if copies is None:
+            copies: dict[tuple[str, str], Function] = {}
+            for candidate in contract.functions + list(contract.modifiers):
+                copies[(candidate.contract_declarer.name, candidate.full_name)] = candidate
+            self._copies[contract] = copies
+        return copies.get((function.contract_declarer.name, function.full_name), function)
+
+    def call(
+        self,
+        function: Function,
+        args: Sequence[Value],
+        instance: ContractInstance,
+        message: Message,
+        placeholder: Callable[[], None] | None = None,
+    ) -> list[Value]:
+        function = self.resolve(function, instance.contract)
+        if not function.is_implemented:
+            raise InterpreterError(f"call to unimplemented function {function.canonical_name}")
+        frame = Frame(function, instance, message, placeholder)
+        if len(args) != len(function.parameters):
+            raise InterpreterError(f"{function.canonical_name} called with {len(args)} arguments")
+        for param, arg in zip(function.parameters, args, strict=True):
+            self.write_local(frame, param, arg)
+        for ret in function.returns:
+            frame.variables[ret] = self.initial_local(ret)
+        self.run(frame, function.entry_point)
+        return self.results(frame)
+
+    def results(self, frame: Frame) -> list[Value]:
+        returns = frame.function.returns
+        if frame.returned is None:
+            return [frame.variables.get(r, self.initial_local(r)) for r in returns]
+        values = frame.returned
+        if not returns:
+            # `return f();` where f returns nothing (or `return delete x;`)
+            return []
+        if len(values) != len(returns):
+            raise InterpreterError(f"{frame.function.canonical_name} returned {len(values)} values")
+        return [
+            self.local_value(frame, ret, value) for ret, value in zip(returns, values, strict=True)
+        ]
+
+    def run(self, frame: Frame, node: Node | None) -> None:
+        from slither.slithir.interpreter.operations import step_node
+
+        while node is not None and not frame.stopped:
+            node = step_node(self, frame, node)
+
+    def execute(self, frame: Frame, ir: Operation) -> None:
+        from slither.slithir.interpreter.operations import execute_operation
+
+        self.steps += 1
+        if self.steps > self.max_steps:
+            raise StepLimitExceeded(f"more than {self.max_steps} operations")
+        execute_operation(self, frame, ir)
+
+    # Constructors ------------------------------------------------------------------------
+
+    def construct(self, instance: ContractInstance, args: list[Value], message: Message) -> None:
+        contract = instance.contract
+        if message.value and contract.constructor and not contract.constructor.payable:
+            raise Revert(b"", "non-payable constructor received value")
+        base_args = self.base_constructor_args(instance, args, message)
+        initializer = contract.get_function_from_signature("slitherConstructorVariables()")
+        for current in [*reversed(contract.inheritance), contract]:
+            if initializer is not None:
+                self.run_initializers(instance, initializer, current, message)
+            constructor = self.declared_constructor(contract, current)
+            if constructor is None:
+                continue
+            current_args = base_args.get(current)
+            if current_args is None:
+                if constructor.parameters:
+                    raise Unsupported(
+                        f"arguments of the {current.name} constructor are given in the inheritance "
+                        "list, which SlithIR does not represent"
+                    )
+                current_args = []
+            self.call(constructor, current_args, instance, message)
+
+    def declared_constructor(self, contract: Contract, declarer: Contract) -> Function | None:
+        for function in contract.functions:
+            if function.is_constructor and function.contract_declarer == declarer:
+                return function
+        return None
+
+    def run_initializers(
+        self,
+        instance: ContractInstance,
+        initializer: Function,
+        declarer: Contract,
+        message: Message,
+    ) -> None:
+        """Initialize the state variables declared in `declarer`.
+
+        The initializer of the most derived contract omits the initializers of state variables
+        shadowed in derived contracts (allowed before 0.6); those come from the initializer of
+        the contract that declares them.
+        """
+        nodes = [(initializer, n) for n in _initializer_nodes(initializer, declarer)]
+        covered = {v for _, n in nodes for v in n.state_variables_written}
+        own = declarer.get_function_from_signature("slitherConstructorVariables()")
+        if own is not None and own is not initializer:
+            for node in _initializer_nodes(own, declarer):
+                if not covered.intersection(node.state_variables_written):
+                    nodes.append((own, node))
+        order = {v: i for i, v in enumerate(declarer.state_variables_declared)}
+        nodes.sort(key=lambda item: order.get(item[1].state_variables_written[0], 0))
+        for function, node in nodes:
+            frame = Frame(function, instance, message)
+            for ir in node.irs:
+                self.execute(frame, ir)
+
+    def base_constructor_args(
+        self, instance: ContractInstance, args: list[Value], message: Message
+    ) -> dict[Contract, list[Value]]:
+        contract = instance.contract
+        result: dict[Contract, list[Value]] = {contract: args}
+        for current in [contract, *contract.inheritance]:
+            constructor = self.declared_constructor(contract, current)
+            if constructor is None or current not in result:
+                continue
+            frame = Frame(constructor, instance, message)
+            for param, arg in zip(constructor.parameters, result[current], strict=True):
+                self.write_local(frame, param, arg)
+            collected: dict[object, list[Value]] = {}
+            frame.base_constructor_args = collected
+            for statement in constructor.explicit_base_constructor_calls_statements:
+                for ir in statement.nodes[-1].irs:
+                    self.execute(frame, ir)
+            for base, values in collected.items():
+                if isinstance(base, Contract):
+                    result.setdefault(base, values)
+        return result
+
+    # Variables ---------------------------------------------------------------------------
+
+    def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
+        if var.is_transient:
+            raise Unsupported(f"transient storage variable {var.name}")
+        slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
+        return StorageRef(_typed(var), slot, offset)
+
+    def initial_local(self, var: Variable) -> Value:
+        t = _typed(var)
+        if isinstance(var, LocalVariable) and var.is_storage and not is_value_type(t):
+            return StorageRef(t, 0, 0)
+        return default_value(t)
+
+    def local_value(self, frame: Frame, var: Variable, value: Value) -> Value:
+        """The value `var` holds after `var = value` (copy or alias, by data location)."""
+        t = var.type
+        if not isinstance(t, Type) or is_value_type(t):
+            return coerce(value, t if isinstance(t, Type) else None)
+        if isinstance(var, LocalVariable) and var.is_storage:
+            if not isinstance(value, StorageRef):
+                raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
+            return value
+        return to_memory_value(frame.storage, value, t)
+
+    def write_local(self, frame: Frame, var: Variable, value: Value) -> None:
+        frame.variables[var] = self.local_value(frame, var, value)
+
+    def materialize(self, storage: Storage, value: Value) -> Value:
+        if isinstance(value, StorageRef):
+            return storage.to_memory(value)
+        if isinstance(value, tuple):
+            return tuple(self.materialize(storage, item) for item in value)
+        return value
+
+    def constant_value(self, constant: Constant) -> Value:
+        value = constant.value
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int):
+            constant_type = constant.type if isinstance(constant.type, Type) else None
+            if constant_type is not None and int_info(constant_type) is not None:
+                # Literals are exact: the operation using them gives the result its type
+                return value
+            return coerce(value, constant_type)
+        if not isinstance(value, str):
+            raise Unsupported(f"constant {constant}")
+        constant_type = constant.type if isinstance(constant.type, Type) else None
+        size = bytes_n(constant_type) if constant_type is not None else None
+        if size is not None and value.isdecimal():
+            # bytesN constants (e.g. a folded `.selector`) keep their number as a string
+            return int(value).to_bytes(size, "big")
+        string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"
+        return BytesValue(value.encode("utf-8"), string)
+
+    def constant_of(self, instance: ContractInstance, message: Message, var: Variable) -> Value:
+        if var in self.constants:
+            return self.constants[var]
+        if not isinstance(var, StateVariable):
+            self.constants[var] = fold_constant(var)
+            return self.constants[var]
+        initializer = var.contract.get_function_from_signature(
+            "slitherConstructorConstantVariables()"
+        )
+        nodes = initializer.nodes if initializer is not None else []
+        node = next((n for n in nodes if var in n.state_variables_written), None)
+        if node is None or initializer is None:
+            raise Unsupported(f"constant {var.canonical_name} has no initializer")
+        init_frame = Frame(initializer, instance, message)
+        for ir in node.irs:
+            self.execute(init_frame, ir)
+        return self.constants[var]
+
+    def read_state(self, frame: Frame, var: StateVariable) -> Value:
+        if var.is_constant:
+            return self.constant_of(frame.instance, frame.message, var)
+        if var.is_immutable:
+            return frame.instance.immutables.get(var, default_value(_typed(var)))
+        return frame.storage.load_ref(self.state_ref(frame.instance, var))
+
+    def write_state(self, frame: Frame, var: StateVariable, value: Value) -> None:
+        if var.is_constant:
+            self.constants[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
+        elif var.is_immutable:
+            frame.instance.immutables[var] = coerce(value, type_of(var))
+        else:
+            frame.storage.assign(self.state_ref(frame.instance, var), value)
+
+    def read(self, frame: Frame, var: object) -> Value:
+        from slither.slithir.interpreter.operations import read_variable
+
+        return read_variable(self, frame, var)
+
+    def write(self, frame: Frame, var: object, value: Value) -> None:
+        if isinstance(var, ReferenceVariable) and var not in frame.locations:
+            # SlithIR also uses references as plain values (`REF := C.f.selector`)
+            frame.locations[var] = ValueLocation(coerce(value, _type_or_none(var)))
+        elif isinstance(var, ReferenceVariable):
+            frame.location(var).store(value)
+        elif isinstance(var, StateVariable):
+            self.write_state(frame, var, value)
+        elif isinstance(var, Variable):
+            self.write_local(frame, var, value)
+        else:
+            raise InterpreterError(f"cannot assign to {var!r}")
+
+
+def _initializer_nodes(initializer: Function, declarer: Contract) -> list[Node]:
+    return [
+        node
+        for node in initializer.nodes
+        if node.state_variables_written and node.state_variables_written[0].contract == declarer
+    ]
+
+
+def fold_constant(var: Variable) -> Value:
+    """Value of a constant without initializer IR (top-level constants), by constant folding."""
+    from slither.visitors.expression.constants_folding import (
+        CONSTANT_TYPES_OPERATIONS,
+        ConstantFolding,
+        NotConstant,
+    )
+
+    t = type_of(var)
+    expression = var.expression
+    if not isinstance(t, ElementaryType) or not isinstance(expression, CONSTANT_TYPES_OPERATIONS):
+        raise Unsupported(f"constant {var.name} of type {t}")
+    try:
+        value = ConstantFolding(expression, t).result().converted_value
+    except NotConstant:
+        raise Unsupported(f"constant {var.name} is not a literal expression")
+    if isinstance(value, str) and value.startswith("0x") and bytes_n(t) is not None:
+        return coerce(int(value, 16), t)
+    if isinstance(value, str):
+        return coerce(BytesValue(value.encode(), t.name == "string"), t)
+    return coerce(value, t)
+
+
+def _type_or_none(var: Variable) -> Type | None:
+    return var.type if isinstance(var.type, Type) else None
+
+
+def _typed(var: Variable) -> Type:
+    return type_of(var)
+
+
+def _is_entry_point(function: Function) -> bool:
+    if function.visibility not in ("public", "external") or function.is_shadowed:
+        return False
+    if function.is_constructor or function.is_fallback or function.is_receive:
+        return False
+    return not function.is_constructor_variables
+
+
+def _getter_members(var: StateVariable) -> list[tuple[str, Type]]:
+    t = unalias(_typed(var))
+    while isinstance(t, MappingType | ArrayType):
+        if isinstance(t, MappingType):
+            t = unalias(t.type_to)
+        else:
+            t = unalias(t.type)
+    struct = struct_of(t)
+    if struct is None:
+        return []
+    return [
+        (name, member_type)
+        for name, member_type in struct_members(struct)
+        if not isinstance(member_type, MappingType | ArrayType)
+    ]
+
+
+def getter_types(var: StateVariable) -> tuple[list[Type], list[Type]]:
+    """Parameter and return types of the getter of a public state variable."""
+    params: list[Type] = []
+    t = unalias(_typed(var))
+    while isinstance(t, MappingType | ArrayType):
+        if isinstance(t, MappingType):
+            params.append(t.type_from)
+            t = unalias(t.type_to)
+        else:
+            params.append(UINT256)
+            t = unalias(t.type)
+    if struct_of(t) is None:
+        return params, [t]
+    return params, [member_type for _, member_type in _getter_members(var)]

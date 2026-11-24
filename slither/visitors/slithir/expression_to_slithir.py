@@ -72,6 +72,7 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
+from slither.visitors.expression.constants_folding import ConstantFolding
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -169,6 +170,69 @@ def convert_assignment(
     raise SlithIRError("Missing type during assignment conversion")
 
 
+def _is_literal_expression(expression: Expression) -> bool:
+    """True for expressions built only from number literals (Solidity rational constants)."""
+    if isinstance(expression, Literal):
+        return str(expression.type) not in ("bool", "string")
+    if isinstance(expression, UnaryOperation):
+        return _is_literal_expression(expression.expression)
+    if isinstance(expression, BinaryOperation):
+        return all(_is_literal_expression(e) for e in expression.expressions)
+    if isinstance(expression, TupleExpression):
+        return len(expression.expressions) == 1 and _is_literal_expression(
+            expression.expressions[0]
+        )
+    return False
+
+
+def _literal_subexpressions(expression: Expression) -> list[Expression]:
+    """All the expressions of a literal-only expression tree."""
+    found = [expression]
+    if isinstance(expression, UnaryOperation):
+        found += _literal_subexpressions(expression.expression)
+    elif isinstance(expression, BinaryOperation | TupleExpression):
+        for sub in expression.expressions:
+            if sub is not None:
+                found += _literal_subexpressions(sub)
+    return found
+
+
+# Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
+# the constant folder uses Python's floored modulo while Solidity truncates.
+_FOLDED_LITERAL_OPERATIONS = (
+    BinaryOperationType.ADDITION,
+    BinaryOperationType.SUBTRACTION,
+    BinaryOperationType.MULTIPLICATION,
+    BinaryOperationType.DIVISION,
+    BinaryOperationType.POWER,
+)
+
+
+def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
+    """A literal-only expression is a rational constant: `-5` is not `0 - 5` in uint256, and
+    `2**256 - 1` does not overflow."""
+    folded = ConstantFolding(expression, "int256").result()
+    value = int(str(folded.converted_value))
+    constant_type = ElementaryType("int256" if value < 0 else "uint256")
+    return Constant(str(value), constant_type, original_value=_literal_text(expression))
+
+
+def _literal_text(expression: Expression) -> str:
+    """The literals of a literal-only expression as written (`1 ether + 10`)."""
+    if isinstance(expression, Literal):
+        value = str(expression.value)
+        return f"{value} {expression.subdenomination}" if expression.subdenomination else value
+    if isinstance(expression, UnaryOperation):
+        return f"{expression.type}{_literal_text(expression.expression)}"
+    if isinstance(expression, BinaryOperation):
+        left, right = expression.expressions
+        return f"{_literal_text(left)} {expression.type} {_literal_text(right)}"
+    if isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
+        inner = expression.expressions[0]
+        return f"({_literal_text(inner)})" if inner is not None else "()"
+    return str(expression)
+
+
 class ExpressionToSlithIR(ExpressionVisitor):
     def __init__(self, expression: Expression, node: "Node") -> None:
         from slither.core.cfg.node import NodeType
@@ -187,6 +251,34 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def result(self) -> list[Operation]:
         return self._result
 
+    def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
+        # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
+        # in `a[i()] = v()`, `v()` runs before `i()`
+        self._visit_expression(expression.expression_right)
+        self._visit_expression(expression.expression_left)
+
+    def _snapshot_tuple_components(
+        self, left: list[Any], right: list[Any], expression: AssignmentOperation
+    ) -> list[Any]:
+        """Copy right-hand components that an earlier component assignment could overwrite.
+
+        `(a, b) = (b, a)` evaluates every right-hand component before assigning, so the
+        assignment of `a` must not change the value later assigned to `b`.
+        """
+        values = list(right)
+        for idx in range(1, len(values)):
+            value = values[idx]
+            earlier = [target for target in left[:idx] if target is not None]
+            if not earlier or value is None:
+                continue
+            if isinstance(value, ReferenceVariable) or any(t is value for t in earlier):
+                snapshot = TemporaryVariable(self._node)
+                operation = Assignment(snapshot, value, value.type)
+                operation.set_expression(expression)
+                self._result.append(operation)
+                values[idx] = snapshot
+        return values
+
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
@@ -194,6 +286,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if isinstance(left, list):  # tuple expression:
             if isinstance(right, list):  # unbox assignment
                 assert len(left) == len(right)
+                right = self._snapshot_tuple_components(left, right, expression)
                 for idx, _ in enumerate(left):
                     if (
                         left[idx] is not None
@@ -284,7 +377,16 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 # a = b = 1;
                 set_val(expression, left)
 
+    def _drop_operations_of(self, expression: Expression) -> None:
+        """Remove the operations computing a literal-only expression that is folded instead."""
+        folded_ids = {id(e) for e in _literal_subexpressions(expression)}
+        self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
+
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
+        if expression.type in _FOLDED_LITERAL_OPERATIONS and _is_literal_expression(expression):
+            self._drop_operations_of(expression)
+            set_val(expression, _fold_literal_expression(expression))
+            return
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = TemporaryVariable(self._node)
@@ -786,6 +888,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
+        elif expression.type in [UnaryOperationType.MINUS_PRE] and _is_literal_expression(
+            expression.expression
+        ):
+            self._drop_operations_of(expression.expression)
+            set_val(expression, _fold_literal_expression(expression))
         elif expression.type in [UnaryOperationType.MINUS_PRE]:
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)

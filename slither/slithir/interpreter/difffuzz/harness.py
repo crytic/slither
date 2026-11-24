@@ -1,0 +1,292 @@
+"""Run the same transactions through solc bytecode (revm) and the SlithIR interpreter."""
+
+import random
+from dataclasses import dataclass, field
+
+from eth_abi.abi import encode
+from eth_utils.crypto import keccak
+
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.function import Function
+from slither.core.solidity_types.type import Type
+from slither.slithir.interpreter.abi import AbiValue, abi_type, signature
+from slither.slithir.interpreter.difffuzz.evm import EvmBackend
+from slither.slithir.interpreter.errors import InterpreterError, StepLimitExceeded, Unsupported
+from slither.slithir.interpreter.interpreter import Interpreter, getter_types
+from slither.slithir.interpreter.machine import (
+    BlockEnv,
+    ContractInstance,
+    TxResult,
+    create_address,
+)
+from slither.slithir.interpreter.types import (
+    bytes_n,
+    enum_of,
+    fixed_length,
+    int_info,
+    is_address,
+    is_bool,
+    is_dynamic_bytes,
+    storage_slots,
+    struct_members,
+    struct_of,
+    type_of,
+    unalias,
+)
+from slither.core.solidity_types.array_type import ArrayType
+
+SENDERS = (0x1000000000000000000000000000000000000001, 0x2000000000000000000000000000000000000002)
+INITIAL_BALANCE = 10**24
+BLOCK = BlockEnv(prevrandao=12345)
+
+
+class EvmOutOfGas(Exception):
+    """The EVM ran out of gas, which the interpreter does not model."""
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    kind: str
+    transaction: str
+    evm: str
+    interpreter: str
+
+
+@dataclass
+class ProgramReport:
+    contract: str
+    status: str = "ok"
+    transactions: int = 0
+    mismatches: list[Mismatch] = field(default_factory=list)
+    reason: str = ""
+
+
+def contract_bytecode(contract: Contract) -> bytes | None:
+    """Creation bytecode of `contract`, or None if it is abstract or needs linking."""
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    for source_unit in unit.source_units.values():
+        if contract.name in source_unit.contracts_names:
+            code = source_unit.bytecode_init(contract.name)
+            if code and "__" not in code:
+                return bytes.fromhex(code)
+    return None
+
+
+# Random ABI values ---------------------------------------------------------------------------
+
+
+def _random_int(rng: random.Random, bits: int, signed: bool) -> int:
+    low = -(1 << (bits - 1)) if signed else 0
+    high = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+    edges = [0, 1, 2, high, high - 1, low, low + 1, 3, 7, 100]
+    if signed:
+        edges += [-1, -2, -100]
+    choice = rng.random()
+    if choice < 0.5:
+        return max(low, min(high, rng.choice(edges)))
+    if choice < 0.75:
+        return rng.randint(max(low, -300), min(high, 300))
+    return rng.randint(low, high)
+
+
+def _random_scalar(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue | None:
+    enum = enum_of(t)
+    if enum is not None:
+        return rng.randrange(len(enum.values))
+    info = int_info(t)
+    if info is not None:
+        return _random_int(rng, info[0], info[1])
+    if is_bool(t):
+        return rng.random() < 0.5
+    if is_address(t):
+        return rng.choice(addresses).to_bytes(20, "big")
+    size = bytes_n(t)
+    if size is None:
+        return None
+    return bytes(rng.choice([0, rng.randrange(256)]) for _ in range(size))
+
+
+def random_abi_value(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue:
+    t = unalias(t)
+    scalar = _random_scalar(rng, t, addresses)
+    if scalar is not None:
+        return scalar
+    if is_dynamic_bytes(t):
+        return bytes(rng.randrange(32, 127) for _ in range(rng.choice([0, 1, 5, 31, 32, 33, 70])))
+    if isinstance(t, ArrayType):
+        length = fixed_length(t)
+        count = length if length is not None else rng.randint(0, 3)
+        return [random_abi_value(rng, t.type, addresses) for _ in range(count)]
+    struct = struct_of(t)
+    if struct is not None:
+        return tuple(random_abi_value(rng, mt, addresses) for _, mt in struct_members(struct))
+    raise InterpreterError(f"cannot generate a value of type {t}")
+
+
+def random_calldata(
+    rng: random.Random, name: str, types: list[Type], addresses: list[int]
+) -> bytes:
+    values = [random_abi_value(rng, t, addresses) for t in types]
+    selector = keccak(text=signature(name, types))[:4]
+    return selector + encode([abi_type(t) for t in types], values)
+
+
+# Differential execution --------------------------------------------------------------------
+
+
+def _describe(result: TxResult) -> str:
+    status = "success" if result.success else "revert"
+    logs = ";".join(
+        f"{log.address:x}:{','.join(t.hex() for t in log.topics)}:{log.data.hex()}"
+        for log in result.logs
+    )
+    return f"{status} 0x{result.output.hex()} logs[{logs}]"
+
+
+def _compare(transaction: str, evm: TxResult, interp: TxResult) -> Mismatch | None:
+    if evm.success != interp.success:
+        kind = "status"
+    elif evm.output != interp.output:
+        kind = "return-data" if evm.success else "revert-data"
+    elif evm.logs != interp.logs:
+        kind = "logs"
+    else:
+        return None
+    return Mismatch(kind, transaction, _describe(evm), _describe(interp))
+
+
+class DifferentialRun:
+    """One contract deployed in both revm and the interpreter."""
+
+    def __init__(self, contract: Contract, trace: bool = False) -> None:
+        self.contract = contract
+        self.evm = EvmBackend(BLOCK, trace=trace)
+        self.interpreter = Interpreter(contract.compilation_unit, BLOCK)
+        self.address: int | None = None
+        for sender in SENDERS:
+            self.evm.set_balance(sender, INITIAL_BALANCE)
+            self.interpreter.world.balances[sender] = INITIAL_BALANCE
+
+    def deploy(self, code: bytes, args: bytes = b"") -> Mismatch | None:
+        expected = create_address(SENDERS[0], self.evm.nonce(SENDERS[0]))
+        evm_outcome, address = self.evm.deploy(SENDERS[0], code + args)
+        if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
+            raise EvmOutOfGas(f"deployment ran out of gas: {evm_outcome.halt_reason}")
+        if address is not None and address != expected:
+            raise InterpreterError(f"EVM deployed at {address:#x}, expected {expected:#x}")
+        result, _ = self.interpreter.deploy(self.contract, SENDERS[0], expected, args)
+        self.address = address
+        return _compare("constructor", evm_outcome.result, result)
+
+    def transact(self, label: str, sender: int, data: bytes, value: int = 0) -> Mismatch | None:
+        assert self.address is not None
+        evm_outcome = self.evm.transact(sender, self.address, data, value)
+        if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
+            raise EvmOutOfGas(f"{label} ran out of gas in the EVM")
+        result = self.interpreter.transact(sender, self.address, data, value)
+        return _compare(label, evm_outcome.result, result)
+
+    def compare_storage(self, after: str) -> list[Mismatch]:
+        mismatches: list[Mismatch] = []
+        for address, instance in self.interpreter.world.instances.items():
+            slots = set(instance.storage.words) | self.evm.stored_slots
+            slots |= _declared_slots(self.interpreter, instance)
+            for slot in sorted(slots):
+                expected = self.evm.storage(address, slot)
+                actual = instance.storage.load(slot)
+                if expected != actual:
+                    where = f"{after}: storage {address:x}[{slot:#x}]"
+                    mismatches.append(Mismatch("storage", where, hex(expected), hex(actual)))
+        return mismatches
+
+
+def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set[int]:
+    """Every slot statically occupied by the state variables of the instance."""
+    slots: set[int] = set()
+    for var in instance.contract.storage_variables_ordered:
+        ref = interpreter.state_ref(instance, var)
+        slots.update(range(ref.slot, ref.slot + storage_slots(ref.type)))
+    return slots
+
+
+def callable_entries(contract: Contract) -> list[tuple[str, list[Type], bool]]:
+    """(name, parameter types, payable) of each public function and getter."""
+    entries: list[tuple[str, list[Type], bool]] = []
+    for function in contract.functions:
+        if _is_public(function):
+            entries.append(
+                (function.name, [type_of(p) for p in function.parameters], function.payable)
+            )
+    for var in contract.state_variables:
+        if var.visibility == "public" and var.name is not None:
+            entries.append((var.name, getter_types(var)[0], False))
+    return entries
+
+
+def _is_public(function: Function) -> bool:
+    if function.visibility not in ("public", "external") or function.is_shadowed:
+        return False
+    special = function.is_constructor or function.is_fallback or function.is_receive
+    return not special and not function.is_constructor_variables
+
+
+def _deploy_args(rng: random.Random, contract: Contract, addresses: list[int]) -> bytes:
+    constructor = contract.constructor
+    if constructor is None or not constructor.parameters:
+        return b""
+    types = [type_of(p) for p in constructor.parameters]
+    values = [random_abi_value(rng, t, addresses) for t in types]
+    return encode([abi_type(t) for t in types], values)
+
+
+def _run_transactions(
+    run: DifferentialRun, rng: random.Random, report: ProgramReport, count: int
+) -> None:
+    entries = callable_entries(run.contract)
+    if not entries or run.address is None:
+        return
+    addresses = [*SENDERS, run.address, 0]
+    for index in range(count):
+        name, types, payable = rng.choice(entries)
+        data = random_calldata(rng, name, types, addresses)
+        value = rng.choice([0, 0, 0, 1000]) if payable else 0
+        label = f"{name}#{index}"
+        mismatch = run.transact(label, rng.choice(SENDERS), data, value)
+        report.transactions += 1
+        if mismatch is not None:
+            report.mismatches.append(mismatch)
+            return
+        report.mismatches += run.compare_storage(label)
+        if report.mismatches:
+            return
+
+
+def run_contract(
+    contract: Contract, rng: random.Random, transactions: int = 20, trace: bool = False
+) -> ProgramReport:
+    """Deploy `contract` in both engines, send random transactions and compare everything."""
+    report = ProgramReport(contract.name)
+    code = contract_bytecode(contract)
+    if code is None:
+        report.status, report.reason = "skipped", "no linkable bytecode"
+        return report
+    try:
+        run = DifferentialRun(contract, trace)
+        mismatch = run.deploy(code, _deploy_args(rng, contract, list(SENDERS)))
+        if mismatch is not None:
+            report.mismatches.append(mismatch)
+        else:
+            report.mismatches += run.compare_storage("constructor")
+            if not report.mismatches:
+                _run_transactions(run, rng, report, transactions)
+    except Unsupported as error:
+        report.status, report.reason = "unsupported", str(error)
+    except (StepLimitExceeded, EvmOutOfGas) as error:
+        report.status, report.reason = "skipped", str(error)
+    except InterpreterError as error:
+        report.status, report.reason = "interpreter-error", str(error)
+    except Exception as error:  # reported as a crash so that a corpus run covers every contract
+        report.status, report.reason = "crash", f"{type(error).__name__}: {error}"
+    if report.mismatches:
+        report.status = "mismatch"
+    return report

@@ -1,0 +1,193 @@
+"""Helpers that classify Slither types the way the EVM lays them out."""
+
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.structure import Structure
+from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.function_type import FunctionType
+from slither.core.solidity_types.mapping_type import MappingType
+from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.type_alias import TypeAlias
+from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.variables.variable import Variable
+from slither.slithir.interpreter.errors import Unsupported
+
+
+def type_of(var: Variable) -> Type:
+    """The declared type of a variable; fails clearly when Slither could not type it."""
+    t = var.type
+    if not isinstance(t, Type):
+        raise Unsupported(f"variable {var.name} has no single Solidity type ({t!r})")
+    return t
+
+
+def name_of(var: Variable) -> str:
+    if var.name is None:
+        raise Unsupported("unnamed variable")
+    return var.name
+
+
+def struct_members(struct: Structure) -> list[tuple[str, Type]]:
+    """(name, type) of each member, in declaration order."""
+    return [(name_of(member), type_of(member)) for member in struct.elems_ordered]
+
+
+def unalias(t: Type) -> Type:
+    """Strip user-defined value types down to their underlying elementary type."""
+    while isinstance(t, TypeAlias):
+        t = t.type
+    return t
+
+
+def int_info(t: Type) -> tuple[int, bool] | None:
+    """Return (bits, signed) for integer-like types (ints, enums), else None."""
+    t = unalias(t)
+    if isinstance(t, ElementaryType):
+        name = t.name
+        if name.startswith("uint"):
+            return int(name[4:] or "256"), False
+        if name.startswith("int"):
+            return int(name[3:] or "256"), True
+        return None
+    if isinstance(t, UserDefinedType) and isinstance(t.type, Enum):
+        return 8, False
+    return None
+
+
+def bytes_n(t: Type) -> int | None:
+    """Return N for bytesN types, else None."""
+    t = unalias(t)
+    if isinstance(t, ElementaryType) and t.name.startswith("bytes") and t.name != "bytes":
+        return int(t.name[5:])
+    if isinstance(t, ElementaryType) and t.name == "byte":
+        return 1
+    return None
+
+
+def is_address(t: Type) -> bool:
+    t = unalias(t)
+    if isinstance(t, ElementaryType):
+        return t.name in ("address", "address payable")
+    return isinstance(t, UserDefinedType) and isinstance(t.type, Contract)
+
+
+def is_bool(t: Type) -> bool:
+    t = unalias(t)
+    return isinstance(t, ElementaryType) and t.name == "bool"
+
+
+def is_dynamic_bytes(t: Type) -> bool:
+    """True for `bytes` and `string`."""
+    t = unalias(t)
+    return isinstance(t, ElementaryType) and t.name in ("bytes", "string")
+
+
+def is_string(t: Type) -> bool:
+    t = unalias(t)
+    return isinstance(t, ElementaryType) and t.name == "string"
+
+
+def struct_of(t: Type) -> Structure | None:
+    if isinstance(t, UserDefinedType) and isinstance(t.type, Structure):
+        return t.type
+    return None
+
+
+def enum_of(t: Type) -> Enum | None:
+    t = unalias(t)
+    if isinstance(t, UserDefinedType) and isinstance(t.type, Enum):
+        return t.type
+    return None
+
+
+def is_value_type(t: Type) -> bool:
+    """True when values of the type are copied, never referenced."""
+    t = unalias(t)
+    if isinstance(t, ElementaryType):
+        return t.name not in ("bytes", "string")
+    if isinstance(t, UserDefinedType):
+        return not isinstance(t.type, Structure)
+    return isinstance(t, FunctionType)
+
+
+def fixed_length(t: ArrayType) -> int | None:
+    value = t.length_value
+    if value is None:
+        return None
+    return int(str(value.value))
+
+
+def value_type_size(t: Type) -> int:
+    """Size in bytes of a value type in storage."""
+    t = unalias(t)
+    info = int_info(t)
+    if info is not None:
+        return info[0] // 8
+    size = bytes_n(t)
+    if size is not None:
+        return size
+    if is_address(t):
+        return 20
+    if is_bool(t):
+        return 1
+    raise Unsupported(f"no storage size for type {t}")
+
+
+def storage_slots(t: Type) -> int:
+    """Number of whole slots occupied by a type that starts a new slot."""
+    t = unalias(t)
+    if is_value_type(t):
+        return 1
+    if isinstance(t, ArrayType):
+        length = fixed_length(t)
+        if length is None:
+            return 1
+        return array_slots(t.type, length)
+    if isinstance(t, MappingType) or is_dynamic_bytes(t):
+        return 1
+    struct = struct_of(t)
+    if struct is not None:
+        _, slots = struct_layout(struct)
+        return slots
+    raise Unsupported(f"no storage layout for type {t}")
+
+
+def array_slots(elem: Type, length: int) -> int:
+    if is_value_type(elem):
+        per_slot = 32 // value_type_size(elem)
+        return (length + per_slot - 1) // per_slot
+    return length * storage_slots(elem)
+
+
+def element_location(elem: Type, index: int) -> tuple[int, int]:
+    """(slot delta, byte offset) of element `index` of an array of `elem`."""
+    if is_value_type(elem):
+        size = value_type_size(elem)
+        per_slot = 32 // size
+        return index // per_slot, (index % per_slot) * size
+    return index * storage_slots(elem), 0
+
+
+def struct_layout(struct: Structure) -> tuple[dict[str, tuple[int, int]], int]:
+    """Member name -> (slot delta, byte offset), plus total slots used."""
+    layout: dict[str, tuple[int, int]] = {}
+    slot = 0
+    offset = 0
+    for name, member_type in struct_members(struct):
+        if is_value_type(member_type):
+            size = value_type_size(member_type)
+            if offset + size > 32:
+                slot += 1
+                offset = 0
+            layout[name] = (slot, offset)
+            offset += size
+            continue
+        if offset > 0:
+            slot += 1
+            offset = 0
+        layout[name] = (slot, 0)
+        slot += storage_slots(member_type)
+    if offset > 0:
+        slot += 1
+    return layout, max(slot, 1)

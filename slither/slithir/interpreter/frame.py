@@ -1,0 +1,212 @@
+"""Activation records and the locations that reference variables point to."""
+
+from collections.abc import Callable
+from typing import Protocol
+
+from slither.core.declarations.function import Function
+from slither.core.solidity_types.type import Type
+from slither.slithir.interpreter.errors import InterpreterError, Panic, PanicCodes, Unsupported
+from slither.slithir.interpreter.machine import ContractInstance, Message
+from slither.slithir.interpreter.storage import Storage
+from slither.slithir.interpreter.types import struct_members, struct_of, unalias
+from slither.slithir.interpreter.values import (
+    ArrayValue,
+    BytesValue,
+    StorageRef,
+    StructValue,
+    Value,
+    default_value,
+)
+from slither.slithir.interpreter.conversions import coerce
+
+
+class Location(Protocol):
+    """Where a SlithIR reference variable points."""
+
+    def load(self) -> Value: ...
+
+    def store(self, value: Value) -> None: ...
+
+    def delete(self) -> None: ...
+
+
+class StorageLocation:
+    def __init__(self, storage: Storage, ref: StorageRef) -> None:
+        self.storage = storage
+        self.ref = ref
+
+    def load(self) -> Value:
+        return self.storage.load_ref(self.ref)
+
+    def store(self, value: Value) -> None:
+        self.storage.assign(self.ref, value)
+
+    def delete(self) -> None:
+        self.storage.clear(self.ref)
+
+
+def to_memory_value(storage: Storage, value: Value, target: Type | None) -> Value:
+    """Value as stored into a memory slot of type `target`."""
+    if isinstance(value, StorageRef):
+        return storage.to_memory(value)
+    return coerce(value, target)
+
+
+class MemoryLocation:
+    """An element of a memory array or a member of a memory struct."""
+
+    def __init__(self, storage: Storage, container: ArrayValue | StructValue, key: int | str):
+        self.storage = storage
+        self.container = container
+        self.key = key
+
+    def element_type(self) -> Type:
+        if isinstance(self.container, ArrayValue):
+            return self.container.elem_type
+        struct = struct_of(unalias(self.container.struct_type))
+        if struct is None:
+            raise Unsupported(f"not a struct: {self.container.struct_type}")
+        return dict(struct_members(struct))[str(self.key)]
+
+    def load(self) -> Value:
+        if isinstance(self.container, ArrayValue) and isinstance(self.key, int):
+            return self.container.items[self.key]
+        if isinstance(self.container, StructValue):
+            return self.container.fields[str(self.key)]
+        raise InterpreterError("malformed memory location")
+
+    def store(self, value: Value) -> None:
+        value = to_memory_value(self.storage, value, self.element_type())
+        if isinstance(self.container, ArrayValue) and isinstance(self.key, int):
+            self.container.items[self.key] = value
+        elif isinstance(self.container, StructValue):
+            self.container.fields[str(self.key)] = value
+
+    def delete(self) -> None:
+        self.store(default_value(self.element_type()))
+
+
+class ByteLocation:
+    """`b[i]` for `bytes` in memory."""
+
+    def __init__(self, target: BytesValue, index: int) -> None:
+        self.target = target
+        self.index = index
+
+    def load(self) -> Value:
+        return bytes([self.target.data[self.index]])
+
+    def store(self, value: Value) -> None:
+        self.target.data[self.index] = _byte_of(value)
+
+    def delete(self) -> None:
+        self.target.data[self.index] = 0
+
+
+class StorageByteLocation:
+    """`b[i]` for `bytes` in storage."""
+
+    def __init__(self, storage: Storage, ref: StorageRef, index: int) -> None:
+        self.storage = storage
+        self.ref = ref
+        self.index = index
+
+    def load(self) -> Value:
+        return bytes([self.storage.read_bytes(self.ref)[self.index]])
+
+    def store(self, value: Value) -> None:
+        data = bytearray(self.storage.read_bytes(self.ref))
+        data[self.index] = _byte_of(value)
+        self.storage.write_bytes(self.ref, bytes(data))
+
+    def delete(self) -> None:
+        self.store(0)
+
+
+class LengthLocation:
+    """`x.length`; writable for storage dynamic arrays and bytes."""
+
+    def __init__(self, storage: Storage, target: Value) -> None:
+        self.storage = storage
+        self.target = target
+
+    def load(self) -> Value:
+        target = self.target
+        if isinstance(target, StorageRef):
+            return self.storage.length(target)
+        if isinstance(target, ArrayValue):
+            return len(target.items)
+        if isinstance(target, BytesValue):
+            return len(target.data)
+        if isinstance(target, bytes):
+            return len(target)
+        raise Unsupported(f"no length for {target!r}")
+
+    def store(self, value: Value) -> None:
+        if not isinstance(self.target, StorageRef) or not isinstance(value, int):
+            raise Unsupported("only storage lengths can be assigned")
+        self.storage.set_length(self.target, value)
+
+    def delete(self) -> None:
+        raise InterpreterError("cannot delete a length")
+
+
+class ValueLocation:
+    """A reference that only denotes a value (enum member, `bytesN` index, ...)."""
+
+    def __init__(self, value: Value) -> None:
+        self.value = value
+
+    def load(self) -> Value:
+        return self.value
+
+    def store(self, value: Value) -> None:
+        raise InterpreterError(f"cannot assign to the value {self.value!r}")
+
+    def delete(self) -> None:
+        raise InterpreterError(f"cannot delete the value {self.value!r}")
+
+
+def _byte_of(value: Value) -> int:
+    if isinstance(value, bytes) and len(value) == 1:
+        return value[0]
+    if isinstance(value, int):
+        return value & 0xFF
+    raise Unsupported(f"cannot store {value!r} as a byte")
+
+
+def check_index(index: int, length: int) -> None:
+    if index < 0 or index >= length:
+        raise Panic(PanicCodes.OUT_OF_BOUNDS)
+
+
+class Frame:
+    """One activation of a function or modifier."""
+
+    def __init__(
+        self,
+        function: Function,
+        instance: ContractInstance,
+        message: Message,
+        placeholder: Callable[[], None] | None = None,
+    ) -> None:
+        self.function = function
+        self.instance = instance
+        self.message = message
+        self.placeholder = placeholder
+        self.variables: dict[object, Value] = {}
+        self.locations: dict[object, Location] = {}
+        self.returned: list[Value] | None = None
+        self.stopped = False
+        self.condition = False
+        self.base_constructor_args: dict[object, list[Value]] | None = None
+
+    @property
+    def storage(self) -> Storage:
+        return self.instance.storage
+
+    def location(self, reference: object) -> Location:
+        location = self.locations.get(reference)
+        if location is None:
+            raise InterpreterError(f"reference {reference} used before it points anywhere")
+        return location

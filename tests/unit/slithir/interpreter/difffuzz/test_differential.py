@@ -1,0 +1,41 @@
+"""The interpreter must agree with solc bytecode run in revm (pyrevm).
+
+Set SLITHIR_FUZZ_SEEDS to fuzz with more generated programs per compiler version.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from slither.slithir.interpreter.difffuzz.fuzz import run_file, run_generated
+
+pytest.importorskip("pyrevm")
+
+SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
+TEST_DATA = Path(__file__).resolve().parent.parent / "test_data"
+
+
+# The legacy code generator evaluates binary operands right to left, SlithIR and via-IR left to
+# right; via-IR exists from 0.8.13, so older versions are compared against legacy bytecode.
+@pytest.mark.parametrize("version", ["0.8.28", "0.7.6", "0.6.12"])
+@pytest.mark.parametrize("seed", range(SEEDS))
+def test_generated_program_matches_evm(seed: int, version: str, solc_binary_path) -> None:
+    solc_binary_path(version)
+    report, source = run_generated(seed, version, transactions=12, via_ir=True)
+    assert report.status == "ok", f"{report}\n{source}"
+
+
+def test_semantics_corpus_matches_evm(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    reports = run_file(TEST_DATA / "semantics.sol", "0.8.28", seed=7, transactions=60, via_ir=True)
+    assert {r.contract for r in reports} == {"Counter", "Semantics"}
+    for report in reports:
+        assert report.status == "ok", report
+        assert report.transactions == 60
+
+
+def test_short_circuit_matches_evm(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    reports = run_file(TEST_DATA / "short_circuit.sol", "0.8.28", seed=3, transactions=40)
+    assert [r.status for r in reports] == ["ok"], reports

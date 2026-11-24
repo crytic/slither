@@ -1,0 +1,639 @@
+"""Generate random, compilable Solidity programs that stress SlithIR generation.
+
+Programs are generated type-directed (every expression has a known Solidity type), so nearly all
+of them compile.  They mix checked/unchecked arithmetic, conversions, packed storage, mappings,
+arrays, structs, storage pointers, modifiers, inheritance, events, custom errors and helper calls
+whose side effects record the evaluation order in the `trace` state variable.
+"""
+
+import random
+from dataclasses import dataclass, field
+
+UNSIGNED = [f"uint{bits}" for bits in (8, 16, 32, 64, 128, 256)]
+SIGNED = [f"int{bits}" for bits in (8, 16, 32, 64, 128, 256)]
+INTS = UNSIGNED + SIGNED
+FIXED_BYTES = [f"bytes{size}" for size in (1, 2, 4, 8, 16, 32)]
+VALUE_TYPES = INTS + FIXED_BYTES + ["bool", "address"]
+
+
+def is_int(t: str) -> bool:
+    return t in INTS
+
+
+def bits(t: str) -> int:
+    return int(t.lstrip("uint") or 256)
+
+
+def signed(t: str) -> bool:
+    return t.startswith("int")
+
+
+def byte_size(t: str) -> int:
+    return int(t[5:])
+
+
+@dataclass(frozen=True)
+class GeneratorOptions:
+    """Knobs for the generated programs."""
+
+    calls_in_expressions: bool = True
+    side_effects_in_short_circuit: bool = True
+    max_depth: int = 3
+
+
+@dataclass
+class Slot:
+    """An assignable location of a value type: a template filled with an index expression."""
+
+    template: str
+    type: str
+    index_type: str | None = None
+
+
+@dataclass
+class Scope:
+    locals: list[tuple[str, str]] = field(default_factory=list)
+    in_unchecked: bool = False
+    in_loop: bool = False
+
+
+def _int_range(t: str) -> tuple[int, int]:
+    if signed(t):
+        return -(1 << (bits(t) - 1)), (1 << (bits(t) - 1)) - 1
+    return 0, (1 << bits(t)) - 1
+
+
+def _is_literal(code: str) -> bool:
+    stripped = code.strip("()")
+    return stripped.lstrip("-").isdigit() or stripped.startswith("0x")
+
+
+class ProgramGenerator:
+    """Random Solidity programs for one compiler version."""
+
+    def __init__(
+        self, seed: int, version: tuple[int, int, int], options: GeneratorOptions | None = None
+    ) -> None:
+        self.rng = random.Random(seed)
+        self.version = version
+        self.options = options or GeneratorOptions()
+        self.counter = 0
+        self.state_vars: list[tuple[str, str]] = []
+        self.slots: list[Slot] = []
+        self.helpers: list[tuple[str, str, str]] = []
+        self.struct_members: list[tuple[str, str]] = []
+        self.event_types: list[str] = []
+        self.error_types: list[str] = []
+        self.allow_calls = True
+        self.dyn_elem = "uint256"
+
+    @property
+    def checked(self) -> bool:
+        return self.version >= (0, 8, 0)
+
+    def fresh(self, prefix: str) -> str:
+        self.counter += 1
+        return f"{prefix}{self.counter}"
+
+    def value_type(self) -> str:
+        roll = self.rng.random()
+        if roll < 0.65:
+            return self.rng.choice(INTS)
+        if roll < 0.85:
+            return self.rng.choice(FIXED_BYTES)
+        return self.rng.choice(["bool", "address"])
+
+    # Literals -----------------------------------------------------------------------------
+
+    def int_literal(self, t: str) -> str:
+        low, high = _int_range(t)
+        candidates = [0, 1, 2, 3, 7, 10, 100, 255, high, high - 1, low, low + 1]
+        if signed(t):
+            candidates += [-1, -2, -7, -100]
+        roll = self.rng.random()
+        if roll < 0.6:
+            value = self.rng.choice(candidates)
+        elif roll < 0.85:
+            value = self.rng.randint(-50, 300)
+        else:
+            value = self.rng.randint(low, high)
+        value = max(low, min(high, value))
+        return f"({value})" if value < 0 else str(value)
+
+    def literal(self, t: str) -> str:
+        if is_int(t):
+            return self.int_literal(t)
+        if t == "bool":
+            return self.rng.choice(["true", "false"])
+        if t == "address":
+            return self.rng.choice(["address(0)", "msg.sender", "address(this)"])
+        size = byte_size(t)
+        digits = "".join(self.rng.choice("0123456789abcdef00ff") for _ in range(2 * size))
+        return f"{t}(0x{digits[: 2 * size]})"
+
+    # Expressions --------------------------------------------------------------------------
+
+    def leaf(self, t: str, scope: Scope) -> str:
+        candidates = [name for name, vt in scope.locals + self.state_vars if vt == t]
+        if candidates and self.rng.random() < 0.7:
+            return self.rng.choice(candidates)
+        return self.literal(t)
+
+    def typed(self, code: str, t: str) -> str:
+        """Make sure `code` is not a bare literal (whose type would be a rational constant)."""
+        return f"{t}({code})" if _is_literal(code) else code
+
+    def expr(self, t: str, scope: Scope, depth: int) -> str:
+        if depth <= 0 or self.rng.random() < 0.2:
+            return self.leaf(t, scope)
+        if is_int(t):
+            return self.int_expr(t, scope, depth)
+        if t == "bool":
+            return self.bool_expr(scope, depth)
+        if t == "address":
+            return self.address_expr(scope, depth)
+        return self.bytes_expr(t, scope, depth)
+
+    def binary(self, t: str, op: str, scope: Scope, depth: int) -> str:
+        left = self.expr(t, scope, depth - 1)
+        right = self.expr(t, scope, depth - 1)
+        if _is_literal(left) and _is_literal(right):
+            left = self.typed(left, t)
+        if op in ("/", "%") and _is_literal(right) and right.strip("()") in ("0", "-0"):
+            right = "1"
+        return f"({left} {op} {right})"
+
+    def shift_amount(self, scope: Scope) -> str:
+        unsigned = [name for name, vt in scope.locals + self.state_vars if vt in UNSIGNED]
+        if unsigned and self.rng.random() < 0.4:
+            return f"({self.rng.choice(unsigned)} % 300)"
+        return str(self.rng.choice([0, 1, 3, 7, 8, 15, 31, 64, 200, 255]))
+
+    def int_expr(self, t: str, scope: Scope, depth: int) -> str:
+        builders = [
+            self.arithmetic,
+            self.arithmetic,
+            self.arithmetic,
+            self.bitwise,
+            self.shift,
+            self.power,
+            self.unary,
+            self.int_conversion,
+            self.int_conversion,
+            self.ternary,
+            self.call_expr,
+            self.limit,
+        ]
+        return self.rng.choice(builders)(t, scope, depth)
+
+    def arithmetic(self, t: str, scope: Scope, depth: int) -> str:
+        return self.binary(t, self.rng.choice(["+", "-", "*", "/", "%"]), scope, depth)
+
+    def bitwise(self, t: str, scope: Scope, depth: int) -> str:
+        return self.binary(t, self.rng.choice(["&", "|", "^"]), scope, depth)
+
+    def shift(self, t: str, scope: Scope, depth: int) -> str:
+        base = self.typed(self.expr(t, scope, depth - 1), t)
+        operator = self.rng.choice(["<<", ">>"]) if is_int(t) else "<<"
+        return f"({base} {operator} {self.shift_amount(scope)})"
+
+    def power(self, t: str, scope: Scope, depth: int) -> str:
+        base = self.typed(self.expr(t, scope, depth - 1), t)
+        return f"({base} ** {self.rng.choice(['0', '1', '2', '3', '7', '8', 'uint8(5)'])})"
+
+    def unary(self, t: str, scope: Scope, depth: int) -> str:
+        inner = self.typed(self.expr(t, scope, depth - 1), t)
+        return f"(-{inner})" if signed(t) and self.rng.random() < 0.5 else f"(~{inner})"
+
+    def limit(self, t: str, scope: Scope, depth: int) -> str:
+        if self.version >= (0, 6, 8):
+            return f"type({t}).{self.rng.choice(['max', 'min'])}"
+        return self.leaf(t, scope)
+
+    def int_conversion(self, t: str, scope: Scope, depth: int) -> str:
+        options = [s for s in INTS if signed(s) == signed(t)]
+        options += [s for s in INTS if bits(s) == bits(t) and signed(s) != signed(t)]
+        if not signed(t):
+            options += [f"bytes{bits(t) // 8}"] if f"bytes{bits(t) // 8}" in FIXED_BYTES else []
+        source = self.rng.choice(options)
+        inner = self.typed(self.expr(source, scope, depth - 1), source)
+        if source.startswith("bytes"):
+            inner = self.typed(self.expr(source, scope, depth - 1), source)
+        if t == "uint256" and self.rng.random() < 0.15:
+            return f"{t}(uint160({self.address_expr(scope, depth - 1)}))"
+        if not signed(t) and self.rng.random() < 0.1:
+            return f"{t}(uint8(ev))"
+        return f"{t}({inner})"
+
+    def ternary(self, t: str, scope: Scope, depth: int) -> str:
+        condition = self.bool_expr(scope, depth - 1)
+        when_true = self.typed(self.expr(t, scope, depth - 1), t)
+        when_false = self.typed(self.expr(t, scope, depth - 1), t)
+        return f"({condition} ? {when_true} : {when_false})"
+
+    def call_expr(self, t: str, scope: Scope, depth: int) -> str:
+        helpers = [h for h in self.helpers if h[2] == t]
+        if not helpers or not self.allow_calls or not self.options.calls_in_expressions:
+            return self.leaf(t, scope)
+        name, param, _ = self.rng.choice(helpers)
+        return f"{name}({self.expr(param, scope, depth - 1)})"
+
+    def bool_expr(self, scope: Scope, depth: int) -> str:
+        if depth <= 0:
+            return self.leaf("bool", scope)
+        kind = self.rng.choice(["compare", "compare", "not", "and", "or", "call", "leaf"])
+        if kind == "call":
+            return self.call_expr("bool", scope, depth)
+        if kind == "compare":
+            t = self.rng.choice(INTS + FIXED_BYTES)
+            op = self.rng.choice(["<", ">", "<=", ">=", "==", "!="])
+            left = self.expr(t, scope, depth - 1)
+            right = self.expr(t, scope, depth - 1)
+            if _is_literal(left) and _is_literal(right):
+                left = self.typed(left, t)
+            return f"({left} {op} {right})"
+        if kind == "not":
+            return f"(!{self.bool_expr(scope, depth - 1)})"
+        if kind in ("and", "or"):
+            left = self.bool_expr(scope, depth - 1)
+            saved = self.allow_calls
+            self.allow_calls = saved and self.options.side_effects_in_short_circuit
+            right = self.bool_expr(scope, depth - 1)
+            self.allow_calls = saved
+            return f"({left} {'&&' if kind == 'and' else '||'} {right})"
+        return self.leaf("bool", scope)
+
+    def address_expr(self, scope: Scope, depth: int) -> str:
+        roll = self.rng.random()
+        if roll < 0.3 and depth > 0:
+            inner = self.typed(self.expr("uint256", scope, depth - 1), "uint256")
+            return f"address(uint160({inner}))"
+        return self.leaf("address", scope)
+
+    def bytes_expr(self, t: str, scope: Scope, depth: int) -> str:
+        builders = [
+            self.bitwise,
+            self.unary_bytes,
+            self.shift,
+            self.bytes_from_uint,
+            self.resize,
+            self.bytes_leaf,
+        ]
+        return self.rng.choice(builders)(t, scope, depth)
+
+    def bytes_leaf(self, t: str, scope: Scope, depth: int) -> str:
+        return self.leaf(t, scope)
+
+    def unary_bytes(self, t: str, scope: Scope, depth: int) -> str:
+        return f"(~{self.typed(self.expr(t, scope, depth - 1), t)})"
+
+    def bytes_from_uint(self, t: str, scope: Scope, depth: int) -> str:
+        source = f"uint{8 * byte_size(t)}"
+        return f"{t}({self.typed(self.expr(source, scope, depth - 1), source)})"
+
+    def resize(self, t: str, scope: Scope, depth: int) -> str:
+        source = self.rng.choice(FIXED_BYTES)
+        inner = self.typed(self.expr(source, scope, depth - 1), source)
+        if byte_size(t) == 1 and self.rng.random() < 0.5:
+            return f"{inner}[{self.rng.randrange(byte_size(source))}]"
+        return f"{t}({inner})"
+
+    # Statements ---------------------------------------------------------------------------
+
+    def slot_target(self, scope: Scope, t: str | None = None) -> tuple[str, str] | None:
+        """An assignable value-type location (local, state variable, element or member)."""
+        candidates = [(name, vt) for name, vt in scope.locals + self.state_vars]
+        for slot in self.slots:
+            index = ""
+            if slot.index_type is not None:
+                index = self.typed(self.expr(slot.index_type, scope, 1), slot.index_type)
+            candidates.append((slot.template.format(index=index), slot.type))
+        if t is not None:
+            candidates = [c for c in candidates if c[1] == t]
+        return self.rng.choice(candidates) if candidates else None
+
+    def assignment(self, scope: Scope, depth: int) -> list[str]:
+        target = self.slot_target(scope)
+        if target is None:
+            return []
+        name, t = target
+        roll = self.rng.random()
+        if is_int(t) and roll < 0.25:
+            op = self.rng.choice(["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="])
+            return [f"{name} {op} {self.expr(t, scope, depth)};"]
+        if is_int(t) and roll < 0.35:
+            return [f"{name}{self.rng.choice(['++', '--'])};"]
+        if is_int(t) and roll < 0.4:
+            return [f"{name} {self.rng.choice(['<<=', '>>='])} {self.shift_amount(scope)};"]
+        return [f"{name} = {self.expr(t, scope, depth)};"]
+
+    def declaration(self, scope: Scope, depth: int) -> list[str]:
+        if len(scope.locals) >= 7:
+            return self.assignment(scope, depth)
+        t = self.value_type()
+        name = self.fresh("v")
+        line = f"{t} {name} = {self.expr(t, scope, depth)};"
+        scope.locals.append((name, t))
+        return [line]
+
+    def nested(
+        self, scope: Scope, depth: int, count: int, in_unchecked: bool | None = None
+    ) -> list[str]:
+        unchecked = scope.in_unchecked if in_unchecked is None else in_unchecked
+        inner = Scope(list(scope.locals), unchecked, scope.in_loop)
+        lines: list[str] = []
+        for _ in range(count):
+            lines += self.statement(inner, depth - 1)
+        return ["    " + line for line in lines]
+
+    def if_statement(self, scope: Scope, depth: int) -> list[str]:
+        lines = [f"if {self.paren(self.bool_expr(scope, 2))} {{"]
+        lines += self.nested(scope, depth, self.rng.randint(1, 3))
+        if self.rng.random() < 0.5:
+            lines += ["} else {", *self.nested(scope, depth, self.rng.randint(1, 2))]
+        return [*lines, "}"]
+
+    def paren(self, code: str) -> str:
+        return code if code.startswith("(") and code.endswith(")") else f"({code})"
+
+    def loop(self, scope: Scope, depth: int) -> list[str]:
+        index = self.fresh("i")
+        bound = self.rng.randint(0, 4)
+        lines = [f"for (uint256 {index} = 0; {index} < {bound}; {index}++) {{"]
+        body_scope = Scope([*scope.locals, (index, "uint256")], scope.in_unchecked, True)
+        body = self.nested(body_scope, depth, self.rng.randint(1, 3))
+        if self.rng.random() < 0.3:
+            keyword = self.rng.choice(["break", "continue"])
+            body.insert(0, f"    if ({index} == {self.rng.randint(0, 3)}) {{ {keyword}; }}")
+        return [*lines, *body, "}"]
+
+    def check(self, scope: Scope, depth: int) -> list[str]:
+        condition = self.bool_expr(scope, 2)
+        roll = self.rng.random()
+        if roll < 0.4:
+            return [f'require({condition}, "r{self.counter}");']
+        if roll < 0.55:
+            return [f"require({condition});"]
+        if roll < 0.7:
+            return [f"assert({condition});"]
+        if self.error_types:
+            args = ", ".join(self.typed(self.expr(t, scope, 1), t) for t in self.error_types)
+            return [f"if (!{self.paren(condition)}) {{ revert Failure({args}); }}"]
+        return [f'if (!{self.paren(condition)}) {{ revert("e"); }}']
+
+    def emit(self, scope: Scope, depth: int) -> list[str]:
+        args = [self.typed(self.expr(t, scope, 1), t) for t in self.event_types]
+        args.append(self.rng.choice(['"x"', "string(bs)", "str"]))
+        return [f"emit Note({', '.join(args)});"]
+
+    def swap(self, scope: Scope, depth: int) -> list[str]:
+        first = self.slot_target(scope)
+        if first is None:
+            return []
+        second = self.slot_target(scope, first[1])
+        if second is None or second[0] == first[0]:
+            return self.assignment(scope, depth)
+        return [f"({first[0]}, {second[0]}) = ({second[0]}, {first[0]});"]
+
+    def array_ops(self, scope: Scope, depth: int) -> list[str]:
+        elem = self.dyn_elem
+        roll = self.rng.random()
+        if roll < 0.4:
+            return [f"dyn.push({self.expr(elem, scope, depth)});"]
+        if roll < 0.55:
+            return ["dyn.pop();"]
+        if roll < 0.62:
+            return ["delete dyn;"] if self.rng.random() < 0.3 else ["delete fixedArr;"]
+        if roll < 0.7:
+            return [f"ev = Kind(uint8({self.typed(self.expr('uint8', scope, 1), 'uint8')}) % 4);"]
+        if roll < 0.85:
+            value = self.typed(self.expr("bytes1", scope, 1), "bytes1")
+            return [f"bs.push({value});"]
+        return [f'str = "{"z" * self.rng.choice([0, 3, 31, 32, 40])}";']
+
+    def struct_ops(self, scope: Scope, depth: int) -> list[str]:
+        key = self.typed(self.expr("uint8", scope, 1), "uint8")
+        name, t = self.rng.choice(self.struct_members)
+        roll = self.rng.random()
+        if roll < 0.35:
+            pointer = self.fresh("p")
+            return [
+                f"Rec storage {pointer} = recs[{key}];",
+                f"{pointer}.{name} = {self.expr(t, scope, depth)};",
+                f"{pointer}.items.push({self.rng.randint(0, 9)});",
+            ]
+        if roll < 0.6:
+            copy = self.fresh("mem")
+            return [
+                f"Rec memory {copy} = recs[{key}];",
+                f"{copy}.{name} = {self.expr(t, scope, depth)};",
+                f"rec = {copy};",
+            ]
+        if roll < 0.8:
+            return [f"delete recs[{key}];"] if self.rng.random() < 0.5 else ["delete rec;"]
+        args = ", ".join(self.typed(self.expr(mt, scope, 1), mt) for _, mt in self.struct_members)
+        return [f"recs[{key}] = Rec({args}, new uint16[](2));"]
+
+    def unchecked_block(self, scope: Scope, depth: int) -> list[str]:
+        if not self.checked or scope.in_unchecked:
+            return self.assignment(scope, depth)
+        body = self.nested(scope, depth, self.rng.randint(1, 3), in_unchecked=True)
+        return ["unchecked {", *body, "}"]
+
+    def memory_array(self, scope: Scope, depth: int) -> list[str]:
+        name = self.fresh("arr")
+        length = self.rng.randint(0, 3)
+        lines = [f"{self.dyn_elem}[] memory {name} = new {self.dyn_elem}[]({length});"]
+        if length:
+            index = self.rng.randrange(length)
+            lines.append(f"{name}[{index}] = {self.expr(self.dyn_elem, scope, depth)};")
+        lines.append(f"dyn = {name};" if self.rng.random() < 0.6 else f"{name} = dyn;")
+        return lines
+
+    def hashing(self, scope: Scope, depth: int) -> list[str]:
+        first, second = self.value_type(), self.value_type()
+        a = self.typed(self.expr(first, scope, 1), first)
+        b = self.typed(self.expr(second, scope, 1), second)
+        roll = self.rng.random()
+        if roll < 0.4:
+            return [f"trace ^= uint256(keccak256(abi.encodePacked({a}, {b})));"]
+        if roll < 0.7:
+            return [f"bs = abi.encode({a}, {b});"]
+        return [f'str = string(abi.encodePacked(str, "{self.rng.choice(["", "y", "yz"])}"));']
+
+    def external_call(self, scope: Scope, depth: int) -> list[str]:
+        argument = self.typed(self.expr("uint256", scope, 1), "uint256")
+        if self.version < (0, 6, 0) or self.rng.random() < 0.4:
+            return [f"trace += this.ext({argument});"]
+        return [
+            f"try this.ext({argument}) returns (uint256 r) {{",
+            "    trace ^= r;",
+            "} catch Error(string memory m) {",
+            "    str = m;",
+            "} catch (bytes memory d) {",
+            "    bs = d;",
+            "}",
+        ]
+
+    def call_statement(self, scope: Scope, depth: int) -> list[str]:
+        if not self.helpers:
+            return []
+        name, param, _ = self.rng.choice(self.helpers)
+        return [f"{name}({self.expr(param, scope, depth)});"]
+
+    def statement(self, scope: Scope, depth: int) -> list[str]:
+        if depth <= 0:
+            return self.assignment(scope, 1)
+        kinds = [
+            (self.declaration, 4),
+            (self.assignment, 6),
+            (self.if_statement, 2),
+            (self.loop, 1),
+            (self.check, 1),
+            (self.emit, 1),
+            (self.swap, 1),
+            (self.array_ops, 2),
+            (self.struct_ops, 2),
+            (self.unchecked_block, 2),
+            (self.call_statement, 1),
+            (self.memory_array, 1),
+            (self.hashing, 1),
+            (self.external_call, 1),
+        ]
+        generators = [g for g, _ in kinds]
+        weights = [w for _, w in kinds]
+        generator = self.rng.choices(generators, weights)[0]
+        return generator(scope, min(depth, self.options.max_depth))
+
+    # Declarations -------------------------------------------------------------------------
+
+    def declare_storage(self) -> list[str]:
+        lines = ["uint256 public trace;"]
+        self.state_vars.append(("trace", "uint256"))
+        for index in range(self.rng.randint(3, 7)):
+            t = self.value_type()
+            name = f"s{index}"
+            init = f" = {self.literal(t)}" if self.rng.random() < 0.4 else ""
+            lines.append(f"{t} public {name}{init};")
+            self.state_vars.append((name, t))
+        key, value = self.rng.choice(INTS + ["address"]), self.value_type()
+        lines.append(f"mapping({key} => {value}) public mp;")
+        self.slots.append(Slot("mp[{index}]", value, key))
+        self.dyn_elem = self.value_type()
+        lines.append(f"{self.dyn_elem}[] public dyn;")
+        self.slots.append(Slot("dyn[{index} % (dyn.length + 1)]", self.dyn_elem, "uint256"))
+        fixed = self.value_type()
+        lines.append(f"{fixed}[3] public fixedArr;")
+        self.slots.append(Slot("fixedArr[{index} % 3]", fixed, "uint256"))
+        lines += self.declare_struct()
+        lines += ["bytes public bs;", "string public str;", "Kind public ev;"]
+        return lines
+
+    def declare_struct(self) -> list[str]:
+        self.struct_members = [(f"m{i}", self.value_type()) for i in range(self.rng.randint(1, 4))]
+        members = " ".join(f"{t} {name};" for name, t in self.struct_members)
+        for name, t in self.struct_members:
+            self.slots.append(Slot(f"rec.{name}", t))
+            self.slots.append(Slot(f"recs[{{index}}].{name}", t, "uint8"))
+        return [
+            f"struct Rec {{ {members} uint16[] items; }}",
+            "Rec public rec;",
+            "mapping(uint8 => Rec) public recs;",
+        ]
+
+    def declare_types(self) -> list[str]:
+        self.event_types = [self.value_type(), self.value_type()]
+        first, second = self.event_types
+        lines = ["enum Kind { A, B, C }", f"event Note({first} indexed a, {second} b, string c);"]
+        if self.version >= (0, 8, 4):
+            self.error_types = [self.value_type(), self.value_type()]
+            lines.append(f"error Failure({self.error_types[0]} a, {self.error_types[1]} b);")
+        lines.append("modifier tick(uint256 v) { trace = trace * 31 + v; _; trace = trace + 1; }")
+        return lines
+
+    def helper(self, index: int) -> list[str]:
+        param, result = self.value_type(), self.value_type()
+        scope = Scope([("a", param)])
+        self.allow_calls = False
+        body = [f"trace = trace * 7 + {index + 1};"]
+        for _ in range(self.rng.randint(0, 2)):
+            body += self.statement(scope, 1)
+        body.append(f"return {self.expr(result, scope, 2)};")
+        self.allow_calls = True
+        self.helpers.append((f"h{index}", param, result))
+        header = f"function h{index}({param} a) internal returns ({result}) {{"
+        return [header, *["    " + line for line in body], "}"]
+
+    def function(self, index: int) -> list[str]:
+        params = [(self.fresh("a"), self.value_type()) for _ in range(self.rng.randint(0, 3))]
+        returns = [self.value_type() for _ in range(self.rng.randint(0, 2))]
+        scope = Scope(list(params))
+        body: list[str] = []
+        for _ in range(self.rng.randint(2, 6)):
+            body += self.statement(scope, self.options.max_depth)
+        if returns:
+            values = ", ".join(self.expr(t, scope, 2) for t in returns)
+            body.append(f"return ({values});" if len(returns) > 1 else f"return {values};")
+        signature = ", ".join(f"{t} {name}" for name, t in params)
+        modifier = f" tick({self.rng.randint(1, 9)})" if self.rng.random() < 0.3 else ""
+        result = f" returns ({', '.join(returns)})" if returns else ""
+        header = f"function f{index}({signature}) public{modifier}{result} {{"
+        return [header, *["    " + line for line in body], "}"]
+
+    def base_contract(self) -> list[str]:
+        if self.version < (0, 6, 0):
+            return []
+        self.helpers.append(("step", "uint256", "uint256"))
+        return [
+            "contract FuzzBase {",
+            "    uint64 public baseCount;",
+            "    function step(uint256 x) internal virtual returns (uint256) {",
+            "        baseCount += 1;",
+            "        return x ^ 0x55;",
+            "    }",
+            "}",
+        ]
+
+    def program(self) -> str:
+        major, minor, patch = self.version
+        base = self.base_contract()
+        header = "contract Fuzz is FuzzBase {" if base else "contract Fuzz {"
+        members = self.declare_types() + self.declare_storage()
+        if base:
+            members += [
+                "function step(uint256 x) internal override returns (uint256) {",
+                "    trace = trace * 3 + 2;",
+                "    return super.step(x) + 1;",
+                "}",
+            ]
+        for index in range(self.rng.randint(1, 3)):
+            members += self.helper(index)
+        members += [
+            "function hb(uint8 a) internal returns (bool) {",
+            "    trace = trace * 11 + a;",
+            "    return a % 2 == 0;",
+            "}",
+            "function ext(uint256 x) external returns (uint256) {",
+            '    require(x % 5 != 0, "ext");',
+            "    trace = trace * 13 + 1;",
+            "    return x * 2;",
+            "}",
+        ]
+        self.helpers.append(("hb", "uint8", "bool"))
+        constructor_scope = Scope()
+        visibility = " public" if self.version < (0, 7, 0) else ""
+        members.append(f"constructor(){visibility} {{")
+        for _ in range(self.rng.randint(0, 3)):
+            members += ["    " + line for line in self.statement(constructor_scope, 2)]
+        members.append("}")
+        for index in range(self.rng.randint(2, 5)):
+            members += self.function(index)
+        lines = [
+            "// SPDX-License-Identifier: UNLICENSED",
+            f"pragma solidity {major}.{minor}.{patch};",
+            *base,
+            header,
+            *["    " + line for line in members],
+            "}",
+        ]
+        return "\n".join(lines) + "\n"

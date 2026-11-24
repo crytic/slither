@@ -1,3 +1,4 @@
+import math
 from typing import Union, Any, TYPE_CHECKING
 
 from slither.core.expressions.expression import Expression
@@ -62,8 +63,13 @@ class ArrayType(Type):
     @property
     def storage_size(self) -> tuple[int, bool]:
         if self._length_value:
-            elem_size, _ = self._type.storage_size
-            return elem_size * int(str(self._length_value)), True
+            elem_size, elem_new_slot = self._type.storage_size
+            length = int(str(self._length_value))
+            if elem_new_slot:
+                return math.ceil(elem_size / 32) * 32 * length, True
+            # Packed elements never straddle slots: a slot holds 32 // elem_size of them
+            per_slot = 32 // elem_size
+            return math.ceil(length / per_slot) * 32, True
         return 32, True
 
     def __str__(self) -> str:
