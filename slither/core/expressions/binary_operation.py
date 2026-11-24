@@ -1,8 +1,12 @@
 import logging
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from slither.core.expressions.expression import Expression
 from slither.core.exceptions import SlitherCoreError
+
+if TYPE_CHECKING:
+    from slither.core.solidity_types.elementary_type import ElementaryType
 
 
 logger = logging.getLogger("BinaryOperation")
@@ -157,6 +161,7 @@ class BinaryOperation(Expression):
         super().__init__()
         self._expressions = [left_expression, right_expression]
         self._type: BinaryOperationType = expression_type
+        self._common_type: ElementaryType | None = None
 
     @property
     def expressions(self) -> list[Expression]:
@@ -173,6 +178,15 @@ class BinaryOperation(Expression):
     @property
     def type(self) -> BinaryOperationType:
         return self._type
+
+    @property
+    def common_type(self) -> "ElementaryType | None":
+        """The type the compiler converts both operands to, when it is an elementary type"""
+        return self._common_type
+
+    @common_type.setter
+    def common_type(self, common_type: "ElementaryType | None") -> None:
+        self._common_type = common_type
 
     def __str__(self) -> str:
         return str(self.expression_left) + " " + str(self.type) + " " + str(self.expression_right)

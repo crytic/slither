@@ -38,6 +38,7 @@ from slither.core.solidity_types import (
     ElementaryType,
     UserDefinedType,
 )
+from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.core.variables.variable import Variable
@@ -52,6 +53,17 @@ if TYPE_CHECKING:
     from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
 logger = logging.getLogger("ExpressionParsing")
+
+
+def _elementary_common_type(attributes: dict[str, Any]) -> ElementaryType | None:
+    """The type solc converts both operands of a binary operation to, if it is elementary"""
+    common_type = attributes.get("commonType")
+    if not isinstance(common_type, dict):
+        return None
+    type_string = common_type.get("typeString")
+    if type_string not in ElementaryTypeName or type_string == "var":
+        return None
+    return ElementaryType(type_string)
 
 
 # region Filtering
@@ -333,6 +345,7 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
 
         operation_type = BinaryOperationType.get_type(attributes["operator"])
         binary_op = BinaryOperation(left_expression, right_expression, operation_type)
+        binary_op.common_type = _elementary_common_type(attributes)
         binary_op.set_offset(src, caller_context.compilation_unit)
         return binary_op
 
