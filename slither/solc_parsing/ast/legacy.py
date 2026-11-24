@@ -83,6 +83,17 @@ def _src(raw: JsonDict) -> str:
     return get_str(raw, "src")
 
 
+def _src_range(raw: JsonDict) -> tuple[int, int]:
+    """Start and end offsets of a node, from its "start:length:file" source location."""
+    start, length = _src(raw).split(":")[:2]
+    return int(start), int(start) + int(length)
+
+
+def _is_null_hint(attributes: JsonDict, key: str) -> bool:
+    """solc < 0.7 reports an absent child with a null attribute; solc 0.7 omits it."""
+    return key in attributes and attributes[key] is None
+
+
 def _type_string(raw: JsonDict) -> str | None:
     return opt_str(_attributes(raw), "type")
 
@@ -499,55 +510,56 @@ def _do_while_statement(raw: JsonDict) -> n.DoWhileStatement:
 
 _ForParts = tuple[JsonDict | None, JsonDict | None, JsonDict | None]
 
-
-def _for_parts_from_hints(attributes: JsonDict, children: list[JsonDict]) -> _ForParts:
-    """Use the attributes, which are null for the parts that are absent."""
-
-    def absent(key: str) -> bool:
-        return key in attributes and not attributes[key]
-
-    if len(children) == 2:
-        # Two parts are missing, find the one we have
-        if not absent("initializationExpression"):
-            return children[0], None, None
-        if not absent("condition"):
-            return None, children[0], None
-        return None, None, children[0]
-    # One part is missing
-    if absent("initializationExpression"):
-        return None, children[0], children[1]
-    if absent("condition"):
-        return children[0], None, children[1]
-    return children[0], children[1], None
+# The kinds of the initialization and loop expression of a for statement
+_FOR_STATEMENT_KINDS = {
+    "ExpressionStatement",
+    "VariableDeclarationStatement",
+    # Name used before solc 0.4.7
+    "VariableDefinitionStatement",
+}
 
 
-def _for_parts_from_kinds(raw: JsonDict, children: list[JsonDict], body: JsonDict) -> _ForParts:
+def _at_most_one(raw: JsonDict, parts: list[JsonDict]) -> JsonDict | None:
+    if len(parts) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has misplaced statements")
+    return parts[0] if parts else None
+
+
+def _is_initialization(raw: JsonDict, part: JsonDict, body: JsonDict) -> bool:
     """
-    Without hints, it is impossible to be 100% accurate: the initialization is a variable
-    declaration or an expression statement, the condition an expression, and the loop expression
-    an expression statement.
+    Whether the only statement of a for statement without condition is its initialization. An
+    expression statement can also be the loop expression: tell them apart with the null hints, or
+    without hints (solc < 0.4.12 and 0.7) assume it is the one closest to it in the source.
     """
-    first_kind = _kind(children[0])
-    if first_kind in ("VariableDefinitionStatement", "VariableDeclarationStatement"):
-        # Only the initialization can be a variable declaration
-        if len(children) == 2:
-            return children[0], None, None
-        if _kind(children[1]) == "ExpressionStatement":
-            return children[0], None, children[1]
-        return children[0], children[1], None
-    if first_kind != "ExpressionStatement":
-        # The first part must be the condition
-        return None, children[0], children[1] if len(children) == 3 else None
-    if len(children) == 3:
-        return children[0], children[1], None
-    # An expression statement alone is either the initialization or the loop expression.
-    # Assume that it is the one closest to it in the source.
-    node_start, node_length = (int(x) for x in _src(children[0]).split(":")[:2])
-    for_start = int(_src(raw).split(":")[0]) + len("for")
-    body_start = int(_src(body).split(":")[0])
-    if node_start - for_start > body_start - (node_start + node_length):
-        return None, None, children[0]
-    return children[0], None, None
+    attributes = _attributes(raw)
+    if _kind(part) != "ExpressionStatement" or _is_null_hint(attributes, "loopExpression"):
+        return True
+    if _is_null_hint(attributes, "initializationExpression"):
+        return False
+    part_start, part_end = _src_range(part)
+    after_for = part_start - (_src_range(raw)[0] + len("for"))
+    return after_for <= _src_range(body)[0] - part_end
+
+
+def _for_parts(raw: JsonDict, parts: list[JsonDict], body: JsonDict) -> _ForParts:
+    """
+    solc lists the parts of "for (init; condition; loop)" that are present, in this order. The
+    initialization and the loop expression are statements, the condition is an expression.
+    """
+    conditions = [part for part in parts if _kind(part) not in _FOR_STATEMENT_KINDS]
+    if len(conditions) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has several conditions")
+    if conditions:
+        index = parts.index(conditions[0])
+        before, after = parts[:index], parts[index + 1 :]
+        return _at_most_one(raw, before), conditions[0], _at_most_one(raw, after)
+    if len(parts) == 2:
+        return parts[0], None, parts[1]
+    if not parts:
+        return None, None, None
+    if _is_initialization(raw, parts[0], body):
+        return parts[0], None, None
+    return None, None, parts[0]
 
 
 def _for_statement(raw: JsonDict) -> n.ForStatement:
@@ -556,17 +568,7 @@ def _for_statement(raw: JsonDict) -> n.ForStatement:
     if not 1 <= len(children) <= 4:
         raise ParsingError(f"Unexpected solc AST: {describe(raw)} has {len(children)} children")
     body = children[-1]
-    parts = children[:-1]
-    attributes = _attributes(raw)
-    hints = ("condition", "initializationExpression", "loopExpression")
-    if len(parts) == 3:
-        init, condition, loop = parts
-    elif not parts:
-        init, condition, loop = None, None, None
-    elif any(key in attributes and not attributes[key] for key in hints):
-        init, condition, loop = _for_parts_from_hints(attributes, children)
-    else:
-        init, condition, loop = _for_parts_from_kinds(raw, children, body)
+    init, condition, loop = _for_parts(raw, children[:-1], body)
     return n.ForStatement(
         src=_src(raw),
         id=opt_int(raw, "id"),

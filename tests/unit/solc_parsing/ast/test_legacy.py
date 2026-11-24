@@ -220,3 +220,23 @@ def test_declaration_without_value_in_old_solc() -> None:
     assert isinstance(statement, n.VariableDeclarationStatement)
     assert [None if d is None else d.name for d in statement.declarations] == ["a"]
     assert statement.initial_value is None
+
+
+def test_for_statement_parts_are_told_apart_by_kind_without_hints() -> None:
+    # for (i = 0; ; i++) {} with solc 0.7, which does not report the null hints
+    init = _expression_statement("5:5:0")
+    loop = _expression_statement("13:3:0")
+    statement = _for([init, loop, _block("18:2:0")])
+    assert statement.initialization_expression is not None
+    assert statement.initialization_expression.src == "5:5:0"
+    assert statement.condition is None
+    assert statement.loop_expression is not None
+    assert statement.loop_expression.src == "13:3:0"
+
+
+def test_for_statement_condition_followed_by_the_loop_expression() -> None:
+    # for (; c; i++) {}
+    statement = _for([_identifier("c", "6:1:0"), _expression_statement("9:3:0"), _block("14:2:0")])
+    assert statement.initialization_expression is None
+    assert isinstance(statement.condition, n.Identifier)
+    assert isinstance(statement.loop_expression, n.ExpressionStatement)
