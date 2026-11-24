@@ -36,7 +36,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
-from slither.slithir.variables import Constant, TupleVariable
+from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
 
 DEFAULT_CALL_STRING_DEPTH = 3
 
@@ -174,8 +174,10 @@ class DependencyDriver:
             caller.write(tuple(path.rebase(base) for base in bases), deps, work, weak=True)
         if isinstance(arg, Variable) and not isinstance(arg, Constant):
             # Like a store through a reference: the argument (a state variable passed to a
-            # storage parameter, as in "s.set(v)") depends on what the callee stored in it
-            caller.store_through(arg, deps, work)
+            # storage parameter, as in "s.set(v)") depends on what the callee stored in it,
+            # and so do the state variables a storage pointer argument refers to
+            for target in (arg, *_pointed_state_variables(arg)):
+                caller.store_through(target, deps, work)
 
     def _record_call(
         self,
@@ -293,6 +295,12 @@ def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:
         else:
             result.add(dep)
     return frozenset(result)
+
+
+def _pointed_state_variables(var: Variable) -> list[StateIRVariable]:
+    if not isinstance(var, LocalIRVariable) or not var.is_storage:
+        return []
+    return [target for target in var.refers_to if isinstance(target, StateIRVariable)]
 
 
 def _at(values: tuple[Deps, ...], index: int) -> Deps:

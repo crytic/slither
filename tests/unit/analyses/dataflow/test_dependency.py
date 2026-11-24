@@ -243,3 +243,13 @@ def test_calls_in_branches_keep_every_stored_value(slither_from_solidity_source)
         p = next(v for v in pointer.local_variables if v.name == "p")
         assert is_dependent(p, pa, pointer)
         assert is_dependent(p, pb, pointer)
+
+
+def test_call_through_storage_pointer_writes_state_variable(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(STORAGE_CALLS) as slither:
+        contract = slither.get_contract_from_name("P")[0]
+        st = contract.get_state_variable_from_name("st")
+        pointer = contract.get_function_from_signature("pointer(bool,uint256,uint256)")
+        _, pa, pb = pointer.parameters
+        assert is_dependent(st, pa, pointer)
+        assert is_dependent(st, pb, pointer)
