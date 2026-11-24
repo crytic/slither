@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from collections.abc import Container, Sequence
 from itertools import pairwise
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 
 from slither.core.declarations import (
@@ -252,37 +252,38 @@ def _argument_type_candidates(arg: CallArgument) -> list[str]:
         # Inline array
         return [f"{t}[{len(arg)}]" for t in _argument_type_candidates(arg[0])]
 
-    type_args = [get_type(arg.type)]
-
     arg_type = arg.type
     if isinstance(arg_type, ElementaryType) and arg_type.type in ElementaryTypeInt + Uint + Byte + [
         "string"
     ]:
-        value: bool | int | str | None
-        if isinstance(arg, Constant):
-            value = arg.value
-            can_be_uint = True
-            can_be_int = True
-        else:
-            value = MaxValues[arg_type.type]
-            can_be_uint = False
-            can_be_int = False
-            if arg_type.type in ElementaryTypeInt:
-                can_be_int = True
-            elif arg_type.type in Uint:
-                can_be_uint = True
+        return _elementary_argument_type_candidates(arg, arg_type)
+    return [get_type(arg_type)]
 
-        if arg_type.type in ElementaryTypeInt + Uint:
-            # Integer constants and integer max values are int
-            assert isinstance(value, int)
-            type_args = _fits_under_integer(value, can_be_int, can_be_uint)
-        elif value is None and arg_type.type in ["bytes", "string"]:
-            type_args = ["bytes", "string"]
-        else:
-            assert value is not None
-            type_args = _fits_under_byte(value)
-            if arg_type.type == "string":
-                type_args += ["string"]
+
+def _elementary_argument_type_candidates(
+    arg: Variable | SolidityVariable, arg_type: ElementaryType
+) -> list[str]:
+    """The int, uint, bytes or string types an argument of an elementary type converts to"""
+    value: bool | int | str | None
+    if isinstance(arg, Constant):
+        value = arg.value
+        can_be_uint = True
+        can_be_int = True
+    else:
+        value = MaxValues[arg_type.type]
+        can_be_int = arg_type.type in ElementaryTypeInt
+        can_be_uint = arg_type.type in Uint
+
+    if arg_type.type in ElementaryTypeInt + Uint:
+        # Integer constants and integer max values are int
+        assert isinstance(value, int)
+        return _fits_under_integer(value, can_be_int, can_be_uint)
+    if value is None and arg_type.type in ["bytes", "string"]:
+        return ["bytes", "string"]
+    assert value is not None
+    type_args = _fits_under_byte(value)
+    if arg_type.type == "string":
+        type_args += ["string"]
     return type_args
 
 
@@ -1610,38 +1611,39 @@ def convert_to_solidity_func(
     new_ir.set_node(ir.node)
     if lvalue is None:
         return new_ir
-    decode_types = new_ir.arguments[1] if len(new_ir.arguments) == 2 else None
     if len(call.return_type) == 1:
         lvalue.set_type(call.return_type[0])
-    elif (
-        isinstance(lvalue, TupleVariable)
-        and call == SolidityFunction("abi.decode()")
-        and decode_types is not None
-        and _as_list(decode_types) is not None
-    ):
+    elif call == SolidityFunction("abi.decode()") and len(new_ir.arguments) == 2:
+        decoded = _abi_decoded_type(new_ir.arguments[1], isinstance(lvalue, TupleVariable))
+        if decoded is not None:
+            lvalue.set_type(decoded)
+    else:
+        lvalue.set_type(list(call.return_type))
+    return new_ir
+
+
+def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | list[Type] | None:
+    """The type of abi.decode(data, decode_types), None if it cannot be resolved here"""
+    type_list = _as_list(decode_types)
+    if into_tuple and type_list is not None:
         types: list[Type] = []
-        for arg_type in _as_list(decode_types) or []:
+        for arg_type in type_list:
             decode_type = _decode_type(arg_type)
             if not isinstance(decode_type, Type):
                 # A type we cannot resolve here, such as a reference variable for L.S
                 # See https://github.com/crytic/slither/issues/566
-                types = []
-                break
+                return None
             types.append(decode_type)
-        if types:
-            lvalue.set_type(types)
+        return types if types else None
     # abi.decode where the type to decode is a singleton
     # abi.decode(a, (uint))
-    elif call == SolidityFunction("abi.decode()") and decode_types is not None:
-        # If the variable is a referenceVariable, we are lost
-        # See https://github.com/crytic/slither/issues/566 for potential solutions
-        if not isinstance(decode_types, ReferenceVariable):
-            decode_type = _decode_type(decode_types)
-            assert isinstance(decode_type, Type)
-            lvalue.set_type(decode_type)
-    else:
-        lvalue.set_type(list(call.return_type))
-    return new_ir
+    # If the variable is a referenceVariable, we are lost
+    # See https://github.com/crytic/slither/issues/566 for potential solutions
+    if isinstance(decode_types, ReferenceVariable):
+        return None
+    decode_type = _decode_type(decode_types)
+    assert isinstance(decode_type, Type)
+    return decode_type
 
 
 def convert_to_push_expand_arr(
@@ -2292,6 +2294,7 @@ def remove_temporary(result: list[Operation]) -> list[Operation]:
 
 
 def remove_unused(result: list[Operation]) -> list[Operation]:
+    """Remove the member accesses whose value is not used, and type(X) of elementary types"""
     removed = True
 
     if not result:
@@ -2301,33 +2304,36 @@ def remove_unused(result: list[Operation]) -> list[Operation]:
     last_elem = result[-1]
 
     while removed:
-        removed = False
-
-        to_keep = []
-        to_remove = []
-
-        # keep variables that are read
-        # and reference that are written
-        for ins in result:
-            to_keep += [str(x) for x in ins.read]
-            if isinstance(ins, OperationWithLValue) and not isinstance(ins, (Index, Member)):
-                if isinstance(ins.lvalue, ReferenceVariable):
-                    to_keep += [str(ins.lvalue)]
-
-        for ins in result:
-            if isinstance(ins, Member):
-                if _member_lvalue(ins).name not in to_keep and ins != last_elem:
-                    to_remove.append(ins)
-                    removed = True
-            # Remove type(X) if X is an elementary type
-            # This assume that type(X) is only used with min/max
-            # If Solidity introduces other operation, we might remove this removal
-            if isinstance(ins, SolidityCall) and ins.function == SolidityFunction("type()"):
-                if isinstance(ins.arguments[0], ElementaryType):
-                    to_remove.append(ins)
-
+        to_keep = _used_names(result)
+        to_remove = [ins for ins in result if _is_unused(ins, to_keep, last_elem)]
+        removed = any(isinstance(ins, Member) for ins in to_remove)
         result = [i for i in result if i not in to_remove]
     return result
+
+
+def _used_names(result: list[Operation]) -> list[str]:
+    # keep variables that are read
+    # and reference that are written
+    to_keep: list[str] = []
+    for ins in result:
+        to_keep += [str(x) for x in ins.read]
+        if isinstance(ins, OperationWithLValue) and not isinstance(ins, (Index, Member)):
+            if isinstance(ins.lvalue, ReferenceVariable):
+                to_keep += [str(ins.lvalue)]
+    return to_keep
+
+
+def _is_unused(ins: Operation, to_keep: list[str], last_elem: Operation) -> bool:
+    if isinstance(ins, Member):
+        return _member_lvalue(ins).name not in to_keep and ins != last_elem
+    # Remove type(X) if X is an elementary type
+    # This assume that type(X) is only used with min/max
+    # If Solidity introduces other operation, we might remove this removal
+    return (
+        isinstance(ins, SolidityCall)
+        and ins.function == SolidityFunction("type()")
+        and isinstance(ins.arguments[0], ElementaryType)
+    )
 
 
 # endregion
