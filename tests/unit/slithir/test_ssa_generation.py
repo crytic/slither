@@ -3,6 +3,7 @@ import pathlib
 from argparse import ArgumentTypeError
 from collections import defaultdict
 from inspect import getsourcefile
+from typing import TypeVar
 from collections.abc import Callable
 
 import pytest
@@ -15,8 +16,10 @@ from slither.core.solidity_types import ArrayType, ElementaryType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
+    BlockArgumentPhi,
     OperationWithLValue,
     Phi,
+    PhiCallback,
     Assignment,
     HighLevelCall,
     Return,
@@ -26,8 +29,11 @@ from slither.slithir.operations import (
     InternalCall,
     Index,
     InitArray,
+    Length,
+    Member,
     NewArray,
 )
+from slither.slithir.exceptions import SlithIRError
 from slither.slithir.utils.ssa import is_used_later
 from slither.slithir.variables import (
     Constant,
@@ -36,6 +42,8 @@ from slither.slithir.variables import (
     StateIRVariable,
     TemporaryVariableSSA,
 )
+
+OperationT = TypeVar("OperationT", bound=Operation)
 
 # Directory of currently executing script. Will be used as basis for temporary file names.
 SCRIPT_DIR = pathlib.Path(getsourcefile(lambda: 0)).parent  # type:ignore
@@ -52,6 +60,11 @@ def valid_version(ver: str) -> bool:
         return True
     except ArgumentTypeError:
         return False
+
+
+def _is_store(ir: Operation) -> bool:
+    """Writes through a reference reuse the reference defined by Index/Member/Length"""
+    return isinstance(ir.lvalue, ReferenceVariable) and not isinstance(ir, (Index, Member, Length))
 
 
 def have_ssa_if_ir(function: Function) -> None:
@@ -79,7 +92,7 @@ def ssa_basic_properties(function: Function) -> None:
 
     for n in function.nodes:
         for ir in n.irs:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue:
+            if isinstance(ir, OperationWithLValue) and ir.lvalue and not _is_store(ir):
                 name = ir.lvalue.name
                 if name is None:
                     continue
@@ -89,7 +102,7 @@ def ssa_basic_properties(function: Function) -> None:
                     lvalue_assignments[name] = 1
 
         for ssa in n.irs_ssa:
-            if isinstance(ssa, OperationWithLValue):
+            if isinstance(ssa, OperationWithLValue) and not _is_store(ssa):
                 # 1
                 assert ssa.lvalue not in ssa_lvalues
                 ssa_lvalues.add(ssa.lvalue)
@@ -143,18 +156,16 @@ def ssa_basic_properties(function: Function) -> None:
 
 
 def ssa_phi_node_properties(f: Function) -> None:
-    """Every phi-function should have as many args as predecessors
+    """Every block parameter receives one argument per predecessor
 
-    This does not apply if the phi-node refers to state variables,
-    they make use os special phi-nodes for tracking potential values
-    a state variable can have
+    This does not apply to the other phi-nodes (function entry, after calls,
+    writes through references), which merge values from other functions or
+    record updates within a node.
     """
     for node in f.nodes:
         for ssa in node.irs_ssa:
-            if isinstance(ssa, Phi):
-                n = len(ssa.read)
-                if not isinstance(ssa.lvalue, StateIRVariable):
-                    assert len(node.fathers) == n
+            if isinstance(ssa, BlockArgumentPhi):
+                assert len(set(node.fathers)) == len(ssa.read)
 
 
 # TODO (hbrodin): This should probably go into another file, not specific to SSA
@@ -190,7 +201,7 @@ def phi_values_inserted(f: Function) -> None:
     """Verifies that phi-values are inserted at the right places
 
     For every node that has a dominance frontier, any def (including
-    phi) should be a phi function in its dominance frontier
+    phi) of a variable live in a frontier node should be a phi function there
     """
 
     def have_phi_for_var(
@@ -221,7 +232,7 @@ def phi_values_inserted(f: Function) -> None:
                     ssa_lvalue = ssa.lvalue
                     if isinstance(
                         ssa_lvalue, (StateIRVariable, LocalIRVariable, TemporaryVariableSSA)
-                    ) and is_used_later(node, ssa_lvalue):
+                    ) and is_used_later(df, ssa_lvalue):
                         assert have_phi_for_var(df, ssa_lvalue)
 
 
@@ -275,9 +286,9 @@ def get_filtered_ssa(f: Function | Node, flt: Callable) -> list[Operation]:
     return [ssanode for ssanode in f.irs_ssa if flt(ssanode)]
 
 
-def get_ssa_of_type(f: Function | Node, ssatype) -> list[Operation]:
+def get_ssa_of_type(f: Function | Node, ssatype: type[OperationT]) -> list[OperationT]:
     """Returns a list of all ssanodes of a specific type for all nodes in function f"""
-    return get_filtered_ssa(f, lambda ssanode: isinstance(ssanode, ssatype))
+    return [ir for ir in get_filtered_ssa(f, lambda _: True) if isinstance(ir, ssatype)]
 
 
 def test_multi_write(slither_from_solidity_source) -> None:
@@ -344,7 +355,6 @@ def test_basic_loop_phi(slither_from_solidity_source) -> None:
         verify_properties_hold(slither)
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_phi_propagation_loop(slither_from_solidity_source):
     source = """
      pragma solidity ^0.8.11;
@@ -366,7 +376,6 @@ def test_phi_propagation_loop(slither_from_solidity_source):
         verify_properties_hold(slither)
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_free_function_properties(slither_from_solidity_source):
     source = """
         pragma solidity ^0.8.11;
@@ -633,7 +642,6 @@ def test_initial_version_exists_for_state_variables(slither_from_solidity_source
         assert len(get_ssa_of_type(f, Phi)) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_initial_version_exists_for_state_variables_function_assign(slither_from_solidity_source):
     """
     In solidity you can write statements such as
@@ -660,7 +668,7 @@ def test_initial_version_exists_for_state_variables_function_assign(slither_from
         # temporary variable, that is then assigned to a
 
         call = get_ssa_of_type(ctor, InternalCall)[0]
-        assert call.node.function == f
+        assert call.function == f
         assign = get_ssa_of_type(ctor, Assignment)[0]
         assert assign.rvalue == call.lvalue
         assert isinstance(assign.lvalue, StateIRVariable)
@@ -730,7 +738,6 @@ def test_shadow_local(slither_from_solidity_source):
         assert all(x.lvalue.index == 1 for x in get_ssa_of_type(f, Assignment))
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_multiple_named_args_returns(slither_from_solidity_source):
     """Verifies that named arguments and return values have correct versions
 
@@ -757,7 +764,6 @@ def test_multiple_named_args_returns(slither_from_solidity_source):
         )
 
 
-@pytest.mark.xfail(reason="Tests for wanted state of SSA IR, not current.", strict=True)
 def test_memory_array(slither_from_solidity_source):
     src = """
     contract MemArray {
@@ -878,7 +884,6 @@ def test_storage_array(slither_from_solidity_source):
         assert len(phi_entry_b.rvalues) == 3  # See comment in b above
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_issue_468(slither_from_solidity_source):
     """
     Ensure issue 468 is corrected as per
@@ -932,7 +937,6 @@ def test_issue_468(slither_from_solidity_source):
         assert phi_endif.lvalue in phi_entry.rvalues
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_issue_434(slither_from_solidity_source):
     source = """
      contract Contract {
@@ -986,7 +990,6 @@ def test_issue_434(slither_from_solidity_source):
         assert aftercall_phi.lvalue in (add_f.variable_left, add_f.variable_right)
 
 
-@pytest.mark.xfail(strict=True, reason="Fails in current slither version. Fix in #1102.")
 def test_issue_473(slither_from_solidity_source):
     source = """
     contract Contract {
@@ -1185,3 +1188,260 @@ def test_issue_2210(slither_from_solidity_source):
         assert isinstance(rvalue_type, ArrayType)
         assert rvalue_type.type == ElementaryType("uint256")
         assert rvalue_type.is_dynamic
+
+
+def _function(slither: Slither, contract: str, name: str) -> Function:
+    return next(f for f in slither.get_contract_from_name(contract)[0].functions if f.name == name)
+
+
+def _entry(function: Function) -> Node:
+    assert function.entry_point is not None
+    return function.entry_point
+
+
+def _jump_args(father: Node, node: Node) -> list[LocalIRVariable | StateIRVariable]:
+    args = father.ssa_jump_args(node)
+    assert args is not None
+    return args
+
+
+def test_issue_2509_break_merges_at_loop_exit(slither_from_solidity_source) -> None:
+    """Values returned after a loop exited by break are merged at the loop exit"""
+    source = """
+    contract T {
+        function a(uint n) public returns (uint, uint) {
+            uint s = 0;
+            uint p = 0;
+            for (uint i; i < n; i++) {
+                s += i;
+                p *= i;
+                if (i == 3) { break; }
+            }
+            return (s, p);
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "T", "a")
+        end_loop = next(n for n in f.nodes if n.type == NodeType.ENDLOOP)
+        [ret] = get_ssa_of_type(f, Return)
+        assert set(ret.values) == set(end_loop.ssa_block_params)
+        assert len(end_loop.ssa_block_params) == 2
+
+
+def test_continue_in_nested_loops(slither_from_solidity_source) -> None:
+    source = """
+    contract C {
+        function f() public returns (uint c) {
+            for (uint i = 0; i < 10; i++) {
+                for (uint k = 0; k < 10; k++) {
+                    if (k == 2) { continue; }
+                    c++;
+                }
+                if (i == 5) { continue; }
+                c++;
+            }
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+
+
+def test_issue_1683_parameter_without_internal_caller(slither_from_solidity_source) -> None:
+    """A parameter only set by external callers is used as its initial version"""
+    source = """
+    contract A {
+        function f(int a, int b) public returns (int) {
+            return a + b;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "A", "f")
+        [addition] = get_ssa_of_type(f, Binary)
+        assert addition.variable_left is f.parameters_ssa[0]
+        assert addition.variable_right is f.parameters_ssa[1]
+        assert all(p.index == 0 for p in f.parameters_ssa)
+        assert not get_ssa_of_type(_entry(f), Phi)
+
+
+def test_public_parameter_merges_external_and_internal_callers(
+    slither_from_solidity_source,
+) -> None:
+    source = """
+    contract A {
+        function f(uint a) public returns (uint) {
+            return a;
+        }
+        function g(uint x) external returns (uint) {
+            return f(x);
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "A", "f")
+        g = _function(slither, "A", "g")
+        [entry_phi] = get_ssa_of_type(_entry(f), Phi)
+        [call] = get_ssa_of_type(g, InternalCall)
+        assert set(entry_phi.rvalues) == {f.parameters_ssa[0], call.arguments[0]}
+
+
+def test_state_read_after_internal_call_is_defined(slither_from_solidity_source) -> None:
+    """A state variable read after a call to a function not writing it keeps a defined version"""
+    source = """
+    contract C {
+        uint[1] x;
+        function f() public returns (uint) {
+            g(x);
+            return x[0];
+        }
+        function g(uint[1] memory arr) public {
+            arr[0] = 2;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "C", "f")
+        [callback] = get_ssa_of_type(f, PhiCallback)
+        [entry_phi] = get_ssa_of_type(_entry(f), Phi)
+        assert callback.rvalues == [entry_phi.lvalue]
+
+
+def test_write_through_storage_pointer_versions_aliased_state(
+    slither_from_solidity_source,
+) -> None:
+    """After a write through a storage pointer, reads of the aliased state use a new version"""
+    source = """
+    contract A {
+        struct St { uint v; }
+        St s0;
+        St s1;
+        function f(bool c) public returns (uint) {
+            St storage p = s0;
+            if (c) { p = s1; }
+            p.v = 10;
+            return s0.v + s1.v;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "A", "f")
+        [store] = [
+            ir for ir in get_ssa_of_type(f, Assignment) if isinstance(ir.lvalue, ReferenceVariable)
+        ]
+        node = store.node
+        after = node.irs_ssa[node.irs_ssa.index(store) + 1 :]
+        phis = [ir.lvalue for ir in after if isinstance(ir, Phi)]
+        updated = {str(v.name): v for v in phis if isinstance(v, StateIRVariable)}
+        assert set(updated) == {"s0", "s1"}
+        reads = [ir.variable_left for ir in get_ssa_of_type(f, Member) if ir.node is not node]
+        read_by_name = {str(r.name): r for r in reads if isinstance(r, StateIRVariable)}
+        assert read_by_name["s0"] is updated["s0"]
+        assert read_by_name["s1"] is updated["s1"]
+        assert isinstance(store.lvalue, ReferenceVariable)
+        pointer = store.lvalue.points_to_origin
+        assert isinstance(pointer, LocalIRVariable)
+        assert {v.name for v in pointer.refers_to} == {"s0", "s1"}
+
+
+def test_storage_pointer_refers_to_through_loop(slither_from_solidity_source) -> None:
+    source = """
+    contract A {
+        struct St { uint v; }
+        St s0;
+        St s1;
+        function f(uint n) public {
+            St storage p = s0;
+            for (uint i = 0; i < n; i++) {
+                p.v = i;
+                p = s1;
+            }
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "A", "f")
+        header = next(n for n in f.nodes if n.type == NodeType.IFLOOP)
+        [pointer] = [p for p in header.ssa_block_params if p.name == "p"]
+        assert isinstance(pointer, LocalIRVariable)
+        assert {v.name for v in pointer.refers_to} == {"s0", "s1"}
+
+
+def test_block_arguments_match_phi_view(slither_from_solidity_source) -> None:
+    source = """
+    contract C {
+        uint s;
+        function f(uint n, bool c) public returns (uint r) {
+            for (uint i = 0; i < n; i++) {
+                if (c) { r += i; s = r; } else { r = s; }
+            }
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        f = _function(slither, "C", "f")
+        joins = [n for n in f.nodes if n.ssa_block_params]
+        assert joins
+        for node in joins:
+            phis = [ir for ir in node.irs_ssa if isinstance(ir, BlockArgumentPhi)]
+            assert [phi.lvalue for phi in phis] == node.ssa_block_params
+            for position, phi in enumerate(phis):
+                args = [_jump_args(father, node)[position] for father in node.fathers]
+                assert phi.rvalues == args
+            with pytest.raises(SlithIRError):
+                phis[0].rvalues = []
+
+
+def test_constructor_variables_have_ssa(slither_from_solidity_source) -> None:
+    source = """
+    contract C {
+        uint a = f();
+        function f() internal returns (uint) {
+            return a;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        c = slither.get_contract_from_name("C")[0]
+        ctor = next(f for f in c.functions if f.is_constructor_variables)
+        [assign] = get_ssa_of_type(ctor, Assignment)
+        assert isinstance(assign.lvalue, StateIRVariable)
+        [entry_phi] = get_ssa_of_type(_entry(_function(slither, "C", "f")), Phi)
+        assert assign.lvalue in entry_phi.rvalues
+
+
+def test_modifier_placeholder_may_modify_state(slither_from_solidity_source) -> None:
+    """State read after the placeholder of a modifier sees the writes of the modified function"""
+    source = """
+    contract M {
+        uint counter;
+        modifier track() {
+            uint before = counter;
+            _;
+            require(counter >= before);
+        }
+        function inc() public track {
+            counter += 1;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        verify_properties_hold(slither)
+        modifier = slither.get_contract_from_name("M")[0].modifiers[0]
+        placeholder = next(n for n in modifier.nodes if n.type == NodeType.PLACEHOLDER)
+        [callback] = get_ssa_of_type(placeholder, PhiCallback)
+        assert callback.callee_ir is None
+        inc = _function(slither, "M", "inc")
+        [increment] = [ir for ir in get_ssa_of_type(inc, Binary) if ir.lvalue is not None]
+        assert increment.lvalue in callback.rvalues
+        [comparison] = get_ssa_of_type(modifier, Binary)
+        assert comparison.variable_left is callback.lvalue

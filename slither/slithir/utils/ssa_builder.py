@@ -1,0 +1,751 @@
+"""
+SlithIR SSA construction with basic-block arguments.
+
+Every CFG node is a block. A node where several definitions of a variable meet
+declares a block parameter for it (Node.ssa_block_params) and each predecessor
+passes one argument per parameter on its edge (Node.ssa_jump_args). The Phi
+operations at the start of node.irs_ssa (BlockArgumentPhi) are a derived view
+of these parameters, kept for the analyses written against phi nodes.
+
+Construction follows Cytron et al.: parameters are placed on the iterated
+dominance frontier of the definitions of each variable (pruned by liveness for
+local variables), then variables are renamed along the dominator tree.
+
+Definitions taken into account:
+- direct writes (strong updates);
+- writes through a reference (x[i] = v, s.f = v, delete x[i]): a weak update of
+  the variable the reference points to, and of every state variable (or
+  storage parameter) a storage pointer may alias at that point;
+- calls that may modify state variables, and the placeholder of a modifier
+  (PhiCallback, refined by fix_phi);
+- declarations without initial value, which reset a local to its zero value
+  (version 0).
+"""
+
+from collections.abc import Callable, Iterable, Iterator
+
+from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations.function import Function
+from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
+from slither.slithir.operations import (
+    Assignment,
+    BlockArgumentPhi,
+    HighLevelCall,
+    Index,
+    InternalCall,
+    InternalDynamicCall,
+    Length,
+    LibraryCall,
+    LowLevelCall,
+    Member,
+    Operation,
+    OperationWithLValue,
+    Phi,
+    PhiCallback,
+)
+from slither.slithir.utils.ssa import copy_ir, local_key
+from slither.slithir.variables import (
+    Constant,
+    LocalIRVariable,
+    ReferenceVariable,
+    StateIRVariable,
+    TemporaryVariableSSA,
+    TupleVariableSSA,
+)
+from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
+
+LocalKey = tuple[LocalVariable, str]
+# A local variable family is keyed by (non-SSA variable, name), a state one by canonical name
+Family = LocalKey | str
+SSAVariable = LocalIRVariable | StateIRVariable
+AliasState = dict[LocalKey, frozenset[Family]]
+# (kind, family, operation index); kinds: use, kill, weak, call, decl
+Event = tuple[str, Family, int]
+
+_EMPTY: frozenset[Family] = frozenset()
+
+
+def _flatten(values: Iterable[object]) -> Iterator[object]:
+    for value in values:
+        if isinstance(value, list):
+            yield from _flatten(value)
+        else:
+            yield value
+
+
+def _dedup(nodes: Iterable[Node]) -> list[Node]:
+    seen: set[Node] = set()
+    ret: list[Node] = []
+    for node in nodes:
+        if node not in seen:
+            seen.add(node)
+            ret.append(node)
+    return ret
+
+
+def storage_key(variable: LocalVariable) -> LocalKey:
+    """Family of the placeholder for the storage a storage parameter/return points to"""
+    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    return (base, f"STORAGE_{base.name}")
+
+
+def is_store(ir: Operation) -> bool:
+    """True if ir writes through a reference (x[i] = v, s.f = v, delete x[i], ...)"""
+    if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+        return False
+    lvalue = ir.lvalue
+    return isinstance(lvalue, ReferenceVariable) and lvalue.points_to is not None
+
+
+def may_modify_state(ir: Operation) -> bool:
+    """Calls after which state variables are given a new version (PhiCallback)"""
+    if isinstance(ir, LibraryCall):
+        return False
+    return isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall))
+
+
+class _Graph:
+    """CFG restricted to the nodes of a function, with dominators and frontiers.
+
+    Nodes reachable from the entry form the live region; the remaining nodes
+    form a dead region with its own roots. Edges between regions are ignored.
+    """
+
+    def __init__(self, function: Function, entry: Node) -> None:
+        self.nodes = _dedup([entry, *function.nodes])
+        members = set(self.nodes)
+        self.live = self._reachable([entry], members)
+        self.preds: dict[Node, list[Node]] = {}
+        self.succs: dict[Node, list[Node]] = {}
+        for node in self.nodes:
+            same = self._same_region(node, members)
+            self.preds[node] = _dedup(f for f in node.fathers if same(f))
+            self.succs[node] = _dedup(s for s in node.sons if same(s))
+        self.roots = [entry, *self._dead_roots()]
+        self.order = self._reverse_postorder()
+        self.idom = self._immediate_dominators()
+        self.children: dict[Node, list[Node]] = {node: [] for node in self.nodes}
+        for node, dominator in self.idom.items():
+            if dominator is not None:
+                self.children[dominator].append(node)
+        for children in self.children.values():
+            children.sort(key=lambda n: n.node_id)
+        self.frontier = self._dominance_frontier()
+
+    def _same_region(self, node: Node, members: set[Node]) -> Callable[[Node], bool]:
+        in_live = node in self.live
+        return lambda other: other in members and (other in self.live) == in_live
+
+    @staticmethod
+    def _reachable(roots: list[Node], members: set[Node]) -> set[Node]:
+        seen = set(roots)
+        worklist = list(roots)
+        while worklist:
+            for son in worklist.pop().sons:
+                if son in members and son not in seen:
+                    seen.add(son)
+                    worklist.append(son)
+        return seen
+
+    def _dead_roots(self) -> list[Node]:
+        dead = [node for node in self.nodes if node not in self.live]
+        roots = [node for node in dead if not self.preds[node]]
+        covered = self._reachable_in(roots)
+        for node in sorted(dead, key=lambda n: n.node_id):
+            if node not in covered:
+                roots.append(node)
+                covered |= self._reachable_in([node])
+        return roots
+
+    def _reachable_in(self, roots: list[Node]) -> set[Node]:
+        seen = set(roots)
+        worklist = list(roots)
+        while worklist:
+            for son in self.succs[worklist.pop()]:
+                if son not in seen:
+                    seen.add(son)
+                    worklist.append(son)
+        return seen
+
+    def _reverse_postorder(self) -> list[Node]:
+        postorder: list[Node] = []
+        visited: set[Node] = set()
+        for root in self.roots:
+            if root in visited:
+                continue
+            visited.add(root)
+            stack: list[tuple[Node, Iterator[Node]]] = [(root, iter(self.succs[root]))]
+            while stack:
+                node, sons = stack[-1]
+                son = next((s for s in sons if s not in visited), None)
+                if son is None:
+                    postorder.append(node)
+                    stack.pop()
+                else:
+                    visited.add(son)
+                    stack.append((son, iter(self.succs[son])))
+        postorder.reverse()
+        return postorder
+
+    def _immediate_dominators(self) -> dict[Node, Node | None]:
+        """Cooper, Harvey and Kennedy; None stands for a virtual root above all roots"""
+        number = {node: i for i, node in enumerate(self.order)}
+        roots = set(self.roots)
+        idom: dict[Node, Node | None] = {}
+        for root in self.roots:
+            idom[root] = None
+
+        def intersect(left: Node | None, right: Node | None) -> Node | None:
+            while left is not right:
+                if left is None or right is None:
+                    return None
+                if number[left] > number[right]:
+                    left = idom[left]
+                else:
+                    right = idom[right]
+            return left
+
+        changed = True
+        while changed:
+            changed = False
+            for node in self.order:
+                if node in roots:
+                    continue
+                processed = [p for p in self.preds[node] if p in idom]
+                new: Node | None = processed[0]
+                for pred in processed[1:]:
+                    new = intersect(pred, new)
+                if node not in idom or idom[node] is not new:
+                    idom[node] = new
+                    changed = True
+        return idom
+
+    def _dominance_frontier(self) -> dict[Node, set[Node]]:
+        frontier: dict[Node, set[Node]] = {node: set() for node in self.nodes}
+        for node in self.order:
+            if len(self.preds[node]) < 2:
+                continue
+            for pred in self.preds[node]:
+                runner: Node | None = pred
+                while runner is not None and runner is not self.idom[node]:
+                    frontier[runner].add(node)
+                    runner = self.idom[runner]
+        return frontier
+
+
+class SSABuilder:
+    """Builds node.irs_ssa, block parameters and jump arguments for one function"""
+
+    def __init__(
+        self,
+        function: Function,
+        all_state_variables_instances: dict[str, StateIRVariable],
+    ) -> None:
+        assert function.entry_point is not None
+        self._function = function
+        self._entry: Node = function.entry_point
+        # Latest version of each state variable, shared by all the functions of a contract
+        self._all_state = all_state_variables_instances
+        self._graph = _Graph(function, self._entry)
+        self._initial: dict[Family, SSAVariable] = {}
+        self._counters: dict[LocalKey, int] = {}
+        self._order: dict[Family, int] = {}
+        self._events: dict[Node, list[Event]] = {}
+        self._store_aliases: dict[tuple[Node, int], frozenset[Family]] = {}
+        self._live_in: dict[Node, set[Family]] = {}
+        self._live_after_call: dict[tuple[Node, int], set[str]] = {}
+        self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
+
+    def run(self) -> None:
+        self._create_initial_versions()
+        self._compute_events()
+        self._compute_liveness()
+        self._place_parameters()
+        self._rename()
+        propagate_storage_references(self._graph.nodes)
+
+    # region Families and versions
+
+    def _register(self, family: Family) -> None:
+        if family not in self._order:
+            self._order[family] = len(self._order)
+
+    def _family(self, variable: object) -> Family | None:
+        if isinstance(variable, ReferenceVariable):
+            variable = variable.points_to_origin
+        if isinstance(variable, StateVariable):
+            name = variable.canonical_name
+            return name if name in self._all_state else None
+        if isinstance(variable, LocalVariable):
+            key = local_key(variable)
+            self._register(key)
+            return key
+        return None
+
+    def _create_initial_versions(self) -> None:
+        function = self._function
+        for variable in [*function.parameters, *function.returns]:
+            if variable.name is None or variable.name == "":
+                continue
+            ssa = LocalIRVariable(variable)
+            if variable in function.parameters:
+                function.add_parameter_ssa(ssa)
+            else:
+                function.add_return_ssa(ssa)
+            self._initial[local_key(variable)] = ssa
+            self._register(local_key(variable))
+            if ssa.is_storage:
+                placeholder = LocalIRVariable(variable)
+                placeholder.name = storage_key(variable)[1]
+                placeholder.set_location("reference_to_storage")
+                ssa.refers_to = {placeholder}
+                self._initial[storage_key(variable)] = placeholder
+                self._register(storage_key(variable))
+        for name in self._all_state:
+            self._register(name)
+
+    def _initial_version(self, family: Family) -> SSAVariable:
+        if family not in self._initial:
+            if isinstance(family, str):
+                self._initial[family] = StateIRVariable(self._all_state[family])
+            else:
+                self._initial[family] = LocalIRVariable(family[0])
+        return self._initial[family]
+
+    def _new_version(
+        self,
+        family: Family,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> SSAVariable:
+        if isinstance(family, str):
+            latest = self._all_state[family]
+            state = StateIRVariable(latest)
+            state.index = latest.index + 1
+            self._all_state[family] = state
+            states[family] = state
+            return state
+        base = self._initial_version(family)
+        assert isinstance(base, LocalIRVariable)
+        local = LocalIRVariable(base)
+        local.index = self._counters.get(family, 0) + 1
+        self._counters[family] = local.index
+        locals_[family] = local
+        return local
+
+    def _current(
+        self,
+        family: Family,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> SSAVariable:
+        if isinstance(family, str):
+            if family not in states:
+                initial = self._initial_version(family)
+                assert isinstance(initial, StateIRVariable)
+                states[family] = initial
+            return states[family]
+        if family not in locals_:
+            initial = self._initial_version(family)
+            assert isinstance(initial, LocalIRVariable)
+            locals_[family] = initial
+        return locals_[family]
+
+    # endregion
+    # region Effects of the operations on variables
+
+    def _pointer_targets(self, value: object, aliases: AliasState) -> frozenset[Family]:
+        if isinstance(value, ReferenceVariable):
+            value = value.points_to_origin
+        if isinstance(value, StateVariable):
+            family = self._family(value)
+            return _EMPTY if family is None else frozenset({family})
+        if isinstance(value, LocalVariable) and value.is_storage:
+            return aliases.get(local_key(value), _EMPTY)
+        return _EMPTY
+
+    def _alias_transfer(self, ir: Operation, aliases: AliasState) -> None:
+        if not isinstance(ir, OperationWithLValue) or is_store(ir):
+            return
+        lvalue = ir.lvalue
+        if isinstance(lvalue, LocalVariable) and lvalue.is_storage:
+            targets = _EMPTY
+            if isinstance(ir, Assignment):
+                targets = self._pointer_targets(ir.rvalue, aliases)
+            aliases[local_key(lvalue)] = targets
+
+    def _initial_aliases(self, node: Node) -> AliasState:
+        if node is not self._entry:
+            return {}
+        aliases: AliasState = {}
+        for variable in [*self._function.parameters, *self._function.returns]:
+            if variable.name is not None and variable.name != "" and variable.is_storage:
+                aliases[local_key(variable)] = frozenset({storage_key(variable)})
+        return aliases
+
+    @staticmethod
+    def _merge_aliases(states: list[AliasState]) -> AliasState:
+        merged: dict[LocalKey, set[Family]] = {}
+        for state in states:
+            for key, targets in state.items():
+                merged.setdefault(key, set()).update(targets)
+        return {key: frozenset(targets) for key, targets in merged.items()}
+
+    def _node_events(self, node: Node, aliases: AliasState) -> list[Event]:
+        events: list[Event] = []
+        declared = node.variable_declaration
+        if declared is not None and not any(
+            isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+        ):
+            events.append(("decl", self._family(declared) or local_key(declared), -1))
+        for position, ir in enumerate(node.irs):
+            for read in _flatten(ir.read):
+                family = self._family(read)
+                if family is not None:
+                    events.append(("use", family, position))
+            events += self._definition_events(node, position, ir, aliases)
+            if may_modify_state(ir):
+                events.append(("call", "", position))
+            self._alias_transfer(ir, aliases)
+        if node.type is NodeType.PLACEHOLDER:
+            # The body of the modified function runs here and may write any state variable
+            events.append(("call", "", len(node.irs)))
+        return events
+
+    def _definition_events(
+        self, node: Node, position: int, ir: Operation, aliases: AliasState
+    ) -> list[Event]:
+        if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+            return []
+        lvalue = ir.lvalue
+        if not is_store(ir):
+            family = self._family(lvalue)
+            is_variable = isinstance(lvalue, (LocalVariable, StateVariable))
+            return [("kill", family, position)] if is_variable and family is not None else []
+        assert isinstance(lvalue, ReferenceVariable)
+        origin = lvalue.points_to_origin
+        family = self._family(origin)
+        events: list[Event] = [] if family is None else [("weak", family, position)]
+        if isinstance(origin, LocalVariable) and origin.is_storage:
+            targets = aliases.get(local_key(origin), _EMPTY)
+            self._store_aliases[(node, position)] = targets
+            events += [("weak", target, position) for target in sorted(targets, key=self._rank)]
+        return events
+
+    def _rank(self, family: Family) -> int:
+        self._register(family)
+        return self._order[family]
+
+    def _compute_events(self) -> None:
+        graph = self._graph
+        alias_in: dict[Node, AliasState] = {}
+        alias_out: dict[Node, AliasState] = {}
+        worklist = list(graph.order)
+        while worklist:
+            node = worklist.pop(0)
+            preds = [alias_out[p] for p in graph.preds[node] if p in alias_out]
+            state = self._merge_aliases([self._initial_aliases(node), *preds])
+            alias_in[node] = state
+            out = dict(state)
+            for ir in node.irs:
+                self._alias_transfer(ir, out)
+            if alias_out.get(node) != out:
+                alias_out[node] = out
+                worklist += [s for s in graph.succs[node] if s not in worklist]
+        for node in graph.order:
+            self._events[node] = self._node_events(node, dict(alias_in[node]))
+
+    # endregion
+    # region Liveness and placement of the block parameters
+
+    def _compute_liveness(self) -> None:
+        graph = self._graph
+        upward: dict[Node, set[Family]] = {}
+        killed: dict[Node, set[Family]] = {}
+        for node in graph.order:
+            upward[node], killed[node] = set(), set()
+            for kind, family, _ in self._events[node]:
+                if kind in ("use", "weak") and family not in killed[node]:
+                    upward[node].add(family)
+                elif kind in ("kill", "decl"):
+                    killed[node].add(family)
+        live_out: dict[Node, set[Family]] = {node: set() for node in graph.order}
+        self._live_in = {node: set(upward[node]) for node in graph.order}
+        changed = True
+        while changed:
+            changed = False
+            for node in reversed(graph.order):
+                out: set[Family] = set()
+                for son in graph.succs[node]:
+                    out |= self._live_in[son]
+                live = upward[node] | (out - killed[node])
+                if out != live_out[node] or live != self._live_in[node]:
+                    live_out[node], self._live_in[node] = out, live
+                    changed = True
+        for node in graph.order:
+            self._record_live_after_calls(node, set(live_out[node]))
+
+    def _record_live_after_calls(self, node: Node, live: set[Family]) -> None:
+        for kind, family, position in reversed(self._events[node]):
+            if kind == "call":
+                self._live_after_call[(node, position)] = {f for f in live if isinstance(f, str)}
+            elif kind in ("kill", "decl"):
+                live.discard(family)
+            elif kind in ("use", "weak"):
+                live.add(family)
+
+    def _definition_sites(self) -> dict[Family, set[Node]]:
+        sites: dict[Family, set[Node]] = {}
+        for node, events in self._events.items():
+            for kind, family, position in events:
+                if kind == "call":
+                    for state in self._live_after_call[(node, position)]:
+                        sites.setdefault(state, set()).add(node)
+                elif kind in ("kill", "weak", "decl"):
+                    sites.setdefault(family, set()).add(node)
+        return sites
+
+    def _place_parameters(self) -> None:
+        frontier = self._graph.frontier
+        for family, sites in self._definition_sites().items():
+            placed: set[Node] = set()
+            worklist = list(sites)
+            while worklist:
+                for join in frontier[worklist.pop()]:
+                    if join in placed:
+                        continue
+                    if not isinstance(family, str) and family not in self._live_in[join]:
+                        continue
+                    placed.add(join)
+                    self._params[join].append(family)
+                    if join not in sites:
+                        worklist.append(join)
+        for families in self._params.values():
+            families.sort(key=self._rank)
+
+    # endregion
+    # region Renaming
+
+    def _rename(self) -> None:
+        stack: list[tuple[Node, dict[LocalKey, LocalIRVariable], dict[str, StateIRVariable]]]
+        stack = [(root, {}, {}) for root in reversed(self._graph.roots)]
+        while stack:
+            node, locals_, states = stack.pop()
+            self._rename_node(node, locals_, states)
+            for child in reversed(self._graph.children[node]):
+                stack.append((child, dict(locals_), dict(states)))
+
+    def _rename_node(
+        self,
+        node: Node,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> None:
+        if node is self._entry:
+            self._add_entry_phis(locals_, states)
+        params = [self._new_version(family, locals_, states) for family in self._params[node]]
+        node.set_ssa_block_params(params)
+        for param in params:
+            node.add_ssa_ir(BlockArgumentPhi(param, node))
+        for kind, family, _ in self._events.get(node, []):
+            if kind == "decl" and not isinstance(family, str):
+                initial = self._initial_version(family)
+                assert isinstance(initial, LocalIRVariable)
+                locals_[family] = initial
+        temporaries: dict[int, TemporaryVariableSSA] = {}
+        references: dict[int, ReferenceVariableSSA] = {}
+        tuples: dict[int, TupleVariableSSA] = {}
+        for position, ir in enumerate(node.irs):
+            for family in self._used_families(ir):
+                self._current(family, locals_, states)
+            new_ir = copy_ir(ir, locals_, states, temporaries, references, tuples, {})
+            if ir.expression is not None:
+                new_ir.set_expression(ir.expression)
+            before, after = self._define(node, position, new_ir, locals_, states)
+            for operation in [*before, new_ir, *after]:
+                node.add_ssa_ir(operation)
+            if may_modify_state(ir):
+                assert isinstance(
+                    new_ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
+                )
+                self._add_call_phis(node, position, new_ir, states)
+        if node.type is NodeType.PLACEHOLDER:
+            self._add_call_phis(node, len(node.irs), None, states)
+        for son in self._graph.succs[node]:
+            if self._params[son]:
+                args = [self._current(f, locals_, states) for f in self._params[son]]
+                node.set_ssa_jump_args(son, args)
+
+    def _used_families(self, ir: Operation) -> list[Family]:
+        values: list[object] = list(_flatten(ir.read))
+        if isinstance(ir, OperationWithLValue):
+            values.append(ir.lvalue)
+        families = [self._family(value) for value in values]
+        return [family for family in families if family is not None]
+
+    def _add_entry_phis(
+        self, locals_: dict[LocalKey, LocalIRVariable], states: dict[str, StateIRVariable]
+    ) -> None:
+        for parameter in self._function.parameters:
+            if parameter.name is None or parameter.name == "":
+                continue
+            version = self._new_version(local_key(parameter), locals_, states)
+            initial = self._initial_version(local_key(parameter))
+            if isinstance(version, LocalIRVariable) and isinstance(initial, LocalIRVariable):
+                version.refers_to = set(initial.refers_to)
+            self._entry.add_ssa_ir(Phi(version, set()))
+        live = self._live_in[self._entry]
+        for name in self._all_state:
+            if name in live:
+                self._entry.add_ssa_ir(Phi(self._new_version(name, locals_, states), set()))
+
+    def _add_call_phis(
+        self,
+        node: Node,
+        position: int,
+        call: InternalCall | HighLevelCall | InternalDynamicCall | LowLevelCall | None,
+        states: dict[str, StateIRVariable],
+    ) -> None:
+        live = self._live_after_call[(node, position)]
+        for name in self._all_state:
+            if name not in live:
+                continue
+            before = self._current(name, {}, states)
+            assert isinstance(before, StateIRVariable)
+            after = self._new_version(name, {}, states)
+            assert isinstance(after, StateIRVariable)
+            node.add_ssa_ir(PhiCallback(after, {node}, call, before))
+
+    def _define(
+        self,
+        node: Node,
+        position: int,
+        new_ir: Operation,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> tuple[list[Operation], list[Operation]]:
+        if not isinstance(new_ir, OperationWithLValue) or isinstance(new_ir, (Index, Member)):
+            return [], []
+        lvalue = new_ir.lvalue
+        if is_store(new_ir):
+            assert isinstance(lvalue, ReferenceVariable)
+            return self._define_through_reference(node, position, lvalue, locals_, states)
+        if isinstance(new_ir, Length) or not isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
+            return [], []
+        family = self._family(lvalue)
+        if family is None:
+            return [], []
+        version = self._new_version(family, locals_, states)
+        new_ir.lvalue = version
+        return [], []
+
+    def _define_through_reference(
+        self,
+        node: Node,
+        position: int,
+        reference: ReferenceVariable,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> tuple[list[Operation], list[Operation]]:
+        last = reference
+        while isinstance(last.points_to, ReferenceVariable):
+            last = last.points_to
+        origin = last.points_to
+        family = self._family(origin)
+        if family is None or not isinstance(origin, (LocalIRVariable, StateIRVariable)):
+            return [], []
+        version = self._new_version(family, locals_, states)
+        last.points_to = version
+        before: list[Operation] = [_phi(version, node, [origin])]
+        after: list[Operation] = []
+        if isinstance(origin, LocalIRVariable) and origin.is_storage:
+            for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
+                previous = self._current(target, locals_, states)
+                updated = self._new_version(target, locals_, states)
+                after.append(_phi(updated, node, [previous, version]))
+        return before, after
+
+    # endregion
+
+
+def _phi(lvalue: SSAVariable, node: Node, rvalues: list[SSAVariable]) -> Phi:
+    phi = Phi(lvalue, {node})
+    phi.rvalues = rvalues
+    return phi
+
+
+def _pointed_variables(value: object, fallback: bool) -> set[object]:
+    """Storage locations a value assigned to a storage pointer refers to
+
+    A storage pointer refers to what its source refers to; with fallback, a
+    source pointer whose targets are unknown is used itself.
+    """
+    if isinstance(value, ReferenceVariable):
+        value = value.points_to_origin
+    if isinstance(value, LocalIRVariable) and value.is_storage:
+        if value.refers_to:
+            return set(value.refers_to)
+        return {value} if fallback else set()
+    if value is None or isinstance(value, (Constant, TopLevelVariable)):
+        return set()
+    return {value}
+
+
+def _pointer_sources(ir: Operation) -> list[object] | None:
+    if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
+        return list(ir.rvalues)
+    if isinstance(ir, Assignment):
+        return [ir.rvalue]
+    return None
+
+
+def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
+    definitions: list[tuple[LocalIRVariable, list[object]]] = []
+    for node in nodes:
+        for ir in node.irs_ssa:
+            if not isinstance(ir, OperationWithLValue):
+                continue
+            lvalue = ir.lvalue
+            sources = _pointer_sources(ir)
+            if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage and sources is not None:
+                definitions.append((lvalue, sources))
+    return definitions
+
+
+def propagate_storage_references(nodes: list[Node]) -> None:
+    """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
+    definitions = _storage_pointer_definitions(nodes)
+    for fallback in (False, True):
+        changed = True
+        while changed:
+            changed = False
+            for lvalue, sources in definitions:
+                if fallback and lvalue.refers_to:
+                    continue
+                pointed: set[object] = set(lvalue.refers_to)
+                for source in sources:
+                    pointed |= _pointed_variables(source, fallback)
+                if pointed != set(lvalue.refers_to):
+                    lvalue.refers_to = pointed
+                    changed = True
+
+
+def shift_versions_down(nodes: list[Node], removed: LocalIRVariable) -> None:
+    """Renumber the versions of a local after its version 1 was merged into version 0"""
+    shifted: set[int] = set()
+    for node in nodes:
+        for ir in node.irs_ssa:
+            if not isinstance(ir, OperationWithLValue):
+                continue
+            lvalue = ir.lvalue
+            if (
+                isinstance(lvalue, LocalIRVariable)
+                and lvalue is not removed
+                and local_key(lvalue) == local_key(removed)
+                and lvalue.index > 1
+                and id(lvalue) not in shifted
+            ):
+                shifted.add(id(lvalue))
+                lvalue.index -= 1
