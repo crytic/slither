@@ -42,7 +42,12 @@ class IRTextSyntaxError(SlithIRError):
 
 _IDENT = r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*"
 _STRING = r'"(?:[^"\\\n]|\\.)*"'
-_VAR_RE = re.compile(rf"([%@$])(?:({_IDENT})|({_STRING}))(?:#([0-9]+))?")
+_INDEX = r"(?:#(?P<index>[0-9]+))?"
+_VAR_RE = re.compile(rf"(?P<sigil>[%@])(?:(?P<name>{_IDENT})|(?P<quoted>{_STRING})){_INDEX}")
+# "$" is the sigil of IR variables only: Solidity identifiers can also start with "$"
+_IR_VAR_RE = re.compile(
+    rf"(?P<sigil>\$)(?P<name>(?:TMP|REF|TUPLE)_[0-9]+)(?![A-Za-z0-9_$.]){_INDEX}"
+)
 _IDENT_RE = re.compile(_IDENT)
 _NUMBER_RE = re.compile(r"-?[0-9]+")
 _STRING_RE = re.compile(_STRING)
@@ -116,15 +121,17 @@ class Lexer:
                 return
             self._pos = match.end()
 
-    def _lex_var(self) -> Token | None:
-        match = _VAR_RE.match(self._text, self._pos)
+    def _lex_var(self, regex: re.Pattern[str]) -> Token | None:
+        match = regex.match(self._text, self._pos)
         if not match:
             return None
-        name = match.group(2)
+        name = match.group("name")
         if name is None:
-            name = _decode_string(match.group(3), self._line, self._column())
-        index = int(match.group(4)) if match.group(4) is not None else None
-        token = self._token(TokenKind.VAR, name, match.group(1), index)
+            name = _decode_string(match.group("quoted"), self._line, self._column())
+        index = match.group("index")
+        token = self._token(
+            TokenKind.VAR, name, match.group("sigil"), None if index is None else int(index)
+        )
         self._pos = match.end()
         return token
 
@@ -154,21 +161,25 @@ class Lexer:
         self._line_start = self._pos
         return token
 
+    def _lex_word(self, char: str) -> Token | None:
+        """The variable, number, string or identifier starting with char, if any."""
+        if char in "%@":
+            return self._lex_var(_VAR_RE)
+        if char == "$":
+            return self._lex_var(_IR_VAR_RE) or self._lex_regex(_IDENT_RE, TokenKind.IDENT)
+        if char.isdigit() or (char == "-" and self._text[self._pos + 1 : self._pos + 2].isdigit()):
+            return self._lex_regex(_NUMBER_RE, TokenKind.NUMBER)
+        if char == '"':
+            return self._lex_regex(_STRING_RE, TokenKind.STRING)
+        if char.isalpha() or char == "_":
+            return self._lex_regex(_IDENT_RE, TokenKind.IDENT)
+        return None
+
     def _next_token(self) -> Token:
         char = self._text[self._pos]
         if char == "\n":
             return self._newline()
-        token: Token | None = None
-        if char in "%@$":
-            token = self._lex_var()
-        elif char.isdigit() or (
-            char == "-" and self._text[self._pos + 1 : self._pos + 2].isdigit()
-        ):
-            token = self._lex_regex(_NUMBER_RE, TokenKind.NUMBER)
-        elif char == '"':
-            token = self._lex_regex(_STRING_RE, TokenKind.STRING)
-        elif char.isalpha() or char == "_":
-            token = self._lex_regex(_IDENT_RE, TokenKind.IDENT)
+        token = self._lex_word(char)
         if token is None:
             token = self._lex_punct()
         if token is None:
