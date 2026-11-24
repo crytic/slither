@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+from typing import Any
 from pathlib import Path
 
 from slither.analyses.data_dependency.data_dependency import compute_dependency
@@ -29,7 +30,7 @@ from slither.solc_parsing.declarations.function import FunctionSolc
 from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
 from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
 from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
-from slither.solc_parsing.exceptions import VariableNotFound
+from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
 logging.basicConfig()
@@ -187,7 +188,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         if top_level_data.id is not None:
             self.top_level_enums_by_id[top_level_data.id] = enum
 
-    def parse_top_level_items(self, data_loaded: dict, filename: str) -> None:
+    def parse_top_level_items(self, data_loaded: dict[str, Any], filename: str) -> None:
         if not data_loaded:
             logger.error(
                 "crytic-compile returned an empty AST. "
@@ -272,7 +273,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         import_directive = Import(Path(top_level_data.absolute_path), scope)
         scope.imports.add(import_directive)
         # TODO investigate unitAlias in version < 0.7 and legacy ast
-        import_directive.alias = top_level_data.unit_alias
+        if top_level_data.unit_alias is not None:
+            import_directive.alias = top_level_data.unit_alias
         _handle_import_aliases(top_level_data.symbol_aliases, import_directive, scope)
         import_directive.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.import_directives.append(import_directive)
@@ -300,6 +302,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         self._compilation_unit.variables_top_level.append(var)
         self._variables_top_level_parser.append(var_parser)
+        if var.name is None:
+            raise ParsingError(f"Top level variable without a name at {top_level_data.src}")
         scope.variables[var.name] = var
         if top_level_data.id is not None:
             self.top_level_variables_by_id[top_level_data.id] = var
@@ -355,7 +359,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         name_candidates = re.findall("=+ (.+) =+", filename)
         if name_candidates:
             assert len(name_candidates) == 1
-            name: str = name_candidates[0]
+            name = str(name_candidates[0])
         else:
             name = filename
 
@@ -423,13 +427,13 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                     contract_name
                 )
 
+            assert target, f"Contract {contract_name} not found"
             if target == contract_parser.underlying_contract:
                 raise InheritanceResolutionError(
                     "Could not resolve contract inheritance. This is likely caused by an import renaming that collides with existing names (see https://github.com/crytic/slither/issues/1758)."
                     f"\n Try changing `contract {target}` ({target.source_mapping}) to a unique name as a workaround."
                     "\n Please share the source code that caused this error here: https://github.com/crytic/slither/issues/"
                 )
-            assert target, f"Contract {contract_name} not found"
             return target
 
         # Update of the inheritance
@@ -477,7 +481,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 ancestors, fathers, father_constructors
             )
 
-            if missing_inheritance:
+            if missing_inheritance is not None:
                 self._compilation_unit.contracts_with_missing_inheritance.add(
                     contract_parser.underlying_contract
                 )

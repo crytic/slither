@@ -7,6 +7,7 @@ from slither.core.expressions.assignment_operation import (
     AssignmentOperationType,
 )
 from slither.core.expressions.identifier import Identifier
+from slither.core.solidity_types.type import Type
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.expressions.expression_parsing import (
     parse_expression,
@@ -37,7 +38,10 @@ class NodeSolc:
 
     def analyze_expressions(self, caller_context: Union["FunctionSolc", "ModifierSolc"]) -> None:
         if self._node.type == NodeType.VARIABLE and not self._node.expression:
-            self._node.add_expression(self._node.variable_declaration.expression)
+            variable = self._node.variable_declaration
+            assert variable is not None
+            if variable.expression is not None:
+                self._node.add_expression(variable.expression)
         if isinstance(self._unparsed_expression, n.ModifierInvocation):
             invocation = parse_modifier_invocation(self._unparsed_expression, caller_context)
             self._node.add_expression(invocation)
@@ -48,16 +52,21 @@ class NodeSolc:
 
         if self._node.expression:
             if self._node.type == NodeType.VARIABLE:
+                variable = self._node.variable_declaration
+                assert variable is not None
+                variable_type = variable.type
+                # Solidity variables are typed by parse_type
+                assert variable_type is None or isinstance(variable_type, Type)
                 # Update the expression to be an assignement to the variable
                 _expression = AssignmentOperation(
-                    Identifier(self._node.variable_declaration),
+                    Identifier(variable),
                     self._node.expression,
                     AssignmentOperationType.ASSIGN,
-                    self._node.variable_declaration.type,
+                    variable_type,
                 )
-                _expression.set_offset(
-                    self._node.expression.source_mapping, self._node.compilation_unit
-                )
+                source_mapping = self._node.expression.source_mapping
+                if source_mapping is not None:
+                    _expression.set_offset(source_mapping, self._node.compilation_unit)
                 self._node.add_expression(_expression, bypass_verif_empty=True)
 
             expression = self._node.expression

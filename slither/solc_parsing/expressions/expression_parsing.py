@@ -39,6 +39,7 @@ from slither.core.solidity_types import (
     ElementaryType,
     UserDefinedType,
 )
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
@@ -102,6 +103,12 @@ def filter_name(value: str) -> str:
 ###################################################################################
 
 
+def _add_reference(declaration: SourceMapping, reference: SourceMapping) -> None:
+    """Record that reference, whose location was set, refers to declaration"""
+    assert reference.source_mapping is not None
+    declaration.references.append(reference.source_mapping)
+
+
 def _type_string(node: n.ExpressionNode) -> str:
     if node.type_string is None:
         raise ParsingError(f"solc did not report the type of the expression at {node.src}")
@@ -128,7 +135,7 @@ def _parse_type_conversion(
     conversion = TypeConversion(converted, type_call)
     conversion.set_offset(expression.src, caller_context.compilation_unit)
     if isinstance(type_call, UserDefinedType):
-        type_call.type.references.append(conversion.source_mapping)
+        _add_reference(type_call.type, conversion)
     return conversion
 
 
@@ -187,7 +194,7 @@ def _user_defined_op_call(
     identifier = Identifier(var)
     identifier.set_offset(node.src, caller_context.compilation_unit)
 
-    var.references.append(identifier.source_mapping)
+    _add_reference(var, identifier)
 
     call = CallExpression(identifier, args, _type_string(node))
     call.set_offset(node.src, caller_context.compilation_unit)
@@ -209,7 +216,7 @@ def _identifier_from_declaration(
 
     identifier = Identifier(var)
     identifier.set_offset(node.src, caller_context.compilation_unit)
-    var.references.append(identifier.source_mapping)
+    _add_reference(var, identifier)
     return identifier
 
 
@@ -435,7 +442,7 @@ def _parse_super_member(
         var.set_offset(expression.src, caller_context.compilation_unit)
     sup = SuperIdentifier(var)
     sup.set_offset(expression.src, caller_context.compilation_unit)
-    var.references.append(sup.source_mapping)
+    _add_reference(var, sup)
     return sup
 
 
