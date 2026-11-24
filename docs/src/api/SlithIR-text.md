@@ -126,11 +126,13 @@ lvalue      := VAR [":" type] ["->" operand]             -- type and points-to o
 | `%name` | local variable (parameter, return value or `var`/`local`); `%name#i` is its SSA version *i* |
 | `@C.name` | state variable declared by contract `C`; `@C.name#i` is its SSA version (shared by the functions of the contract) |
 | `@name` | top level constant |
-| `$TMP_n`, `$REF_n`, `$TUPLE_n` | IR temporaries, references and tuples; a reference's target is written after `->` where it is assigned |
+| `$TMP_n`, `$REF_n`, `$TUPLE_n` | IR temporaries, references and tuples; a reference's target is written after `->` where it is assigned. The `$` sigil is used only for these three forms |
 | `msg.sender`, `this`, … | Solidity variables |
 
 Constants carry their type (`1:uint256`, `"abc":string`, `true:bool`); `orig(...)` keeps the
 literal as written (`1000000000000000000:uint256 orig("1", ether)`).
+
+The names in a dotted reference (`@C.x`, `C.f(...)`) must be plain identifiers.
 
 Functions are referenced by contract, declaring contract (for inherited copies: every contract has
 its own copy of the functions it inherits), Yul scope, name and parameter types:
