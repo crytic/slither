@@ -258,8 +258,8 @@ def _patch(
         )
 
     elif _target == "event":
-        target = _get_from_contract(
-            compilation_unit, element, element["name"], "get_event_from_name"
+        raise FormatImpossible(
+            f"Event {element['name']} cannot be renamed: emit statements are not patched"
         )
 
     elif _target == "function":
@@ -575,31 +575,6 @@ def _explore_structures_declaration(
             matches = re.finditer(b"struct[ ]*", full_txt)
             # Look for the end offset of the largest list of ' '
             loc_start = full_txt_start + max(matches, key=lambda x: len(x.group())).end()
-            loc_end = loc_start + len(old_str)
-
-            create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
-
-
-def _explore_events_declaration(
-    slither: SlitherCompilationUnit,
-    events: Sequence[Event],
-    result: dict[str, Any],
-    target: TARGET_TYPE,
-    convert: CONVENTION_F_TYPE,
-) -> None:
-    for event in events:
-        # Explore the parameters
-        _explore_variables_declaration(slither, event.elems, result, target, convert)
-
-        # If the event is the target
-        if event == target:
-            event_source_mapping = source_of(event)
-            filename_source_code = event_source_mapping.filename.absolute
-
-            old_str = event.name
-            new_str = convert(old_str, slither)
-
-            loc_start = event_source_mapping.start
             loc_end = loc_start + len(old_str)
 
             create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
