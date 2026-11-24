@@ -18,6 +18,9 @@ class Declaration(AbstractPrinter):
 
         txt = ""
         for compilation_unit in self.slither.compilation_units:
+            if not compilation_unit.has_crytic_compile:
+                txt += "\nNo source declarations: the IR was loaded from SlithIR text\n"
+                continue
             txt += "\n# Contracts\n"
             for contract in compilation_unit.contracts:
                 txt += f"# {contract.name}\n"
