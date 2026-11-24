@@ -517,12 +517,20 @@ def _format_event_call(op: EventCall) -> str:
     return f"EMIT {json.dumps(name)}{_format_arguments(op.arguments)}"
 
 
+def _format_operand_pair(operation: Index | Member) -> str:
+    return f"{format_operand(operation.variable_left)}, {format_operand(operation.variable_right)}"
+
+
+def _format_transfer(operation: Send | Transfer) -> str:
+    return f"{format_operand(operation.destination)} value {format_operand(operation.call_value)}"
+
+
 _OPERATION_FORMATTERS: dict[type, Callable[..., str]] = {
     Assignment: _format_assignment,
     Binary: _format_binary,
     Unary: _format_unary,
-    Index: lambda op: f"INDEX {format_operand(op.variable_left)}, {format_operand(op.variable_right)}",
-    Member: lambda op: f"MEMBER {format_operand(op.variable_left)}, {format_operand(op.variable_right)}"
+    Index: lambda op: f"INDEX {_format_operand_pair(op)}",
+    Member: lambda op: f"MEMBER {_format_operand_pair(op)}"
     + _options(op, ["call_value", "call_gas"]),
     Length: lambda op: f"LENGTH {format_operand(op.value)}",
     IndexRange: lambda op: f"INDEX_RANGE {format_operand(op.base)}"
@@ -540,8 +548,8 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., str]] = {
     LibraryCall: _format_high_level_call,
     LowLevelCall: _format_low_level_call,
     SolidityCall: _format_solidity_call,
-    Send: lambda op: f"SEND {format_operand(op.destination)} value {format_operand(op.call_value)}",
-    Transfer: lambda op: f"TRANSFER {format_operand(op.destination)} value {format_operand(op.call_value)}",
+    Send: lambda op: f"SEND {_format_transfer(op)}",
+    Transfer: lambda op: f"TRANSFER {_format_transfer(op)}",
     TypeConversion: lambda op: f"CONVERT {format_operand(op.variable)} to {format_type(op.type)}",
     Unpack: lambda op: f"UNPACK {format_operand(op.tuple)} index {op.index}",
     NewArray: lambda op: f"NEW_ARRAY {format_type(op.array_type)}{_format_arguments(op.arguments)}",
@@ -766,9 +774,8 @@ class IRPrinter:
 
     def _compilation_unit(self, compilation_unit: SlitherCompilationUnit) -> str:
         lines = [f"slithir {FORMAT_VERSION}" + (" ssa" if self.ssa else "")]
-        lines.append(
-            f"compiler {compilation_unit.language.value} {json.dumps(compilation_unit.solc_version)}"
-        )
+        version = json.dumps(compilation_unit.solc_version)
+        lines.append(f"compiler {compilation_unit.language.value} {version}")
         lines += _top_level_declarations(compilation_unit)
         for contract in compilation_unit.contracts:
             lines.append("")
@@ -865,7 +872,8 @@ def _event(event: Event) -> str:
 
 
 def _state_variable(variable: StateVariable) -> str:
-    text = f"state {quote_name(variable.name or '')}: {format_type(variable.type)} {variable.visibility}"
+    name = quote_name(variable.name or "")
+    text = f"state {name}: {format_type(variable.type)} {variable.visibility}"
     if variable.is_constant:
         text += " constant"
     if variable.is_immutable:

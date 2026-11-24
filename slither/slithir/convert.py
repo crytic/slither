@@ -1296,9 +1296,11 @@ def _extract_library_call_on_function(
         # We do not support several functions of the same name, such as
         # function h(function() internal _t, uint8) internal {  }
         # function h(function() internal _t, bool) internal {  }
-        to_log = "Slither does not support dynamic functions to libraries if functions have the same name"
-        to_log += f"{[candidate.full_name for candidate in candidates]}"
-        raise SlithIRError(to_log)
+        names = [candidate.full_name for candidate in candidates]
+        raise SlithIRError(
+            "Slither does not support dynamic functions to libraries if functions have the same "
+            f"name: {names}"
+        )
     lib_func = candidates[0]
     # Library must be from a contract
     assert isinstance(lib_func, FunctionContract)
