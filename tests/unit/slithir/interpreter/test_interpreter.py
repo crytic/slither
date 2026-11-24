@@ -565,3 +565,11 @@ def test_try_catches_only_the_reverts_of_its_call(slither_from_solidity_source, 
             assert not result.success and result.output == error_string_data(b"arg"), name
         caught = _call_at(interpreter, at["Tryer"], "pointer()")
         assert decode(["uint256"], caught.output) == (77,)
+
+
+def test_enum_arguments_out_of_range_revert(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        c = Deployed(slither, "Tryer")
+        assert c.returns("color(uint8)", ["uint8"], [2], ["uint256"]) == (2,)
+        out_of_range = c.call("color(uint8)", ["uint8"], [3])
+        assert not out_of_range.success and out_of_range.output == b""

@@ -15,6 +15,7 @@ from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
     fixed_length,
+    flag_limit,
     int_info,
     is_address,
     is_bool,
@@ -87,14 +88,12 @@ def _member_type(t: Type) -> Type:
 def to_abi(value: Value, t: Type) -> AbiValue:
     """Convert a memory value into the Python value eth_abi expects."""
     t = unalias(t)
-    if isinstance(value, bool):
+    if isinstance(value, int) and not isinstance(value, bool) and is_address(t):
+        return value.to_bytes(20, "big")
+    if isinstance(value, int | bytes):
         return value
-    if isinstance(value, int):
-        return value.to_bytes(20, "big") if is_address(t) else value
     if isinstance(value, FunctionValue) and value.is_external:
         return external_function_bytes(value)
-    if isinstance(value, bytes):
-        return value
     if isinstance(value, BytesValue):
         return bytes(value.data)
     if isinstance(value, ArrayValue) and isinstance(t, ArrayType):
@@ -109,16 +108,12 @@ def to_abi(value: Value, t: Type) -> AbiValue:
 def from_abi(value: object, t: Type) -> Value:
     """Convert a value decoded by eth_abi back into an interpreter memory value."""
     t = unalias(t)
-    if isinstance(value, bool):
-        return value
     if isinstance(value, int):
-        return value
+        return _decoded_integer(value, t)
     if isinstance(value, str) and is_address(t):
         return int(value, 16)
-    if isinstance(value, bytes) and isinstance(t, FunctionType):
-        return external_function_value(value)
     if isinstance(value, bytes):
-        return BytesValue(value, is_string(t)) if is_dynamic_bytes(t) else value
+        return _decoded_bytes(value, t)
     if isinstance(value, list | tuple) and isinstance(t, ArrayType):
         return ArrayValue(t.type, [from_abi(item, t.type) for item in value])
     struct = struct_of(t)
@@ -129,6 +124,24 @@ def from_abi(value: object, t: Type) -> Value:
         }
         return StructValue(t, fields)
     raise Unsupported(f"cannot decode {value!r} as {t}")
+
+
+def _decoded_integer(value: int, t: Type) -> int:
+    """A decoded integer; an enum out of its range reverts without data, as the ABI decoders
+    of solc and Vyper do."""
+    enum = enum_of(t)
+    if enum is None or isinstance(value, bool):
+        return value
+    limit = flag_limit(t) if is_flag(t) else len(enum.values)
+    if value >= limit:
+        raise Revert(b"", f"{value} is out of the range of {enum.name}")
+    return value
+
+
+def _decoded_bytes(value: bytes, t: Type) -> Value:
+    if isinstance(t, FunctionType):
+        return external_function_value(value)
+    return BytesValue(value, is_string(t)) if is_dynamic_bytes(t) else value
 
 
 def external_function_bytes(value: FunctionValue) -> bytes:
