@@ -92,6 +92,12 @@ class SplitTernaryExpression:
         false_expression: T,
         f: Callable[[T, Expression], None],
     ) -> bool:
+        if self.condition is not None:
+            # An operand before this one was the ternary that is split: this operand, even if
+            # it is a ternary too, is kept whole in both branches (and split later)
+            f(true_expression, copy.copy(next_expr))
+            f(false_expression, copy.copy(next_expr))
+            return False
         # look ahead for parenthetical expression (.. ? .. : ..)
         if isinstance(next_expr, TupleExpression) and len(next_expr.expressions) == 1:
             inner = next_expr.expressions[0]

@@ -122,3 +122,32 @@ def test_ternary_in_try_call_keeps_the_catch_clauses(slither_from_solidity_sourc
         # runs; the returned variable must be versioned whichever comes first.
         for _ in range(12):
             Slither(slither.crytic_compile)
+
+
+SEVERAL_TERNARIES = """
+contract T {
+    function f(bool c, bool d, uint8 a, uint8 b) external pure returns (uint256) {
+        uint256 v = (c ? 1 : 2) * 10 + (d ? a : b);
+        return v;
+    }
+}
+"""
+
+
+def test_several_ternaries_in_one_expression(slither_from_solidity_source) -> None:
+    # Each ternary is split on its own condition
+    from eth_abi.abi import decode, encode
+    from eth_utils.crypto import keccak
+
+    from slither.slithir.interpreter import Interpreter
+
+    with slither_from_solidity_source(SEVERAL_TERNARIES, "0.8.19") as slither:
+        contract = slither.get_contract_from_name("T")[0]
+        interpreter = Interpreter(contract.compilation_unit)
+        interpreter.deploy(contract, 1, 2)
+        selector = keccak(text="f(bool,bool,uint8,uint8)")[:4]
+        for c, d in [(True, True), (True, False), (False, True), (False, False)]:
+            data = selector + encode(["bool", "bool", "uint8", "uint8"], [c, d, 3, 4])
+            result = interpreter.transact(1, 2, data)
+            expected = (1 if c else 2) * 10 + (3 if d else 4)
+            assert decode(["uint256"], result.output) == (expected,), (c, d)

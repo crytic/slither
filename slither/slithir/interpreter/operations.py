@@ -13,6 +13,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
 )
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -39,10 +40,13 @@ from slither.slithir.interpreter.frame import (
     check_index,
     to_memory_value,
 )
-from slither.slithir.interpreter.integers import arithmetic, bitwise, wrap
+from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
 from slither.slithir.interpreter.types import (
     fixed_length,
+    flag_limit,
     int_info,
+    is_decimal,
+    is_flag,
     is_dynamic_bytes,
     struct_members,
     struct_of,
@@ -73,6 +77,7 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
+    Phi,
     Return,
     TypeConversion,
     Unary,
@@ -80,7 +85,9 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
+from slither.slithir.variables.state_variable import StateIRVariable
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
@@ -113,7 +120,13 @@ def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
         "block.difficulty": block.prevrandao,
         "block.prevrandao": block.prevrandao,
         "this": frame.instance.address,
+        # Vyper
+        "self": frame.instance.address,
+        "chain.id": block.chain_id,
+        "block.prevhash": block.block_hash(block.number - 1),
     }
+    if name == "self.balance":
+        return interp.world.balances.get(frame.instance.address, 0)
     if name == "msg.data":
         return BytesValue(message.data)
     if name not in values:
@@ -122,6 +135,10 @@ def environment(interp: "Interpreter", frame: Frame, name: str) -> Value:
 
 
 def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
+    if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
+        from slither.slithir.interpreter.ssa import read_version
+
+        return read_version(interp, frame, var)
     if isinstance(var, Constant):
         return interp.constant_value(var)
     if isinstance(var, ReferenceVariable):
@@ -132,6 +149,10 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return interp.constant_of(frame.instance, frame.message, var)
     if isinstance(var, SolidityVariableComposed | SolidityVariable):
         return environment(interp, frame, var.name)
+    if isinstance(var, list) and var:
+        # An array literal passed to a call (Vyper's ``x in [a, b]``)
+        items = [read_variable(interp, frame, item) for item in var]
+        return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
 
 
@@ -170,8 +191,18 @@ def static_type(var: object, value: Value) -> Type:
 
 def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> None:
     var = node.variable_declaration
-    if node.type is NodeType.VARIABLE and var is not None and node.expression is None:
+    if node.type is not NodeType.VARIABLE or var is None or node.expression is not None:
+        return
+    if frame.ssa:
+        from slither.slithir.interpreter.ssa import reset_declared
+
+        reset_declared(frame, var)
+    else:
         frame.variables[var] = interp.initial_local(var)
+
+
+def node_irs(frame: Frame, node: Node) -> list[Operation]:
+    return node.irs_ssa if frame.ssa else node.irs
 
 
 def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
@@ -179,11 +210,15 @@ def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
         if frame.placeholder is None:
             raise InterpreterError("placeholder outside of a modifier")
         frame.placeholder()
+        if frame.ssa:
+            # The state versions after the body of the modified function (PhiCallback)
+            for ir in node.irs_ssa:
+                interp.execute(frame, ir)
         return
     if node.type is NodeType.THROW:
         raise Revert(b"", "throw")
     declare_uninitialized(interp, frame, node)
-    for ir in node.irs:
+    for ir in node_irs(frame, node):
         interp.execute(frame, ir)
         if frame.stopped:
             return
@@ -302,6 +337,9 @@ def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
         # pop() checks for an empty array even in unchecked blocks
         raise Panic(PanicCodes.POP_EMPTY)
     checked = ir.node.scope.is_checked and interp.version >= (0, 8, 0)
+    types = (_var_type(ir.lvalue), _var_type(ir.variable_left), _var_type(ir.variable_right))
+    if op in ("*", "/") and any(t is not None and is_decimal(t) for t in types):
+        return decimal_arithmetic(op, a, b, kind)
     return arithmetic(op, a, b, kind, checked)
 
 
@@ -316,6 +354,9 @@ def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     elif isinstance(value, int):
         bits, signed = _int_kind(_var_type(ir.lvalue), _var_type(ir.rvalue))
         result = wrap(~value, bits, signed)
+        lvalue_type = _var_type(ir.lvalue)
+        if lvalue_type is not None and is_flag(lvalue_type):
+            result &= flag_limit(lvalue_type) - 1
     else:
         raise Unsupported(f"unary {ir.type} on {value!r}")
     interp.write(frame, ir.lvalue, result)
@@ -329,6 +370,12 @@ def _condition(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 def _type_conversion(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, TypeConversion)
     value = interp.read(frame, ir.variable)
+    if interp.vyper:
+        from slither.slithir.interpreter.vyper.conversions import vyper_convert
+
+        source = static_type(ir.variable, value) if not isinstance(value, tuple) else None
+        interp.write(frame, ir.lvalue, vyper_convert(value, source, ir.type))
+        return
     interp.write(frame, ir.lvalue, convert(value, ir.type))
 
 
@@ -374,7 +421,7 @@ def index_location(frame: Frame, base: Value, key: Value) -> Location:
     index = _as_index(key)
     if isinstance(base, ArrayValue):
         check_index(index, len(base.items))
-        return MemoryLocation(storage, base, index)
+        return MemoryLocation(storage, base, index, frame.vyper)
     if isinstance(base, BytesValue):
         check_index(index, len(base.data))
         return ByteLocation(base, index)
@@ -451,7 +498,7 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             # this.f, c.f: an external function pointer
             location = ValueLocation(external_pointer(base, function))
         elif isinstance(base, StructValue):
-            location = MemoryLocation(frame.storage, base, name)
+            location = MemoryLocation(frame.storage, base, name, frame.vyper)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
         else:
@@ -469,7 +516,10 @@ def external_pointer(address: int, function: Function) -> FunctionValue:
 
 def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Length)
-    frame.locations[ir.lvalue] = LengthLocation(frame.storage, interp.read(frame, ir.value))
+    array_type = _var_type(ir.value)
+    bound = array_type.max_length if isinstance(array_type, BoundedArrayType) else None
+    location = LengthLocation(frame.storage, interp.read(frame, ir.value), bound)
+    frame.locations[ir.lvalue] = location
 
 
 def _deleted(ir: Delete) -> object:
@@ -485,7 +535,7 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
-        frame.variables[var] = interp.initial_local(var)
+        interp.write(frame, var, interp.initial_local(var))
     else:
         raise Unsupported(f"delete {var!r}")
 
@@ -551,6 +601,14 @@ def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     interp.write(frame, ir.lvalue, ArrayValue(target.type, items))
 
 
+def _phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    from slither.slithir.interpreter.ssa import execute_phi
+
+    if not frame.ssa:
+        raise InterpreterError(f"phi {ir} outside of SSA mode")
+    execute_phi(interp, frame, ir)
+
+
 HANDLERS: dict[type, Handler] = {
     Assignment: _assignment,
     Binary: _binary,
@@ -569,6 +627,7 @@ HANDLERS: dict[type, Handler] = {
     NewElementaryType: _new_elementary_type,
     NewStructure: _new_structure,
     InitArray: _init_array,
+    Phi: _phi,
 }
 
 

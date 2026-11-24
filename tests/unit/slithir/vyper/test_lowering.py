@@ -19,6 +19,7 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Condition,
+    Delete,
     HighLevelCall,
     InternalCall,
     LowLevelCall,
@@ -402,3 +403,101 @@ def f(a: uint256, b: uint256) -> uint256:
         conditions = [ir for ir in _irs(function) if isinstance(ir, Condition)]
         # The short-circuit condition is evaluated into a variable, then tested
         assert any(str(c.value).startswith("condition_") for c in conditions)
+
+
+def test_pop_leaves_the_element_in_storage(slither_from_vyper_source: VyperSource) -> None:
+    # Vyper only decreases the length: the popped element stays in its slot
+    source = """
+xs: DynArray[uint256, 4]
+
+@external
+def f() -> uint256:
+    return self.xs.pop()
+"""
+    with slither_from_vyper_source(source) as sl:
+        function = _function(sl, "f()")
+        assert not any(isinstance(ir, Delete) for ir in _irs(function))
+
+
+def test_membership_in_a_list_short_circuits(slither_from_vyper_source: VyperSource) -> None:
+    # Like x != a and x != b, the elements after the deciding one are not evaluated
+    source = """
+@internal
+def fa() -> uint256:
+    return 1
+
+@internal
+def fb() -> uint256:
+    raise
+
+@external
+def f(x: uint256) -> bool:
+    return x not in [self.fa(), self.fb()]
+
+@external
+def g(x: uint256) -> bool:
+    return x in [1, 2, 3]
+"""
+    with slither_from_vyper_source(source) as sl:
+        guarded = _function(sl, "f(uint256)")
+        assert any(n.type == NodeType.IF for n in guarded.nodes)
+        calls = [n for n in guarded.nodes if any(isinstance(ir, InternalCall) for ir in n.irs)]
+        assert len(calls) == 2 and calls[0] is not calls[1]
+        plain = _function(sl, "g(uint256)")
+        assert not any(n.type == NodeType.IF for n in plain.nodes)
+
+
+def test_append_reads_the_length_before_growing(slither_from_vyper_source: VyperSource) -> None:
+    source = """
+xs: DynArray[uint256, 4]
+
+@external
+def f():
+    self.xs.append(len(self.xs))
+"""
+    with slither_from_vyper_source(source) as sl:
+        irs = list(_irs(_function(sl, "f()")))
+        stored = irs[-1]
+        assert isinstance(stored, Assignment)
+        # The appended value is a copy of the length read before the length is increased
+        read = next(ir for ir in irs if isinstance(ir, Assignment) and ir.lvalue == stored.rvalue)
+        assert irs.index(read) < next(i for i, ir in enumerate(irs) if isinstance(ir, Binary))
+
+
+def test_ternary_on_a_short_circuit_condition(slither_from_vyper_source: VyperSource) -> None:
+    # The condition is itself split (its right operand can revert): the value of the whole
+    # condition still decides between the two branches of the ternary
+    source = """
+items: DynArray[uint256, 3]
+s: int128
+
+@external
+def f(c: bool, x: uint256) -> int128:
+    v: int128 = (self.s // self.s) if (c and (x in self.items)) else self.s
+    return v
+"""
+    with slither_from_vyper_source(source) as sl:
+        function = _function(sl, "f(bool,uint256)")
+        branching = [n for n in function.nodes if n.type == NodeType.IF]
+        assert len(branching) == 3
+        inner = [n for n in branching if n.fathers and n.fathers[0].type == NodeType.IF]
+        assert len(inner) == 2
+        assert inner[0].sons == inner[1].sons and len(inner[0].sons) == 2
+
+
+def test_membership_evaluates_the_value_once(slither_from_vyper_source: VyperSource) -> None:
+    source = """
+n: uint256
+
+@internal
+def h() -> uint256:
+    self.n += 1
+    return self.n
+
+@external
+def f() -> bool:
+    return self.h() in [1, 2, 3]
+"""
+    with slither_from_vyper_source(source) as sl:
+        calls = [ir for ir in _irs(_function(sl, "f()")) if isinstance(ir, InternalCall)]
+        assert len(calls) == 1

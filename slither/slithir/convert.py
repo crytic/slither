@@ -1637,10 +1637,31 @@ def convert_to_push(ir: HighLevelCall, node: "Node") -> list[Operation]:
 
     ret: list[Operation] = []
 
+    _read_pushed_reference(ir, node, ret)
     length_val = convert_to_push_expand_arr(ir, node, ret)
     convert_to_push_set_val(ir, node, length_val, ret)
 
     return ret
+
+
+def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]) -> None:
+    """Read a pushed value that refers into the array itself before the array grows.
+
+    A reference is read when it is used: ``arr.push(arr.length)`` must push the length from
+    before the push.
+    """
+    if not ir.arguments:
+        return
+    pushed = ir.arguments[0]
+    if not isinstance(pushed, ReferenceVariable) or pushed.points_to_origin != ir.destination:
+        return
+    value = TemporaryVariable(node)
+    value.set_type(pushed.type)
+    read = Assignment(value, pushed, pushed.type)
+    read.set_expression(ir.expression)
+    read.set_node(ir.node)
+    ret.append(read)
+    ir.arguments[0] = value
 
 
 def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
@@ -1699,10 +1720,12 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
         ir_popped.set_node(ir.node)
         ret.append(ir_popped)
 
-    ir_delete = Delete(element_to_delete, element_to_delete)
-    ir_delete.set_expression(ir.expression)
-    ir_delete.set_node(ir.node)
-    ret.append(ir_delete)
+    if not node.compilation_unit.is_vyper:
+        # solc clears the popped element; Vyper only decreases the length
+        ir_delete = Delete(element_to_delete, element_to_delete)
+        ir_delete.set_expression(ir.expression)
+        ir_delete.set_node(ir.node)
+        ret.append(ir_delete)
 
     length_to_assign = ReferenceVariable(node)
     length_to_assign.set_type(ElementaryType("uint256"))

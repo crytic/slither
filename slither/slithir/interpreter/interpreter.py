@@ -1,6 +1,7 @@
 """Execute SlithIR (non-SSA) of Solidity contracts against an explicit EVM-like state."""
 
 from collections.abc import Callable, Sequence
+from decimal import Decimal
 
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -35,9 +36,19 @@ from slither.slithir.interpreter.machine import (
     create_address,
 )
 from slither.slithir.interpreter.storage import Storage
+from slither.slithir.interpreter.vyper.entry import (
+    VyperEntry,
+    dispatch as vyper_dispatch,
+    entry_points as vyper_entry_points,
+    has_lock,
+    reentrancy_lock,
+)
+from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
     bytes_n,
+    DECIMAL_SCALE,
     int_info,
+    is_decimal,
     is_value_type,
     name_of,
     struct_members,
@@ -49,15 +60,19 @@ from slither.slithir.interpreter.values import (
     BytesValue,
     StorageRef,
     Value,
+    copy_memory,
     default_value,
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
+from slither.slithir.variables.state_variable import StateIRVariable
 
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
 MAX_CODE_SIZE = 24576
+VYPER_SEMANTICS = (0, 8, 0)
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -77,16 +92,24 @@ class Interpreter:
         compilation_unit: SlitherCompilationUnit,
         block: BlockEnv | None = None,
         max_steps: int = 1_000_000,
+        ssa: bool = False,
     ) -> None:
+        """With `ssa`, functions run their SSA form (node.irs_ssa and block arguments)."""
         self.compilation_unit = compilation_unit
+        self.ssa = ssa
         self.block = block or BlockEnv()
         self.world = World()
-        self.version = parse_version(compilation_unit.solc_version)
+        self.vyper = compilation_unit.is_vyper
+        # Vyper checks arithmetic and shifts like Solidity >= 0.8 (but reverts without data)
+        self.version = (
+            VYPER_SEMANTICS if self.vyper else parse_version(compilation_unit.solc_version)
+        )
         self.max_steps = max_steps
         self.steps = 0
         self.constants: dict[Variable, Value] = {}
         self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
+        self._vyper_entry_points: dict[Contract, dict[bytes, VyperEntry]] = {}
 
     # Transactions ------------------------------------------------------------------------
 
@@ -133,6 +156,8 @@ class Interpreter:
     def revert_data(self, error: Revert | Panic) -> bytes:
         if isinstance(error, Revert):
             return error.data
+        if self.vyper:
+            return b""
         return panic_data(error.code) if self.version >= (0, 8, 0) else b""
 
     def message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
@@ -191,7 +216,8 @@ class Interpreter:
         self, contract: Contract, args: list[Value], message: Message, address: int
     ) -> tuple[bool, bytes]:
         snapshot = self.world.snapshot()
-        instance = ContractInstance(contract, address, deployed=False)
+        storage = VyperStorage() if self.vyper else Storage()
+        instance = ContractInstance(contract, address, storage, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1
         self.world.created.add(address)
@@ -226,7 +252,16 @@ class Interpreter:
         self._entry_points[contract] = entries
         return entries
 
+    def vyper_entry_points(self, contract: Contract) -> dict[bytes, VyperEntry]:
+        cached = self._vyper_entry_points.get(contract)
+        if cached is None:
+            cached = vyper_entry_points(contract)
+            self._vyper_entry_points[contract] = cached
+        return cached
+
     def dispatch(self, instance: ContractInstance, message: Message) -> bytes:
+        if self.vyper:
+            return vyper_dispatch(self, instance, message)
         entry = self.entry_points(instance.contract).get(message.data[:4])
         if len(message.data) < 4 or entry is None:
             return self.fallback(instance, message)
@@ -313,14 +348,19 @@ class Interpreter:
         function = self.resolve(function, instance.contract)
         if not function.is_implemented:
             raise InterpreterError(f"call to unimplemented function {function.canonical_name}")
-        frame = Frame(function, instance, message, placeholder)
+        frame = Frame(function, instance, message, placeholder, self.ssa)
         if len(args) != len(function.parameters):
             raise InterpreterError(f"{function.canonical_name} called with {len(args)} arguments")
         for param, arg in zip(function.parameters, args, strict=True):
             self.write_local(frame, param, arg)
+            frame.arguments[param] = frame.variables[param]
         for ret in function.returns:
             frame.variables[ret] = self.initial_local(ret)
-        self.run(frame, start or function.entry_point)
+        if self.vyper and has_lock(function):
+            with reentrancy_lock(self.world, instance.address, function):
+                self.run(frame, start or function.entry_point)
+        else:
+            self.run(frame, start or function.entry_point)
         return self.results(frame)
 
     def results(self, frame: Frame) -> list[Value]:
@@ -337,11 +377,15 @@ class Interpreter:
             self.local_value(frame, ret, value) for ret, value in zip(returns, values, strict=True)
         ]
 
-    def run(self, frame: Frame, node: Node | None) -> None:
+    def run(self, frame: Frame, node: Node | None, pred: Node | None = None) -> None:
+        """Run from `node` (entered from `pred`, whose jump arguments SSA mode binds)."""
         from slither.slithir.interpreter.operations import step_node
+        from slither.slithir.interpreter.ssa import bind_block_arguments
 
         while node is not None and not frame.stopped:
-            node = step_node(self, frame, node)
+            if frame.ssa and pred is not None:
+                bind_block_arguments(self, frame, pred, node)
+            pred, node = node, step_node(self, frame, node)
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         from slither.slithir.interpreter.operations import execute_operation
@@ -350,6 +394,10 @@ class Interpreter:
         if self.steps > self.max_steps:
             raise StepLimitExceeded(f"more than {self.max_steps} operations")
         execute_operation(self, frame, ir)
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import after_operation
+
+            after_operation(self, frame, ir)
 
     # Constructors ------------------------------------------------------------------------
 
@@ -357,6 +405,12 @@ class Interpreter:
         contract = instance.contract
         if message.value and contract.constructor and not contract.constructor.payable:
             raise Revert(b"", "non-payable constructor received value")
+        if self.vyper:
+            # Modules are initialized by explicit calls of their __init__
+            constructor = self.declared_constructor(contract, contract)
+            if constructor is not None:
+                self.call(constructor, args, instance, message)
+            return
         base_args = self.base_constructor_args(instance, args, message)
         initializer = contract.get_function_from_signature("slitherConstructorVariables()")
         for current in [*reversed(contract.inheritance), contract]:
@@ -429,6 +483,8 @@ class Interpreter:
     # Variables ---------------------------------------------------------------------------
 
     def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
+        if isinstance(var, StateIRVariable):
+            var = var.non_ssa_version
         if var.is_transient:
             raise Unsupported(f"transient storage variable {var.name}")
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
@@ -449,6 +505,9 @@ class Interpreter:
             if not isinstance(value, StorageRef):
                 raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
             return value
+        if self.vyper:
+            # Vyper has no references: assignments copy
+            return copy_memory(to_memory_value(frame.storage, value, t))
         return to_memory_value(frame.storage, value, t)
 
     def write_local(self, frame: Frame, var: Variable, value: Value) -> None:
@@ -474,11 +533,19 @@ class Interpreter:
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
         constant_type = constant.type if isinstance(constant.type, Type) else None
+        if constant_type is not None and is_decimal(constant_type):
+            return int(Decimal(value) * DECIMAL_SCALE)
         string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"
+        size = bytes_n(constant_type) if constant_type is not None else None
         data = constant.bytes_value()
+        if data is None and self.vyper and not string and value.startswith("0x"):
+            # The Vyper frontend gives Bytes literals and method_id() in hex
+            data = bytes.fromhex(value[2:])
+            if size is not None:
+                data = data.rjust(size, b"\0")
         if data is None:
             return BytesValue(value.encode("utf-8"), string)
-        if constant_type is not None and bytes_n(constant_type) is not None:
+        if size is not None:
             return data
         return BytesValue(data, string)
 
@@ -521,7 +588,11 @@ class Interpreter:
         return read_variable(self, frame, var)
 
     def write(self, frame: Frame, var: object, value: Value) -> None:
-        if isinstance(var, ReferenceVariable):
+        if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
+            from slither.slithir.interpreter.ssa import write_version
+
+            write_version(self, frame, var, value)
+        elif isinstance(var, ReferenceVariable):
             frame.location(var).store(value)
         elif isinstance(var, StateVariable):
             self.write_state(frame, var, value)

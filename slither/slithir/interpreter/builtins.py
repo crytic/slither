@@ -159,6 +159,8 @@ def _abi_encode_with_selector(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> Value:
     selector = args[0]
+    if isinstance(selector, BytesValue) and len(selector.data) == 4:
+        selector = bytes(selector.data)
     if not isinstance(selector, bytes):
         raise Unsupported(f"selector {selector!r}")
     rest = args[1:]
@@ -280,6 +282,10 @@ def solidity_call(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> None
         _custom_revert(interp, frame, ir, args)
         return
     builtin = BUILTINS.get(ir.function.name)
+    if builtin is None and interp.vyper:
+        from slither.slithir.interpreter.vyper.builtins import VYPER_BUILTINS
+
+        builtin = VYPER_BUILTINS.get(ir.function.name)
     if builtin is None:
         raise Unsupported(f"built-in {ir.function.name}")
     result = builtin(interp, frame, ir, args)

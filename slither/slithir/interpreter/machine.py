@@ -70,6 +70,7 @@ class Snapshot:
     nonces: dict[int, int]
     log_count: int
     destroyed: set[int]
+    locks: set[int]
 
 
 def _rlp_bytes(data: bytes) -> bytes:
@@ -103,6 +104,8 @@ class World:
         self.created: set[int] = set()
         # contracts deleted by selfdestruct at the end of the transaction
         self.destroyed: set[int] = set()
+        # contracts whose (transient) Vyper reentrancy lock is taken
+        self.locks: set[int] = set()
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
@@ -113,6 +116,7 @@ class World:
             nonces=dict(self.nonces),
             log_count=len(self.logs),
             destroyed=set(self.destroyed),
+            locks=set(self.locks),
         )
 
     def restore(self, snapshot: Snapshot) -> None:
@@ -123,6 +127,7 @@ class World:
         self.balances = dict(snapshot.balances)
         self.nonces = dict(snapshot.nonces)
         self.destroyed = set(snapshot.destroyed)
+        self.locks = set(snapshot.locks)
         del self.logs[snapshot.log_count :]
 
     def end_transaction(self) -> None:
@@ -131,6 +136,7 @@ class World:
             self.balances.pop(address, None)
         self.destroyed.clear()
         self.created.clear()
+        self.locks.clear()
 
     def transfer(self, sender: int, receiver: int, value: int) -> bool:
         if value == 0:

@@ -6,7 +6,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from slither.slithir.interpreter.difffuzz.fuzz import report_json, run_file, run_generated
+from slither.slithir.interpreter.difffuzz.fuzz import (
+    report_json,
+    run_file,
+    run_generated,
+    run_generated_vyper,
+)
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport
 
@@ -25,9 +30,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="allow calls with side effects on the right of && and ||",
     )
-    files = sub.add_parser("files", help="test the deployable contracts of Solidity files")
+    vyper = sub.add_parser("vyper", help="fuzz with generated Vyper programs")
+    vyper.add_argument("--seed", type=int, default=0, help="first seed")
+    vyper.add_argument("--count", type=int, default=20, help="number of programs")
+    vyper.add_argument("--keep", type=Path, help="directory where programs are kept")
+    files = sub.add_parser("files", help="test the deployable contracts of Solidity or Vyper files")
     files.add_argument("paths", nargs="+", type=Path)
-    for sub_parser in (generate, files):
+    for sub_parser in (generate, files, vyper):
         sub_parser.add_argument(
             "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
         )
@@ -42,6 +51,11 @@ def _parser() -> argparse.ArgumentParser:
             "--via-ir",
             action="store_true",
             help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
+        )
+        sub_parser.add_argument(
+            "--ssa",
+            action="store_true",
+            help="also interpret the SSA form (node.irs_ssa), which must agree with the EVM too",
         )
     return parser
 
@@ -60,8 +74,17 @@ def _print(report: ProgramReport, label: str, as_json: bool) -> None:
 def main() -> int:
     args = _parser().parse_args()
     statuses: Counter[str] = Counter()
-    if args.mode == "generate":
-        options = GeneratorOptions(side_effects_in_short_circuit=args.short_circuit_side_effects)
+    if args.mode == "vyper":
+        for seed in range(args.seed, args.seed + args.count):
+            report, _ = run_generated_vyper(
+                seed, args.txs, keep=args.keep, trace=args.trace, ssa=args.ssa
+            )
+            statuses[report.status] += 1
+            _print(report, f"seed {seed}", args.json)
+    elif args.mode == "generate":
+        options = GeneratorOptions(
+            side_effects_in_short_circuit=args.short_circuit_side_effects, ssa_stress=args.ssa
+        )
         for seed in range(args.seed, args.seed + args.count):
             report, _ = run_generated(
                 seed,
@@ -71,13 +94,14 @@ def main() -> int:
                 keep=args.keep,
                 trace=args.trace,
                 via_ir=args.via_ir,
+                ssa=args.ssa,
             )
             statuses[report.status] += 1
             _print(report, f"seed {seed}", args.json)
     else:
         for path in args.paths:
             for report in run_file(
-                path, args.solc, 0, args.txs, trace=args.trace, via_ir=args.via_ir
+                path, args.solc, 0, args.txs, trace=args.trace, via_ir=args.via_ir, ssa=args.ssa
             ):
                 statuses[report.status] += 1
                 _print(report, str(path), args.json)

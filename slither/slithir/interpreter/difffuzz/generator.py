@@ -7,6 +7,7 @@ whose side effects record the evaluation order in the `trace` state variable.
 """
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 UNSIGNED = [f"uint{bits}" for bits in (8, 16, 32, 64, 128, 256)]
@@ -39,6 +40,10 @@ class GeneratorOptions:
     calls_in_expressions: bool = True
     side_effects_in_short_circuit: bool = True
     max_depth: int = 3
+    # Control flow and aliasing that stress the SSA form: while and do-while loops, locals
+    # declared without value in loops, storage pointers assigned on some paths, storage pointer
+    # parameters, named returns and early returns
+    ssa_stress: bool = False
 
 
 @dataclass
@@ -481,6 +486,77 @@ class ProgramGenerator:
         name, param, _ = self.rng.choice(self.helpers)
         return [f"{name}({self.expr(param, scope, depth)});"]
 
+    # SSA stress ---------------------------------------------------------------------------
+
+    def while_loop(self, scope: Scope, depth: int) -> list[str]:
+        counter = self.fresh("w")
+        bound = self.rng.randint(0, 3)
+        inner = Scope([*scope.locals], scope.in_unchecked, True)
+        body = self.nested(inner, depth, self.rng.randint(1, 2))
+        if self.rng.random() < 0.5:
+            return [
+                f"uint256 {counter} = {bound};",
+                f"while ({counter} > 0) {{",
+                f"    {counter}--;",
+                *body,
+                "}",
+            ]
+        return [
+            f"uint256 {counter} = 0;",
+            "do {",
+            f"    {counter}++;",
+            *body,
+            f"}} while ({counter} < {bound});",
+        ]
+
+    def fresh_in_loop(self, scope: Scope, depth: int) -> list[str]:
+        """Locals declared without value are zero again in each iteration."""
+        index = self.fresh("i")
+        value = self.fresh("z")
+        array = self.fresh("za")
+        t = self.rng.choice(UNSIGNED)
+        inner = Scope([*scope.locals, (index, "uint256")], scope.in_unchecked, True)
+        return [
+            f"for (uint256 {index} = 0; {index} < {self.rng.randint(1, 3)}; {index}++) {{",
+            f"    {t} {value};",
+            f"    uint256[3] memory {array};",
+            f"    if {self.paren(self.bool_expr(inner, 1))} {{ {value} = {self.expr(t, inner, 1)}; }}",
+            f"    {array}[{index} % 3] = {index} + 1;",
+            f"    trace = (trace % 1000) * 7 + uint256({value}) % 1000 + {array}[0] + {array}[1] * 2;",
+            "}",
+        ]
+
+    def pointer_switch(self, scope: Scope, depth: int) -> list[str]:
+        """A storage pointer that refers to one of two locations, depending on the path."""
+        pointer = self.fresh("q")
+        copy = self.fresh("qv")
+        name, t = self.rng.choice(self.struct_members)
+        key = self.typed(self.expr("uint8", scope, 1), "uint8")
+        lines = [
+            f"Rec storage {pointer} = recs[{key}];",
+            f"if {self.paren(self.bool_expr(scope, 1))} {{ {pointer} = rec; }}",
+            f"{pointer}.{name} = {self.expr(t, scope, depth)};",
+            f"{t} {copy} = {pointer}.{name};",
+        ]
+        scope.locals.append((copy, t))
+        return lines
+
+    def pointer_call(self, scope: Scope, depth: int) -> list[str]:
+        t = self.struct_members[0][1]
+        value = self.typed(self.expr(t, scope, depth), t)
+        target = "rec" if self.rng.random() < 0.5 else f"recs[{self.rng.randint(0, 3)}]"
+        return [f"setRec({target}, {value});"]
+
+    def ssa_statements(self) -> list[tuple[Callable[[Scope, int], list[str]], int]]:
+        if not self.options.ssa_stress:
+            return []
+        return [
+            (self.while_loop, 1),
+            (self.fresh_in_loop, 1),
+            (self.pointer_switch, 1),
+            (self.pointer_call, 1),
+        ]
+
     def statement(self, scope: Scope, depth: int) -> list[str]:
         if depth <= 0:
             return self.assignment(scope, 1)
@@ -499,6 +575,7 @@ class ProgramGenerator:
             (self.memory_array, 1),
             (self.hashing, 1),
             (self.external_call, 1),
+            *self.ssa_statements(),
         ]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
@@ -567,18 +644,48 @@ class ProgramGenerator:
     def function(self, index: int) -> list[str]:
         params = [(self.fresh("a"), self.value_type()) for _ in range(self.rng.randint(0, 3))]
         returns = [self.value_type() for _ in range(self.rng.randint(0, 2))]
-        scope = Scope(list(params))
+        named = self.options.ssa_stress and returns and self.rng.random() < 0.5
+        outputs = [(self.fresh("r"), t) for t in returns] if named else []
+        scope = Scope(list(params) + outputs)
         body: list[str] = []
-        for _ in range(self.rng.randint(2, 6)):
+        statements = self.rng.randint(2, 6)
+        early = self.rng.randrange(statements) if self.options.ssa_stress else -1
+        for position in range(statements):
             body += self.statement(scope, self.options.max_depth)
-        if returns:
-            values = ", ".join(self.expr(t, scope, 2) for t in returns)
-            body.append(f"return ({values});" if len(returns) > 1 else f"return {values};")
+            if position == early:
+                body += self.early_return(scope, returns, [name for name, _ in outputs])
+        if returns and not named:
+            body.append(self.return_statement(scope, returns))
         signature = ", ".join(f"{t} {name}" for name, t in params)
         modifier = f" tick({self.rng.randint(1, 9)})" if self.rng.random() < 0.3 else ""
-        result = f" returns ({', '.join(returns)})" if returns else ""
+        declared = [f"{t} {name}" for name, t in outputs] if named else returns
+        result = f" returns ({', '.join(declared)})" if returns else ""
         header = f"function f{index}({signature}) public{modifier}{result} {{"
         return [header, *["    " + line for line in body], "}"]
+
+    def return_statement(self, scope: Scope, returns: list[str]) -> str:
+        values = ", ".join(self.expr(t, scope, 2) for t in returns)
+        return f"return ({values});" if len(returns) > 1 else f"return {values};"
+
+    def early_return(self, scope: Scope, returns: list[str], outputs: list[str]) -> list[str]:
+        if outputs:
+            statement = f"return ({', '.join(outputs)});"
+        elif returns:
+            statement = self.return_statement(scope, returns)
+        else:
+            statement = "return;"
+        return [f"if {self.paren(self.bool_expr(scope, 1))} {{ {statement} }}"]
+
+    def pointer_helper(self) -> list[str]:
+        if not self.options.ssa_stress:
+            return []
+        name, t = self.struct_members[0]
+        return [
+            f"function setRec(Rec storage target, {t} value) internal {{",
+            f"    target.{name} = value;",
+            "    trace = trace * 17 + 1;",
+            "}",
+        ]
 
     def base_contract(self) -> list[str]:
         if self.version < (0, 6, 0):
@@ -620,6 +727,7 @@ class ProgramGenerator:
             "}",
         ]
         self.helpers.append(("hb", "uint8", "bool"))
+        members += self.pointer_helper()
         constructor_scope = Scope()
         visibility = " public" if self.version < (0, 7, 0) else ""
         members.append(f"constructor(){visibility} {{")

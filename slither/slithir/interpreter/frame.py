@@ -15,6 +15,7 @@ from slither.slithir.interpreter.values import (
     StorageRef,
     StructValue,
     Value,
+    copy_memory,
     default_value,
 )
 from slither.slithir.interpreter.conversions import coerce
@@ -55,10 +56,18 @@ def to_memory_value(storage: Storage, value: Value, target: Type | None) -> Valu
 class MemoryLocation:
     """An element of a memory array or a member of a memory struct."""
 
-    def __init__(self, storage: Storage, container: ArrayValue | StructValue, key: int | str):
+    def __init__(
+        self,
+        storage: Storage,
+        container: ArrayValue | StructValue,
+        key: int | str,
+        copies: bool = False,
+    ) -> None:
         self.storage = storage
         self.container = container
         self.key = key
+        # Vyper copies the values it stores in an element or a member
+        self.copies = copies
 
     def element_type(self) -> Type:
         if isinstance(self.container, ArrayValue):
@@ -77,6 +86,8 @@ class MemoryLocation:
 
     def store(self, value: Value) -> None:
         value = to_memory_value(self.storage, value, self.element_type())
+        if self.copies:
+            value = copy_memory(value)
         if isinstance(self.container, ArrayValue) and isinstance(self.key, int):
             self.container.items[self.key] = value
         elif isinstance(self.container, StructValue):
@@ -126,9 +137,11 @@ class StorageByteLocation:
 class LengthLocation:
     """`x.length`; writable for storage dynamic arrays and bytes."""
 
-    def __init__(self, storage: Storage, target: Value) -> None:
+    def __init__(self, storage: Storage, target: Value, bound: int | None = None) -> None:
         self.storage = storage
         self.target = target
+        # The bound of a Vyper DynArray, whose length in memory can be assigned
+        self.bound = bound
 
     def load(self) -> Value:
         target = self.target
@@ -143,9 +156,18 @@ class LengthLocation:
         raise Unsupported(f"no length for {target!r}")
 
     def store(self, value: Value) -> None:
-        if not isinstance(self.target, StorageRef) or not isinstance(value, int):
+        target = self.target
+        if isinstance(target, ArrayValue) and self.bound is not None and isinstance(value, int):
+            if not 0 <= value <= self.bound:
+                raise Panic(PanicCodes.OUT_OF_BOUNDS)
+            target.items[value:] = []
+            target.items += [
+                default_value(target.elem_type) for _ in range(value - len(target.items))
+            ]
+            return
+        if not isinstance(target, StorageRef) or not isinstance(value, int):
             raise Unsupported("only storage lengths can be assigned")
-        self.storage.set_length(self.target, value)
+        self.storage.set_length(target, value)
 
     def delete(self) -> None:
         raise InterpreterError("cannot delete a length")
@@ -189,6 +211,7 @@ class Frame:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
+        ssa: bool = False,
     ) -> None:
         self.function = function
         self.instance = instance
@@ -202,6 +225,11 @@ class Frame:
         self.base_constructor_args: dict[object, list[Value]] | None = None
         # The decoded revert data a catch clause binds (set when the try call reverted)
         self.caught: Value | None = None
+        # SSA mode: run irs_ssa, with a value for each SSA version (see interpreter.ssa)
+        self.ssa = ssa
+        self.vyper = function.compilation_unit.is_vyper
+        self.versions: dict[tuple[object, str, int], Value] = {}
+        self.arguments: dict[object, Value] = {}
 
     @property
     def storage(self) -> Storage:
