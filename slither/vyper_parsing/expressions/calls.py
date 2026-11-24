@@ -289,7 +289,9 @@ def _builtin_as_wei_value(node: Call, ctx: ExpressionContext) -> Expression:
     if not isinstance(unit_node, Str) or unit_node.value not in _WEI_DENOMINATIONS:
         raise ParsingError(f"Unknown denomination at {unit_node.src}")
     amount = parse_expression(node.args[0], ctx)
-    factor = uint_literal(10 ** _WEI_DENOMINATIONS[unit_node.value])
+    exponent = uint_literal(_WEI_DENOMINATIONS[unit_node.value])
+    factor = BinaryOperation(uint_literal(10), exponent, BinaryOperationType.POWER)
+    factor.set_offset(unit_node.src, ctx.compilation_unit)
     return BinaryOperation(amount, factor, BinaryOperationType.MULTIPLICATION)
 
 
