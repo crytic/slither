@@ -10,8 +10,8 @@ import pstats
 import sys
 import traceback
 from importlib import metadata
-from typing import Any
-from collections.abc import Sequence
+from typing import Any, TypeVar
+from collections.abc import Iterable, Sequence
 
 from crytic_compile import cryticparser, CryticCompile, is_supported
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
@@ -189,6 +189,37 @@ def _process(
 ###################################################################################
 
 
+_PluginClass = TypeVar("_PluginClass", AbstractDetector, AbstractPrinter)
+
+
+def _checked_plugin_classes(
+    entry_point: metadata.EntryPoint, classes: Iterable[object], base: type[_PluginClass]
+) -> list[type[_PluginClass]]:
+    """Check that a plugin returned subclasses of base (a list, a tuple, ...)"""
+    checked: list[type[_PluginClass]] = []
+    for cls in classes:
+        if not (isinstance(cls, type) and issubclass(cls, base)):
+            raise ValueError(
+                f"Error when loading plugin {entry_point}, {cls} is not a {base.__name__}"
+            )
+        checked.append(cls)
+    return checked
+
+
+def _plugin_detectors_and_printers() -> tuple[
+    list[type[AbstractDetector]], list[type[AbstractPrinter]]
+]:
+    """Detectors and printers of the installed plugins (slither_analyzer.plugin entry points)"""
+    detectors: list[type[AbstractDetector]] = []
+    printers: list[type[AbstractPrinter]] = []
+    for entry_point in metadata.entry_points(group="slither_analyzer.plugin"):
+        make_plugin = entry_point.load()
+        plugin_detectors, plugin_printers = make_plugin()
+        detectors += _checked_plugin_classes(entry_point, plugin_detectors, AbstractDetector)
+        printers += _checked_plugin_classes(entry_point, plugin_printers, AbstractPrinter)
+    return detectors, printers
+
+
 def get_detectors_and_printers() -> tuple[
     list[type[AbstractDetector]], list[type[AbstractPrinter]]
 ]:
@@ -198,27 +229,9 @@ def get_detectors_and_printers() -> tuple[
     printers_: list[object] = [getattr(all_printers, name) for name in dir(all_printers)]
     printers = [p for p in printers_ if isinstance(p, type) and issubclass(p, AbstractPrinter)]
 
-    # Handle plugins!
-    entry_points = metadata.entry_points(group="slither_analyzer.plugin")
-
-    for entry_point in entry_points:
-        make_plugin = entry_point.load()
-
-        plugin_detectors, plugin_printers = make_plugin()
-
-        detector = None
-        if not all(issubclass(detector, AbstractDetector) for detector in plugin_detectors):
-            raise ValueError(
-                f"Error when loading plugin {entry_point}, {detector} is not a detector"
-            )
-        printer = None
-        if not all(issubclass(printer, AbstractPrinter) for printer in plugin_printers):
-            raise ValueError(f"Error when loading plugin {entry_point}, {printer} is not a printer")
-
-        # We convert those to lists in case someone returns a tuple
-        # (the filters are always true after the checks above, they only narrow the types)
-        detectors += [d for d in plugin_detectors if issubclass(d, AbstractDetector)]
-        printers += [p for p in plugin_printers if issubclass(p, AbstractPrinter)]
+    plugin_detectors, plugin_printers = _plugin_detectors_and_printers()
+    detectors += plugin_detectors
+    printers += plugin_printers
 
     return detectors, printers
 
@@ -312,9 +325,72 @@ def choose_printers(
 
 def parse_filter_paths(args: argparse.Namespace, filter_path: bool) -> list[str]:
     paths: object = args.filter_paths if filter_path else args.include_paths
-    if isinstance(paths, str) and paths != "":
-        return paths.split(",")
-    return []
+    if paths is None or paths == "":
+        return []
+    if not isinstance(paths, str):
+        option = "filter_paths" if filter_path else "include_paths"
+        raise ValueError(f"{option} must be a comma-separated string of paths, not {paths!r}")
+    return paths.split(",")
+
+
+def _add_debug_and_analysis_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the top-level flags: debugging (mostly hidden), analysis options and timing"""
+    # debugger command
+    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
+
+    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
+
+    parser.add_argument(
+        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
+    )
+
+    parser.add_argument(
+        "--list-detectors-json",
+        help=argparse.SUPPRESS,
+        action=ListDetectorsJson,
+        nargs=0,
+        default=False,
+    )
+
+    parser.add_argument(
+        "--legacy-ast",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["legacy_ast"],
+    )
+
+    parser.add_argument(
+        "--context-insensitive-data-dependency",
+        help="Use the faster context- and field-insensitive data dependency analysis",
+        action="store_true",
+        default=defaults_flag_in_config["context_insensitive_data_dependency"],
+    )
+
+    parser.add_argument(
+        "--skip-assembly",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["skip_assembly"],
+    )
+
+    parser.add_argument(
+        "--perf",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--timing",
+        help="Print phase-level timing breakdown",
+        action="store_true",
+        default=False,
+    )
+
+    # Disable the throw/catch on partial analyses
+    parser.add_argument(
+        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
+    )
 
 
 def parse_args(
@@ -661,62 +737,7 @@ def parse_args(
         default=defaults_flag_in_config["include_paths"],
     )
 
-    # debugger command
-    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
-
-    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
-
-    parser.add_argument(
-        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
-    )
-
-    parser.add_argument(
-        "--list-detectors-json",
-        help=argparse.SUPPRESS,
-        action=ListDetectorsJson,
-        nargs=0,
-        default=False,
-    )
-
-    parser.add_argument(
-        "--legacy-ast",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["legacy_ast"],
-    )
-
-    parser.add_argument(
-        "--context-insensitive-data-dependency",
-        help="Use the faster context- and field-insensitive data dependency analysis",
-        action="store_true",
-        default=defaults_flag_in_config["context_insensitive_data_dependency"],
-    )
-
-    parser.add_argument(
-        "--skip-assembly",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["skip_assembly"],
-    )
-
-    parser.add_argument(
-        "--perf",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=False,
-    )
-
-    parser.add_argument(
-        "--timing",
-        help="Print phase-level timing breakdown",
-        action="store_true",
-        default=False,
-    )
-
-    # Disable the throw/catch on partial analyses
-    parser.add_argument(
-        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
-    )
+    _add_debug_and_analysis_arguments(parser)
 
     if len(sys.argv) == 1:
         parser.print_help(sys.stderr)
@@ -825,6 +846,65 @@ def main() -> None:
     detectors, printers = get_detectors_and_printers()
 
     main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+
+
+def _add_json_results(
+    json_results: dict[str, Any],
+    args: argparse.Namespace,
+    slither_instances: list[Slither],
+    results_detectors: list[dict[str, Any]],
+    results_printers: list[JsonDict],
+) -> None:
+    """Add the results of the --json-types selected by the user to the JSON output"""
+    # Add our compilation information to JSON (SlithIR text is loaded without compilation)
+    if "compilations" in args.json_types:
+        json_results["compilations"] = [
+            generate_standard_export(slither_instance.crytic_compile)
+            for slither_instance in slither_instances
+            if slither_instance.crytic_compile is not None
+        ]
+
+    # Add our detector results to JSON if desired.
+    if results_detectors and "detectors" in args.json_types:
+        json_results["detectors"] = results_detectors
+
+    # Add our printer results to JSON if desired.
+    if results_printers and "printers" in args.json_types:
+        json_results["printers"] = results_printers
+
+    _add_json_listings(json_results, args)
+
+
+def _add_json_listings(json_results: dict[str, Any], args: argparse.Namespace) -> None:
+    """Add the lists of detectors and printers and the timing data, if selected"""
+    # Add our detector types to JSON
+    if "list-detectors" in args.json_types:
+        detectors, _ = get_detectors_and_printers()
+        json_results["list-detectors"] = output_detectors_json(detectors)
+
+    # Add our detector types to JSON
+    if "list-printers" in args.json_types:
+        _, printers = get_detectors_and_printers()
+        json_results["list-printers"] = output_printers_json(printers)
+
+    # Add timing data to JSON if requested
+    if "timing" in args.json_types and args.timing:
+        from slither.utils.timing import PhaseTimer
+
+        json_results["timing"] = PhaseTimer.get().report()
+
+
+def _fail_on_detection(fail_on: FailOnLevel, results_detectors: list[dict[str, Any]]) -> bool:
+    """Whether the detector results reach the --fail-on level"""
+    if fail_on is FailOnLevel.HIGH:
+        return any(result["impact"] == "High" for result in results_detectors)
+    if fail_on is FailOnLevel.MEDIUM:
+        return any(result["impact"] in ["Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.LOW:
+        return any(result["impact"] in ["Low", "Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.PEDANTIC:
+        return bool(results_detectors)
+    return False
 
 
 def main_impl(
@@ -959,39 +1039,9 @@ def main_impl(
 
         # Determine if we are outputting JSON
         if outputting_json or outputting_zip or outputting_sarif:
-            # Add our compilation information to JSON
-            if "compilations" in args.json_types:
-                compilation_results = []
-                for slither_instance in slither_instances:
-                    assert slither_instance.crytic_compile
-                    compilation_results.append(
-                        generate_standard_export(slither_instance.crytic_compile)
-                    )
-                json_results["compilations"] = compilation_results
-
-            # Add our detector results to JSON if desired.
-            if results_detectors and "detectors" in args.json_types:
-                json_results["detectors"] = results_detectors
-
-            # Add our printer results to JSON if desired.
-            if results_printers and "printers" in args.json_types:
-                json_results["printers"] = results_printers
-
-            # Add our detector types to JSON
-            if "list-detectors" in args.json_types:
-                detectors, _ = get_detectors_and_printers()
-                json_results["list-detectors"] = output_detectors_json(detectors)
-
-            # Add our detector types to JSON
-            if "list-printers" in args.json_types:
-                _, printers = get_detectors_and_printers()
-                json_results["list-printers"] = output_printers_json(printers)
-
-            # Add timing data to JSON if requested
-            if "timing" in args.json_types and args.timing:
-                from slither.utils.timing import PhaseTimer
-
-                json_results["timing"] = PhaseTimer.get().report()
+            _add_json_results(
+                json_results, args, slither_instances, results_detectors, results_printers
+            )
 
         # Output our results to markdown if we wish to compile a checklist.
         if args.checklist:
@@ -1053,21 +1103,7 @@ def main_impl(
         if not outputting_json_stdout:
             print("\n" + PhaseTimer.get().report_text())
 
-    fail_on = FailOnLevel(args.fail_on)
-    if fail_on == FailOnLevel.HIGH:
-        fail_on_detection = any(result["impact"] == "High" for result in results_detectors)
-    elif fail_on == FailOnLevel.MEDIUM:
-        fail_on_detection = any(
-            result["impact"] in ["Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.LOW:
-        fail_on_detection = any(
-            result["impact"] in ["Low", "Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.PEDANTIC:
-        fail_on_detection = bool(results_detectors)
-    else:
-        fail_on_detection = False
+    fail_on_detection = _fail_on_detection(FailOnLevel(args.fail_on), results_detectors)
 
     # Exit with them appropriate status code
     if (output_error is not None and output_error != "") or fail_on_detection:

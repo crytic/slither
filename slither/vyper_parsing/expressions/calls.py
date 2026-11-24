@@ -5,10 +5,12 @@ constructors, and builtins.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from typing import TypeGuard
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.enum import Enum
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -24,15 +26,18 @@ from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.solidity_types.elementary_type import ElementaryType, MaxValues, MinValues
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import ParsingError
 from slither.utils.function import get_function_id
 from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,
     Call,
+    DeclRef,
     ExtCall,
     Int,
     Name,
+    NameConstant,
     Str,
     Tuple,
 )
@@ -47,9 +52,6 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     value_type,
 )
 from slither.vyper_parsing.type_parsing import parse_annotation
-
-# Keyword arguments of external calls that are call options, not arguments
-_CALL_OPTIONS = ("value", "gas", "skip_contract_check", "default_return_value")
 
 _WEI_DENOMINATIONS = {
     "wei": 0,
@@ -120,37 +122,48 @@ def _returns_string(function: Function) -> str:
 
 def _internal_function(func: Attribute, ctx: ExpressionContext) -> FunctionContract | None:
     """The function of ctx.contract called by ``self.f`` or ``module.f``."""
-    decl = func.vy_type.decl if func.vy_type is not None else None
-    if decl is not None and decl.source_id >= 0:
+    decl = _declaration_ref(func)
+    if decl is not None:
         return ctx.module.unit.function_in(ctx.contract, decl)
     if not isinstance(func.value, Name):
         return None
-    module = ctx.module if func.value.id == "self" else ctx.module.find_module(func.value.id)
+    return _internal_function_by_name(func.value.id, func.attr, ctx)
+
+
+def _internal_function_by_name(
+    receiver: str, name: str, ctx: ExpressionContext
+) -> FunctionContract | None:
+    """The function name of the module receiver (``self`` or an import alias)."""
+    module = ctx.module if receiver == "self" else ctx.module.find_module(receiver)
     if module is None:
         return None
     declarer = module.underlying_contract
     return next(
-        (
-            f
-            for f in ctx.contract.functions
-            if f.name == func.attr and f.contract_declarer == declarer
-        ),
+        (f for f in ctx.contract.functions if f.name == name and f.contract_declarer == declarer),
         None,
     )
 
 
 def _interface_function(func: Attribute, arity: int, ctx: ExpressionContext) -> Function | None:
     """The function, taking arity arguments, of the interface called by an external call."""
-    decl = func.vy_type.decl if func.vy_type is not None else None
-    if decl is not None and decl.source_id >= 0:
+    decl = _declaration_ref(func)
+    if decl is not None:
         return ctx.module.unit.declared_function(decl, arity=arity)
     receiver_type = value_type(func.value, ctx)
-    if not isinstance(receiver_type, UserDefinedType) or not isinstance(
-        receiver_type.type, Contract
-    ):
+    interface = receiver_type.type if isinstance(receiver_type, UserDefinedType) else None
+    if not isinstance(interface, Contract):
         return None
-    candidates = [f for f in receiver_type.type.functions if f.name == func.attr]
-    return next((f for f in candidates if len(f.parameters) == arity), None)
+    return next((f for f in interface.functions if _takes(f, func.attr, arity)), None)
+
+
+def _takes(function: Function, name: str, arity: int) -> bool:
+    return function.name == name and len(function.parameters) == arity
+
+
+def _declaration_ref(func: Attribute) -> DeclRef | None:
+    """The definition of the called function, unless it is bundled with the compiler."""
+    decl = func.vy_type.decl if func.vy_type is not None else None
+    return decl if decl is not None and decl.source_id >= 0 else None
 
 
 def _internal_call(node: Call, ctx: ExpressionContext) -> Expression:
@@ -220,25 +233,31 @@ def _ordered_by_names(
     return values
 
 
+def _fields(declaration: Structure | Event | CustomError) -> tuple[list[str], str]:
+    """Names of the fields a constructor call of declaration sets, and what declaration is."""
+    if isinstance(declaration, Structure):
+        return _names(declaration.elems_ordered), "struct"
+    if isinstance(declaration, Event):
+        return _names(declaration.elems), "event"
+    # `raise E(...)`: lowered to a custom revert
+    return _names(declaration.parameters), "error"
+
+
+def _names(variables: Sequence[Variable]) -> list[str]:
+    return [v.name for v in variables if v.name is not None]
+
+
 def _type_call(node: Call, declaration: TypeDeclaration, ctx: ExpressionContext) -> Expression:
     if isinstance(declaration, Contract):
         if len(node.args) != 1:
             raise ParsingError(f"Interface conversion takes one argument at {node.src}")
         return TypeConversion(parse_expression(node.args[0], ctx), UserDefinedType(declaration))
-    if isinstance(declaration, Structure):
-        names = [e.name for e in declaration.elems_ordered if e.name is not None]
-        values = _ordered_by_names(node, names, ctx, "struct")
-        return CallExpression(Identifier(declaration), values, str(UserDefinedType(declaration)))
-    if isinstance(declaration, Event):
-        names = [e.name for e in declaration.elems if e.name is not None]
-        values = _ordered_by_names(node, names, ctx, "event")
-        return CallExpression(Identifier(declaration), values, "tuple()")
-    if isinstance(declaration, CustomError):
-        # `raise E(...)`: lowered to a custom revert
-        names = [p.name for p in declaration.parameters if p.name is not None]
-        values = _ordered_by_names(node, names, ctx, "error")
-        return CallExpression(Identifier(declaration), values, "tuple()")
-    raise ParsingError(f"Unsupported call of {declaration.name} at {node.src}")
+    if isinstance(declaration, Enum):
+        raise ParsingError(f"Unsupported call of {declaration.name} at {node.src}")
+    names, what = _fields(declaration)
+    values = _ordered_by_names(node, names, ctx, what)
+    returns = str(UserDefinedType(declaration)) if isinstance(declaration, Structure) else "tuple()"
+    return CallExpression(Identifier(declaration), values, returns)
 
 
 # endregion
@@ -362,8 +381,6 @@ def _raw_call_type(node: Call) -> str:
 
 
 def _is_true(node: ASTNode | None) -> bool:
-    from slither.vyper_parsing.ast.types import NameConstant
-
     return isinstance(node, NameConstant) and node.value
 
 
@@ -402,12 +419,20 @@ def _builtin_call(name: str, node: Call, ctx: ExpressionContext) -> Expression:
 # endregion
 
 
+def _is_builtin(func: ASTNode, ctx: ExpressionContext) -> TypeGuard[Name]:
+    """True when func names a builtin: not a local variable, a type, an event or an error."""
+    if not isinstance(func, Name):
+        return False
+    if func.vy_type is not None and func.vy_type.typeclass != "builtin_function":
+        return False
+    return ctx.find_local(func.id, func.decl) is None and type_declaration(func, ctx) is None
+
+
 def parse_call(node: Call, ctx: ExpressionContext) -> Expression:
     func = node.func
     func_type = func.vy_type
-    if isinstance(func, Name) and (func_type is None or func_type.typeclass == "builtin_function"):
-        if ctx.find_local(func.id, func.decl) is None and type_declaration(func, ctx) is None:
-            return _builtin_call(func.id, node, ctx)
+    if _is_builtin(func, ctx):
+        return _builtin_call(func.id, node, ctx)
     if func_type is not None and func_type.typeclass == "contract_function":
         return _internal_call(node, ctx)
     if func_type is not None and func_type.typeclass == "member_function":

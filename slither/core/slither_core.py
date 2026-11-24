@@ -37,6 +37,19 @@ def _relative_path_format(path: str) -> str:
     return path.split("..")[-1].strip(".").strip("/")
 
 
+def _next_line_ignored_detectors(line_text: bytes | None) -> list[str]:
+    """The detectors a slither-disable-next-line comment on line_text ignores"""
+    if line_text is None or line_text == b"":
+        return []
+    match = re.findall(
+        r"^\s*//\s*slither-disable-next-line\s*([a-zA-Z0-9_,-]*)",
+        line_text.decode("utf8"),
+    )
+    if not match:
+        return []
+    return [d.strip() for d in match[0].split(",") if d.strip()]
+
+
 class SlitherCore(Context):
     """
     Slither static analyzer
@@ -478,23 +491,24 @@ class SlitherCore(Context):
                     return True
 
             # Check for next-line matchers.
-            ignore_line_index = min(lines) - 1
-            ignore_line_text = crytic_compile.get_code_from_line(file, ignore_line_index)
-            if ignore_line_text is not None and ignore_line_text != b"":
-                match = re.findall(
-                    r"^\s*//\s*slither-disable-next-line\s*([a-zA-Z0-9_,-]*)",
-                    ignore_line_text.decode("utf8"),
-                )
-                if match:
-                    ignored = [d.strip() for d in match[0].split(",") if d.strip()]
-                    if ignored and ("all" in ignored or any(r["check"] == c for c in ignored)):
-                        # Mark this next-line comment as used
-                        for det in ignored:
-                            if det == r["check"] or det == "all":
-                                self._used_ignore_comments.add((file, ignore_line_index, det))
-                        return True
+            if self._has_next_line_ignore(crytic_compile, file, min(lines) - 1, r["check"]):
+                return True
 
         return False
+
+    def _has_next_line_ignore(
+        self, crytic_compile: CryticCompile, file: str, line_index: int, check: str
+    ) -> bool:
+        """True if line_index holds a slither-disable-next-line comment ignoring check.
+        Also tracks the detectors of the comment that were used."""
+        ignored = _next_line_ignored_detectors(crytic_compile.get_code_from_line(file, line_index))
+        if "all" not in ignored and check not in ignored:
+            return False
+        # Mark this next-line comment as used
+        for det in ignored:
+            if det == check or det == "all":
+                self._used_ignore_comments.add((file, line_index, det))
+        return True
 
     def valid_result(self, r: dict[str, Any]) -> bool:
         """

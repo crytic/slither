@@ -1,6 +1,7 @@
 from slither.slithir.operations import Binary, BinaryType
 from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
-from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator, source_of
+from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
+from slither.utils.source_mapping import source_of
 
 logical_operators = [
     BinaryType.OROR,

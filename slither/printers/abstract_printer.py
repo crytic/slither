@@ -9,22 +9,10 @@ from slither.utils.output import SupportedOutput
 if TYPE_CHECKING:
     from slither import Slither
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.core.source_mapping.source_mapping import Source, SourceMapping
 
 
 class IncorrectPrinterInitialization(Exception):
     pass
-
-
-def source_of(obj: "SourceMapping") -> "Source":
-    """Return the source mapping of a parsed object.
-
-    Every object printers iterate over (contracts, functions, nodes, variables, ...) gets its
-    source mapping during parsing, so a missing one is an internal error.
-    """
-    if obj.source_mapping is None:
-        raise ValueError(f"{obj} has no source mapping")
-    return obj.source_mapping
 
 
 class AbstractPrinter(metaclass=abc.ABCMeta):

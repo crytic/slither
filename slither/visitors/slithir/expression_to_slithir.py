@@ -9,8 +9,6 @@ from slither.core.declarations import (
     SolidityVariableComposed,
     SolidityFunction,
     Contract,
-    EnumContract,
-    EnumTopLevel,
     Enum,
     SolidityImportPlaceHolder,
     Import,
@@ -74,7 +72,7 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
-from slither.visitors.expression.constants_folding import ConstantFolding
+from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -173,34 +171,6 @@ def convert_assignment(
     raise SlithIRError("Missing type during assignment conversion")
 
 
-def _is_literal_expression(expression: Expression) -> bool:
-    """True for expressions built only from number literals (Solidity rational constants)."""
-    if isinstance(expression, Literal):
-        return str(expression.type) not in ("bool", "string")
-    if isinstance(expression, UnaryOperation):
-        return _is_literal_expression(expression.expression)
-    if isinstance(expression, BinaryOperation):
-        return all(_is_literal_expression(e) for e in expression.expressions)
-    if isinstance(expression, TupleExpression):
-        if len(expression.expressions) != 1:
-            return False
-        first = expression.expressions[0]
-        return first is not None and _is_literal_expression(first)
-    return False
-
-
-def _literal_subexpressions(expression: Expression) -> list[Expression]:
-    """All the expressions of a literal-only expression tree."""
-    found: list[Expression] = [expression]
-    if isinstance(expression, UnaryOperation):
-        found += _literal_subexpressions(expression.expression)
-    elif isinstance(expression, BinaryOperation | TupleExpression):
-        for sub in expression.expressions:
-            if sub is not None:
-                found += _literal_subexpressions(sub)
-    return found
-
-
 # Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
 # the constant folder uses Python's floored modulo while Solidity truncates.
 _FOLDED_LITERAL_OPERATIONS = (
@@ -210,6 +180,39 @@ _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.DIVISION,
     BinaryOperationType.POWER,
 )
+
+
+def _foldable_operands(expression: Expression) -> list[Expression | None] | None:
+    """The operands of an operation folded on literals, None for any other expression."""
+    if isinstance(expression, UnaryOperation):
+        is_folded = expression.type is UnaryOperationType.MINUS_PRE
+        return [expression.expression] if is_folded else None
+    if isinstance(expression, BinaryOperation):
+        is_folded = expression.type in _FOLDED_LITERAL_OPERATIONS
+        return list(expression.expressions) if is_folded else None
+    if isinstance(expression, TupleExpression):
+        return list(expression.expressions) if len(expression.expressions) == 1 else None
+    return None
+
+
+def _is_literal_expression(expression: Expression) -> bool:
+    """True for a Solidity rational constant: number literals combined only by the folded
+    operations (an operand such as `-5 % 3` or `~5` is computed by the IR instead)."""
+    if isinstance(expression, Literal):
+        return str(expression.type) not in ("bool", "string")
+    operands = _foldable_operands(expression)
+    return operands is not None and all(
+        operand is not None and _is_literal_expression(operand) for operand in operands
+    )
+
+
+def _literal_subexpressions(expression: Expression) -> list[Expression]:
+    """All the expressions of a literal-only expression tree."""
+    found: list[Expression] = [expression]
+    for operand in _foldable_operands(expression) or []:
+        if operand is not None:
+            found += _literal_subexpressions(operand)
+    return found
 
 
 def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
@@ -224,20 +227,29 @@ def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Co
 def _literal_text(expression: Expression) -> str:
     """The literals of a literal-only expression as written (`1 ether + 10`)."""
     if isinstance(expression, Literal):
-        value = str(expression.value)
         subdenomination = expression.subdenomination
         if subdenomination is not None and subdenomination != "":
-            return f"{value} {subdenomination}"
-        return value
+            return f"{expression.value} {subdenomination}"
+        return str(expression.value)
     if isinstance(expression, UnaryOperation):
         return f"{expression.type}{_literal_text(expression.expression)}"
     if isinstance(expression, BinaryOperation):
         left, right = expression.expressions
         return f"{_literal_text(left)} {expression.type} {_literal_text(right)}"
-    if isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
-        inner = expression.expressions[0]
-        return f"({_literal_text(inner)})" if inner is not None else "()"
+    if isinstance(expression, TupleExpression):
+        # A literal-only tuple has a single component
+        [inner] = expression.expressions
+        assert inner is not None
+        return f"({_literal_text(inner)})"
     return str(expression)
+
+
+def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
+    """True if assigning earlier_targets may change value: the same variable, or a reference
+    (which may point to what a target writes)"""
+    if value is None or all(target is None for target in earlier_targets):
+        return False
+    return isinstance(value, ReferenceVariable) or any(t is value for t in earlier_targets)
 
 
 class ExpressionToSlithIR(ExpressionVisitor):
@@ -277,10 +289,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         values = list(right)
         for idx in range(1, len(values)):
             value = values[idx]
-            earlier = [target for target in left[:idx] if target is not None]
-            if not earlier or value is None:
-                continue
-            if isinstance(value, ReferenceVariable) or any(t is value for t in earlier):
+            if _may_be_overwritten(value, left[:idx]):
                 snapshot = TemporaryVariable(self._node)
                 operation = Assignment(snapshot, value, value.type)
                 operation.set_expression(expression)
@@ -288,30 +297,28 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 values[idx] = snapshot
         return values
 
+    def _convert_unbox_assignment(
+        self, left: list[Any], right: list[Any], expression: AssignmentOperation
+    ) -> None:
+        """`(a, b) = (x, y)`: one assignment per component"""
+        assert len(left) == len(right)
+        right = self._snapshot_tuple_components(left, right, expression)
+        return_type = expression.expression_return_type
+        if not expression.type or return_type is None or return_type == "":
+            return
+        for target, value in zip(left, right, strict=True):
+            if target is not None:
+                operation = convert_assignment(target, value, expression.type, return_type)
+                operation.set_expression(expression)
+                self._result.append(operation)
+
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         operation: Operation
         if isinstance(left, list):  # tuple expression:
             if isinstance(right, list):  # unbox assignment
-                assert len(left) == len(right)
-                right = self._snapshot_tuple_components(left, right, expression)
-                for idx, _ in enumerate(left):
-                    expression_return_type = expression.expression_return_type
-                    if (
-                        left[idx] is not None
-                        and expression.type
-                        and expression_return_type is not None
-                        and expression_return_type != ""
-                    ):
-                        operation = convert_assignment(
-                            left[idx],
-                            right[idx],
-                            expression.type,
-                            expression_return_type,
-                        )
-                        operation.set_expression(expression)
-                        self._result.append(operation)
+                self._convert_unbox_assignment(left, right, expression)
                 set_val(expression, None)
             else:
                 assert isinstance(right, TupleVariable)
@@ -396,11 +403,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
 
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
-        if (
-            self._folds_literal_arithmetic
-            and expression.type in _FOLDED_LITERAL_OPERATIONS
-            and _is_literal_expression(expression)
-        ):
+        if self._folds_literal_arithmetic and _is_literal_expression(expression):
             self._drop_operations_of(expression)
             set_val(expression, _fold_literal_expression(expression))
             return
@@ -686,21 +689,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
                     else:
                         # type(enum).max/min
                         # Case when enum is in another contract e.g. type(C.E).max
-                        type_found_in_expression: Enum | None = None
-                        if isinstance(type_expression_found, MemberAccess):
-                            contract_expression = type_expression_found.expression
-                            assert isinstance(contract_expression, Identifier)
-                            contract = contract_expression.value
-                            assert isinstance(contract, Contract)
-                            for enum in contract.enums:
-                                if enum.name == type_expression_found.member_name:
-                                    type_found_in_expression = enum
-                                    break
-                        else:
-                            assert isinstance(type_expression_found, Identifier)
-                            identifier_value = type_expression_found.value
-                            assert isinstance(identifier_value, (EnumContract, EnumTopLevel))
-                            type_found_in_expression = identifier_value
+                        type_found_in_expression = enum_of_type_argument(type_expression_found)
                         if type_found_in_expression is None:
                             raise SlithIRError(
                                 f"Enum not found for {type_expression_found} in {expression}"
@@ -932,7 +921,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
         # Only MINUS_PRE is left: the branches above handle every other unary operation
-        elif _is_literal_expression(expression.expression):
+        elif _is_literal_expression(expression):
             self._drop_operations_of(expression.expression)
             set_val(expression, _fold_literal_expression(expression))
         else:

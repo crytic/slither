@@ -24,7 +24,7 @@ class PhaseTimer:
         if instance is None:
             with cls._lock:
                 # Re-read under the lock: another thread may have created it meanwhile
-                instance = PhaseTimer._instance
+                instance = cls._instance
                 if instance is None:
                     instance = PhaseTimer()
                     cls._instance = instance

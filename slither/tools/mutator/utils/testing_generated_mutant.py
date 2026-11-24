@@ -55,7 +55,7 @@ def run_test_cmd(
     except subprocess.TimeoutExpired:
         # Timeout, treat this as a test failure
         logger.info("Tests took too long, consider increasing the timeout")
-        result = None  # or set result to a default value
+        return False
 
     except KeyboardInterrupt:
         logger.info(yellow("Ctrl-C received"))
@@ -66,14 +66,11 @@ def run_test_cmd(
         sys.exit(1)
 
     # if result is 0 then it is an uncaught mutant because tests didn't fail
-    if result:
-        code = result.returncode
-        if code == 0:
-            return True
+    if result.returncode == 0:
+        return True
 
     # If tests fail in verbose-mode, print both stdout and stderr for easier debugging
-    # (there is no output to print when the tests timed out)
-    if verbose and result is not None:
+    if verbose:
         logger.info(yellow(result.stdout.decode("utf8")))
         logger.info(red(result.stderr.decode("utf8")))
 

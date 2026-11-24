@@ -24,6 +24,7 @@ from slither.solc_parsing.ast.fields import (
     get_str,
     get_strs,
     get_unit_alias,
+    is_json_dict,
     opt_bool,
     opt_dict,
     opt_int,
@@ -180,7 +181,6 @@ def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
         id=opt_int(raw, "id"),
         type_string=_type_string(raw),
         components=[None if c is None else convert_expression(c) for c in components],
-        is_inline_array=opt_bool(raw, "isInlineArray") or False,
     )
 
 
@@ -756,8 +756,8 @@ def _pragma_directive(raw: JsonDict) -> n.PragmaDirective:
 def _symbol_alias(raw: JsonDict) -> n.SymbolAlias:
     foreign = raw.get("foreign")
     foreign_name = None
-    if isinstance(foreign, dict) and "name" in foreign:
-        foreign_name = get_str(as_dict(foreign, describe(raw)), "name")
+    if is_json_dict(foreign) and "name" in foreign:
+        foreign_name = get_str(foreign, "name")
     return n.SymbolAlias(foreign=foreign_name, local=opt_str(raw, "local"))
 
 

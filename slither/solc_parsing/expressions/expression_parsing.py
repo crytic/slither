@@ -1,7 +1,6 @@
 import logging
 import re
 from functools import singledispatch
-from typing import TYPE_CHECKING
 
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
@@ -49,9 +48,6 @@ from slither.solc_parsing.declarations.caller_context import CallerContextExpres
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.expressions.find_variable import find_variable
 from slither.solc_parsing.solidity_types.type_parsing import UnknownType, parse_type
-
-if TYPE_CHECKING:
-    from slither.core.solidity_types.type import Type
 
 logger = logging.getLogger("ExpressionParsing")
 
@@ -341,26 +337,42 @@ def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
     )
 
 
-def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool:
+def _own_effects_and_operands(
+    expression: Expression, checked: bool
+) -> tuple[bool, list[Expression]]:
+    """Whether the expression itself (not its operands) may revert or have effects,
+    and its operands"""
+    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
+        return False, []
+    if isinstance(expression, UnaryOperation):
+        safe = (UnaryOperationType.BANG, UnaryOperationType.TILD)
+        return expression.type not in safe, [expression.expression]
+    if isinstance(expression, BinaryOperation):
+        return _binary_may_revert(expression, checked), expression.expressions
+    if isinstance(expression, MemberAccess):
+        return False, [expression.expression]
+    if isinstance(expression, TupleExpression):
+        return False, [e for e in expression.expressions if e]
+    return True, []
+
+
+def _may_revert_or_have_effects(expression: Expression, checked: bool) -> bool:
     """Conservative: False only for reads, comparisons and operations that cannot revert.
 
     `checked` tells whether arithmetic reverts on overflow (solc >= 0.8.0).
     """
-    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
-        return False
-    if isinstance(expression, UnaryOperation):
-        operands = [expression.expression]
-        reverts = expression.type not in (UnaryOperationType.BANG, UnaryOperationType.TILD)
-    elif isinstance(expression, BinaryOperation):
-        operands = expression.expressions
-        reverts = _binary_may_revert(expression, checked)
-    elif isinstance(expression, MemberAccess):
-        operands, reverts = [expression.expression], False
-    elif isinstance(expression, TupleExpression):
-        operands, reverts = [e for e in expression.expressions if e], False
-    else:
-        return True
-    return reverts or any(_may_revert_or_have_effects(e, checked) for e in operands)
+    has_effects, operands = _own_effects_and_operands(expression, checked)
+    return has_effects or any(_may_revert_or_have_effects(e, checked) for e in operands)
+
+
+def _has_control_flow(caller_context: CallerContextExpression) -> bool:
+    """Whether the expression is in a function body, whose CFG can branch on a conditional.
+
+    State and top level variable initializers are evaluated as a single expression.
+    """
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    return isinstance(caller_context, FunctionSolc)
 
 
 def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:
@@ -372,8 +384,8 @@ def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:
 
 
 def _short_circuit(
-    left: "Expression",
-    right: "Expression",
+    left: Expression,
+    right: Expression,
     operation_type: BinaryOperationType,
     src: str,
     caller_context: CallerContextExpression,
@@ -383,7 +395,7 @@ def _short_circuit(
     Used when `b` may revert or has side effects, so that SlithIR does not evaluate it
     unconditionally.
     """
-    is_and = operation_type == BinaryOperationType.ANDAND
+    is_and = operation_type is BinaryOperationType.ANDAND
     constant = Literal("false" if is_and else "true", ElementaryType("bool"))
     constant.set_offset(src, caller_context.compilation_unit)
     if is_and:
@@ -404,8 +416,11 @@ def _parse_binary_operation(
         return _user_defined_op_call(caller_context, expression, expression.function, [left, right])
 
     operation_type = BinaryOperationType.get_type(expression.operator)
-    checked = _has_checked_arithmetic(caller_context)
-    if operation_type in _SHORT_CIRCUIT and _may_revert_or_have_effects(right, checked):
+    if (
+        operation_type in _SHORT_CIRCUIT
+        and _has_control_flow(caller_context)
+        and _may_revert_or_have_effects(right, _has_checked_arithmetic(caller_context))
+    ):
         return _short_circuit(left, right, operation_type, expression.src, caller_context)
     binary_op = BinaryOperation(left, right, operation_type)
     binary_op.common_type = _elementary_common_type(expression.common_type)

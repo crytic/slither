@@ -23,6 +23,7 @@ import crytic_compile.platform.vyper as crytic_compile_vyper
 from crytic_compile.compilation_unit import CompilationUnit
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.platform.exceptions import InvalidCompilation
+from crytic_compile.platform.solc_standard_json import SolcStandardJson
 from crytic_compile.platform.vyper import VyperStandardJson
 from crytic_compile.utils.naming import Filename, convert_filename
 from crytic_compile.utils.natspec import Natspec
@@ -84,7 +85,8 @@ def unsupported_version_message(version: VyperVersion, vyper_bin: str) -> str:
     return (
         f"Vyper {version} ({vyper_bin}) is not supported: Slither requires Vyper >= {minimum}, "
         "whose typed AST and module system the Vyper frontend relies on. "
-        "Install a newer compiler (pip install vyper) or pass its path with --vyper. "
+        "Install a newer compiler (pip install vyper) and put it first on PATH, "
+        "or pass its path as vyper= to the Slither Python API. "
         "Slither 0.11.6 is the last release that analyzes Vyper 0.3.x."
     )
 
@@ -115,22 +117,41 @@ def vyper_platform_for(target: str, kwargs: dict[str, Any]) -> VyperPlatform | N
 def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
     """
     crytic-compile's compile_all, with the Vyper files compiled by VyperPlatform: a Vyper
-    file, or each Vyper file of a directory (each is a separate compilation target).
+    file, or each Vyper file of a directory that no framework supports (each is a separate
+    compilation target).
     """
     from crytic_compile import CryticCompile as CryticCompileClass, compile_all
 
     platform = vyper_platform_for(target, kwargs)
     if platform is not None:
         return [CryticCompileClass(platform, **kwargs)]
-    vyper_files = sorted(Path(target).glob("*.vy")) if os.path.isdir(target) else []
-    if not vyper_files or kwargs.get("vyper_ignore"):
+    vyper_files = _vyper_files_of_directory(target, kwargs)
+    if not vyper_files:
         return compile_all(target, **kwargs)
-    compilations = [
-        CryticCompileClass(str(f), **kwargs) for f in sorted(Path(target).glob("*.sol"))
-    ]
+    solidity_files = sorted(str(f) for f in Path(target).glob("*.sol"))
+    compilations = _solidity_compilations(solidity_files, kwargs)
     for vyper_file in vyper_files:
         compilations.append(CryticCompileClass(VyperPlatform(vyper_file), **kwargs))
     return compilations
+
+
+def _vyper_files_of_directory(target: str, kwargs: dict[str, Any]) -> list[Path]:
+    """The Vyper files of target when it is a directory that no framework supports."""
+    from crytic_compile.crytic_compile import is_supported
+
+    if kwargs.get("vyper_ignore") or not os.path.isdir(target) or is_supported(target):
+        return []
+    return sorted(Path(target).glob("*.vy"))
+
+
+def _solidity_compilations(files: list[str], kwargs: dict[str, Any]) -> list[CryticCompile]:
+    from crytic_compile import CryticCompile as CryticCompileClass
+
+    if kwargs.get("solc_standard_json") and files:
+        standard_json = SolcStandardJson()
+        standard_json.add_source_files(files)
+        return [CryticCompileClass(standard_json, **kwargs)]
+    return [CryticCompileClass(f, **kwargs) for f in files]
 
 
 def vyper_version(vyper_bin: str) -> VyperVersion:

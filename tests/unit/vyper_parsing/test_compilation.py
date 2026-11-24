@@ -1,15 +1,18 @@
 from pathlib import Path
 from typing import Any
 
+import crytic_compile
 import pytest
 from crytic_compile import CryticCompile
 from crytic_compile.platform.exceptions import InvalidCompilation
+from crytic_compile.platform.solc_standard_json import SolcStandardJson
 from crytic_compile.platform.vyper import VyperStandardJson
 
 from slither.vyper_parsing import compilation
 from slither.vyper_parsing.compilation import (
     MIN_VYPER_VERSION,
     VyperPlatform,
+    compile_targets,
     parse_vyper_version,
     vyper_platform_for,
 )
@@ -67,6 +70,57 @@ def test_platform_selection(tmp_path: Path) -> None:
     assert vyper_platform_for(str(target), {"compile_force_framework": "solc"}) is None
     assert vyper_platform_for(str(tmp_path / "missing.vy"), {}) is None
     assert vyper_platform_for(str(tmp_path / "c.sol"), {}) is None
+
+
+class _RecordedCompilation:
+    """Stands for a CryticCompile, recording its target instead of compiling it."""
+
+    def __init__(self, target: Any, **_kwargs: Any) -> None:
+        self.target = target
+
+
+def _compiled_targets(target: Path, kwargs: dict[str, Any]) -> list[Any]:
+    targets: list[Any] = []
+    for compiled in compile_targets(str(target), kwargs):
+        assert isinstance(compiled, _RecordedCompilation)
+        targets.append(compiled.target)
+    return targets
+
+
+@pytest.fixture
+def recorded_compilations(monkeypatch: pytest.MonkeyPatch) -> None:
+    def compile_all(target: str, **kwargs: Any) -> list[_RecordedCompilation]:
+        return [_RecordedCompilation(f"compile_all:{Path(target).name}", **kwargs)]
+
+    monkeypatch.setattr(crytic_compile, "CryticCompile", _RecordedCompilation)
+    monkeypatch.setattr(crytic_compile, "compile_all", compile_all)
+
+
+@pytest.mark.usefixtures("recorded_compilations")
+def test_directory_targets(tmp_path: Path) -> None:
+    (tmp_path / "a.sol").write_text("")
+    (tmp_path / "b.vy").write_text("")
+    solidity, vyper = _compiled_targets(tmp_path, {})
+    assert solidity == str(tmp_path / "a.sol")
+    assert isinstance(vyper, VyperPlatform)
+    assert _compiled_targets(tmp_path, {"vyper_ignore": True}) == [f"compile_all:{tmp_path.name}"]
+
+
+@pytest.mark.usefixtures("recorded_compilations")
+def test_directory_of_a_framework_is_compiled_by_the_framework(tmp_path: Path) -> None:
+    (tmp_path / "foundry.toml").write_text("")
+    (tmp_path / "b.vy").write_text("")
+    assert _compiled_targets(tmp_path, {}) == [f"compile_all:{tmp_path.name}"]
+
+
+@pytest.mark.usefixtures("recorded_compilations")
+def test_directory_with_solc_standard_json(tmp_path: Path) -> None:
+    (tmp_path / "a.sol").write_text("")
+    (tmp_path / "b.sol").write_text("")
+    (tmp_path / "c.vy").write_text("")
+    solidity, vyper = _compiled_targets(tmp_path, {"solc_standard_json": True})
+    assert isinstance(solidity, SolcStandardJson)
+    assert isinstance(vyper, VyperPlatform)
 
 
 def _fake_vyper(tmp_path: Path, version: str) -> Path:

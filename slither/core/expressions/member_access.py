@@ -3,8 +3,6 @@ from slither.core.expressions.expression import Expression
 
 class MemberAccess(Expression):
     def __init__(self, member_name: str, member_type: str | None, expression: Expression) -> None:
-        # assert isinstance(member_type, Type)
-        # TODO member_type is not always a Type
         assert isinstance(expression, Expression)
         super().__init__()
         # solc typeString of the member (None for some vyper members)

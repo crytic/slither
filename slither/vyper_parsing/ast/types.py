@@ -149,7 +149,6 @@ class VariableDecl(ASTNode):
     is_immutable: bool
     is_public: bool
     is_transient: bool
-    is_reentrant: bool
 
 
 @dataclass(slots=True, kw_only=True)

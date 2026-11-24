@@ -290,34 +290,36 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         if self._included is None:
             self._included = []
             if self.is_module:
-                for module in self._imported.values():
-                    if not module.is_module or module is self:
-                        continue
-                    for included in [module, *module.included_modules()]:
-                        if included is not self and included not in self._included:
-                            self._included.append(included)
+                self._include_imports(self._included)
         return self._included
+
+    def _include_imports(self, included: list[ContractVyper]) -> None:
+        for module in self._imported.values():
+            if not module.is_module or module is self:
+                continue
+            for candidate in [module, *module.included_modules()]:
+                if candidate is not self and candidate not in included:
+                    included.append(candidate)
 
     def storage_layout(self) -> list[StateVariable]:
         """State variables in allocation order: ``initializes: lib`` allocates lib's storage."""
         if self._storage_layout is None:
             layout: list[StateVariable] = []
-            initialized = {
-                _directive_module_name(target)
-                for directive in self._directives
-                if directive.kind == "initializes"
-                for target in _directive_targets(directive.annotation)
-            }
             for node in self._node.body:
                 if isinstance(node, VariableDecl):
                     layout.append(self._state_variables[node.target.id])
                 elif isinstance(node, ModuleDirective) and node.kind == "initializes":
-                    for target in _directive_targets(node.annotation):
-                        name = _directive_module_name(target)
-                        if name is not None and name in initialized and name in self._imported:
-                            layout.extend(self._imported[name].storage_layout())
+                    layout.extend(self._initialized_layout(node))
             self._storage_layout = layout
         return self._storage_layout
+
+    def _initialized_layout(self, directive: ModuleDirective) -> list[StateVariable]:
+        layout: list[StateVariable] = []
+        for target in _directive_targets(directive.annotation):
+            name = _directive_module_name(target)
+            if name is not None and name in self._imported:
+                layout.extend(self._imported[name].storage_layout())
+        return layout
 
     def _exported_functions(self) -> set[DeclRef]:
         exported: set[DeclRef] = set()
@@ -357,9 +359,6 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
                     else variable.canonical_name
                 )
                 self._contract.variables_as_dict.setdefault(key, variable)
-        for variable in self._state_variables.values():
-            if variable not in layout:
-                self._contract.add_state_variables_ordered([variable])
 
     def own_state_variables(self) -> dict[str, StateVariable]:
         return self._state_variables
@@ -395,6 +394,9 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         for definition in self._function_defs:
             ref = DeclRef(source_id=self.source_id, node_id=definition.node_id)
             self.unit.register_function(self._contract, ref, self._new_function(definition, self))
+        self._declare_included_functions()
+
+    def _declare_included_functions(self) -> None:
         exported = self._exported_functions()
         for module in self.included_modules():
             for definition in module.function_defs:

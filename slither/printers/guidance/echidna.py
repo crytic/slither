@@ -93,6 +93,15 @@ def _extract_solidity_variable_usage(
     return ret
 
 
+def _is_constant_high_level_call(ir: HighLevelCall, f: Function) -> bool:
+    """Whether an external call keeps f constant: a getter, view or pure function call"""
+    called = ir.function
+    if called is None or not (isinstance(called, Variable) or called.view or called.pure):
+        return False
+    # External call to constant functions are ensured to be constant only for solidity >= 0.5
+    return not f.compilation_unit.solc_version.startswith("0.4")
+
+
 def _is_constant(f: Function) -> bool:
     """
     Heuristic:
@@ -125,15 +134,8 @@ def _is_constant(f: Function) -> bool:
             SolidityFunction("suicide(address)"),
         ]:
             return False
-        if isinstance(ir, HighLevelCall):
-            if ir.function is not None and (
-                isinstance(ir.function, Variable) or ir.function.view or ir.function.pure
-            ):
-                # External call to constant functions are ensured to be constant only for solidity >= 0.5
-                if f.compilation_unit.solc_version.startswith("0.4"):
-                    return False
-            else:
-                return False
+        if isinstance(ir, HighLevelCall) and not _is_constant_high_level_call(ir, f):
+            return False
         if isinstance(ir, InternalCall) and ir.function:
             # Storage write are not properly handled by all_state_variables_written
             if any(parameter.is_storage for parameter in ir.function.parameters):
@@ -196,6 +198,27 @@ class ConstantValue(NamedTuple):
     type: str
 
 
+def _extract_constant_variable(
+    ir: Operation, var_read: Variable, all_cst_used: list[ConstantValue]
+) -> None:
+    """Add the folded value of a constant variable read by ir"""
+    # In case of type conversion we use the destination type
+    if isinstance(ir, TypeConversion):
+        if isinstance(ir.type, TypeAlias):
+            value_type = ir.type.type
+        else:
+            value_type = ir.type
+    else:
+        value_type = var_read.type
+    # A constant variable always has an initial expression and a single Type
+    if var_read.expression is not None and isinstance(value_type, Type):
+        try:
+            value = ConstantFolding(var_read.expression, value_type).result()
+            all_cst_used.append(ConstantValue(str(value), str(value_type)))
+        except NotConstant:
+            pass
+
+
 def _extract_constant_from_read(
     ir: Operation,
     r: SourceMapping,
@@ -208,21 +231,7 @@ def _extract_constant_from_read(
     if isinstance(ir, Member):
         return
     if isinstance(var_read, Variable) and var_read.is_constant:
-        # In case of type conversion we use the destination type
-        if isinstance(ir, TypeConversion):
-            if isinstance(ir.type, TypeAlias):
-                value_type = ir.type.type
-            else:
-                value_type = ir.type
-        else:
-            value_type = var_read.type
-        # A constant variable always has an initial expression and a single Type
-        if var_read.expression is not None and isinstance(value_type, Type):
-            try:
-                value = ConstantFolding(var_read.expression, value_type).result()
-                all_cst_used.append(ConstantValue(str(value), str(value_type)))
-            except NotConstant:
-                pass
+        _extract_constant_variable(ir, var_read, all_cst_used)
     if isinstance(var_read, Constant):
         all_cst_used.append(ConstantValue(str(var_read.value), str(var_read.type)))
     if isinstance(var_read, StateVariable):
@@ -248,15 +257,21 @@ def _extract_constant_from_binary(
         if isinstance(r, Constant):
             all_cst_used_in_binary[str(ir.type)].append(ConstantValue(str(r.value), str(r.type)))
         if isinstance(ir.variable_left, Constant) or isinstance(ir.variable_right, Constant):
-            if ir.lvalue and ir.expression is not None:
-                try:
-                    type_ = ir.lvalue.type
-                    if not isinstance(type_, Type):
-                        continue
-                    cst = ConstantFolding(ir.expression, type_).result()
-                    all_cst_used.append(ConstantValue(str(cst.value), str(type_)))
-                except NotConstant:
-                    pass
+            _extract_folded_binary(ir, all_cst_used)
+
+
+def _extract_folded_binary(ir: Binary, all_cst_used: list[ConstantValue]) -> None:
+    """Add the folded value of a binary operation with a constant operand"""
+    if ir.lvalue is None or ir.expression is None:
+        return
+    type_ = ir.lvalue.type
+    if not isinstance(type_, Type):
+        return
+    try:
+        cst = ConstantFolding(ir.expression, type_).result()
+        all_cst_used.append(ConstantValue(str(cst.value), str(type_)))
+    except NotConstant:
+        pass
 
 
 def _extract_constants_from_irs(
@@ -406,6 +421,26 @@ def _with_receive(contracts: list[Contract]) -> set[str]:
     return ret
 
 
+def _calls_to_parameter(function: Function, ir: Operation) -> list[dict[str, str | int | None]]:
+    """The parameters of function that ir calls (through a high or low level call)"""
+    if isinstance(ir, HighLevelCall):
+        destination = ir.destination
+        # A library call's destination is the library Contract: never a parameter
+        if isinstance(destination, Contract):
+            return []
+        signature = _get_name(ir.function) if ir.function is not None else None
+    elif isinstance(ir, LowLevelCall):
+        destination = ir.destination
+        signature = None
+    else:
+        return []
+    return [
+        {"function": _get_name(function), "parameter_idx": idx, "signature": signature}
+        for idx, parameter in enumerate(function.parameters)
+        if is_dependent(destination, parameter, function)
+    ]
+
+
 def _call_a_parameter(
     slither: SlitherCore, contracts: list[Contract]
 ) -> dict[str, list[dict[str, str | int | None]]]:
@@ -420,29 +455,7 @@ def _call_a_parameter(
         for function in contract.functions_entry_points:
             try:
                 for ir in function.all_slithir_operations():
-                    # A library call's destination is the library Contract: never a parameter
-                    if isinstance(ir, HighLevelCall) and not isinstance(ir.destination, Contract):
-                        for idx, parameter in enumerate(function.parameters):
-                            if is_dependent(ir.destination, parameter, function):
-                                ret[contract.name].append(
-                                    {
-                                        "function": _get_name(function),
-                                        "parameter_idx": idx,
-                                        "signature": _get_name(ir.function)
-                                        if ir.function is not None
-                                        else None,
-                                    }
-                                )
-                    if isinstance(ir, LowLevelCall):
-                        for idx, parameter in enumerate(function.parameters):
-                            if is_dependent(ir.destination, parameter, function):
-                                ret[contract.name].append(
-                                    {
-                                        "function": _get_name(function),
-                                        "parameter_idx": idx,
-                                        "signature": None,
-                                    }
-                                )
+                    ret[contract.name] += _calls_to_parameter(function, ir)
             except Exception as e:
                 if slither.no_fail:
                     continue

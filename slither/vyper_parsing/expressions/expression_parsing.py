@@ -64,15 +64,15 @@ from slither.vyper_parsing.ast.types import (
     VyList,
 )
 from slither.vyper_parsing.expressions.context import ExpressionContext
-
-if TYPE_CHECKING:
-    from slither.vyper_parsing.declarations.contract import ContractVyper
 from slither.vyper_parsing.type_parsing import (
     DECIMAL_TYPE,
     is_tuple_structure,
     type_from_vy,
     user_type,
 )
+
+if TYPE_CHECKING:
+    from slither.vyper_parsing.declarations.contract import ContractVyper
 
 _ENVIRONMENT = ("msg", "block", "tx", "chain")
 
@@ -142,9 +142,8 @@ TypeDeclaration = Structure | Enum | Contract | Event | CustomError
 
 def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration | None:
     """Declaration denoted by a type expression such as ``Point``, ``IERC20`` or ``lib.Point``."""
-    unit = ctx.module.unit
     if node.vy_type is not None and node.vy_type.decl is not None:
-        declared = unit.declaration(node.vy_type.decl)
+        declared = ctx.module.unit.declaration(node.vy_type.decl)
         if isinstance(declared, (Contract, Event)):
             return declared
     module: ContractVyper | None = None
@@ -153,8 +152,10 @@ def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration |
         module, name = ctx.module, node.id
     elif isinstance(node, Attribute) and isinstance(node.value, Name):
         module, name = ctx.module.find_module(node.value.id), node.attr
-    if module is None:
-        return None
+    return _find_type_declaration(module, name) if module is not None else None
+
+
+def _find_type_declaration(module: ContractVyper, name: str) -> TypeDeclaration | None:
     return module.find_type(name) or module.find_event(name) or module.find_error(name)
 
 
@@ -197,27 +198,30 @@ def _flag_member(node: Attribute, ctx: ExpressionContext) -> Expression | None:
 
 
 def _attribute_of_name(node: Attribute, base: Name, ctx: ExpressionContext) -> Expression | None:
-    if base.id == "self" and ctx.find_local("self", base.decl) is None:
+    """``self.x``, ``msg.sender`` and ``lib.x``, unless base is a local variable."""
+    if ctx.find_local(base.id, base.decl) is not None:
+        return None
+    if base.id == "self":
         if node.attr == "balance":
             return Identifier(SolidityVariableComposed("self.balance"))
         return SelfIdentifier(_module_variable(node.attr, node, ctx))
-    if base.id in _ENVIRONMENT and ctx.find_local(base.id, base.decl) is None:
-        name = f"{base.id}.{node.attr}"
-        if name not in SOLIDITY_VARIABLES_COMPOSED:
-            raise ParsingError(f"Unsupported environment variable {name}")
-        variable = Identifier(SolidityVariableComposed(name))
-        vyper_type = value_type(node, ctx)
-        if vyper_type is not None and str(vyper_type) != SOLIDITY_VARIABLES_COMPOSED[name]:
-            # Same name, different type than Solidity's (block.prevrandao is a bytes32)
-            variable.set_offset(node.src, ctx.compilation_unit)
-            return TypeConversion(variable, vyper_type)
-        return variable
+    if base.id in _ENVIRONMENT:
+        return _environment_variable(node, f"{base.id}.{node.attr}", ctx)
     module = ctx.module.find_module(base.id)
-    if module is not None and ctx.find_local(base.id, base.decl) is None:
-        variable = module.find_state_variable(node.attr)
-        if variable is not None:
-            return Identifier(variable)
-    return None
+    variable = module.find_state_variable(node.attr) if module is not None else None
+    return Identifier(variable) if variable is not None else None
+
+
+def _environment_variable(node: Attribute, name: str, ctx: ExpressionContext) -> Expression:
+    if name not in SOLIDITY_VARIABLES_COMPOSED:
+        raise ParsingError(f"Unsupported environment variable {name}")
+    variable = Identifier(SolidityVariableComposed(name))
+    vyper_type = value_type(node, ctx)
+    if vyper_type is not None and str(vyper_type) != SOLIDITY_VARIABLES_COMPOSED[name]:
+        # Same name, different type than Solidity's (block.prevrandao is a bytes32)
+        variable.set_offset(node.src, ctx.compilation_unit)
+        return TypeConversion(variable, vyper_type)
+    return variable
 
 
 _ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"}
@@ -225,8 +229,6 @@ _ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"
 
 def _address_member(attr: str, receiver: Expression) -> Expression | None:
     """``x.balance``, ``x.code``, ``x.codehash``, ``x.codesize`` and ``x.is_contract``."""
-    from slither.core.expressions.call_expression import CallExpression
-
     if attr in _ADDRESS_MEMBERS:
         return_type = _ADDRESS_MEMBERS[attr]
         return CallExpression(builtin(f"{attr}(address)"), [receiver], return_type)
@@ -248,15 +250,23 @@ def _parse_attribute(node: Attribute, ctx: ExpressionContext) -> Expression:
     if flag is not None:
         return flag
     receiver = parse_expression(node.value, ctx)
-    base_type = node.value.vy_type
-    if node.attr == "address" and base_type is not None and base_type.typeclass == "interface":
-        return TypeConversion(receiver, ElementaryType("address"))
-    if base_type is not None and base_type.name == "address":
-        lowered = _address_member(node.attr, receiver)
-        if lowered is not None:
-            return lowered
+    lowered = _builtin_member(node, receiver)
+    if lowered is not None:
+        return lowered
     member_type = value_type(node, ctx)
     return MemberAccess(node.attr, str(member_type) if member_type else "", receiver)
+
+
+def _builtin_member(node: Attribute, receiver: Expression) -> Expression | None:
+    """``interface.address`` and the members of an address."""
+    base_type = node.value.vy_type
+    if base_type is None:
+        return None
+    if node.attr == "address" and base_type.typeclass == "interface":
+        return TypeConversion(receiver, ElementaryType("address"))
+    if base_type.name == "address":
+        return _address_member(node.attr, receiver)
+    return None
 
 
 def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
@@ -271,8 +281,24 @@ def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
     return IndexAccess(base, parse_expression(node.slice, ctx))
 
 
-def _parse_tuple(node: Tuple | VyList, ctx: ExpressionContext) -> Expression:
+def _parse_tuple(node: Tuple, ctx: ExpressionContext) -> Expression:
     return TupleExpression([parse_expression(x, ctx) for x in node.elements])
+
+
+def _parse_list(node: VyList, ctx: ExpressionContext) -> Expression:
+    return TupleExpression([_list_element(x, ctx) for x in node.elements])
+
+
+def _list_element(node: ASTNode, ctx: ExpressionContext) -> Expression:
+    """An empty list in a list (``[[], [1]]``) is lowered to ``empty(T)``, a value of its type."""
+    if not isinstance(node, VyList) or node.elements:
+        return parse_expression(node, ctx)
+    list_type = value_type(node, ctx)
+    if list_type is None:
+        raise ParsingError(f"Unknown type of the empty list at {node.src}")
+    empty = CallExpression(builtin("empty()", [list_type]), [], str(list_type))
+    empty.set_offset(node.src, ctx.compilation_unit)
+    return empty
 
 
 # endregion
@@ -391,49 +417,70 @@ def _chain(conditions: list[Expression], operator: BinaryOperationType) -> Expre
     return result
 
 
+def _flag_membership(node: Compare, lhs: Expression, ctx: ExpressionContext) -> Expression:
+    """``x in (F.A | F.B)`` checks that x shares a bit with the right side."""
+    mask = BinaryOperation(
+        TypeConversion(lhs, UINT256),
+        TypeConversion(parse_expression(node.right, ctx), UINT256),
+        BinaryOperationType.AND,
+    )
+    negated = node.op == "not in"
+    comparison = BinaryOperationType.EQUAL if negated else BinaryOperationType.NOT_EQUAL
+    return BinaryOperation(mask, uint_literal(0), comparison)
+
+
+def _contains(container: Expression, value: Expression, negated: bool) -> Expression:
+    """Membership test evaluating each side once (a chain of comparisons would not)."""
+    contains = builtin("vyper.contains()", [ElementaryType("bool")])
+    found: Expression = CallExpression(contains, [container, value], "bool")
+    return UnaryOperation(found, UnaryOperationType.BANG) if negated else found
+
+
+def _fixed_array_length(node: ASTNode, ctx: ExpressionContext) -> int | None:
+    array_type = value_type(node, ctx)
+    if isinstance(array_type, ArrayType) and array_type.is_fixed_array and array_type.length_value:
+        return int(str(array_type.length_value))
+    return None
+
+
+def _literal_membership(
+    node: Compare, elements: Tuple | VyList, lhs: Expression, ctx: ExpressionContext
+) -> Expression:
+    """Like ``x == a or x == b``, the elements after the first match are not evaluated."""
+    negated = node.op == "not in"
+    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
+    operands = [
+        (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
+        for x in elements.elements
+    ]
+    return _short_circuit(operands, negated, node.src, ctx)
+
+
+def _fixed_array_membership(
+    lhs: Expression, rhs: Expression, length: int, negated: bool
+) -> Expression:
+    """One comparison per element: each side is evaluated once per element."""
+    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
+    chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
+    elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
+    return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
+
+
 def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
     negated = node.op == "not in"
     lhs = parse_expression(node.left, ctx)
     right_type = node.right.vy_type
     if right_type is not None and right_type.typeclass == "flag":
-        # `x in (F.A | F.B)` checks that x shares a bit with the right side
-        mask = BinaryOperation(
-            TypeConversion(lhs, UINT256),
-            TypeConversion(parse_expression(node.right, ctx), UINT256),
-            BinaryOperationType.AND,
-        )
-        comparison = BinaryOperationType.EQUAL if negated else BinaryOperationType.NOT_EQUAL
-        return BinaryOperation(mask, uint_literal(0), comparison)
-
-    element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
-    chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
-    if isinstance(node.right, (Tuple, VyList)) and not cannot_revert(node.left):
-        # The value is evaluated once (a chain of comparisons would evaluate it again)
-        contained = CallExpression(
-            builtin("vyper.contains()", [ElementaryType("bool")]),
-            [parse_expression(node.right, ctx), lhs],
-            "bool",
-        )
-        return UnaryOperation(contained, UnaryOperationType.BANG) if negated else contained
-    if isinstance(node.right, (Tuple, VyList)):
-        # Like ``x == a or x == b``, the elements after the first match are not evaluated
-        operands = [
-            (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
-            for x in node.right.elements
-        ]
-        return _short_circuit(operands, negated, node.src, ctx)
-
+        return _flag_membership(node, lhs, ctx)
+    is_pure = cannot_revert(node.left)
+    if isinstance(node.right, (Tuple, VyList)) and is_pure:
+        return _literal_membership(node, node.right, lhs, ctx)
     rhs = parse_expression(node.right, ctx)
-    rhs_type = value_type(node.right, ctx)
-    if isinstance(rhs_type, ArrayType) and rhs_type.is_fixed_array and rhs_type.length_value:
-        length = int(str(rhs_type.length_value))
-        elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
-        return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
-    contains = builtin("vyper.contains()", [ElementaryType("bool")])
-    found: Expression = CallExpression(contains, [rhs, lhs], "bool")
-    if negated:
-        found = UnaryOperation(found, UnaryOperationType.BANG)
-    return found
+    length = _fixed_array_length(node.right, ctx)
+    if length is not None and is_pure and cannot_revert(node.right):
+        # Neither side may have side effects: they are evaluated once per element
+        return _fixed_array_membership(lhs, rhs, length, negated)
+    return _contains(rhs, lhs, negated)
 
 
 def _parse_compare(node: Compare, ctx: ExpressionContext) -> Expression:
@@ -478,7 +525,7 @@ _HANDLERS: dict[type[ASTNode], Callable[[Any, ExpressionContext], Expression]] =
     Attribute: _parse_attribute,
     Subscript: _parse_subscript,
     Tuple: _parse_tuple,
-    VyList: _parse_tuple,
+    VyList: _parse_list,
     UnaryOp: _parse_unary,
     BinOp: _parse_binary,
     BoolOp: _parse_bool_op,

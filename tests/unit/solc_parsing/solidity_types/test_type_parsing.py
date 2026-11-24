@@ -51,3 +51,20 @@ def test_function_type_visibility(slither_from_solidity_source: SlitherFromSourc
             assert types["ext"].storage_size == (24, False)
             assert types["internalPointer"].storage_size == (8, False)
             assert types["ext"] != types["defaultPointer"]
+
+
+TOP_LEVEL_ARRAYS = """
+uint256 constant N = 2;
+function f() pure returns (uint256) {
+    uint256[N][3] memory a;
+    return a[0][1];
+}
+"""
+
+
+def test_nested_array_length_in_top_level_function(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    with slither_from_solidity_source(TOP_LEVEL_ARRAYS, "0.8.30") as slither:
+        f = slither.compilation_units[0].functions_top_level[0]
+        assert [str(v.type) for v in f.local_variables] == ["uint256[2][3]"]

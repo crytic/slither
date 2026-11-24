@@ -1,6 +1,6 @@
 import logging
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Union
 
@@ -29,6 +29,7 @@ from slither.solc_parsing.exceptions import ParsingError
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.declarations import Function
+    from slither.core.scope.scope import FileScope
     from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
     from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
@@ -120,49 +121,18 @@ def _find_from_type_name(
         var_type = next((f for f in functions_direct_access if f.name == name), None)
     if not var_type:
         if name.startswith("function "):
-            found = re.findall(
-                r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)((?: (?:payable|external|internal|pure|view))*)(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
+            return _function_type_from_name(
                 name,
+                lambda type_name: _find_from_type_name(
+                    type_name,
+                    functions_direct_access,
+                    contracts_direct_access,
+                    structures_direct_access,
+                    all_structures,
+                    enums_direct_access,
+                    all_enums,
+                ),
             )
-            assert len(found) == 1
-            params = [v for v in found[0][0].split(",") if v != ""]
-            visibility = "external" if "external" in found[0][1].split() else "internal"
-            return_values = [v for v in found[0][2].split(",") if v != ""]
-            params = [
-                _find_from_type_name(
-                    p,
-                    functions_direct_access,
-                    contracts_direct_access,
-                    structures_direct_access,
-                    all_structures,
-                    enums_direct_access,
-                    all_enums,
-                )
-                for p in params
-            ]
-            return_values = [
-                _find_from_type_name(
-                    r,
-                    functions_direct_access,
-                    contracts_direct_access,
-                    structures_direct_access,
-                    all_structures,
-                    enums_direct_access,
-                    all_enums,
-                )
-                for r in return_values
-            ]
-            params_vars = []
-            return_vars = []
-            for p in params:
-                var = FunctionTypeVariable()
-                var.set_type(p)
-                params_vars.append(var)
-            for r in return_values:
-                var = FunctionTypeVariable()
-                var.set_type(r)
-                return_vars.append(var)
-            return FunctionType(params_vars, return_vars, visibility)
     if not var_type:
         if name.startswith("mapping("):
             # nested mapping declared with var
@@ -203,6 +173,27 @@ def _find_from_type_name(
     # A function found by name is not a type (UserDefinedType asserts the same)
     assert isinstance(var_type, (Contract, Enum, Structure))
     return UserDefinedType(var_type)
+
+
+def _function_type_from_name(name: str, find: Callable[[str], Type]) -> FunctionType:
+    """The function type of a type string such as "function (uint256) external returns (bool)" """
+    found = re.findall(
+        r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)((?: (?:payable|external|internal|pure|view))*)(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
+        name,
+    )
+    assert len(found) == 1
+    visibility = "external" if "external" in found[0][1].split() else "internal"
+
+    def variables(type_names: str) -> list[FunctionTypeVariable]:
+        result = []
+        for type_name in type_names.split(","):
+            if type_name != "":
+                var = FunctionTypeVariable()
+                var.set_type(find(type_name))
+                result.append(var)
+        return result
+
+    return FunctionType(variables(found[0][0]), variables(found[0][2]), visibility)
 
 
 def _add_type_references(type_found: Type, src: str, sl: "SlitherCompilationUnit") -> None:
@@ -270,7 +261,8 @@ def _compilation_unit_scope(
         type_aliases: Mapping[str, TypeAlias] = sl.type_aliases
     else:
         sl = caller_context.underlying_function.compilation_unit
-        next_context = caller_context.slither_parser
+        # The function's own context: a nested array length can refer to its file's constants
+        next_context = caller_context
         renaming = caller_context.underlying_function.file_scope.renaming
         type_aliases = caller_context.underlying_function.file_scope.type_aliases
     structures_direct_access: list[Structure] = list(sl.structures_top_level)
@@ -293,16 +285,17 @@ def _compilation_unit_scope(
     )
 
 
-def _top_level_scope(
-    caller_context: Union[
-        "StructureTopLevelSolc",
-        "CustomErrorSolc",
-        "TopLevelVariableSolc",
-        "UsingForTopLevelSolc",
-        "EventTopLevelSolc",
-    ],
-) -> _TypeScope:
-    """Scope of a top level declaration, or of a custom error"""
+_TopLevelParser = Union[
+    "StructureTopLevelSolc",
+    "CustomErrorSolc",
+    "TopLevelVariableSolc",
+    "UsingForTopLevelSolc",
+    "EventTopLevelSolc",
+]
+
+
+def _top_level_file_scope(caller_context: _TopLevelParser) -> "FileScope":
+    """The file a top level declaration, or a custom error, is declared in"""
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
     from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
     from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
@@ -325,7 +318,12 @@ def _top_level_scope(
         else:
             assert isinstance(custom_error, CustomErrorContract)
             scope = custom_error.contract.file_scope
+    return scope
 
+
+def _top_level_scope(caller_context: _TopLevelParser) -> _TypeScope:
+    """Scope of a top level declaration, or of a custom error"""
+    scope = _top_level_file_scope(caller_context)
     structures_direct_access: list[Structure] = list(scope.structures.values())
     all_structures: list[Structure] = [st for c in scope.contracts.values() for st in c.structures]
     all_structures += structures_direct_access

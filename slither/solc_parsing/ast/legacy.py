@@ -83,6 +83,17 @@ def _src(raw: JsonDict) -> str:
     return get_str(raw, "src")
 
 
+def _src_range(raw: JsonDict) -> tuple[int, int]:
+    """Start and end offsets of a node, from its "start:length:file" source location."""
+    start, length = _src(raw).split(":")[:2]
+    return int(start), int(start) + int(length)
+
+
+def _is_null_hint(attributes: JsonDict, key: str) -> bool:
+    """solc < 0.7 reports an absent child with a null attribute; solc 0.7 omits it."""
+    return key in attributes and attributes[key] is None
+
+
 def _type_string(raw: JsonDict) -> str | None:
     return opt_str(_attributes(raw), "type")
 
@@ -191,23 +202,58 @@ def _conditional(raw: JsonDict) -> n.Conditional:
     )
 
 
+def _tuple_type_elements(type_string: str) -> list[str]:
+    """
+    The element types of "tuple(T1,T2,...)", where an element can be a tuple itself or a string
+    literal type with commas, as in 'literal_string "a,b"'.
+    """
+    elements: list[str] = []
+    depth, quoted, start = 0, False, len("tuple(")
+    for index in range(start, len(type_string) - 1):
+        char = type_string[index]
+        if char == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            elements.append(type_string[start:index])
+            start = index + 1
+    elements.append(type_string[start:-1])
+    return elements
+
+
+def _with_omitted_components(
+    raw: JsonDict, expressions: list[n.Expression]
+) -> list[n.Expression | None]:
+    """
+    Omitted components, as in "(a, , c) = f()", are not in the children but are the empty
+    elements of the tuple type: "tuple(uint256,,uint256)".
+    """
+    type_string = _type_string(raw) or ""
+    if not type_string.startswith("tuple(") or type_string == "tuple()":
+        return list(expressions)
+    elements = _tuple_type_elements(type_string)
+    if "" not in elements:
+        return list(expressions)
+    if len(elements) - elements.count("") != len(expressions):
+        raise unexpected(_attributes(raw), "type", f"a tuple of {len(expressions)} components")
+    remaining = iter(expressions)
+    return [None if element == "" else next(remaining) for element in elements]
+
+
 def _tuple_components(raw: JsonDict) -> list[n.Expression | None]:
     if "children" in raw:
-        components: list[n.Expression | None] = [
-            convert_expression(child) for child in _children(raw)
-        ]
-    else:
-        raw_components = get_optional_dicts(_attributes(raw), "components")
-        components = [_opt_expression(component) for component in raw_components]
-    # Omitted components, as in "(a, , c) = f()", are not listed in the AST but appear as empty
-    # elements in the tuple type: "tuple(uint256,,uint256)"
-    type_string = _type_string(raw) or ""
-    if ",," in type_string or "(," in type_string or ",)" in type_string:
-        elements = type_string[len("tuple(") : -1].split(",")
-        for index, element in enumerate(elements):
-            if element == "":
-                components.insert(index, None)
-    return components
+        return _with_omitted_components(raw, [convert_expression(c) for c in _children(raw)])
+    # solc lists the components in the attributes, omitted ones included, when the first one is
+    # omitted, as in "(, b) = f()". It reports the empty tuple "()" with the components [null].
+    components = get_optional_dicts(_attributes(raw), "components")
+    if components == [None]:
+        return []
+    return [_opt_expression(component) for component in components]
 
 
 def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
@@ -216,7 +262,6 @@ def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
         id=opt_int(raw, "id"),
         type_string=_type_string(raw),
         components=_tuple_components(raw),
-        is_inline_array=opt_bool(_attributes(raw), "isInlineArray") or False,
     )
 
 
@@ -290,13 +335,27 @@ def _index_access(raw: JsonDict) -> n.IndexAccess:
     )
 
 
-def _index_range_access(raw: JsonDict) -> n.IndexRangeAccess:
-    children = _children(raw)[1:]
-    start: JsonDict | None = children[0] if children else None
-    end: JsonDict | None = children[1] if len(children) > 1 else None
+def _index_range_bounds(raw: JsonDict) -> tuple[JsonDict | None, JsonDict | None]:
+    """
+    The start and end of "x[start:end]", the children after the base that are present. When only
+    one is, the null hint tells which, or without hints (solc 0.7) the source location: the colon
+    is between the bound and the bracket farther from it.
+    """
+    base, *bounds = _children(raw)
+    if len(bounds) != 1:
+        return (bounds[0], bounds[1]) if bounds else (None, None)
+    bound = bounds[0]
     attributes = _attributes(raw)
-    if len(children) == 1 and "startExpression" in attributes and not attributes["startExpression"]:
-        start, end = None, children[0]
+    if _is_null_hint(attributes, "startExpression") or _is_null_hint(attributes, "endExpression"):
+        return (None, bound) if _is_null_hint(attributes, "startExpression") else (bound, None)
+    bound_start, bound_end = _src_range(bound)
+    after_open_bracket = bound_start - (_src_range(base)[1] + 1)
+    before_close_bracket = _src_range(raw)[1] - 1 - bound_end
+    return (None, bound) if after_open_bracket > before_close_bracket else (bound, None)
+
+
+def _index_range_access(raw: JsonDict) -> n.IndexRangeAccess:
+    start, end = _index_range_bounds(raw)
     return n.IndexRangeAccess(
         src=_src(raw),
         id=opt_int(raw, "id"),
@@ -499,55 +558,56 @@ def _do_while_statement(raw: JsonDict) -> n.DoWhileStatement:
 
 _ForParts = tuple[JsonDict | None, JsonDict | None, JsonDict | None]
 
-
-def _for_parts_from_hints(attributes: JsonDict, children: list[JsonDict]) -> _ForParts:
-    """Use the attributes, which are null for the parts that are absent."""
-
-    def absent(key: str) -> bool:
-        return key in attributes and not attributes[key]
-
-    if len(children) == 2:
-        # Two parts are missing, find the one we have
-        if not absent("initializationExpression"):
-            return children[0], None, None
-        if not absent("condition"):
-            return None, children[0], None
-        return None, None, children[0]
-    # One part is missing
-    if absent("initializationExpression"):
-        return None, children[0], children[1]
-    if absent("condition"):
-        return children[0], None, children[1]
-    return children[0], children[1], None
+# The kinds of the initialization and loop expression of a for statement
+_FOR_STATEMENT_KINDS = {
+    "ExpressionStatement",
+    "VariableDeclarationStatement",
+    # Name used before solc 0.4.7
+    "VariableDefinitionStatement",
+}
 
 
-def _for_parts_from_kinds(raw: JsonDict, children: list[JsonDict], body: JsonDict) -> _ForParts:
+def _at_most_one(raw: JsonDict, parts: list[JsonDict]) -> JsonDict | None:
+    if len(parts) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has misplaced statements")
+    return parts[0] if parts else None
+
+
+def _is_initialization(raw: JsonDict, part: JsonDict, body: JsonDict) -> bool:
     """
-    Without hints, it is impossible to be 100% accurate: the initialization is a variable
-    declaration or an expression statement, the condition an expression, and the loop expression
-    an expression statement.
+    Whether the only statement of a for statement without condition is its initialization. An
+    expression statement can also be the loop expression: tell them apart with the null hints, or
+    without hints (solc < 0.4.12 and 0.7) assume it is the one closest to it in the source.
     """
-    first_kind = _kind(children[0])
-    if first_kind in ("VariableDefinitionStatement", "VariableDeclarationStatement"):
-        # Only the initialization can be a variable declaration
-        if len(children) == 2:
-            return children[0], None, None
-        if _kind(children[1]) == "ExpressionStatement":
-            return children[0], None, children[1]
-        return children[0], children[1], None
-    if first_kind != "ExpressionStatement":
-        # The first part must be the condition
-        return None, children[0], children[1] if len(children) == 3 else None
-    if len(children) == 3:
-        return children[0], children[1], None
-    # An expression statement alone is either the initialization or the loop expression.
-    # Assume that it is the one closest to it in the source.
-    node_start, node_length = (int(x) for x in _src(children[0]).split(":")[:2])
-    for_start = int(_src(raw).split(":")[0]) + len("for")
-    body_start = int(_src(body).split(":")[0])
-    if node_start - for_start > body_start - (node_start + node_length):
-        return None, None, children[0]
-    return children[0], None, None
+    attributes = _attributes(raw)
+    if _kind(part) != "ExpressionStatement" or _is_null_hint(attributes, "loopExpression"):
+        return True
+    if _is_null_hint(attributes, "initializationExpression"):
+        return False
+    part_start, part_end = _src_range(part)
+    after_for = part_start - (_src_range(raw)[0] + len("for"))
+    return after_for <= _src_range(body)[0] - part_end
+
+
+def _for_parts(raw: JsonDict, parts: list[JsonDict], body: JsonDict) -> _ForParts:
+    """
+    solc lists the parts of "for (init; condition; loop)" that are present, in this order. The
+    initialization and the loop expression are statements, the condition is an expression.
+    """
+    conditions = [part for part in parts if _kind(part) not in _FOR_STATEMENT_KINDS]
+    if len(conditions) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has several conditions")
+    if conditions:
+        index = parts.index(conditions[0])
+        before, after = parts[:index], parts[index + 1 :]
+        return _at_most_one(raw, before), conditions[0], _at_most_one(raw, after)
+    if len(parts) == 2:
+        return parts[0], None, parts[1]
+    if not parts:
+        return None, None, None
+    if _is_initialization(raw, parts[0], body):
+        return parts[0], None, None
+    return None, None, parts[0]
 
 
 def _for_statement(raw: JsonDict) -> n.ForStatement:
@@ -556,17 +616,7 @@ def _for_statement(raw: JsonDict) -> n.ForStatement:
     if not 1 <= len(children) <= 4:
         raise ParsingError(f"Unexpected solc AST: {describe(raw)} has {len(children)} children")
     body = children[-1]
-    parts = children[:-1]
-    attributes = _attributes(raw)
-    hints = ("condition", "initializationExpression", "loopExpression")
-    if len(parts) == 3:
-        init, condition, loop = parts
-    elif not parts:
-        init, condition, loop = None, None, None
-    elif any(key in attributes and not attributes[key] for key in hints):
-        init, condition, loop = _for_parts_from_hints(attributes, children)
-    else:
-        init, condition, loop = _for_parts_from_kinds(raw, children, body)
+    init, condition, loop = _for_parts(raw, children[:-1], body)
     return n.ForStatement(
         src=_src(raw),
         id=opt_int(raw, "id"),
@@ -704,20 +754,36 @@ def convert_statement(raw: JsonDict) -> n.Statement:
 # region Declarations
 
 
+# Children of a variable declaration that are neither its type nor its value
+_VARIABLE_ANNOTATION_KINDS = {"OverrideSpecifier", "StructuredDocumentation"}
+
+
+def _variable_type_and_value(raw: JsonDict) -> tuple[n.TypeName | None, n.Expression | None]:
+    """The type name, omitted for "var" declarations, followed by the value if any."""
+    type_names: list[JsonDict] = []
+    values: list[JsonDict] = []
+    for child in _children(raw):
+        if _kind(child) in _TYPE_NAME_KINDS:
+            type_names.append(child)
+        elif _kind(child) not in _VARIABLE_ANNOTATION_KINDS:
+            values.append(child)
+    if len(type_names) > 1 or len(values) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has too many children")
+    type_name = convert_type_name(type_names[0]) if type_names else None
+    return type_name, convert_expression(values[0]) if values else None
+
+
 def _variable_declaration(raw: JsonDict) -> n.VariableDeclaration:
     if _kind(raw) != "VariableDeclaration":
         raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be a VariableDeclaration")
     attributes = _attributes(raw)
-    # The type name is omitted for "var" declarations, followed by the value if any
-    children = _children(raw)
-    type_names = [c for c in children if _kind(c) in _TYPE_NAME_KINDS]
-    values = [c for c in children if _kind(c) not in _TYPE_NAME_KINDS]
+    type_name, value = _variable_type_and_value(raw)
     return n.VariableDeclaration(
         src=_src(raw),
         id=opt_int(raw, "id"),
         name=get_str(attributes, "name"),
-        type_name=convert_type_name(type_names[0]) if type_names else None,
-        value=convert_expression(values[0]) if values else None,
+        type_name=type_name,
+        value=value,
         type_string=opt_str(attributes, "type"),
         mutability=variable_mutability(attributes),
         visibility=opt_str(attributes, "visibility") or "internal",
@@ -734,14 +800,25 @@ def _modifier_name(raw: JsonDict) -> n.Identifier:
     return name
 
 
+def _call_arguments(raw: JsonDict) -> list[n.Expression] | None:
+    """
+    The arguments of a modifier invocation or of a base constructor call in an inheritance
+    specifier: the children after the name. None for "A" without parentheses, as opposed to "A()",
+    which solc reports with a null "arguments" attribute, omitted in solc 0.7. Before solc 0.4.12,
+    the node has no attributes and "A" is reported like "A()", as solc 0.4.12 to 0.4.21 do.
+    """
+    arguments = [convert_expression(child) for child in _children(raw)[1:]]
+    if arguments or "attributes" not in raw:
+        return arguments
+    return None if _attributes(raw).get("arguments") is None else []
+
+
 def _modifier_invocation(raw: JsonDict) -> n.ModifierInvocation:
-    attributes = _attributes(raw)
-    explicit_none = "arguments" in attributes and attributes["arguments"] is None
     return n.ModifierInvocation(
         src=_src(raw),
         id=opt_int(raw, "id"),
         modifier_name=_modifier_name(_child(raw, 0)),
-        arguments=None if explicit_none else [convert_expression(c) for c in _children(raw)[1:]],
+        arguments=_call_arguments(raw),
     )
 
 
@@ -836,15 +913,11 @@ def _using_for_directive(raw: JsonDict) -> n.UsingForDirective:
 
 
 def _inheritance_specifier(raw: JsonDict) -> n.InheritanceSpecifier:
-    # The base contract, followed by the constructor arguments. A null "arguments" attribute
-    # means that the constructor is not called, as opposed to "is A()".
-    attributes = _attributes(raw)
-    not_called = "arguments" in attributes and attributes["arguments"] is None
     return n.InheritanceSpecifier(
         src=_src(raw),
         id=opt_int(raw, "id"),
         base_name=_user_type_or_path(_child(raw, 0)),
-        arguments=None if not_called else [convert_expression(c) for c in _children(raw)[1:]],
+        arguments=_call_arguments(raw),
     )
 
 

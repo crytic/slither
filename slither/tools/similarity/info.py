@@ -3,12 +3,24 @@ import logging
 import sys
 import os.path
 import traceback
+from typing import Any, NoReturn
 
 from .model import load_model
 from .encode import parse_target, encode_contract
 
 logging.basicConfig()
 logger = logging.getLogger("Slither-simil")
+
+
+def _log_words(model: Any, model_path: str) -> NoReturn:
+    """Log the vocabulary of the loaded model and exit"""
+    if model is None:
+        logger.error("Model file %s not found", model_path)
+        sys.exit(-1)
+    logger.info("%s uses the following words:", model_path)
+    for word in model.get_words():
+        logger.info(word)
+    sys.exit(0)
 
 
 def info(args: argparse.Namespace) -> None:
@@ -23,13 +35,7 @@ def info(args: argparse.Namespace) -> None:
         contract, fname = parse_target(args.fname)
 
         if filename is None and contract is None and fname is None:
-            if model is None:
-                logger.error("Model file %s not found", args.model)
-                sys.exit(-1)
-            logger.info("%s uses the following words:", args.model)
-            for word in model.get_words():
-                logger.info(word)
-            sys.exit(0)
+            _log_words(model, args.model)
 
         if filename is None or contract is None or fname is None:
             logger.error("The encode mode requires filename, contract and fname parameters.")

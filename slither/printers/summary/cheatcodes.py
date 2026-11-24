@@ -4,12 +4,22 @@ Cheatcode printer
 This printer prints the usage of cheatcode in the code.
 """
 
-from slither.core.declarations import FunctionContract
+from slither.core.declarations import Contract, FunctionContract
 from slither.core.expressions import Literal
 from slither.core.variables.state_variable import StateVariable
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.core.variables.variable import Variable
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.slithir.operations import HighLevelCall
 from slither.utils import output
+
+
+def _is_foundry_test(contract: Contract) -> bool:
+    """Check that the IS_TEST variable is set. (Only works for Foundry)"""
+    is_test_var = contract.variables_as_dict.get("IS_TEST", None)
+    return isinstance(is_test_var, Variable) and (
+        isinstance(is_test_var.expression, Literal) and is_test_var.expression.value == "true"
+    )
 
 
 class CheatcodePrinter(AbstractPrinter):
@@ -31,13 +41,7 @@ class CheatcodePrinter(AbstractPrinter):
             return output.Output("No contract named VM found")
 
         for contract in self.slither.contracts_derived:
-            # Check that the IS_TEST variable is set. (Only works for Foundry)
-            is_test_var = contract.variables_as_dict.get("IS_TEST", None)
-            is_test = False
-            if is_test_var is not None and isinstance(is_test_var.expression, Literal):
-                is_test = is_test_var.expression.value == "true"
-
-            if not is_test:
+            if not _is_foundry_test(contract):
                 continue
 
             found_contract: bool = False

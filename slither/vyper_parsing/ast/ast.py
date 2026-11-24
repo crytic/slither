@@ -241,7 +241,6 @@ def parse_variable_decl(raw: JsonDict) -> VariableDecl:
         is_immutable=bool(raw["is_immutable"]),
         is_public=bool(raw["is_public"]),
         is_transient=bool(raw.get("is_transient", False)),
-        is_reentrant=bool(raw.get("is_reentrant", False)),
         **_base(raw),
     )
 

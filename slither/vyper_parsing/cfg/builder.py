@@ -9,7 +9,7 @@ while ``i < b`` (with Vyper's run time bound checks when ``bound=`` is given), a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType, link_nodes
@@ -57,10 +57,12 @@ from slither.vyper_parsing.ast.types import (
     Pass,
     Raise,
     Return,
+    Subscript,
 )
 from slither.vyper_parsing.cfg.node import finalize_node
 from slither.vyper_parsing.expressions.calls import lower_raw_call, raw_call_reverts_on_failure
 from slither.vyper_parsing.expressions.expression_parsing import (
+    cannot_revert,
     parse_expression,
     uint_literal,
     value_type,
@@ -213,13 +215,20 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                 current, self._new_node(NodeType.EXPRESSION, statement.src, self._raise(statement))
             )
             return None
-        if isinstance(statement, (Break, Continue)) and loop is not None:
-            is_break = isinstance(statement, Break)
-            node = self._new_node(NodeType.BREAK if is_break else NodeType.CONTINUE, statement.src)
-            _link(current, node)
-            link_nodes(node, loop.break_to if is_break else loop.continue_to)
+        if isinstance(statement, (Break, Continue)):
+            self._loop_jump(current, statement, loop)
             return None
         raise ParsingError(f"Unsupported Vyper statement {type(statement).__name__}")
+
+    def _loop_jump(
+        self, current: Node | None, statement: Break | Continue, loop: _Loop | None
+    ) -> None:
+        if loop is None:
+            raise ParsingError(f"{type(statement).__name__} outside of a loop at {statement.src}")
+        is_break = isinstance(statement, Break)
+        node = self._new_node(NodeType.BREAK if is_break else NodeType.CONTINUE, statement.src)
+        _link(current, node)
+        link_nodes(node, loop.break_to if is_break else loop.continue_to)
 
     def _ann_assign(self, current: Node | None, statement: AnnAssign) -> Node | None:
         value = statement.value
@@ -247,17 +256,46 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                 self._parse(statement.target), self._parse(statement.value), statement.src
             )
         else:
-            expression = self._aug_assignment(statement)
+            target = statement.target
+            # ``**=`` evaluates its target twice
+            if statement.op == "**" or not cannot_revert(statement.value):
+                target, current = self._hoist_indices(current, target)
+            expression = self._aug_assignment(statement, target)
         node = self._new_node(NodeType.EXPRESSION, statement.src, expression)
         _link(current, node)
         return node
 
-    def _aug_assignment(self, statement: AugAssign) -> Expression:
+    def _hoist_indices(self, current: Node | None, target: ASTNode) -> tuple[ASTNode, Node | None]:
+        """
+        Vyper evaluates the target of ``t[i()] += v()`` before the value, SlithIR evaluates
+        the value of an assignment first: the indices of the target that have side effects are
+        evaluated first, into variables.
+        """
+        if isinstance(target, Attribute):
+            value, current = self._hoist_indices(current, target.value)
+            return replace(target, value=value), current
+        if not isinstance(target, Subscript):
+            return target, current
+        value, current = self._hoist_indices(current, target.value)
+        index = target.slice
+        if cannot_revert(index):
+            return replace(target, value=value), current
+        index_type = value_type(index, self._ctx)
+        if index_type is None:
+            raise ParsingError(f"Unknown type of the index at {index.src}")
+        name = f"index_{index.node_id}"
+        variable = self._declare(name, index_type, index.src)
+        node = self._variable_node(variable, self._parse(index), index.src)
+        _link(current, node)
+        hoisted = Name(id=name, src=index.src, node_id=index.node_id, vy_type=index.vy_type)
+        return replace(target, value=value, slice=hoisted), node
+
+    def _aug_assignment(self, statement: AugAssign, target: ASTNode) -> Expression:
         operator = f"{statement.op}="
-        left = self._parse(statement.target)
+        left = self._parse(target)
         right = self._parse(statement.value)
         if operator == "**=":
-            power = BinaryOperation(self._parse(statement.target), right, BinaryOperationType.POWER)
+            power = BinaryOperation(self._parse(target), right, BinaryOperationType.POWER)
             power.set_offset(statement.src, self._compilation_unit)
             return self._assignment(left, power, statement.src)
         expression = AssignmentOperation(
@@ -525,11 +563,17 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         finalize_node(condition)
         if node.type in (NodeType.IF, NodeType.IFLOOP):
             self._split_branching_node(node, condition, split, src)
-            return
+        else:
+            self._split_statement(node, condition, split, src)
+
+    def _split_statement(
+        self, node: Node, condition: Node, split: SplitTernaryExpression, src: Source
+    ) -> None:
+        """``x = c ? a : b`` becomes IF(c) -> {x = a, x = b} -> END_IF."""
         declaration = node.variable_declaration
-        if node.type == NodeType.VARIABLE and declaration is not None:
+        if node.type is NodeType.VARIABLE and declaration is not None:
             condition.add_variable_declaration(declaration)
-        branch_type = NodeType.RETURN if node.type == NodeType.RETURN else NodeType.EXPRESSION
+        branch_type = NodeType.RETURN if node.type is NodeType.RETURN else NodeType.EXPRESSION
         branches = [
             self._ternary_branch(branch_type, src, node.scope, e)
             for e in (split.true_expression, split.false_expression)
@@ -579,7 +623,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             end_if.add_son(son)
         for branch in branches:
             link_nodes(condition, branch)
-            if branch.type != NodeType.RETURN:
+            if branch.type is not NodeType.RETURN:
                 link_nodes(branch, end_if)
         self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
 

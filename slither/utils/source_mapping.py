@@ -7,28 +7,25 @@ from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.exceptions import SlitherError
 
 
-class DefinitionSource(Source):
-    """Source of a definition, with the text of the whole declaration"""
+def source_of(target: SourceMapping) -> Source:
+    """Return the source mapping of a parsed object.
 
-    def __init__(self, source: Source) -> None:
-        super().__init__(source.compilation_unit)
-        self.txt: str = ""
-
-
-def _source_of(target: SourceMapping) -> Source:
+    Objects built from source code (contracts, functions, nodes, variables, expressions, ...)
+    get their source mapping during parsing, so a missing one is an internal error.
+    """
     source = target.source_mapping
     if source is None:
         raise SlitherError(f"{target} has no source mapping")
     return source
 
 
-def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> DefinitionSource:
+def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Source:
     try:
         pattern = target.pattern
     except AttributeError as exc:
         raise SlitherError(f"get_definition_generic not implemented for {type(target)}") from exc
 
-    source = _source_of(target)
+    source = source_of(target)
     file_content = crytic_compile.src_content_for_file(source.filename.absolute)
     if file_content is None:
         raise SlitherError(f"Source code of {source.filename.absolute} is not available")
@@ -44,7 +41,7 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
         source.filename, source.start + start_offset + len(pattern)
     )
 
-    s = DefinitionSource(source)
+    s = Source(source.compilation_unit)
     s.start = source.start + start_offset
     s.length = len(pattern)
     s.filename = source.filename
@@ -53,12 +50,11 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
     s.starting_column = starting_column
     s.ending_column = ending_column
     s.end = s.start + s.length
-    s.txt = txt
     return s
 
 
 def get_implementation(target: SourceMapping) -> Source:
-    return _source_of(target)
+    return source_of(target)
 
 
 def get_all_implementations(target: SourceMapping, contracts: list[Contract]) -> set[Source]:
@@ -74,12 +70,12 @@ def get_all_implementations(target: SourceMapping, contracts: list[Contract]) ->
         if is_interface or is_implicitly_abstract or is_explicitly_abstract:
             for contract in contracts:
                 if target in contract.immediate_inheritance:
-                    implementations.add(_source_of(contract))
+                    implementations.add(source_of(contract))
 
     # Parent's virtual functions may be overridden by children
     elif isinstance(target, FunctionContract):
         for over in target.overridden_by:
-            implementations.add(_source_of(over))
+            implementations.add(source_of(over))
         # Only show implemented virtual functions
         if not target.is_virtual or target.is_implemented:
             implementations.add(get_implementation(target))

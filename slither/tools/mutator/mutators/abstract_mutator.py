@@ -3,30 +3,18 @@ import logging
 from pathlib import Path
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
-from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.formatters.utils.patches import apply_patch, create_diff
 from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.utils.testing_generated_mutant import test_patch
 from slither.core.declarations import Contract, Function
 from slither.utils.colors import red
+from slither.utils.source_mapping import source_of
 
 logger = logging.getLogger("Slither-Mutate")
 
 
 class IncorrectMutatorInitialization(Exception):
     pass
-
-
-def source_of(obj: SourceMapping) -> Source:
-    """Return the source mapping of a parsed object.
-
-    Mutators only handle objects coming from the parsed source (contracts, functions, nodes,
-    variables, expressions), which always have one; a missing one aborts the mutator, whose
-    error is logged by AbstractMutator.mutate.
-    """
-    if obj.source_mapping is None:
-        raise ValueError(f"{obj} has no source mapping")
-    return obj.source_mapping
 
 
 class AbstractMutator(metaclass=abc.ABCMeta):
