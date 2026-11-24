@@ -19,6 +19,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.convert import convert_expression
 from slither.slithir.operations import (
+    Delete,
     HighLevelCall,
     Index,
     InternalCall,
@@ -999,20 +1000,17 @@ class Node(SourceMapping):
                 return  # Don't consider Member and Index operations -> ReferenceVariable
 
             var = ir.lvalue
+            # "p.a = x" and "delete p.a" write through the storage pointer p, while
+            # "p = s" (or "S storage p = s") only re-points it and writes no storage
+            writes_through_pointer = isinstance(var, ReferenceVariable) or isinstance(ir, Delete)
 
             if isinstance(var, ReferenceVariable):
                 var = var.points_to_origin
 
             candidates = [var]
 
-            # If we write to a storage pointer, add everything it points to as target
-            # if it's a variable declaration we do not want to consider the right variable written in that case
-            # string storage ss = s; // s is a storage variable but should not be considered written at that point
-            if (
-                isinstance(var, LocalIRVariable)
-                and var.is_storage
-                and ir.node.type is not NodeType.VARIABLE
-            ):
+            # If we write through a storage pointer, add everything it points to as target
+            if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
                 candidates += var.refers_to
 
             for var in candidates:
