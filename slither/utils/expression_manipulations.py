@@ -5,6 +5,7 @@ as they should be immutable
 
 import copy
 from collections.abc import Callable
+from typing import TypeVar
 
 from slither.all_exceptions import SlitherException
 from slither.core.expressions import UnaryOperation
@@ -24,36 +25,56 @@ from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.new_elementary_type import NewElementaryType
 
+# Expressions whose operands are stored in `_expressions`
+_ExpressionsHolder = AssignmentOperation | BinaryOperation | TupleExpression | IndexAccess
+# Expressions whose single operand is stored in `_expression`
+_ExpressionHolder = TypeConversion | UnaryOperation | MemberAccess
 
-def f_expressions(
-    e: AssignmentOperation | BinaryOperation | TupleExpression,
-    x: Identifier | Literal | MemberAccess | IndexAccess,
-) -> None:
+T = TypeVar("T", bound=Expression)
+
+
+def f_expressions(e: _ExpressionsHolder, x: Expression) -> None:
     e._expressions.append(x)
 
 
-def f_call(e: CallExpression, x: ElementaryTypeNameExpression) -> None:
+def f_call(e: CallExpression, x: Expression) -> None:
     e._arguments.append(x)
 
 
-def f_call_value(e: CallExpression, x):
+def f_call_value(e: CallExpression, x: Expression) -> None:
     e._value = x
 
 
-def f_call_gas(e: CallExpression, x):
+def f_call_gas(e: CallExpression, x: Expression) -> None:
     e._gas = x
 
 
-def f_expression(e: TypeConversion | UnaryOperation | MemberAccess, x: CallExpression) -> None:
+def f_expression(e: _ExpressionHolder, x: Expression) -> None:
     e._expression = x
 
 
-def f_called(e: CallExpression, x: Identifier) -> None:
+def f_called(e: CallExpression, x: Expression) -> None:
     e._called = x
 
 
+def _copied(expression: Expression | None) -> Expression:
+    """Return an operand that was just copied into a branch expression (never None)"""
+    if expression is None:
+        raise SlitherException("Ternary operation: missing copied sub-expression")
+    return expression
+
+
+def _mismatch(expression: Expression) -> SlitherException:
+    return SlitherException(
+        f"Ternary operation: branch copies do not match {expression}({type(expression)})"
+    )
+
+
 class SplitTernaryExpression:
-    def __init__(self, expression: AssignmentOperation | ConditionalExpression) -> None:
+    def __init__(self, expression: Expression) -> None:
+        self.true_expression: Expression
+        self.false_expression: Expression
+        self.condition: Expression | None
         if isinstance(expression, ConditionalExpression):
             self.true_expression = copy.copy(expression.then_expression)
             self.false_expression = copy.copy(expression.else_expression)
@@ -67,17 +88,15 @@ class SplitTernaryExpression:
     def conditional_not_ahead(
         self,
         next_expr: Expression,
-        true_expression: AssignmentOperation | MemberAccess,
-        false_expression: AssignmentOperation | MemberAccess,
-        f: Callable,
+        true_expression: T,
+        false_expression: T,
+        f: Callable[[T, Expression], None],
     ) -> bool:
         # look ahead for parenthetical expression (.. ? .. : ..)
-        if (
-            isinstance(next_expr, TupleExpression)
-            and len(next_expr.expressions) == 1
-            and isinstance(next_expr.expressions[0], ConditionalExpression)
-        ):
-            next_expr = next_expr.expressions[0]
+        if isinstance(next_expr, TupleExpression) and len(next_expr.expressions) == 1:
+            inner = next_expr.expressions[0]
+            if isinstance(inner, ConditionalExpression):
+                next_expr = inner
 
         if isinstance(next_expr, ConditionalExpression):
             f(true_expression, copy.copy(next_expr.then_expression))
@@ -111,18 +130,36 @@ class SplitTernaryExpression:
         ):
             return
 
+        # true_expression and false_expression are shallow copies of expression,
+        # so they have the same class
         if isinstance(
             expression, (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess)
         ):
+            if not isinstance(
+                true_expression,
+                (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess),
+            ) or not isinstance(
+                false_expression,
+                (AssignmentOperation, BinaryOperation, TupleExpression, IndexAccess),
+            ):
+                raise _mismatch(expression)
             true_expression._expressions = []
             false_expression._expressions = []
             self.convert_expressions(expression, true_expression, false_expression)
 
         elif isinstance(expression, CallExpression):
+            if not isinstance(true_expression, CallExpression) or not isinstance(
+                false_expression, CallExpression
+            ):
+                raise _mismatch(expression)
             next_expr = expression.called
             self.convert_call_expression(expression, next_expr, true_expression, false_expression)
 
         elif isinstance(expression, (TypeConversion, UnaryOperation, MemberAccess)):
+            if not isinstance(
+                true_expression, (TypeConversion, UnaryOperation, MemberAccess)
+            ) or not isinstance(false_expression, (TypeConversion, UnaryOperation, MemberAccess)):
+                raise _mismatch(expression)
             next_expr = expression.expression
             if self.conditional_not_ahead(
                 next_expr, true_expression, false_expression, f_expression
@@ -140,9 +177,9 @@ class SplitTernaryExpression:
 
     def convert_expressions(
         self,
-        expression: AssignmentOperation | BinaryOperation | TupleExpression,
-        true_expression: Expression,
-        false_expression: Expression,
+        expression: _ExpressionsHolder,
+        true_expression: _ExpressionsHolder,
+        false_expression: _ExpressionsHolder,
     ) -> None:
         for next_expr in expression.expressions:
             # TODO: can we get rid of `NoneType` expressions in `TupleExpression`?
@@ -154,15 +191,20 @@ class SplitTernaryExpression:
                     # always on last arguments added
                     self.copy_expression(
                         next_expr,
-                        true_expression.expressions[-1],
-                        false_expression.expressions[-1],
+                        _copied(true_expression.expressions[-1]),
+                        _copied(false_expression.expressions[-1]),
                     )
             else:
+                # Only tuple components can be empty
+                if not isinstance(true_expression, TupleExpression) or not isinstance(
+                    false_expression, TupleExpression
+                ):
+                    raise _mismatch(expression)
                 true_expression.expressions.append(None)
                 false_expression.expressions.append(None)
 
     def convert_index_access(
-        self, next_expr: IndexAccess, true_expression: Expression, false_expression: Expression
+        self, next_expr: IndexAccess, true_expression: IndexAccess, false_expression: IndexAccess
     ) -> None:
         # create an index access for each branch
         #  x[if cond ? 1 : 2] -> if cond { x[1] } else { x[2] }
@@ -170,16 +212,16 @@ class SplitTernaryExpression:
             if self.conditional_not_ahead(expr, true_expression, false_expression, f_expressions):
                 self.copy_expression(
                     expr,
-                    true_expression.expressions[-1],
-                    false_expression.expressions[-1],
+                    _copied(true_expression.expressions[-1]),
+                    _copied(false_expression.expressions[-1]),
                 )
 
     def convert_call_expression(
         self,
         expression: CallExpression,
         next_expr: Expression,
-        true_expression: Expression,
-        false_expression: Expression,
+        true_expression: CallExpression,
+        false_expression: CallExpression,
     ) -> None:
         # case of lib
         # (.. ? .. : ..).add
@@ -194,8 +236,8 @@ class SplitTernaryExpression:
             if self.conditional_not_ahead(next_expr, true_expression, false_expression, f_call_gas):
                 self.copy_expression(
                     next_expr,
-                    true_expression.call_gas,
-                    false_expression.call_gas,
+                    _copied(true_expression.call_gas),
+                    _copied(false_expression.call_gas),
                 )
             else:
                 return
@@ -208,8 +250,8 @@ class SplitTernaryExpression:
             ):
                 self.copy_expression(
                     next_expr,
-                    true_expression.call_value,
-                    false_expression.call_value,
+                    _copied(true_expression.call_value),
+                    _copied(false_expression.call_value),
                 )
             else:
                 return

@@ -20,7 +20,7 @@ from slither.core.declarations import (
     FunctionContract,
     CustomError,
 )
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
 from slither.exceptions import SlitherError
@@ -57,7 +57,7 @@ def get_exclude_location() -> bool:
 ###################################################################################
 
 
-def output_to_json(filename: str | None, error, results: dict) -> None:
+def output_to_json(filename: str | None, error: str | None, results: dict[str, Any]) -> None:
     """
 
     :param filename: Filename where the json will be written. If None or "-", write to stdout
@@ -86,7 +86,9 @@ def output_to_json(filename: str | None, error, results: dict) -> None:
 
 
 def _output_result_to_sarif(
-    detector: dict, detectors_classes: list["AbstractDetector"], sarif: dict
+    detector: dict[str, Any],
+    detectors_classes: list[type["AbstractDetector"]],
+    sarif: dict[str, Any],
 ) -> None:
     confidence = "very-high"
     if detector["confidence"] == "Medium":
@@ -157,7 +159,9 @@ def _output_result_to_sarif(
 
 
 def output_to_sarif(
-    filename: str | None, results: dict, detectors_classes: list[type["AbstractDetector"]]
+    filename: str | None,
+    results: dict[str, Any],
+    detectors_classes: list[type["AbstractDetector"]],
 ) -> None:
     """
 
@@ -215,7 +219,9 @@ ZIP_TYPES_ACCEPTED = {
 }
 
 
-def output_to_zip(filename: str, error: str | None, results: dict, zip_type: str = "lzma"):
+def output_to_zip(
+    filename: str, error: str | None, results: dict[str, Any], zip_type: str = "lzma"
+) -> None:
     """
     Output the results to a zip
     The file in the zip is named slither_results.json
@@ -246,14 +252,27 @@ def output_to_zip(filename: str, error: str | None, results: dict, zip_type: str
 ###################################################################################
 
 
-def _format_with_location(name: str, source_mapping: SourceMapping) -> str:
+SupportedOutput = (
+    Variable | Contract | Function | Enum | Event | Structure | CustomError | Pragma | Node
+)
+AllSupportedOutput = str | SupportedOutput
+
+
+def _source(element: SourceMapping) -> Source:
+    source = element.source_mapping
+    if source is None:
+        raise SlitherError(f"{element} has no source mapping")
+    return source
+
+
+def _format_with_location(name: str, source_mapping: Source | None) -> str:
     """Format name with optional location based on OutputConfig.EXCLUDE_LOCATION."""
     if OutputConfig.EXCLUDE_LOCATION:
         return name
     return f"{name} ({source_mapping})"
 
 
-def _convert_to_description(d: str) -> str:
+def _convert_to_description(d: AllSupportedOutput) -> str:
     if isinstance(d, str):
         return d
 
@@ -266,15 +285,15 @@ def _convert_to_description(d: str) -> str:
         return _format_with_location(str(d), d.source_mapping)
 
     if hasattr(d, "canonical_name"):
-        return _format_with_location(d.canonical_name, d.source_mapping)
+        return _format_with_location(str(d.canonical_name), d.source_mapping)
 
     if hasattr(d, "name"):
-        return _format_with_location(d.name, d.source_mapping)
+        return _format_with_location(str(d.name), d.source_mapping)
 
     raise SlitherError(f"{type(d)} cannot be converted (no name, or canonical_name")
 
 
-def _convert_to_markdown(d: str, markdown_root: str) -> str:
+def _convert_to_markdown(d: AllSupportedOutput, markdown_root: str) -> str:
     if isinstance(d, str):
         return d
 
@@ -283,19 +302,19 @@ def _convert_to_markdown(d: str, markdown_root: str) -> str:
 
     if isinstance(d, Node):
         if d.expression:
-            return f"[{d.expression}]({d.source_mapping.to_markdown(markdown_root)})"
-        return f"[{d!s}]({d.source_mapping.to_markdown(markdown_root)})"
+            return f"[{d.expression}]({_source(d).to_markdown(markdown_root)})"
+        return f"[{d!s}]({_source(d).to_markdown(markdown_root)})"
 
     if hasattr(d, "canonical_name"):
-        return f"[{d.canonical_name}]({d.source_mapping.to_markdown(markdown_root)})"
+        return f"[{d.canonical_name}]({_source(d).to_markdown(markdown_root)})"
 
     if hasattr(d, "name"):
-        return f"[{d.name}]({d.source_mapping.to_markdown(markdown_root)})"
+        return f"[{d.name}]({_source(d).to_markdown(markdown_root)})"
 
     raise SlitherError(f"{type(d)} cannot be converted (no name, or canonical_name")
 
 
-def _convert_to_id(d: str) -> str:
+def _convert_to_id(d: AllSupportedOutput) -> str:
     """
     Id keeps the source mapping of the node, otherwise we risk to consider two different node as the same
     :param d:
@@ -332,30 +351,22 @@ def _convert_to_id(d: str) -> str:
 ###################################################################################
 
 
+# A JSON object of the output (heterogeneous values)
+JsonDict = dict[str, Any]
+
+
 def _create_base_element(
     custom_type: str,
-    name: str,
-    source_mapping: dict,
-    type_specific_fields: dict[
-        str,
-        dict[
-            str,
-            str
-            | dict[str, int | str | bool | list[int]]
-            | dict[str, dict[str, str | dict[str, int | str | bool | list[int]]] | str],
-        ]
-        | dict[str, str | dict[str, int | str | bool | list[int]]]
-        | str
-        | list[str],
-    ]
-    | None = None,
-    additional_fields: dict[str, str] | None = None,
-) -> dict[str, Any]:
+    name: str | JsonDict | None,
+    source_mapping: JsonDict,
+    type_specific_fields: JsonDict | None = None,
+    additional_fields: JsonDict | None = None,
+) -> JsonDict:
     if additional_fields is None:
         additional_fields = {}
     if type_specific_fields is None:
         type_specific_fields = {}
-    element = {"type": custom_type, "name": name, "source_mapping": source_mapping}
+    element: JsonDict = {"type": custom_type, "name": name, "source_mapping": source_mapping}
     if type_specific_fields:
         element["type_specific_fields"] = type_specific_fields
     if additional_fields:
@@ -363,14 +374,7 @@ def _create_base_element(
     return element
 
 
-def _create_parent_element(
-    element: SourceMapping,
-) -> dict[
-    str,
-    str
-    | dict[str, int | str | bool | list[int]]
-    | dict[str, dict[str, str | dict[str, int | str | bool | list[int]]] | str],
-]:
+def _create_parent_element(element: SourceMapping) -> JsonDict | None:
     from slither.core.declarations.contract_level import ContractLevel
 
     if isinstance(element, FunctionContract):
@@ -391,15 +395,11 @@ def _create_parent_element(
     return None
 
 
-SupportedOutput = Variable | Contract | Function | Enum | Event | Structure | Pragma | Node
-AllSupportedOutput = str | SupportedOutput
-
-
 class Output:
     def __init__(
         self,
         info_: str | list[str | SupportedOutput],
-        additional_fields: dict | None = None,
+        additional_fields: JsonDict | None = None,
         markdown_root: str = "",
         standard_format: bool = True,
     ) -> None:
@@ -413,7 +413,7 @@ class Output:
         else:
             info = info_
 
-        self._data = OrderedDict()
+        self._data: JsonDict = OrderedDict()
         self._data["elements"] = []
         self._data["description"] = "".join(_convert_to_description(d) for d in info)
         self._data["markdown"] = "".join(_convert_to_markdown(d, markdown_root) for d in info)
@@ -432,11 +432,9 @@ class Output:
         if additional_fields:
             self._data["additional_fields"] = additional_fields
 
-    def add(self, add: SupportedOutput, additional_fields: dict | None = None) -> None:
+    def add(self, add: SupportedOutput, additional_fields: JsonDict | None = None) -> None:
         if not self._data["first_markdown_element"]:
-            self._data["first_markdown_element"] = add.source_mapping.to_markdown(
-                self._markdown_root
-            )
+            self._data["first_markdown_element"] = _source(add).to_markdown(self._markdown_root)
         if isinstance(add, Variable):
             self.add_variable(add, additional_fields=additional_fields)
         elif isinstance(add, Contract):
@@ -459,11 +457,11 @@ class Output:
             raise SlitherError(f"Impossible to add {type(add)} to the json")
 
     @property
-    def data(self) -> dict:
+    def data(self) -> JsonDict:
         return self._data
 
     @property
-    def elements(self) -> list[dict]:
+    def elements(self) -> list[JsonDict]:
         return self._data["elements"]
 
     # endregion
@@ -473,21 +471,21 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_variable(self, variable: Variable, additional_fields: dict | None = None) -> None:
+    def add_variable(self, variable: Variable, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"parent": _create_parent_element(variable)}
         element = _create_base_element(
             "variable",
             variable.name,
-            variable.source_mapping.to_json(),
+            _source(variable).to_json(),
             type_specific_fields,
             additional_fields,
         )
         self._data["elements"].append(element)
 
-    def add_variables(self, variables: list[Variable]):
-        for variable in sorted(variables, key=lambda x: x.name):
+    def add_variables(self, variables: list[Variable]) -> None:
+        for variable in sorted(variables, key=lambda x: x.name or ""):
             self.add_variable(variable)
 
     # endregion
@@ -497,11 +495,11 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_contract(self, contract: Contract, additional_fields: dict | None = None) -> None:
+    def add_contract(self, contract: Contract, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         element = _create_base_element(
-            "contract", contract.name, contract.source_mapping.to_json(), {}, additional_fields
+            "contract", contract.name, _source(contract).to_json(), {}, additional_fields
         )
         self._data["elements"].append(element)
 
@@ -512,7 +510,7 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_function(self, function: Function, additional_fields: dict | None = None) -> None:
+    def add_function(self, function: Function, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {
@@ -522,13 +520,15 @@ class Output:
         element = _create_base_element(
             "function",
             function.name,
-            function.source_mapping.to_json(),
+            _source(function).to_json(),
             type_specific_fields,
             additional_fields,
         )
         self._data["elements"].append(element)
 
-    def add_functions(self, functions: list[Function], additional_fields: dict | None = None):
+    def add_functions(
+        self, functions: list[Function], additional_fields: JsonDict | None = None
+    ) -> None:
         if additional_fields is None:
             additional_fields = {}
         for function in sorted(functions, key=lambda x: x.name):
@@ -541,14 +541,14 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_enum(self, enum: Enum, additional_fields: dict | None = None) -> None:
+    def add_enum(self, enum: Enum, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"parent": _create_parent_element(enum)}
         element = _create_base_element(
             "enum",
             enum.name,
-            enum.source_mapping.to_json(),
+            _source(enum).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -561,14 +561,14 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_struct(self, struct: Structure, additional_fields: dict | None = None) -> None:
+    def add_struct(self, struct: Structure, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"parent": _create_parent_element(struct)}
         element = _create_base_element(
             "struct",
             struct.name,
-            struct.source_mapping.to_json(),
+            _source(struct).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -581,7 +581,7 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_event(self, event: Event, additional_fields: dict | None = None) -> None:
+    def add_event(self, event: Event, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {
@@ -591,7 +591,7 @@ class Output:
         element = _create_base_element(
             "event",
             event.name,
-            event.source_mapping.to_json(),
+            _source(event).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -606,7 +606,7 @@ class Output:
     ###################################################################################
 
     def add_custom_error(
-        self, custom_error: CustomError, additional_fields: dict | None = None
+        self, custom_error: CustomError, additional_fields: JsonDict | None = None
     ) -> None:
         if additional_fields is None:
             additional_fields = {}
@@ -617,7 +617,7 @@ class Output:
         element = _create_base_element(
             "custom_error",
             custom_error.name,
-            custom_error.source_mapping.to_json(),
+            _source(custom_error).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -631,7 +631,7 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_node(self, node: Node, additional_fields: dict | None = None) -> None:
+    def add_node(self, node: Node, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {
@@ -641,13 +641,13 @@ class Output:
         element = _create_base_element(
             "node",
             node_name,
-            node.source_mapping.to_json(),
+            _source(node).to_json(),
             type_specific_fields,
             additional_fields,
         )
         self._data["elements"].append(element)
 
-    def add_nodes(self, nodes: list[Node]):
+    def add_nodes(self, nodes: list[Node]) -> None:
         for node in sorted(nodes, key=lambda x: x.node_id):
             self.add_node(node)
 
@@ -658,14 +658,14 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_pragma(self, pragma: Pragma, additional_fields: dict | None = None) -> None:
+    def add_pragma(self, pragma: Pragma, additional_fields: JsonDict | None = None) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"directive": pragma.directive}
         element = _create_base_element(
             "pragma",
             pragma.version,
-            pragma.source_mapping.to_json(),
+            _source(pragma).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -678,11 +678,17 @@ class Output:
     ###################################################################################
     ###################################################################################
 
-    def add_file(self, filename: str, content: str, additional_fields: dict | None = None):
+    def add_file(
+        self, filename: str, content: str, additional_fields: JsonDict | None = None
+    ) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"filename": filename, "content": content}
-        element = _create_base_element("file", type_specific_fields, additional_fields)
+        # Historical JSON layout: the file information is stored in "name"
+        # and the additional fields in "source_mapping"
+        element = _create_base_element(
+            "file", name=type_specific_fields, source_mapping=additional_fields
+        )
 
         self._data["elements"].append(element)
 
@@ -697,12 +703,16 @@ class Output:
         self,
         content: MyPrettyTable,
         name: str,
-        additional_fields: dict | None = None,
-    ):
+        additional_fields: JsonDict | None = None,
+    ) -> None:
         if additional_fields is None:
             additional_fields = {}
         type_specific_fields = {"content": content.to_json(), "name": name}
-        element = _create_base_element("pretty_table", type_specific_fields, additional_fields)
+        # Historical JSON layout: the table is stored in "name"
+        # and the additional fields in "source_mapping"
+        element = _create_base_element(
+            "pretty_table", name=type_specific_fields, source_mapping=additional_fields
+        )
 
         self._data["elements"].append(element)
 
@@ -716,9 +726,9 @@ class Output:
     def add_other(
         self,
         name: str,
-        source_mapping: tuple[str, int, int],
+        source_mapping: tuple[str, int, int] | str | SourceMapping | JsonDict,
         compilation_unit: "SlitherCompilationUnit",
-        additional_fields: dict | None = None,
+        additional_fields: JsonDict | None = None,
     ) -> None:
         # If this a tuple with (filename, start, end), convert it to a source mapping.
         if additional_fields is None:
@@ -749,7 +759,7 @@ class Output:
 
         # If this is a source mapping object, get the underlying source mapping dictionary
         if isinstance(source_mapping, SourceMapping):
-            source_mapping = source_mapping.source_mapping.to_json()
+            source_mapping = _source(source_mapping).to_json()
 
         # Create the underlying element and add it to our resulting json
         element = _create_base_element("other", name, source_mapping, {}, additional_fields)

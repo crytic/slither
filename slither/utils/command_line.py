@@ -5,6 +5,7 @@ import os
 import re
 import logging
 from collections import defaultdict
+from typing import Any
 
 from crytic_compile.cryticparser.defaults import (
     DEFAULTS_FLAG_IN_CONFIG as DEFAULTS_FLAG_IN_CONFIG_CRYTIC_COMPILE,
@@ -188,10 +189,10 @@ def convert_result_to_markdown(txt: str) -> str:
 
 
 def output_results_to_markdown(
-    all_results: list[dict], checklistlimit: str, show_ignored_findings: bool
+    all_results: list[dict[str, Any]], checklistlimit: str, show_ignored_findings: bool
 ) -> None:
     checks = defaultdict(list)
-    info: dict = defaultdict(dict)
+    info: dict[str, dict[str, Any]] = defaultdict(dict)
     for results_ in all_results:
         checks[results_["check"]].append(results_)
         info[results_["check"]] = {
@@ -292,7 +293,7 @@ def output_detectors(detector_classes: list[type[AbstractDetector]]) -> None:
 
 def output_detectors_json(
     detector_classes: list[type[AbstractDetector]],
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     detectors_list = []
     for detector in detector_classes:
         argument = detector.ARGUMENT
@@ -371,7 +372,9 @@ def output_printers(printer_classes: list[type[AbstractPrinter]]) -> None:
     print(table)
 
 
-def output_printers_json(printer_classes: list[type[AbstractPrinter]]) -> list[dict]:
+def output_printers_json(
+    printer_classes: list[type[AbstractPrinter]],
+) -> list[dict[str, Any]]:
     printers_list = []
     for printer in printer_classes:
         argument = printer.ARGUMENT

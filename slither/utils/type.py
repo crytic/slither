@@ -1,4 +1,5 @@
 import math
+from typing import TypeAlias as _TypeAlias
 
 from slither.core.solidity_types import (
     ArrayType,
@@ -9,11 +10,30 @@ from slither.core.solidity_types import (
 )
 from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
+from slither.exceptions import SlitherException
+
+# A type as it appears in a signature: structures are unrolled into (nested) lists of types
+SignatureType: _TypeAlias = "Type | list[SignatureType]"
 
 
-def _convert_type_for_solidity_signature_to_string(
-    types: Type | list[Type], seen: set[Type]
-) -> str:
+def variable_solidity_type(variable: Variable) -> Type:
+    """
+    Return the type of a variable that always has a single Solidity type
+    (state variables, parameters, return values, structure fields, ...)
+    """
+    variable_type = variable.type
+    if not isinstance(variable_type, Type):
+        raise SlitherException(f"Variable {variable} has no Solidity type: {variable_type!r}")
+    return variable_type
+
+
+def _flatten_signature_type(t: SignatureType) -> list[Type]:
+    if isinstance(t, Type):
+        return [t]
+    return [flat for x in t for flat in _flatten_signature_type(x)]
+
+
+def _convert_type_for_solidity_signature_to_string(types: SignatureType, seen: set[Type]) -> str:
     if isinstance(types, Type):
         # Array might be struct, so we need to go again through the conversion here
         # We could have this logic in convert_type_for_solidity_signature
@@ -53,8 +73,8 @@ def convert_type_for_solidity_signature_to_string(t: Type) -> str:
     return _convert_type_for_solidity_signature_to_string(types, seen)
 
 
-def convert_type_for_solidity_signature(t: Type, seen: set[Type]) -> Type | list[Type]:
-    from slither.core.declarations import Contract, Enum, Structure
+def convert_type_for_solidity_signature(t: Type, seen: set[Type]) -> SignatureType:
+    from slither.core.declarations import Contract, Enum
 
     # Solidity allows recursive type for structure definition if its not used in public /external
     # When this happens we can reach an infinite loop. If we detect a loop, we just stop converting the underlying type
@@ -88,13 +108,13 @@ def convert_type_for_solidity_signature(t: Type, seen: set[Type]) -> Type | list
             else:
                 uint = str(int(math.log2(number_values)))
             return ElementaryType(f"uint{uint}")
-        if isinstance(underlying_type, Structure):
-            # We can't have recursive types for structure, so recursion is ok here
-            types = [
-                convert_type_for_solidity_signature(x.type, seen)
-                for x in underlying_type.elems_ordered
-            ]
-            return types
+        # Otherwise underlying_type is a Structure
+        # We can't have recursive types for structure, so recursion is ok here
+        types: list[SignatureType] = [
+            convert_type_for_solidity_signature(variable_solidity_type(x), seen)
+            for x in underlying_type.elems_ordered
+        ]
+        return types
 
     if isinstance(t, TypeAlias):
         return t.type
@@ -112,10 +132,7 @@ def _export_nested_types_from_variable(
     """
     if isinstance(current_type, MappingType):
         underlying_type = convert_type_for_solidity_signature(current_type.type_from, seen)
-        if isinstance(underlying_type, list):
-            ret.extend(underlying_type)
-        else:
-            ret.append(underlying_type)
+        ret.extend(_flatten_signature_type(underlying_type))
         next_type = current_type.type_to
 
     elif isinstance(current_type, ArrayType):
@@ -134,7 +151,9 @@ def export_nested_types_from_variable(variable: Variable) -> list[Type]:
     """
     l: list[Type] = []
     seen: set[Type] = set()
-    _export_nested_types_from_variable(variable.type, l, seen)
+    variable_type = variable.type
+    if isinstance(variable_type, Type):
+        _export_nested_types_from_variable(variable_type, l, seen)
     return l
 
 
@@ -152,7 +171,7 @@ def _export_return_type_from_variable(underlying_type: Type, all_types: bool) ->
         return export_return_type_from_variable(underlying_type.type)
 
     if isinstance(underlying_type, UserDefinedType) and isinstance(underlying_type.type, Structure):
-        ret = []
+        ret: list[Type] = []
         for r in underlying_type.type.elems_ordered:
             ret += export_return_type_from_variable(r, all_types=False)
 
@@ -173,30 +192,9 @@ def export_return_type_from_variable(
     :return: Type
     """
 
-    from slither.core.declarations import Structure
-
     if isinstance(variable_or_type, Type):
         return _export_return_type_from_variable(variable_or_type, all_types)
-
-    if isinstance(variable_or_type.type, MappingType):
-        if not all_types:
-            return []
-        return export_return_type_from_variable(variable_or_type.type.type_to)
-
-    if isinstance(variable_or_type.type, ArrayType):
-        if not all_types:
-            return []
-        return export_return_type_from_variable(variable_or_type.type.type)
-
-    if isinstance(variable_or_type.type, UserDefinedType) and isinstance(
-        variable_or_type.type.type, Structure
-    ):
-        ret = []
-        for r in variable_or_type.type.type.elems_ordered:
-            ret += export_return_type_from_variable(r, all_types=False)
-        return ret
-
-    return [variable_or_type.type]
+    return _export_return_type_from_variable(variable_solidity_type(variable_or_type), all_types)
 
 
 def is_underlying_type_address(t: "Type") -> bool:

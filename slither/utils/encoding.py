@@ -5,13 +5,16 @@ from slither.core.declarations import (
     Structure,
     Enum,
     Contract,
+    Function,
 )
 from slither.core import solidity_types
 from slither.slithir import operations
 from slither.slithir import variables as SlitherIRVariable
 
 
-def ntype(_type: solidity_types.Type | str) -> str:
+def ntype(
+    _type: solidity_types.Type | list[solidity_types.Type] | Function | str | None,
+) -> str:
     if isinstance(_type, solidity_types.ElementaryType):
         _type = str(_type)
     elif isinstance(_type, solidity_types.ArrayType):
@@ -30,7 +33,7 @@ def ntype(_type: solidity_types.Type | str) -> str:
             _type = f"contract({_type.type.name})"
         elif isinstance(_type.type, Structure):
             _type = f"struct({_type.type.name})"
-        elif isinstance(_type.type, Enum):
+        else:  # Enum
             _type = f"enum({_type.type.name})"
     else:
         _type = str(_type)
@@ -51,7 +54,7 @@ def ntype(_type: solidity_types.Type | str) -> str:
     return _type.replace(" ", "_")
 
 
-def encode_var_for_compare(var: variables.Variable | SolidityVariable) -> str:
+def encode_var_for_compare(var: variables.Variable | SolidityVariable | Function | None) -> str:
     # variables
     if isinstance(var, SlitherIRVariable.Constant):
         return f"constant({ntype(var.type)},{var.value})"
