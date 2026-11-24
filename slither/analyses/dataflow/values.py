@@ -39,10 +39,6 @@ class AbstractValue:
     nullness: Nullness = Nullness.UNKNOWN
 
     @staticmethod
-    def top() -> "AbstractValue":
-        return TOP
-
-    @staticmethod
     def constant(value: int) -> "AbstractValue":
         return AbstractValue(frozenset({value}), value, value, _nullness_of(value))
 
@@ -138,14 +134,6 @@ class AbstractValue:
         if self.constants is not None and len(self.constants) == 1:
             return next(iter(self.constants))
         return None
-
-    @property
-    def label(self) -> str:
-        if self.constants is not None:
-            return "{" + ", ".join(str(c) for c in sorted(self.constants)) + "}"
-        low = "-inf" if self.low is None else str(self.low)
-        high = "+inf" if self.high is None else str(self.high)
-        return f"[{low}, {high}] {self.nullness.value}"
 
 
 def _reduce_nullness(

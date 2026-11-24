@@ -39,10 +39,6 @@ class CallContext:
     call_string: tuple[Operation, ...] = ()
     entry: Hashable | None = None
 
-    @property
-    def is_general(self) -> bool:
-        return self.entry is None and not self.call_string
-
 
 GENERAL = CallContext()
 
@@ -109,9 +105,6 @@ class SummaryEngine(Generic[S]):
 
     def is_active(self, function: Function) -> bool:
         return any(frame.key[0] is function for frame in self._stack)
-
-    def contexts(self, function: Function) -> set[CallContext]:
-        return set(self._contexts.get(function, set()))
 
     def summary(self, function: Function, context: CallContext = GENERAL) -> S:
         key = (function, context)
