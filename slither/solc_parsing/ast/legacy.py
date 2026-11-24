@@ -1,0 +1,922 @@
+"""
+Conversion of solc's legacy JSON AST into the typed AST of slither.solc_parsing.ast.nodes.
+
+The legacy format is the only one available before solc 0.4.12, and can be requested up to
+solc 0.7.x. Each node has a "name" (its kind), an optional "attributes" object and an optional
+"children" list. Children are positional and omitted when absent, so some of them can only be told
+apart by their kind or by hints in the attributes.
+"""
+
+from collections.abc import Callable
+
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.ast.fields import (
+    describe,
+    function_kind,
+    function_visibility,
+    get_bool,
+    get_dict,
+    get_dicts,
+    get_documentation,
+    get_exported_symbols,
+    get_ints,
+    get_optional_dicts,
+    get_str,
+    get_strs,
+    get_unit_alias,
+    opt_bool,
+    opt_int,
+    opt_list,
+    opt_str,
+    state_mutability,
+    variable_mutability,
+)
+from slither.solc_parsing.ast.nodes import JsonDict
+from slither.solc_parsing.exceptions import ParsingError
+
+_TYPE_NAME_KINDS = {
+    "ElementaryTypeName",
+    "UserDefinedTypeName",
+    "FunctionTypeName",
+    "Mapping",
+    "ArrayTypeName",
+}
+
+# region Helpers
+
+
+def _kind(raw: JsonDict) -> str:
+    return get_str(raw, "name")
+
+
+def _attributes(raw: JsonDict) -> JsonDict:
+    if raw.get("attributes") is None:
+        return {}
+    return get_dict(raw, "attributes")
+
+
+def _children(raw: JsonDict) -> list[JsonDict]:
+    if raw.get("children") is None:
+        return []
+    return get_dicts(raw, "children")
+
+
+def _children_of_kind(raw: JsonDict, kind: str) -> list[JsonDict]:
+    return [child for child in _children(raw) if _kind(child) == kind]
+
+
+def _child(raw: JsonDict, index: int) -> JsonDict:
+    children = _children(raw)
+    if index >= len(children):
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has no child {index}")
+    return children[index]
+
+
+def _opt_child(raw: JsonDict, index: int) -> JsonDict | None:
+    children = _children(raw)
+    return children[index] if index < len(children) else None
+
+
+def _src(raw: JsonDict) -> str:
+    return get_str(raw, "src")
+
+
+def _type_string(raw: JsonDict) -> str | None:
+    return opt_str(_attributes(raw), "type")
+
+
+def _opt_expression(raw: JsonDict | None) -> n.Expression | None:
+    return None if raw is None else convert_expression(raw)
+
+
+def _opt_statement(raw: JsonDict | None) -> n.Statement | None:
+    return None if raw is None else convert_statement(raw)
+
+
+def _block(raw: JsonDict) -> n.Block:
+    block = convert_statement(raw)
+    if not isinstance(block, n.Block):
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be a Block")
+    return block
+
+
+def _documentation(raw: JsonDict) -> str | None:
+    """A StructuredDocumentation child replaces the documentation attribute in solc 0.6.x."""
+    for child in _children_of_kind(raw, "StructuredDocumentation"):
+        return get_str(_attributes(child), "text")
+    return get_documentation(_attributes(raw))
+
+
+def _parameter_list(raw: JsonDict) -> n.ParameterList:
+    if _kind(raw) != "ParameterList":
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be a ParameterList")
+    return n.ParameterList(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        parameters=[_variable_declaration(child) for child in _children(raw)],
+    )
+
+
+def _parameter_lists(raw: JsonDict) -> list[n.ParameterList]:
+    return [_parameter_list(child) for child in _children_of_kind(raw, "ParameterList")]
+
+
+def _user_type_or_path(raw: JsonDict) -> n.UserDefinedTypeName | n.IdentifierPath:
+    type_name = convert_type_name(raw)
+    if not isinstance(type_name, n.UserDefinedTypeName):
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should name a user type")
+    return type_name
+
+
+def _overrides(raw: JsonDict) -> list[n.UserDefinedTypeName | n.IdentifierPath]:
+    return [
+        _user_type_or_path(type_name)
+        for specifier in _children_of_kind(raw, "OverrideSpecifier")
+        for type_name in _children(specifier)
+    ]
+
+
+# endregion
+# region Expressions
+
+
+def _assignment(raw: JsonDict) -> n.Assignment:
+    return n.Assignment(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        operator=get_str(_attributes(raw), "operator"),
+        left_hand_side=convert_expression(_child(raw, 0)),
+        right_hand_side=convert_expression(_child(raw, 1)),
+    )
+
+
+def _binary_operation(raw: JsonDict) -> n.BinaryOperation:
+    attributes = _attributes(raw)
+    return n.BinaryOperation(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        operator=get_str(attributes, "operator"),
+        left_expression=convert_expression(_child(raw, 0)),
+        right_expression=convert_expression(_child(raw, 1)),
+        function=opt_int(attributes, "function"),
+    )
+
+
+def _unary_operation(raw: JsonDict) -> n.UnaryOperation:
+    attributes = _attributes(raw)
+    return n.UnaryOperation(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        operator=get_str(attributes, "operator"),
+        prefix=get_bool(attributes, "prefix"),
+        sub_expression=convert_expression(_child(raw, 0)),
+        function=opt_int(attributes, "function"),
+    )
+
+
+def _conditional(raw: JsonDict) -> n.Conditional:
+    return n.Conditional(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        condition=convert_expression(_child(raw, 0)),
+        true_expression=convert_expression(_child(raw, 1)),
+        false_expression=convert_expression(_child(raw, 2)),
+    )
+
+
+def _tuple_components(raw: JsonDict) -> list[n.Expression | None]:
+    if "children" in raw:
+        components: list[n.Expression | None] = [
+            convert_expression(child) for child in _children(raw)
+        ]
+    else:
+        raw_components = get_optional_dicts(_attributes(raw), "components")
+        components = [_opt_expression(component) for component in raw_components]
+    # Omitted components, as in "(a, , c) = f()", are not listed in the AST but appear as empty
+    # elements in the tuple type: "tuple(uint256,,uint256)"
+    type_string = _type_string(raw) or ""
+    if ",," in type_string or "(," in type_string or ",)" in type_string:
+        elements = type_string[len("tuple(") : -1].split(",")
+        for index, element in enumerate(elements):
+            if element == "":
+                components.insert(index, None)
+    return components
+
+
+def _tuple_expression(raw: JsonDict) -> n.TupleExpression:
+    return n.TupleExpression(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        components=_tuple_components(raw),
+        is_inline_array=opt_bool(_attributes(raw), "isInlineArray") or False,
+    )
+
+
+def _call_kind(attributes: JsonDict) -> str:
+    if attributes.get("type_conversion"):
+        return "typeConversion"
+    if attributes.get("isStructConstructorCall"):
+        return "structConstructorCall"
+    return "functionCall"
+
+
+def _call_names(attributes: JsonDict) -> list[str]:
+    """Calls without named arguments have the names [null]."""
+    names = opt_list(attributes, "names")
+    if names is None or len(names) == 0 or any(name is None for name in names):
+        return []
+    return get_strs(attributes, "names")
+
+
+def _function_call(raw: JsonDict) -> n.FunctionCall:
+    attributes = _attributes(raw)
+    children = _children(raw)
+    return n.FunctionCall(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        kind=_call_kind(attributes),
+        expression=convert_expression(_child(raw, 0)),
+        arguments=[convert_expression(child) for child in children[1:]],
+        names=_call_names(attributes),
+    )
+
+
+def _function_call_options(raw: JsonDict) -> n.FunctionCallOptions:
+    return n.FunctionCallOptions(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        expression=convert_expression(_child(raw, 0)),
+        names=get_strs(_attributes(raw), "names"),
+        options=[convert_expression(child) for child in _children(raw)[1:]],
+    )
+
+
+def _new_expression(raw: JsonDict) -> n.NewExpression:
+    return n.NewExpression(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        type_name=convert_type_name(_child(raw, 0)),
+    )
+
+
+def _member_access(raw: JsonDict) -> n.MemberAccess:
+    return n.MemberAccess(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        expression=convert_expression(_child(raw, 0)),
+        member_name=get_str(_attributes(raw), "member_name"),
+    )
+
+
+def _index_access(raw: JsonDict) -> n.IndexAccess:
+    return n.IndexAccess(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        base_expression=convert_expression(_child(raw, 0)),
+        index_expression=_opt_expression(_opt_child(raw, 1)),
+    )
+
+
+def _index_range_access(raw: JsonDict) -> n.IndexRangeAccess:
+    children = _children(raw)[1:]
+    start: JsonDict | None = children[0] if children else None
+    end: JsonDict | None = children[1] if len(children) > 1 else None
+    attributes = _attributes(raw)
+    if len(children) == 1 and "startExpression" in attributes and not attributes["startExpression"]:
+        start, end = None, children[0]
+    return n.IndexRangeAccess(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        base_expression=convert_expression(_child(raw, 0)),
+        start_expression=_opt_expression(start),
+        end_expression=_opt_expression(end),
+    )
+
+
+def _identifier(raw: JsonDict) -> n.Identifier:
+    attributes = _attributes(raw)
+    return n.Identifier(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        name=get_str(attributes, "value"),
+        referenced_declaration=opt_int(attributes, "referencedDeclaration"),
+    )
+
+
+def _elementary_type_name_expression(raw: JsonDict) -> n.ElementaryTypeNameExpression:
+    type_name = _opt_child(raw, 0)
+    if type_name is None:
+        elementary = n.ElementaryTypeName(src=_src(raw), name=get_str(_attributes(raw), "value"))
+    else:
+        elementary = _elementary_type_name(type_name)
+    return n.ElementaryTypeNameExpression(
+        src=_src(raw), id=opt_int(raw, "id"), type_string=_type_string(raw), type_name=elementary
+    )
+
+
+def _literal_kind(attributes: JsonDict) -> str | None:
+    """The literal kind is reported as "token"; boolean literals have the token true/false."""
+    token = opt_str(attributes, "token")
+    if token in ("true", "false"):
+        return "bool"
+    return token
+
+
+def _literal(raw: JsonDict) -> n.Literal:
+    attributes = _attributes(raw)
+    return n.Literal(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        type_string=_type_string(raw),
+        kind=_literal_kind(attributes),
+        value=opt_str(attributes, "value"),
+        hex_value=opt_str(attributes, "hexvalue"),
+        subdenomination=opt_str(attributes, "subdenomination"),
+    )
+
+
+_EXPRESSIONS: dict[str, Callable[[JsonDict], n.Expression]] = {
+    "Assignment": _assignment,
+    "BinaryOperation": _binary_operation,
+    "UnaryOperation": _unary_operation,
+    "Conditional": _conditional,
+    "TupleExpression": _tuple_expression,
+    "FunctionCall": _function_call,
+    "FunctionCallOptions": _function_call_options,
+    "NewExpression": _new_expression,
+    "MemberAccess": _member_access,
+    "IndexAccess": _index_access,
+    "IndexRangeAccess": _index_range_access,
+    "Identifier": _identifier,
+    "ElementaryTypeNameExpression": _elementary_type_name_expression,
+    # Name used before solc 0.4.12
+    "ElementaryTypenameExpression": _elementary_type_name_expression,
+    "Literal": _literal,
+}
+
+
+def convert_expression(raw: JsonDict) -> n.Expression:
+    converter = _EXPRESSIONS.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} is not an expression")
+    return converter(raw)
+
+
+# endregion
+# region Type names
+
+
+def _elementary_type_name(raw: JsonDict) -> n.ElementaryTypeName:
+    attributes = _attributes(raw)
+    return n.ElementaryTypeName(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        state_mutability=opt_str(attributes, "stateMutability"),
+    )
+
+
+def _user_defined_type_name(raw: JsonDict) -> n.UserDefinedTypeName:
+    attributes = _attributes(raw)
+    name = get_str(attributes, "name")
+    # Old solc versions do not report the type
+    return n.UserDefinedTypeName(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=name,
+        type_string=opt_str(attributes, "type") or name,
+        referenced_declaration=opt_int(attributes, "referencedDeclaration"),
+    )
+
+
+def _function_type_name(raw: JsonDict) -> n.FunctionTypeName:
+    attributes = _attributes(raw)
+    return n.FunctionTypeName(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        parameter_types=_parameter_list(_child(raw, 0)),
+        return_parameter_types=_parameter_list(_child(raw, 1)),
+        visibility=opt_str(attributes, "visibility"),
+        state_mutability=state_mutability(attributes),
+    )
+
+
+def _mapping(raw: JsonDict) -> n.Mapping:
+    return n.Mapping(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        key_type=convert_type_name(_child(raw, 0)),
+        value_type=convert_type_name(_child(raw, 1)),
+    )
+
+
+def _array_type_name(raw: JsonDict) -> n.ArrayTypeName:
+    return n.ArrayTypeName(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        base_type=convert_type_name(_child(raw, 0)),
+        length=_opt_expression(_opt_child(raw, 1)),
+    )
+
+
+_TYPE_NAMES: dict[str, Callable[[JsonDict], n.TypeName]] = {
+    "ElementaryTypeName": _elementary_type_name,
+    "UserDefinedTypeName": _user_defined_type_name,
+    "FunctionTypeName": _function_type_name,
+    "Mapping": _mapping,
+    "ArrayTypeName": _array_type_name,
+}
+
+
+def convert_type_name(raw: JsonDict) -> n.TypeName:
+    converter = _TYPE_NAMES.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} is not a type name")
+    return converter(raw)
+
+
+# endregion
+# region Statements
+
+
+def _block_statement(raw: JsonDict) -> n.Block:
+    statements = [convert_statement(child) for child in _children(raw)]
+    return n.Block(src=_src(raw), id=opt_int(raw, "id"), statements=statements)
+
+
+def _unchecked_block(raw: JsonDict) -> n.UncheckedBlock:
+    statements = [convert_statement(child) for child in _children(raw)]
+    return n.UncheckedBlock(src=_src(raw), id=opt_int(raw, "id"), statements=statements)
+
+
+def _placeholder(raw: JsonDict) -> n.PlaceholderStatement:
+    return n.PlaceholderStatement(src=_src(raw), id=opt_int(raw, "id"))
+
+
+def _if_statement(raw: JsonDict) -> n.IfStatement:
+    return n.IfStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        condition=convert_expression(_child(raw, 0)),
+        true_body=convert_statement(_child(raw, 1)),
+        false_body=_opt_statement(_opt_child(raw, 2)),
+    )
+
+
+def _while_statement(raw: JsonDict) -> n.WhileStatement:
+    return n.WhileStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        condition=convert_expression(_child(raw, 0)),
+        body=convert_statement(_child(raw, 1)),
+    )
+
+
+def _do_while_statement(raw: JsonDict) -> n.DoWhileStatement:
+    # Same children order as the while statement
+    return n.DoWhileStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        condition=convert_expression(_child(raw, 0)),
+        body=convert_statement(_child(raw, 1)),
+    )
+
+
+_ForParts = tuple[JsonDict | None, JsonDict | None, JsonDict | None]
+
+
+def _for_parts_from_hints(attributes: JsonDict, children: list[JsonDict]) -> _ForParts:
+    """Use the attributes, which are null for the parts that are absent."""
+
+    def absent(key: str) -> bool:
+        return key in attributes and not attributes[key]
+
+    if len(children) == 2:
+        # Two parts are missing, find the one we have
+        if not absent("initializationExpression"):
+            return children[0], None, None
+        if not absent("condition"):
+            return None, children[0], None
+        return None, None, children[0]
+    # One part is missing
+    if absent("initializationExpression"):
+        return None, children[0], children[1]
+    if absent("condition"):
+        return children[0], None, children[1]
+    return children[0], children[1], None
+
+
+def _for_parts_from_kinds(raw: JsonDict, children: list[JsonDict], body: JsonDict) -> _ForParts:
+    """
+    Without hints, it is impossible to be 100% accurate: the initialization is a variable
+    declaration or an expression statement, the condition an expression, and the loop expression
+    an expression statement.
+    """
+    first_kind = _kind(children[0])
+    if first_kind in ("VariableDefinitionStatement", "VariableDeclarationStatement"):
+        # Only the initialization can be a variable declaration
+        if len(children) == 2:
+            return children[0], None, None
+        if _kind(children[1]) == "ExpressionStatement":
+            return children[0], None, children[1]
+        return children[0], children[1], None
+    if first_kind != "ExpressionStatement":
+        # The first part must be the condition
+        return None, children[0], children[1] if len(children) == 3 else None
+    if len(children) == 3:
+        return children[0], children[1], None
+    # An expression statement alone is either the initialization or the loop expression.
+    # Assume that it is the one closest to it in the source.
+    node_start, node_length = (int(x) for x in _src(children[0]).split(":")[:2])
+    for_start = int(_src(raw).split(":")[0]) + len("for")
+    body_start = int(_src(body).split(":")[0])
+    if node_start - for_start > body_start - (node_start + node_length):
+        return None, None, children[0]
+    return children[0], None, None
+
+
+def _for_statement(raw: JsonDict) -> n.ForStatement:
+    children = _children(raw)
+    # The body is mandatory and always the last child
+    if not 1 <= len(children) <= 4:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has {len(children)} children")
+    body = children[-1]
+    parts = children[:-1]
+    attributes = _attributes(raw)
+    hints = ("condition", "initializationExpression", "loopExpression")
+    if len(parts) == 3:
+        init, condition, loop = parts
+    elif not parts:
+        init, condition, loop = None, None, None
+    elif any(key in attributes and not attributes[key] for key in hints):
+        init, condition, loop = _for_parts_from_hints(attributes, children)
+    else:
+        init, condition, loop = _for_parts_from_kinds(raw, children, body)
+    return n.ForStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        initialization_expression=_opt_statement(init),
+        condition=_opt_expression(condition),
+        loop_expression=_opt_statement(loop),
+        body=convert_statement(body),
+    )
+
+
+def _continue(raw: JsonDict) -> n.Continue:
+    return n.Continue(src=_src(raw), id=opt_int(raw, "id"))
+
+
+def _break(raw: JsonDict) -> n.Break:
+    return n.Break(src=_src(raw), id=opt_int(raw, "id"))
+
+
+def _return(raw: JsonDict) -> n.Return:
+    return n.Return(
+        src=_src(raw), id=opt_int(raw, "id"), expression=_opt_expression(_opt_child(raw, 0))
+    )
+
+
+def _throw(raw: JsonDict) -> n.Throw:
+    return n.Throw(src=_src(raw), id=opt_int(raw, "id"))
+
+
+def _emit_statement(raw: JsonDict) -> n.EmitStatement:
+    return n.EmitStatement(
+        src=_src(raw), id=opt_int(raw, "id"), event_call=convert_expression(_child(raw, 0))
+    )
+
+
+def _variable_declaration_statement(raw: JsonDict) -> n.VariableDeclarationStatement:
+    # The declared variables, followed by the initial value if any
+    children = _children(raw)
+    declarations = [c for c in children if _kind(c) == "VariableDeclaration"]
+    values = [c for c in children if _kind(c) != "VariableDeclaration"]
+    if len(values) > 1:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} has several initial values")
+    return n.VariableDeclarationStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        declarations=[_variable_declaration(declaration) for declaration in declarations],
+        initial_value=convert_expression(values[0]) if values else None,
+    )
+
+
+def _expression_statement(raw: JsonDict) -> n.ExpressionStatement:
+    return n.ExpressionStatement(
+        src=_src(raw), id=opt_int(raw, "id"), expression=convert_expression(_child(raw, 0))
+    )
+
+
+def _try_catch_clause(raw: JsonDict) -> n.TryCatchClause:
+    parameters = _parameter_lists(raw)
+    return n.TryCatchClause(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        error_name=opt_str(_attributes(raw), "errorName") or "",
+        parameters=parameters[0] if parameters else None,
+        block=_block(_children_of_kind(raw, "Block")[0]),
+    )
+
+
+def _try_statement(raw: JsonDict) -> n.TryStatement:
+    # The external call, followed by the clauses
+    return n.TryStatement(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        external_call=convert_expression(_child(raw, 0)),
+        clauses=[_try_catch_clause(child) for child in _children(raw)[1:]],
+    )
+
+
+def _inline_assembly(raw: JsonDict) -> n.InlineAssembly:
+    return n.InlineAssembly(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        yul=None,
+        operations=opt_str(_attributes(raw), "operations"),
+    )
+
+
+_STATEMENTS: dict[str, Callable[[JsonDict], n.Statement]] = {
+    "Block": _block_statement,
+    "UncheckedBlock": _unchecked_block,
+    "PlaceholderStatement": _placeholder,
+    "IfStatement": _if_statement,
+    "WhileStatement": _while_statement,
+    "DoWhileStatement": _do_while_statement,
+    "ForStatement": _for_statement,
+    "Continue": _continue,
+    "Break": _break,
+    "Return": _return,
+    "Throw": _throw,
+    "EmitStatement": _emit_statement,
+    "VariableDeclarationStatement": _variable_declaration_statement,
+    # Name used before solc 0.4.7
+    "VariableDefinitionStatement": _variable_declaration_statement,
+    "ExpressionStatement": _expression_statement,
+    "TryStatement": _try_statement,
+    "InlineAssembly": _inline_assembly,
+}
+
+
+def convert_statement(raw: JsonDict) -> n.Statement:
+    converter = _STATEMENTS.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} is not a statement")
+    return converter(raw)
+
+
+# endregion
+# region Declarations
+
+
+def _variable_declaration(raw: JsonDict) -> n.VariableDeclaration:
+    if _kind(raw) != "VariableDeclaration":
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be a VariableDeclaration")
+    attributes = _attributes(raw)
+    # The type name is omitted for "var" declarations, followed by the value if any
+    children = _children(raw)
+    type_names = [c for c in children if _kind(c) in _TYPE_NAME_KINDS]
+    values = [c for c in children if _kind(c) not in _TYPE_NAME_KINDS]
+    return n.VariableDeclaration(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        type_name=convert_type_name(type_names[0]) if type_names else None,
+        value=convert_expression(values[0]) if values else None,
+        type_string=opt_str(attributes, "type"),
+        mutability=variable_mutability(attributes),
+        visibility=opt_str(attributes, "visibility") or "internal",
+        storage_location=opt_str(attributes, "storageLocation"),
+        indexed=opt_bool(attributes, "indexed"),
+        documentation=_documentation(raw),
+    )
+
+
+def _modifier_name(raw: JsonDict) -> n.Identifier:
+    name = convert_expression(raw)
+    if not isinstance(name, n.Identifier):
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be an Identifier")
+    return name
+
+
+def _modifier_invocation(raw: JsonDict) -> n.ModifierInvocation:
+    attributes = _attributes(raw)
+    explicit_none = "arguments" in attributes and attributes["arguments"] is None
+    return n.ModifierInvocation(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        modifier_name=_modifier_name(_child(raw, 0)),
+        arguments=None if explicit_none else [convert_expression(c) for c in _children(raw)[1:]],
+    )
+
+
+def _function_definition(raw: JsonDict) -> n.FunctionDefinition:
+    attributes = _attributes(raw)
+    name = get_str(attributes, "name")
+    # The parameters and return parameters, then the modifiers and the body
+    parameters, return_parameters = _parameter_lists(raw)[:2]
+    blocks = _children_of_kind(raw, "Block")
+    return n.FunctionDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=name,
+        kind=function_kind(attributes, name),
+        state_mutability=state_mutability(attributes),
+        visibility=function_visibility(attributes),
+        virtual=opt_bool(attributes, "virtual") or False,
+        parameters=parameters,
+        return_parameters=return_parameters,
+        modifiers=[_modifier_invocation(c) for c in _children_of_kind(raw, "ModifierInvocation")],
+        body=_block(blocks[0]) if blocks else None,
+        base_functions=get_ints(attributes, "baseFunctions")
+        if "baseFunctions" in attributes
+        else [],
+        overrides=_overrides(raw),
+        documentation=_documentation(raw),
+    )
+
+
+def _modifier_definition(raw: JsonDict) -> n.ModifierDefinition:
+    attributes = _attributes(raw)
+    blocks = _children_of_kind(raw, "Block")
+    return n.ModifierDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        visibility=function_visibility(attributes),
+        virtual=opt_bool(attributes, "virtual") or False,
+        parameters=_parameter_lists(raw)[0],
+        body=_block(blocks[0]) if blocks else None,
+        overrides=_overrides(raw),
+        documentation=_documentation(raw),
+    )
+
+
+def _event_definition(raw: JsonDict) -> n.EventDefinition:
+    return n.EventDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(_attributes(raw), "name"),
+        parameters=_parameter_lists(raw)[0],
+    )
+
+
+def _struct_definition(raw: JsonDict) -> n.StructDefinition:
+    attributes = _attributes(raw)
+    return n.StructDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        canonical_name=opt_str(attributes, "canonicalName"),
+        members=[_variable_declaration(child) for child in _children(raw)],
+    )
+
+
+def _enum_value(raw: JsonDict) -> n.EnumValue:
+    return n.EnumValue(src=_src(raw), id=opt_int(raw, "id"), name=get_str(_attributes(raw), "name"))
+
+
+def _enum_definition(raw: JsonDict) -> n.EnumDefinition:
+    attributes = _attributes(raw)
+    return n.EnumDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        canonical_name=opt_str(attributes, "canonicalName"),
+        members=[_enum_value(child) for child in _children(raw)],
+    )
+
+
+def _using_for_directive(raw: JsonDict) -> n.UsingForDirective:
+    # The library, followed by the type if it is not "*"
+    type_name = _opt_child(raw, 1)
+    return n.UsingForDirective(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        library_name=_user_type_or_path(_child(raw, 0)),
+        function_list=[],
+        type_name=None if type_name is None else convert_type_name(type_name),
+    )
+
+
+def _inheritance_specifier(raw: JsonDict) -> n.InheritanceSpecifier:
+    # The base contract, followed by the constructor arguments. A null "arguments" attribute
+    # means that the constructor is not called, as opposed to "is A()".
+    attributes = _attributes(raw)
+    not_called = "arguments" in attributes and attributes["arguments"] is None
+    return n.InheritanceSpecifier(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        base_name=_user_type_or_path(_child(raw, 0)),
+        arguments=None if not_called else [convert_expression(c) for c in _children(raw)[1:]],
+    )
+
+
+_CONTRACT_PARTS: dict[str, Callable[[JsonDict], n.ContractPart]] = {
+    "FunctionDefinition": _function_definition,
+    "ModifierDefinition": _modifier_definition,
+    "EventDefinition": _event_definition,
+    "VariableDeclaration": _variable_declaration,
+    "StructDefinition": _struct_definition,
+    "EnumDefinition": _enum_definition,
+    "UsingForDirective": _using_for_directive,
+}
+
+
+def _contract_kind(attributes: JsonDict) -> str | None:
+    """contractKind was added in solc 0.4.12; before, only libraries are flagged."""
+    kind = opt_str(attributes, "contractKind")
+    if kind is None and attributes.get("isLibrary"):
+        return "library"
+    return kind
+
+
+def _contract_definition(raw: JsonDict) -> n.ContractDefinition:
+    attributes = _attributes(raw)
+    parts: list[n.ContractPart] = []
+    for child in _children(raw):
+        kind = _kind(child)
+        if kind in ("InheritanceSpecifier", "StructuredDocumentation"):
+            continue
+        converter = _CONTRACT_PARTS.get(kind)
+        if converter is None:
+            raise ParsingError(f"Unexpected solc AST: unknown contract item {describe(child)}")
+        parts.append(converter(child))
+    bases = _children_of_kind(raw, "InheritanceSpecifier")
+    return n.ContractDefinition(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        name=get_str(attributes, "name"),
+        contract_kind=_contract_kind(attributes),
+        abstract=opt_bool(attributes, "abstract") or False,
+        fully_implemented=get_bool(attributes, "fullyImplemented"),
+        linearized_base_contracts=get_ints(attributes, "linearizedBaseContracts"),
+        base_contracts=[_inheritance_specifier(base) for base in bases],
+        nodes=parts,
+        documentation=_documentation(raw),
+    )
+
+
+def _pragma_directive(raw: JsonDict) -> n.PragmaDirective:
+    literals = get_strs(_attributes(raw), "literals")
+    return n.PragmaDirective(src=_src(raw), id=opt_int(raw, "id"), literals=literals)
+
+
+def _import_directive(raw: JsonDict) -> n.ImportDirective:
+    # The legacy AST does not describe the imported symbols (symbolAliases is [null])
+    attributes = _attributes(raw)
+    return n.ImportDirective(
+        src=_src(raw),
+        id=opt_int(raw, "id"),
+        absolute_path=opt_str(attributes, "absolutePath") or "",
+        unit_alias=get_unit_alias(attributes),
+        symbol_aliases=[],
+    )
+
+
+_SOURCE_UNIT_PARTS: dict[str, Callable[[JsonDict], n.SourceUnitPart]] = {
+    "FunctionDefinition": _function_definition,
+    "EventDefinition": _event_definition,
+    "VariableDeclaration": _variable_declaration,
+    "StructDefinition": _struct_definition,
+    "EnumDefinition": _enum_definition,
+    "UsingForDirective": _using_for_directive,
+    "PragmaDirective": _pragma_directive,
+    "ImportDirective": _import_directive,
+    "ContractDefinition": _contract_definition,
+}
+
+
+def _source_unit_part(raw: JsonDict) -> n.SourceUnitPart:
+    converter = _SOURCE_UNIT_PARTS.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Top level {_kind(raw)} not supported")
+    return converter(raw)
+
+
+def convert_source_unit(raw: JsonDict) -> n.SourceUnit:
+    if _kind(raw) != "SourceUnit":
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} should be a SourceUnit")
+    return n.SourceUnit(
+        src=opt_str(raw, "src"),
+        id=opt_int(raw, "id"),
+        absolute_path=opt_str(_attributes(raw), "absolutePath"),
+        exported_symbols=get_exported_symbols(_attributes(raw)),
+        nodes=[_source_unit_part(child) for child in _children(raw)],
+    )
+
+
+# endregion
