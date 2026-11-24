@@ -22,6 +22,8 @@ from slither.core.declarations import (
 from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function import ModifierStatements
+from slither.core.solidity_types import ArrayType, FunctionType, MappingType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -51,9 +53,25 @@ def _type_key(t: object) -> str:
         return "(" + ",".join(_type_key(x) for x in t) + ")"
     if isinstance(t, Function):
         return "function:" + _function_key(t)
-    if isinstance(t, Type):
-        return f"{type(t).__name__}:{t}"
+    composite = _composite_type_key(t)
+    if composite is not None:
+        return composite
     return f"{type(t).__name__}:{t}"
+
+
+def _composite_type_key(t: object) -> str | None:
+    """Key of the types whose str() leaves out part of them (bounds, visibility)."""
+    if isinstance(t, BoundedArrayType):
+        return f"{_type_key(t.type)}[max {t.max_length}]"
+    if isinstance(t, ArrayType):
+        return f"{_type_key(t.type)}[{'' if t.length_value is None else t.length_value}]"
+    if isinstance(t, MappingType):
+        return f"mapping({_type_key(t.type_from)}=>{_type_key(t.type_to)})"
+    if isinstance(t, FunctionType):
+        params = ",".join(_type_key(p.type) for p in t.params)
+        returns = ",".join(_type_key(r.type) for r in t.return_values)
+        return f"function({params}) {t.visibility} returns({returns})"
+    return None
 
 
 def _function_key(function: Function) -> str:
