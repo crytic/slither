@@ -1148,8 +1148,35 @@ class FunctionSolc(CallerContextExpression):
         ]:
             link_underlying_nodes(false_node_parser, endif_node)
 
+        self._replace_in_call_statements(
+            node,
+            [
+                condition_node.underlying_node,
+                true_node_parser.underlying_node,
+                false_node_parser.underlying_node,
+                endif_node.underlying_node,
+            ],
+        )
         self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
         del self._node_to_nodesolc[node]
+
+    def _replace_in_call_statements(self, node: Node, replacement: list[Node]) -> None:
+        """Keep the modifier and base constructor calls on the nodes that replace a split node.
+
+        The last node of the replacement ends the call, so it is the entry point of the next one.
+        """
+        function = self._function
+        for statement in [
+            *function.modifiers_statements,
+            *function.explicit_base_constructor_calls_statements,
+        ]:
+            if statement.entry_point is node:
+                statement.entry_point = replacement[-1]
+            first, *rest = statement.nodes
+            if first is node:
+                first = replacement[-1]
+            rest = [m for r in rest for m in (replacement if r is node else [r])]
+            statement.nodes = [first, *rest]
 
     def _split_ternary_branching_node(
         self,
