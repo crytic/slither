@@ -57,7 +57,8 @@ test = [
     "coverage[toml]",
     "filelock",
     "pytest-insta",
-    "pyrevm",
+    # EVM for the differential tests of the SlithIR interpreter (no Linux wheels from 3.13)
+    "pyrevm; python_version < '3.13'",
 ]
 doc = [
     "pdoc",
