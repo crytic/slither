@@ -271,8 +271,24 @@ def _parse_subscript(node: Subscript, ctx: ExpressionContext) -> Expression:
     return IndexAccess(base, parse_expression(node.slice, ctx))
 
 
-def _parse_tuple(node: Tuple | VyList, ctx: ExpressionContext) -> Expression:
+def _parse_tuple(node: Tuple, ctx: ExpressionContext) -> Expression:
     return TupleExpression([parse_expression(x, ctx) for x in node.elements])
+
+
+def _parse_list(node: VyList, ctx: ExpressionContext) -> Expression:
+    return TupleExpression([_list_element(x, ctx) for x in node.elements])
+
+
+def _list_element(node: ASTNode, ctx: ExpressionContext) -> Expression:
+    """An empty list in a list (``[[], [1]]``) is lowered to ``empty(T)``, a value of its type."""
+    if not isinstance(node, VyList) or node.elements:
+        return parse_expression(node, ctx)
+    list_type = value_type(node, ctx)
+    if list_type is None:
+        raise ParsingError(f"Unknown type of the empty list at {node.src}")
+    empty = CallExpression(builtin("empty()", [list_type]), [], str(list_type))
+    empty.set_offset(node.src, ctx.compilation_unit)
+    return empty
 
 
 # endregion
@@ -483,7 +499,7 @@ _HANDLERS: dict[type[ASTNode], Callable[[Any, ExpressionContext], Expression]] =
     Attribute: _parse_attribute,
     Subscript: _parse_subscript,
     Tuple: _parse_tuple,
-    VyList: _parse_tuple,
+    VyList: _parse_list,
     UnaryOp: _parse_unary,
     BinOp: _parse_binary,
     BoolOp: _parse_bool_op,
