@@ -244,11 +244,7 @@ class SummaryEngine:
         refs: tuple[frozenset[StoragePath] | None, ...],
         facts: Facts,
     ) -> EffectState:
-        modifiers = [
-            m
-            for m in function.modifiers_statements
-            if isinstance(m.modifier, Function) and m.modifier.entry_point is not None
-        ]
+        modifiers = [m for m in function.modifiers_statements if m.modifier.entry_point is not None]
         params = function.parameters
         env: dict[Variable, SymValue] = {
             p: v for p, v in zip(params, values, strict=False) if v is not None
@@ -295,7 +291,7 @@ class SummaryEngine:
         if entry is None:
             return EffectState(reachable=True, facts=dict(facts))
         start = EffectState(reachable=True, facts=dict(facts), env=dict(env), refs=dict(pointers))
-        post = solve(EffectAnalysis(self, owner, placeholder), entry, start)
+        post = solve(EffectAnalysis(self, owner, placeholder), cfg, start)
         exit_state = EffectState()
         for node, state in post.items():
             if not node.sons and node.type is not NodeType.THROW:
@@ -310,7 +306,7 @@ def compiler_locks(function: Function) -> list[StoragePath]:
     return [
         StoragePath(Root(RootKind.VARIABLE, f"<vyper {m.name}>"))
         for m in function.modifiers
-        if isinstance(m, Function) and m.name.startswith("nonreentrant") and m.entry_point is None
+        if m.name.startswith("nonreentrant") and m.entry_point is None
     ]
 
 
@@ -371,9 +367,9 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if not post.reachable:
             return []
         if node.type is NodeType.TRY:
-            # The first son is the success clause, the others are the catch clauses
-            sons = node.sons
-            return [(sons[0], post)] + [(son, _after_catch(node, post)) for son in sons[1:]]
+            success = node.son_try_success
+            caught = [(son, _after_catch(node, post)) for son in node.sons_try_catch]
+            return ([(success, post)] if success is not None else []) + caught
         son_true, son_false = node.son_true, node.son_false
         if son_true is None or son_false is None:
             return [(son, post) for son in node.sons]
