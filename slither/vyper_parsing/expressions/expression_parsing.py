@@ -64,15 +64,15 @@ from slither.vyper_parsing.ast.types import (
     VyList,
 )
 from slither.vyper_parsing.expressions.context import ExpressionContext
-
-if TYPE_CHECKING:
-    from slither.vyper_parsing.declarations.contract import ContractVyper
 from slither.vyper_parsing.type_parsing import (
     DECIMAL_TYPE,
     is_tuple_structure,
     type_from_vy,
     user_type,
 )
+
+if TYPE_CHECKING:
+    from slither.vyper_parsing.declarations.contract import ContractVyper
 
 _ENVIRONMENT = ("msg", "block", "tx", "chain")
 
@@ -225,8 +225,6 @@ _ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"
 
 def _address_member(attr: str, receiver: Expression) -> Expression | None:
     """``x.balance``, ``x.code``, ``x.codehash``, ``x.codesize`` and ``x.is_contract``."""
-    from slither.core.expressions.call_expression import CallExpression
-
     if attr in _ADDRESS_MEMBERS:
         return_type = _ADDRESS_MEMBERS[attr]
         return CallExpression(builtin(f"{attr}(address)"), [receiver], return_type)

@@ -302,22 +302,21 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         """State variables in allocation order: ``initializes: lib`` allocates lib's storage."""
         if self._storage_layout is None:
             layout: list[StateVariable] = []
-            initialized = {
-                _directive_module_name(target)
-                for directive in self._directives
-                if directive.kind == "initializes"
-                for target in _directive_targets(directive.annotation)
-            }
             for node in self._node.body:
                 if isinstance(node, VariableDecl):
                     layout.append(self._state_variables[node.target.id])
                 elif isinstance(node, ModuleDirective) and node.kind == "initializes":
-                    for target in _directive_targets(node.annotation):
-                        name = _directive_module_name(target)
-                        if name is not None and name in initialized and name in self._imported:
-                            layout.extend(self._imported[name].storage_layout())
+                    layout.extend(self._initialized_layout(node))
             self._storage_layout = layout
         return self._storage_layout
+
+    def _initialized_layout(self, directive: ModuleDirective) -> list[StateVariable]:
+        layout: list[StateVariable] = []
+        for target in _directive_targets(directive.annotation):
+            name = _directive_module_name(target)
+            if name is not None and name in self._imported:
+                layout.extend(self._imported[name].storage_layout())
+        return layout
 
     def _exported_functions(self) -> set[DeclRef]:
         exported: set[DeclRef] = set()
@@ -357,9 +356,6 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
                     else variable.canonical_name
                 )
                 self._contract.variables_as_dict.setdefault(key, variable)
-        for variable in self._state_variables.values():
-            if variable not in layout:
-                self._contract.add_state_variables_ordered([variable])
 
     def own_state_variables(self) -> dict[str, StateVariable]:
         return self._state_variables

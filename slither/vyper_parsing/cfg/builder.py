@@ -558,9 +558,9 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             self._split_branching_node(node, condition, split, src)
             return
         declaration = node.variable_declaration
-        if node.type == NodeType.VARIABLE and declaration is not None:
+        if node.type is NodeType.VARIABLE and declaration is not None:
             condition.add_variable_declaration(declaration)
-        branch_type = NodeType.RETURN if node.type == NodeType.RETURN else NodeType.EXPRESSION
+        branch_type = NodeType.RETURN if node.type is NodeType.RETURN else NodeType.EXPRESSION
         branches = [
             self._ternary_branch(branch_type, src, node.scope, e)
             for e in (split.true_expression, split.false_expression)
@@ -610,7 +610,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             end_if.add_son(son)
         for branch in branches:
             link_nodes(condition, branch)
-            if branch.type != NodeType.RETURN:
+            if branch.type is not NodeType.RETURN:
                 link_nodes(branch, end_if)
         self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
 

@@ -33,6 +33,7 @@ from slither.vyper_parsing.ast.types import (
     ExtCall,
     Int,
     Name,
+    NameConstant,
     Str,
     Tuple,
 )
@@ -47,9 +48,6 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     value_type,
 )
 from slither.vyper_parsing.type_parsing import parse_annotation
-
-# Keyword arguments of external calls that are call options, not arguments
-_CALL_OPTIONS = ("value", "gas", "skip_contract_check", "default_return_value")
 
 _WEI_DENOMINATIONS = {
     "wei": 0,
@@ -362,8 +360,6 @@ def _raw_call_type(node: Call) -> str:
 
 
 def _is_true(node: ASTNode | None) -> bool:
-    from slither.vyper_parsing.ast.types import NameConstant
-
     return isinstance(node, NameConstant) and node.value
 
 
