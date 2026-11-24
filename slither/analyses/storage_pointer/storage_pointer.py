@@ -225,6 +225,21 @@ def call_state_variable_nodes(
     return reads, writes
 
 
+def node_state_variables_written_through_parameters(node: Node) -> frozenset[StateVariable]:
+    """
+    State variables node writes only through the storage parameters of its function:
+    which of them a call writes depends on the arguments of that call site
+    """
+    function = node.function
+    result = storage_pointer_result(function) if isinstance(function, Function) else None
+    if result is None:
+        return frozenset()
+    locations = result.info.node_writes.get(node, set())
+    through = result.resolve(loc for loc in locations if isinstance(loc, ParameterRoot))
+    direct = {loc for loc in locations if isinstance(loc, StateVariable)}
+    return frozenset(through - direct)
+
+
 def context_free_state_variables_written(function: Function) -> list[StateVariable]:
     """
     State variables written by function whatever the arguments of its storage parameters.

@@ -51,6 +51,9 @@ from slither.analyses.reentrancy.values import (
     negate,
     solidity_variable_value,
 )
+from slither.analyses.storage_pointer.storage_pointer import (
+    node_state_variables_written_through_parameters,
+)
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -420,9 +423,19 @@ class NodeTransfer:
         return dependencies
 
     def _missed_writes(self) -> None:
-        """Writes the IR does not expose precisely (e.g. through assembly) hit the whole variable."""
+        """Writes the IR does not expose precisely (e.g. through assembly) hit the whole variable.
+
+        Variables written through a storage parameter are those bound at any call site of the
+        function; once the write through the parameter resolved to this call's argument, the
+        other call sites' variables are not written here.
+        """
+        through_parameters = (
+            node_state_variables_written_through_parameters(self.node)
+            if self.written_roots
+            else frozenset()
+        )
         for variable in self.node.state_variables_written:
-            if not self.engine.is_storage_backed(variable):
+            if not self.engine.is_storage_backed(variable) or variable in through_parameters:
                 continue
             path = state_variable_path(variable)
             if path.root not in self.written_roots:
