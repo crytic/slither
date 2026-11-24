@@ -270,7 +270,8 @@ def _compilation_unit_scope(
         type_aliases: Mapping[str, TypeAlias] = sl.type_aliases
     else:
         sl = caller_context.underlying_function.compilation_unit
-        next_context = caller_context.slither_parser
+        # The function's own context: a nested array length can refer to its file's constants
+        next_context = caller_context
         renaming = caller_context.underlying_function.file_scope.renaming
         type_aliases = caller_context.underlying_function.file_scope.type_aliases
     structures_direct_access: list[Structure] = list(sl.structures_top_level)
