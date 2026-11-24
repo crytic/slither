@@ -15,6 +15,7 @@ from eth_utils.crypto import keccak
 from slither import Slither
 from slither.slithir.interpreter import Interpreter, TxResult
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
+from slither.slithir.interpreter.difffuzz.harness import DifferentialRun, contract_bytecode
 from slither.slithir.interpreter.errors import error_string_data
 
 SENDER = 0x1000000000000000000000000000000000000001
@@ -240,3 +241,53 @@ def test_decimals(tmp_path: Path) -> None:
     pytest.importorskip("pyrevm")
     reports = run_file(path, "vyper", seed=5, transactions=80, ssa=True)
     assert [r.status for r in reports] == ["ok"], reports
+
+
+GETTERS = """# pragma version ^0.4.0
+
+flag Role:
+    A
+    B
+    C
+
+bys: public(HashMap[String[4], uint256])
+nested: public(HashMap[uint256, HashMap[Bytes[3], DynArray[uint256, 2]]])
+byf: public(HashMap[Role, uint256])
+
+@deploy
+def __init__():
+    self.bys["abcd"] = 1
+    self.nested[1][b"xyz"] = [5, 6]
+    self.byf[Role.B] = 3
+"""
+
+GETTER_CALLS: list[tuple[str, list[str], list[object]]] = [
+    ("bys(string)", ["string"], ["abcd"]),
+    # Keys longer than the bound of their declaration revert
+    ("bys(string)", ["string"], ["abcde"]),
+    ("nested(uint256,bytes,uint256)", ["uint256", "bytes", "uint256"], [1, b"xyz", 1]),
+    ("nested(uint256,bytes,uint256)", ["uint256", "bytes", "uint256"], [1, b"wxyz", 0]),
+    ("byf(uint256)", ["uint256"], [2]),
+    # 8 is not a value of the flag
+    ("byf(uint256)", ["uint256"], [8]),
+]
+
+
+def test_getters_check_calldata_like_vyper(tmp_path: Path) -> None:
+    pytest.importorskip("pyrevm")
+    path = tmp_path / "getters.vy"
+    path.write_text(GETTERS)
+    c = Deployed(path)
+    assert c.returns("bys(string)", ["string"], ["abcd"], "uint256") == 1
+    assert not c.call("bys(string)", ["string"], ["abcde"]).success
+    assert not c.call("byf(uint256)", ["uint256"], [8]).success
+    reports = run_file(path, "vyper", seed=1, transactions=40, ssa=True)
+    assert [r.status for r in reports] == ["ok"], reports
+    run = DifferentialRun(c.contract)
+    code = contract_bytecode(c.contract)
+    assert code is not None and run.deploy(code) is None
+    mismatches = [
+        run.transact(signature, SENDER, keccak(text=signature)[:4] + encode(types, args))
+        for signature, types, args in GETTER_CALLS
+    ]
+    assert mismatches == [None] * len(GETTER_CALLS)

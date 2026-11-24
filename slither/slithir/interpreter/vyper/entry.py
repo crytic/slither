@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from eth_abi.exceptions import DecodingError
 from eth_utils.crypto import keccak
 
 from slither.core.declarations.contract import Contract
@@ -170,6 +171,13 @@ def validate_argument(value: Value, t: Type) -> None:
 
 
 _BOUNDED_BYTES = re.compile(r"^\s*\w+\s*:\s*(?:String|Bytes)\[(\d+)\]")
+# The key of each HashMap of a declaration, with its bound when it is Bytes[N] or String[N]
+_MAPPING_KEY = re.compile(r"HashMap\[\s*(?:(?:String|Bytes)\[(\d+)\])?")
+
+
+def _check_bound(name: str | None, value: Value, bound: int | None) -> None:
+    if bound is not None and isinstance(value, BytesValue) and len(value.data) > bound:
+        raise Revert(b"", f"{name} is longer than its bound")
 
 
 def _check_declared_bound(param: LocalVariable, value: Value) -> None:
@@ -177,12 +185,31 @@ def _check_declared_bound(param: LocalVariable, value: Value) -> None:
 
     Slither's types do not keep N: it is read from the declaration of the parameter.
     """
-    if not isinstance(value, BytesValue):
-        return
     source = param.source_mapping
     match = _BOUNDED_BYTES.match(source.content) if source is not None else None
-    if match is not None and len(value.data) > int(match.group(1)):
-        raise Revert(b"", f"{param.name} is longer than its bound")
+    _check_bound(param.name, value, int(match.group(1)) if match is not None else None)
+
+
+def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[Type]) -> None:
+    """The getter of `var` checks its arguments like a function: keys first, then indices.
+
+    HashMaps only nest in the values of HashMaps, so the keys of the declaration come in the
+    order of the arguments.
+    """
+    source = var.source_mapping
+    keys = _MAPPING_KEY.findall(source.content) if source is not None else []
+    bounds = [int(bound) if bound else None for bound in keys]
+    for index, (value, t) in enumerate(zip(args, types, strict=True)):
+        validate_argument(value, t)
+        _check_bound(var.name, value, bounds[index] if index < len(bounds) else None)
+
+
+def _decode(data: bytes, types: list[Type]) -> list[Value]:
+    """The calldata arguments; Vyper's ABI decoder reverts on malformed calldata."""
+    try:
+        return abi_decode(data, types)
+    except DecodingError as error:
+        raise Revert(b"", f"invalid calldata: {error}") from error
 
 
 def _literal(literal: Literal, t: Type) -> Value:
@@ -222,12 +249,7 @@ def _arguments(
     interp: "Interpreter", function: Function, entry: VyperEntry, frame: Frame
 ) -> list[Value]:
     types = [type_of(p) for p in function.parameters]
-    try:
-        args = abi_decode(frame.message.data[4:], types[: entry.arity])
-    except Unsupported:
-        raise
-    except Exception:  # Vyper's ABI decoder reverts on malformed calldata
-        raise Revert(b"", "invalid calldata")
+    args = _decode(frame.message.data[4:], types[: entry.arity])
     for param, value, t in zip(function.parameters, args, types, strict=False):
         validate_argument(value, t)
         _check_declared_bound(param, value)
@@ -287,10 +309,9 @@ def getter(
     if var.is_immutable:
         value = instance.immutables.get(var, default_value(type_of(var)))
         return abi_encode([value], [type_of(var)])
-    try:
-        args = abi_decode(message.data[4:], entry_types(entry))
-    except Exception:
-        raise Revert(b"", "invalid calldata")
+    types = entry_types(entry)
+    args = _decode(message.data[4:], types)
+    _check_getter_arguments(var, args, types)
     storage = instance.storage
     ref = interp.state_ref(instance, var)
     for arg in args:
