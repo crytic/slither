@@ -694,8 +694,11 @@ def _guards_revert(node: Node) -> bool:
 
 
 def _after_catch(node: Node, post: EffectState) -> EffectState:
-    """A catch block runs when the tried call reverted, undoing what reentrancy did."""
-    tried = [ir for ir in node.irs if classify_call(ir) is not None]
+    """A catch block runs when the tried call reverted, undoing what reentrancy did.
+
+    Only the last call of the TRY node is tried: calls computing its arguments or gas
+    completed before it and are not reverted."""
+    tried = [ir for ir in node.irs if classify_call(ir) is not None][-1:]
     failed = post.copy()
     failed.active = frozenset(c for c in post.active if not any(c[-1] is ir for ir in tried))
     return failed
