@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 from slither.core.expressions.expression import Expression
@@ -31,9 +32,10 @@ class BoundedArrayType(ArrayType):
 
     @property
     def storage_size(self) -> tuple[int, bool]:
-        # Vyper stores the length followed by max_length elements, in place
+        # Vyper stores the length followed by max_length elements, in place. Vyper does not
+        # pack storage: each element starts a new slot
         elem_size, _ = self.type.storage_size
-        return 32 + elem_size * self._max_length, True
+        return 32 + math.ceil(elem_size / 32) * 32 * self._max_length, True
 
     def __eq__(self, other: Any) -> bool:
         if type(other) is not BoundedArrayType:
