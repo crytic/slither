@@ -1598,16 +1598,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         ]
         self._expression_vars_written = write_var
 
-        write_var = [x.variables_written for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(set(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_written = write_var
+        # Distinct variables can share a name (a storage parameter "arr" and the state
+        # variable "arr" it refers to), so deduplicate by identity rather than by name
+        written = {v for node in self.nodes for v in node.variables_written}
+        self._vars_written = sorted(written, key=str)
 
         read_var = [x.variables_read_as_expression for x in self.nodes]
         read_var = [x for x in read_var if x]
@@ -1619,15 +1613,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         ]
         self._expression_vars_read = read_var
 
-        read_var = [x.variables_read for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_read = read_var
+        read = {v for node in self.nodes for v in node.variables_read}
+        self._vars_read = sorted(read, key=str)
 
         self._state_vars_written = [
             x for x in self.variables_written if isinstance(x, StateVariable)
