@@ -67,8 +67,8 @@ def is_dependent(
     only_unprotected: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable (Variable)
@@ -104,8 +104,8 @@ def is_dependent_ssa(
     only_unprotected: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable (Variable)
@@ -148,8 +148,8 @@ def is_tainted(
     ignore_generic_taint: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
         Args:
         variable
@@ -181,8 +181,8 @@ def is_tainted_ssa(
     ignore_generic_taint: bool = False,
 ) -> bool:
     """
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     Args:
         variable
@@ -214,8 +214,8 @@ def get_dependencies(
 ) -> set[Variable]:
     """
     Return the variables for which `variable` depends on.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param variable: The target
     :param context: Either a function (interprocedural) or a contract (inter transactional)
@@ -237,8 +237,8 @@ def get_all_dependencies(
 ) -> dict[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param context: Either a function (interprocedural) or a contract (inter transactional)
     :param only_unprotected: True if consider only protected functions
@@ -261,8 +261,8 @@ def get_dependencies_ssa(
 ) -> set[Variable]:
     """
     Return the variables for which `variable` depends on (SSA version).
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param variable: The target (must be SSA variable)
     :param context: Either a function (interprocedural) or a contract (inter transactional)
@@ -284,8 +284,8 @@ def get_all_dependencies_ssa(
 ) -> dict[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
-    If Node is provided as context, the context will be the broader context, either the contract or the function,
-    depending on if the node is in a top level function or not
+    If Node is provided as context, the context will be the broader context, either the
+    contract or the function, depending on if the node is in a top level function or not
 
     :param context: Either a function (interprocedural) or a contract (inter transactional)
     :param only_unprotected: True if consider only protected functions
