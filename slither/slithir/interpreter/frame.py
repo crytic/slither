@@ -200,6 +200,8 @@ class Frame:
         self.stopped = False
         self.condition = False
         self.base_constructor_args: dict[object, list[Value]] | None = None
+        # The decoded revert data a catch clause binds (set when the try call reverted)
+        self.caught: Value | None = None
 
     @property
     def storage(self) -> Storage:

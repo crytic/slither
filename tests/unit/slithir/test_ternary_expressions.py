@@ -111,8 +111,12 @@ def test_ternary_in_try_call_keeps_the_catch_clauses(slither_from_solidity_sourc
         )
         tries = [n for n in function.nodes if n.type == NodeType.TRY]
         assert len(tries) == 2
-        assert tries[0].sons == tries[1].sons
-        assert all(son.type == NodeType.CATCH for son in tries[0].sons)
+        # Each try node has its own success clause entry; both share the catch clauses
+        assert tries[0].sons_try_catch == tries[1].sons_try_catch
+        assert all(son.type == NodeType.CATCH_ERROR for son in tries[0].sons_try_catch)
+        successes = [t.son_try_success for t in tries]
+        assert successes[0] is not successes[1]
+        assert all(s is not None and s.sons == successes[0].sons for s in successes)
         assert function.slithir_ssa_operations
         # The order in which SSA visits the catch clauses and the two try nodes varies between
         # runs; the returned variable must be versioned whichever comes first.

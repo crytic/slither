@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from eth_utils.crypto import keccak
 
 from slither.core.cfg.node import Node, NodeType
+from slither.core.cfg.try_catch import TryCatchClauseKind
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -33,6 +34,7 @@ from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.machine import Log, Message
 from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value, copy_memory
 from slither.slithir.operations import (
+    Catch,
     EventCall,
     HighLevelCall,
     InternalCall,
@@ -325,70 +327,63 @@ def _code_size(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 # try/catch ---------------------------------------------------------------------------------
 
-
-def _source(item: Node | Variable) -> tuple[int, str]:
-    mapping = item.source_mapping
-    if mapping is None:
-        raise Unsupported(f"{item} has no source mapping")
-    return mapping.start, mapping.content
+# The order in which solc tries the catch clauses of a reverted call
+_CATCH_ORDER = (TryCatchClauseKind.ERROR, TryCatchClauseKind.PANIC, TryCatchClauseKind.ANY)
 
 
-def _catch_kind(clause: Node) -> str:
-    text = " ".join(_source(clause)[1].split())
-    for kind in ("Error", "Panic"):
-        if text.startswith(f"catch {kind}(") or text.startswith(f"catch {kind} ("):
-            return kind
-    if text.startswith("catch"):
-        return "any"
-    return "success"
-
-
-def _catch_parameter(frame: Frame, clause: Node) -> LocalVariable | None:
-    start, content = _source(clause)
-    header_end = start + content.find("{")
-    for var in frame.function.local_variables:
-        if start <= _source(var)[0] < header_end:
-            return var
-    return None
-
-
-def _decode_catch(kind: str, data: bytes) -> Value | None:
+def _decode_catch(kind: TryCatchClauseKind, data: bytes) -> Value | None:
     """The value bound by a matching catch clause, or None when it does not match."""
     from eth_abi.abi import decode
 
-    if kind == "any":
+    if kind is TryCatchClauseKind.ANY:
         return BytesValue(data)
-    selector = ERROR_SELECTOR if kind == "Error" else PANIC_SELECTOR
+    selector = ERROR_SELECTOR if kind is TryCatchClauseKind.ERROR else PANIC_SELECTOR
     if data[:4] != selector:
         return None
     try:
-        decoded = decode(["bytes" if kind == "Error" else "uint256"], data[4:])[0]
+        decoded = decode(["bytes" if kind is TryCatchClauseKind.ERROR else "uint256"], data[4:])[0]
     except Exception:
         return None
     return BytesValue(decoded, True) if isinstance(decoded, bytes) else int(decoded)
 
 
+def _clause_kind(clause: Node) -> TryCatchClauseKind:
+    described = clause.try_catch_clause
+    if described is None:
+        raise InterpreterError(f"catch clause {clause} without description")
+    return described.kind
+
+
 def run_try(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
-    clauses = [son for son in node.sons if son.type is NodeType.CATCH]
-    if not clauses:
-        raise InterpreterError("try statement without clauses")
+    """Run the try call; return the success clause, or the catch clause matching the revert.
+
+    The Catch operation of the clause binds the decoded revert data (frame.caught).
+    """
+    success = node.son_try_success
+    if success is None:
+        raise InterpreterError("try statement without success clause")
     try:
         for ir in node.irs:
             interp.execute(frame, ir)
     except CalleeReverted as failure:
-        handlers = sorted(
-            clauses[1:], key=lambda c: ["Error", "Panic", "any"].index(_catch_kind(c))
-        )
+        handlers = sorted(node.sons_try_catch, key=lambda c: _CATCH_ORDER.index(_clause_kind(c)))
         for clause in handlers:
-            value = _decode_catch(_catch_kind(clause), failure.data)
+            value = _decode_catch(_clause_kind(clause), failure.data)
             if value is None:
                 continue
-            parameter = _catch_parameter(frame, clause)
-            if parameter is not None:
-                interp.write(frame, parameter, value)
+            frame.caught = value
             return clause
         raise Revert(failure.data, "no catch clause matched")
-    return clauses[0]
+    return success
+
+
+def _catch(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Catch)
+    if ir.lvalue is not None:
+        if frame.caught is None:
+            raise InterpreterError(f"{ir} reached without a reverted try call")
+        interp.write(frame, ir.lvalue, frame.caught)
+    frame.caught = None
 
 
 CALL_HANDLERS: dict[type, Handler] = {
@@ -402,4 +397,5 @@ CALL_HANDLERS: dict[type, Handler] = {
     EventCall: _event_call,
     SolidityCall: _solidity_call,
     CodeSize: _code_size,
+    Catch: _catch,
 }
