@@ -110,6 +110,14 @@ In the following we use:
 
 Note: The reference points to the memory location
 
+#### Index Range
+
+- `LVALUE = INDEX_RANGE RVALUE [ RVALUE? : RVALUE? ]`
+
+A slice of a calldata array or of calldata bytes (`msg.data[4:]`, `data[a:b]`). A missing
+start is 0, a missing end is the length; the slice reverts when start > end or end > length.
+`LVALUE` has the type of the sliced variable (its calldata slice).
+
 #### Member
 
 - `REFERENCE -> LVALUE . RVALUE`
@@ -173,7 +181,9 @@ In the following, `ARG` is a variable as defined in [SlithIR#variables](https://
 - `LVALUE = INTERNAL_CALL FUNCTION [ARG, ..]`
 - `LVALUE = INTERNAL_DYNAMIC_CALL FUNCTION_TYPE [ARG, ..]`
 
-`INTERNAL_DYNAMIC_CALL` represents the pointer of function.
+`INTERNAL_DYNAMIC_CALL` represents the pointer of function. The visibility of its
+`FUNCTION_TYPE` tells an internal pointer (a function of the contract) from an external one (an
+address and a selector, called with a message call).
 
 `FUNCTION_TYPE` is defined in [slither/core/solidity_types/function_type.py](https://github.com/crytic/slither/blob/master/slither/core/solidity_types/function_type.py)
 
@@ -185,6 +195,15 @@ In the following, `ARG` is a variable as defined in [SlithIR#variables](https://
 Optional arguments:
 
 - `GAS` and `VALUE` for `HIGH_LEVEL_CALL` / `LOW_LEVEL_CALL`.
+
+Base constructor calls: the arguments a contract gives to the constructors of its bases, in its
+inheritance list (`contract B is A(1)`) or on its constructor (`constructor() A(1)`), are
+`INTERNAL_CALL`s to the base constructors in the base constructor call nodes at the start of
+its constructor (`explicit_base_constructor_calls_statements`), most derived base first. A
+contract without a constructor that gives such arguments gets an implicit constructor
+(`is_implicit_constructor`) holding them. As in solc, these arguments are all evaluated, from
+the most derived contract to the most base one, before any constructor runs; the constructors
+then run following the linearization, most base first.
 
 #### Return
 

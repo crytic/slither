@@ -52,6 +52,7 @@ from slither.slithir.operations import (
     InternalCall,
     InternalDynamicCall,
     Length,
+    IndexRange,
     LibraryCall,
     LowLevelCall,
     Member,
@@ -487,7 +488,7 @@ class FunctionBodyBuilder:
                         "a base constructor call needs a contract", statement.line
                     )
                 self.function.add_explicit_base_constructor_calls_statements(
-                    ModifierStatements(target, entry, nodes)
+                    ModifierStatements(target, entry, nodes, statement.in_inheritance_list)
                 )
 
     def build_irs(self, ssa: bool) -> bool:
@@ -876,6 +877,12 @@ def _length(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) ->
     return Length(value, _reference(op, lv))
 
 
+def _index_range(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
+    bounds = [b.option(op, key) for key in ("start", "end")]
+    start, end = (None if v is None else _rvalue(op, v) for v in bounds)
+    return IndexRange(_lvalue(op, lv), _rvalue(op, _single_operand(b, op)), start, end)
+
+
 def _codesize(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     return CodeSize(_rvalue(op, _single_operand(b, op)), _reference(op, lv))
 
@@ -916,6 +923,7 @@ _OPERATION_BUILDERS: dict[str, OperationFactory] = {
     "INDEX": _index,
     "MEMBER": _member,
     "LENGTH": _length,
+    "INDEX_RANGE": _index_range,
     "CODESIZE": _codesize,
     "DELETE": _delete,
     "CONDITION": _condition,

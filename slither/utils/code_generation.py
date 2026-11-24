@@ -49,7 +49,8 @@ def generate_interface(
     if include_events:
         for event in contract.events:
             name, args = event.signature
-            interface += f"    event {name}({', '.join(args)});\n"
+            anonymous = " anonymous" if event.anonymous else ""
+            interface += f"    event {name}({', '.join(args)}){anonymous};\n"
     if include_errors:
         for error in contract.custom_errors:
             interface += f"    error {generate_custom_error_interface(error, unroll_structs)};\n"

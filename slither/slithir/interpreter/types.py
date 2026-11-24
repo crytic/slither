@@ -131,6 +131,8 @@ def value_type_size(t: Type) -> int:
         return 20
     if is_bool(t):
         return 1
+    if isinstance(t, FunctionType):
+        return t.storage_size[0]
     raise Unsupported(f"no storage size for type {t}")
 
 

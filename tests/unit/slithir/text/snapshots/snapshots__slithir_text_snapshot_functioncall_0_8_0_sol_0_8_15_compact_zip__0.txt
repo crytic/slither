@@ -12,7 +12,7 @@ contract C {
     struct S { %a: uint256, %b: uint256 }
     struct T { %s1: C.S, %s2: C.S }
     function f() public payable {
-        var %ptr: function(uint256) default
+        var %ptr: function(uint256) external default
         entry 0
         node 0 ENTRYPOINT -> 1
         node 1 EXPRESSION -> 2
@@ -37,7 +37,7 @@ contract C {
             $TMP_9: C.T = NEW_STRUCT C.T($TMP_7, $TMP_8) names("s1", "s2")
         node 10 VARIABLE decl %ptr -> 11
         node 11 EXPRESSION -> 12
-            INTERNAL_DYNAMIC_CALL %ptr(1:uint256) ftype function(uint256)
+            INTERNAL_DYNAMIC_CALL %ptr(1:uint256) ftype function(uint256) external
         node 12 EXPRESSION -> 13
             $TMP_11: I = CONVERT msg.sender to I
         node 13 EXPRESSION -> 14

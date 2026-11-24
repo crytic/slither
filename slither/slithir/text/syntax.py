@@ -50,6 +50,7 @@ class MappingTypeSyntax:
 class FunctionTypeSyntax:
     params: tuple["TypeSyntax", ...]
     returns: tuple["TypeSyntax", ...]
+    visibility: str = "internal"
 
 
 @dataclass(frozen=True)
@@ -261,6 +262,7 @@ class ModifierStatementSyntax:
     entry: int
     nodes: list[int]
     line: int
+    in_inheritance_list: bool = False
 
 
 @dataclass
@@ -304,6 +306,7 @@ class EventSyntax:
     name: str
     params: list[VariableDeclaration]
     line: int
+    anonymous: bool = False
 
 
 @dataclass

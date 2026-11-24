@@ -6,6 +6,7 @@ from eth_abi.abi import decode, encode
 from eth_utils.crypto import keccak
 
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.errors import Unsupported
@@ -22,7 +23,13 @@ from slither.slithir.interpreter.types import (
     struct_of,
     unalias,
 )
-from slither.slithir.interpreter.values import ArrayValue, BytesValue, StructValue, Value
+from slither.slithir.interpreter.values import (
+    ArrayValue,
+    BytesValue,
+    FunctionValue,
+    StructValue,
+    Value,
+)
 
 AbiValue = int | bool | bytes | str | list["AbiValue"] | tuple["AbiValue", ...]
 
@@ -39,12 +46,17 @@ def _scalar_abi_type(t: Type) -> str | None:
         return f"bytes{size}"
     if is_address(t) or is_bool(t):
         return "address" if is_address(t) else "bool"
+    if isinstance(t, FunctionType) and t.is_external:
+        # an address followed by a selector
+        return "bytes24"
     return None
 
 
 def abi_type(t: Type, signature: bool = False) -> str:
     """The canonical ABI type; with `signature` False, strings are encoded as raw bytes."""
     t = unalias(t)
+    if signature and isinstance(t, FunctionType) and t.is_external:
+        return "function"
     scalar = _scalar_abi_type(t)
     if scalar is not None:
         return scalar
@@ -74,6 +86,8 @@ def to_abi(value: Value, t: Type) -> AbiValue:
         return value
     if isinstance(value, int):
         return value.to_bytes(20, "big") if is_address(t) else value
+    if isinstance(value, FunctionValue) and value.is_external:
+        return external_function_bytes(value)
     if isinstance(value, bytes):
         return value
     if isinstance(value, BytesValue):
@@ -96,6 +110,8 @@ def from_abi(value: object, t: Type) -> Value:
         return value
     if isinstance(value, str) and is_address(t):
         return int(value, 16)
+    if isinstance(value, bytes) and isinstance(t, FunctionType):
+        return external_function_value(value)
     if isinstance(value, bytes):
         return BytesValue(value, is_string(t)) if is_dynamic_bytes(t) else value
     if isinstance(value, list | tuple) and isinstance(t, ArrayType):
@@ -108,6 +124,16 @@ def from_abi(value: object, t: Type) -> Value:
         }
         return StructValue(t, fields)
     raise Unsupported(f"cannot decode {value!r} as {t}")
+
+
+def external_function_bytes(value: FunctionValue) -> bytes:
+    """The 24 bytes of an external function: its address, then its selector."""
+    address = value.address or 0
+    return address.to_bytes(20, "big") + (value.selector or bytes(4))
+
+
+def external_function_value(data: bytes) -> FunctionValue:
+    return FunctionValue(None, int.from_bytes(data[:20], "big"), bytes(data[20:24]))
 
 
 def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:

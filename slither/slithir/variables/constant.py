@@ -6,6 +6,22 @@ from slither.utils.arithmetic import convert_subdenomination
 from slither.utils.integer_conversion import convert_string_to_int
 
 
+def fixed_bytes_size(constant_type: ElementaryType | None) -> int | None:
+    """N for bytesN, None for any other type."""
+    if constant_type is None:
+        return None
+    name = constant_type.name
+    if name.startswith("bytes") and name[5:].isdecimal():
+        return int(name[5:])
+    return None
+
+
+def _is_hex(value: str, digits: int) -> bool:
+    if not value.startswith("0x") or len(value) != 2 + digits:
+        return False
+    return all(c in "0123456789abcdefABCDEF" for c in value[2:])
+
+
 @total_ordering
 class Constant(SlithIRVariable):
     def __init__(
@@ -18,6 +34,12 @@ class Constant(SlithIRVariable):
         """`original_value` is the source text when it is not `val` (e.g. a folded expression)."""
         super().__init__()
         assert isinstance(val, str)
+        # A bytesN constant given as a number (e.g. a selector) is stored in hex, like the hex
+        # literals of the source. A dynamic bytes constant written in hex (a literal that is not
+        # UTF-8, creation code) has the original value 'hex"..."'.
+        size = fixed_bytes_size(constant_type)
+        if size is not None and val.isdecimal():
+            val = "0x" + int(val).to_bytes(size, "big").hex()
 
         self._original_value = val if original_value is None else original_value
         self._subdenomination = subdenomination
@@ -54,6 +76,18 @@ class Constant(SlithIRVariable):
             (str | int | bool)
         """
         return self._val
+
+    def bytes_value(self) -> bytes | None:
+        """The bytes of a constant written in hex (bytesN, or a hex literal), None otherwise."""
+        value = self._val
+        if not isinstance(value, str) or not isinstance(self._type, ElementaryType):
+            return None
+        size = fixed_bytes_size(self._type)
+        if size is not None and _is_hex(value, 2 * size):
+            return bytes.fromhex(value[2:])
+        if self._type.name in ("bytes", "string") and self._original_value.startswith('hex"'):
+            return bytes.fromhex(value[2:])
+        return None
 
     @property
     def subdenomination(self) -> str | None:

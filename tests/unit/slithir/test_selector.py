@@ -6,13 +6,14 @@ from slither.slithir.variables import Constant
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
 
+# Selectors are bytesN constants, written in hex
 func_to_results = {
-    "returnEvent()": "16700440330922901039223184000601971290390760458944929668086539975128325467771",
-    "returnError()": "224292994",
-    "returnFunctionFromContract()": "890000139",
-    "returnFunction()": "890000139",
-    "returnFunctionWithStructure()": "1430834845",
-    "returnFunctionThroughLocaLVar()": "3781905051",
+    "returnEvent()": "0x24ec1d3ff24c2f6ff210738839dbc339cd45a5294d85c79361016243157aae7b",
+    "returnError()": "0x0d5e7082",
+    "returnFunctionFromContract()": "0x350c530b",
+    "returnFunction()": "0x350c530b",
+    "returnFunctionWithStructure()": "0x5548ce9d",
+    "returnFunctionThroughLocaLVar()": "0xe16b4a9b",
 }
 
 

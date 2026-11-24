@@ -121,14 +121,13 @@ def _find_from_type_name(
     if not var_type:
         if name.startswith("function "):
             found = re.findall(
-                r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)(?: payable)?(?: (?:external|internal|pure|view))?(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
+                r"function \(([ ()\[\]a-zA-Z0-9\.,]*?)\)((?: (?:payable|external|internal|pure|view))*)(?: returns \(([a-zA-Z0-9() \.,]*)\))?",
                 name,
             )
             assert len(found) == 1
             params = [v for v in found[0][0].split(",") if v != ""]
-            return_values = (
-                [v for v in found[0][1].split(",") if v != ""] if len(found[0]) > 1 else []
-            )
+            visibility = "external" if "external" in found[0][1].split() else "internal"
+            return_values = [v for v in found[0][2].split(",") if v != ""]
             params = [
                 _find_from_type_name(
                     p,
@@ -163,7 +162,7 @@ def _find_from_type_name(
                 var = FunctionTypeVariable()
                 var.set_type(r)
                 return_vars.append(var)
-            return FunctionType(params_vars, return_vars)
+            return FunctionType(params_vars, return_vars, visibility)
     if not var_type:
         if name.startswith("mapping("):
             # nested mapping declared with var
@@ -434,7 +433,9 @@ def _parse_function_type_name(
         return variables
 
     return FunctionType(
-        parse_variables(t.parameter_types), parse_variables(t.return_parameter_types)
+        parse_variables(t.parameter_types),
+        parse_variables(t.return_parameter_types),
+        "external" if t.visibility == "external" else "internal",
     )
 
 

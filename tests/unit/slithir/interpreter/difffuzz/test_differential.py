@@ -39,3 +39,14 @@ def test_short_circuit_matches_evm(solc_binary_path) -> None:
     solc_binary_path("0.8.28")
     reports = run_file(TEST_DATA / "short_circuit.sol", "0.8.28", seed=3, transactions=40)
     assert [r.status for r in reports] == ["ok"], reports
+
+
+@pytest.mark.parametrize(("version", "via_ir"), [("0.8.28", True), ("0.7.6", False)])
+def test_ir_gaps_match_evm(version: str, via_ir: bool, solc_binary_path) -> None:
+    """Calldata slices, anonymous events, function pointers, constant members and base
+    constructor arguments given in inheritance lists."""
+    solc_binary_path(version)
+    reports = run_file(TEST_DATA / "ir_gaps.sol", version, seed=5, transactions=60, via_ir=via_ir)
+    assert len(reports) == 8
+    for report in reports:
+        assert report.status == "ok", report

@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 import re
 from typing import Any, TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
@@ -40,6 +41,95 @@ _ElemParserT = TypeVar("_ElemParserT", bound=FunctionSolc)
 if TYPE_CHECKING:
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
     from slither.core.compilation_unit import SlitherCompilationUnit
+
+
+def _base_constructor_invocation(base: n.InheritanceSpecifier) -> n.ModifierInvocation:
+    """The base constructor call "A(1)" of "contract B is A(1)", as in "constructor() A(1)"."""
+    name = base.base_name
+    modifier_name: n.Identifier | n.IdentifierPath
+    if isinstance(name, n.IdentifierPath):
+        modifier_name = name
+    else:
+        modifier_name = n.Identifier(
+            src=name.src,
+            name=name.name or name.type_string.removeprefix("contract "),
+            referenced_declaration=name.referenced_declaration,
+            type_string=f"type({name.type_string})",
+        )
+    return n.ModifierInvocation(
+        src=base.src,
+        modifier_name=modifier_name,
+        arguments=base.arguments,
+        in_inheritance_list=True,
+    )
+
+
+def _is_constructor(function: n.FunctionDefinition, contract: n.ContractDefinition) -> bool:
+    # Before 0.4.22 (and until 0.5) a constructor is a function named after its contract
+    return function.kind == "constructor" or (
+        function.kind == "function" and function.name == contract.name
+    )
+
+
+def _implicit_constructor(contract: n.ContractDefinition, src: str) -> n.FunctionDefinition:
+    def empty() -> n.ParameterList:
+        return n.ParameterList(src=src, parameters=[])
+
+    return n.FunctionDefinition(
+        src=src,
+        name="",
+        kind="constructor",
+        state_mutability="nonpayable",
+        visibility="public",
+        virtual=False,
+        parameters=empty(),
+        return_parameters=empty(),
+        modifiers=[],
+        body=n.Block(src=src, statements=[]),
+        base_functions=[],
+        overrides=[],
+        implicit=True,
+    )
+
+
+def with_base_constructor_calls(
+    contract: n.ContractDefinition, functions: list[n.FunctionDefinition]
+) -> list[n.FunctionDefinition]:
+    """
+    The functions of the contract, where the constructor also calls the base constructors that
+    the inheritance list gives arguments to, like "constructor() A(1)" does. A contract without
+    a constructor gets an implicit one to hold these calls.
+
+    The base constructor calls are sorted like the bases in the linearization (most derived
+    first): solc evaluates the arguments in that order, before any constructor runs.
+    """
+    calls = [
+        _base_constructor_invocation(b)
+        for b in contract.base_contracts
+        if b.arguments is not None and len(b.arguments) > 0
+    ]
+    constructor = next((f for f in functions if _is_constructor(f, contract)), None)
+    if not calls and constructor is None:
+        return functions
+    if constructor is None:
+        constructor = _implicit_constructor(contract, calls[0].src)
+        functions = [*functions, constructor]
+    order = contract.linearized_base_contracts
+
+    def position(invocation: n.ModifierInvocation) -> int:
+        referenced = invocation.modifier_name.referenced_declaration
+        if referenced is None or referenced not in order:
+            return -1
+        return order.index(referenced)
+
+    bases = [m for m in constructor.modifiers if position(m) > 0]
+    # Before 0.5 a base can get arguments twice: solc uses the constructor's
+    given = {position(m) for m in bases}
+    bases += [call for call in calls if position(call) not in given]
+    modifiers = [m for m in constructor.modifiers if position(m) <= 0]
+    # Modifiers first: each base constructor call is inserted before them in the CFG
+    updated = replace(constructor, modifiers=modifiers + sorted(bases, key=position))
+    return [updated if f is constructor else f for f in functions]
 
 
 class ContractSolc(CallerContextExpression):
@@ -345,7 +435,7 @@ class ContractSolc(CallerContextExpression):
         self._slither_parser.add_function_or_modifier_parser(func_parser)
 
     def parse_functions(self) -> None:
-        for function in self._functionsNotParsed:
+        for function in with_base_constructor_calls(self._data, self._functionsNotParsed):
             self._parse_function(function)
 
         self._functionsNotParsed = []

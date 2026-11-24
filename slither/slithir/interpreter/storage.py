@@ -3,8 +3,10 @@
 from eth_utils.crypto import keccak
 
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
+from slither.slithir.interpreter.abi import external_function_bytes, external_function_value
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import Panic, PanicCodes, Unsupported
 from slither.slithir.interpreter.integers import wrap
@@ -26,6 +28,7 @@ from slither.slithir.interpreter.types import (
 from slither.slithir.interpreter.values import (
     ArrayValue,
     BytesValue,
+    FunctionValue,
     StorageRef,
     StructValue,
     Value,
@@ -48,6 +51,9 @@ def encode_value_word(value: Value, t: Type) -> int:
         return int.from_bytes(value, "big")
     if isinstance(value, int):
         return value & ((1 << (8 * value_type_size(t))) - 1)
+    if isinstance(value, FunctionValue) and value.is_external:
+        return int.from_bytes(external_function_bytes(value), "big")
+    # an internal function is stored as a code offset, which only the bytecode defines
     raise Unsupported(f"cannot store {value!r} as {t}")
 
 
@@ -61,6 +67,10 @@ def decode_value_word(raw: int, t: Type) -> Value:
     info = int_info(t)
     if info is not None:
         return wrap(raw, info[0], info[1])
+    if isinstance(t, FunctionType):
+        if not t.is_external:
+            raise Unsupported("internal function pointer read from storage")
+        return external_function_value(raw.to_bytes(24, "big"))
     return raw
 
 

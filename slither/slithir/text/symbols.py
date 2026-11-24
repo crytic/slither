@@ -110,7 +110,9 @@ class SymbolTable:
             return var
 
         return FunctionType(
-            [variable(t) for t in syntax.params], [variable(t) for t in syntax.returns]
+            [variable(t) for t in syntax.params],
+            [variable(t) for t in syntax.returns],
+            syntax.visibility,
         )
 
     def _type_information(self, syntax: TypeInformationSyntax) -> TypeInformation:

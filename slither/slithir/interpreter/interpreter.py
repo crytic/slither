@@ -105,7 +105,9 @@ class Interpreter:
             address = create_address(sender, nonce)
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
-        params = contract.constructor.parameters if contract.constructor else []
+        # A contract without a constructor of its own is deployed without arguments
+        own = contract.constructors_declared
+        params = own.parameters if own is not None else []
         try:
             args = abi_decode(args_data, [_typed(p) for p in params])
         except Exception:  # malformed constructor arguments: the EVM reverts
@@ -305,7 +307,9 @@ class Interpreter:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
+        start: Node | None = None,
     ) -> list[Value]:
+        """Run function from its entry point, or from start (a node of its CFG)."""
         function = self.resolve(function, instance.contract)
         if not function.is_implemented:
             raise InterpreterError(f"call to unimplemented function {function.canonical_name}")
@@ -316,7 +320,7 @@ class Interpreter:
             self.write_local(frame, param, arg)
         for ret in function.returns:
             frame.variables[ret] = self.initial_local(ret)
-        self.run(frame, function.entry_point)
+        self.run(frame, start or function.entry_point)
         return self.results(frame)
 
     def results(self, frame: Frame) -> list[Value]:
@@ -364,12 +368,16 @@ class Interpreter:
             current_args = base_args.get(current)
             if current_args is None:
                 if constructor.parameters:
-                    raise Unsupported(
-                        f"arguments of the {current.name} constructor are given in the inheritance "
-                        "list, which SlithIR does not represent"
-                    )
+                    raise InterpreterError(f"no arguments for the {current.name} constructor")
                 current_args = []
-            self.call(constructor, current_args, instance, message)
+            calls = constructor.explicit_base_constructor_calls_statements
+            if not calls:
+                self.call(constructor, current_args, instance, message)
+                continue
+            # The arguments of the base constructor calls are already evaluated
+            last_call = calls[-1].nodes[-1]
+            if last_call.sons:
+                self.call(constructor, current_args, instance, message, start=last_call.sons[0])
 
     def declared_constructor(self, contract: Contract, declarer: Contract) -> Function | None:
         for function in contract.functions:
@@ -384,29 +392,21 @@ class Interpreter:
         declarer: Contract,
         message: Message,
     ) -> None:
-        """Initialize the state variables declared in `declarer`.
-
-        The initializer of the most derived contract omits the initializers of state variables
-        shadowed in derived contracts (allowed before 0.6); those come from the initializer of
-        the contract that declares them.
-        """
-        nodes = [(initializer, n) for n in _initializer_nodes(initializer, declarer)]
-        covered = {v for _, n in nodes for v in n.state_variables_written}
-        own = declarer.get_function_from_signature("slitherConstructorVariables()")
-        if own is not None and own is not initializer:
-            for node in _initializer_nodes(own, declarer):
-                if not covered.intersection(node.state_variables_written):
-                    nodes.append((own, node))
-        order = {v: i for i, v in enumerate(declarer.state_variables_declared)}
-        nodes.sort(key=lambda item: order.get(item[1].state_variables_written[0], 0))
-        for function, node in nodes:
-            frame = Frame(function, instance, message)
+        """Initialize the state variables declared in `declarer` (in declaration order)."""
+        for node in _initializer_nodes(initializer, declarer):
+            frame = Frame(initializer, instance, message)
             for ir in node.irs:
                 self.execute(frame, ir)
 
     def base_constructor_args(
         self, instance: ContractInstance, args: list[Value], message: Message
     ) -> dict[Contract, list[Value]]:
+        """The arguments of every constructor, evaluated as solc does before any constructor runs.
+
+        Following the linearization from the most derived contract, each constructor evaluates
+        the arguments it gives to base constructors (its base constructor calls, which include
+        the arguments of the inheritance list), with its own arguments known by then.
+        """
         contract = instance.contract
         result: dict[Contract, list[Value]] = {contract: args}
         for current in [contract, *contract.inheritance]:
@@ -474,12 +474,13 @@ class Interpreter:
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
         constant_type = constant.type if isinstance(constant.type, Type) else None
-        size = bytes_n(constant_type) if constant_type is not None else None
-        if size is not None and value.isdecimal():
-            # bytesN constants (e.g. a folded `.selector`) keep their number as a string
-            return int(value).to_bytes(size, "big")
         string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"
-        return BytesValue(value.encode("utf-8"), string)
+        data = constant.bytes_value()
+        if data is None:
+            return BytesValue(value.encode("utf-8"), string)
+        if constant_type is not None and bytes_n(constant_type) is not None:
+            return data
+        return BytesValue(data, string)
 
     def constant_of(self, instance: ContractInstance, message: Message, var: Variable) -> Value:
         if var in self.constants:
@@ -520,10 +521,7 @@ class Interpreter:
         return read_variable(self, frame, var)
 
     def write(self, frame: Frame, var: object, value: Value) -> None:
-        if isinstance(var, ReferenceVariable) and var not in frame.locations:
-            # SlithIR also uses references as plain values (`REF := C.f.selector`)
-            frame.locations[var] = ValueLocation(coerce(value, _type_or_none(var)))
-        elif isinstance(var, ReferenceVariable):
+        if isinstance(var, ReferenceVariable):
             frame.location(var).store(value)
         elif isinstance(var, StateVariable):
             self.write_state(frame, var, value)

@@ -195,6 +195,7 @@ def _describe_modifier_statement(
         _describe_value(statement.modifier),
         statement.entry_point.node_id,
         [n.node_id for n in statement.nodes],
+        statement.in_inheritance_list,
     ]
 
 
@@ -220,6 +221,7 @@ def describe_function(function: Function, ssa: bool = True) -> Description:
             function.is_shadowed,
             function.shadows,
             bool(function.is_implemented),
+            function.is_implicit_constructor,
             str(function.function_type),
             str(function.function_language),
             list(function.internal_scope),
@@ -271,7 +273,7 @@ def describe_contract(contract: Contract, ssa: bool = True) -> Description:
         "structures": sorted(str(_describe_structure(s)) for s in contract.structures),
         "enums": sorted(f"{e.canonical_name}:{e.values}" for e in contract.enums),
         "events": sorted(
-            f"{e.full_name}:{[x.indexed for x in e.elems]}:{e.contract.name}"
+            f"{e.full_name}:{[x.indexed for x in e.elems]}:{e.anonymous}:{e.contract.name}"
             for e in contract.events
         ),
         "errors": sorted(
@@ -296,7 +298,7 @@ def describe_compilation_unit(
             str(_describe_structure(s)) for s in compilation_unit.structures_top_level
         ),
         "enums": sorted(f"{e.canonical_name}:{e.values}" for e in compilation_unit.enums_top_level),
-        "events": sorted(e.full_name for e in compilation_unit.events_top_level),
+        "events": sorted(f"{e.full_name}:{e.anonymous}" for e in compilation_unit.events_top_level),
         "errors": sorted(e.solidity_signature for e in compilation_unit.custom_errors),
         "aliases": sorted(
             f"{n}:{a.underlying_type}" for n, a in compilation_unit.type_aliases.items()

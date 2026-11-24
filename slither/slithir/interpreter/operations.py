@@ -64,6 +64,7 @@ from slither.slithir.operations import (
     Condition,
     Delete,
     Index,
+    IndexRange,
     InitArray,
     Length,
     Member,
@@ -396,6 +397,35 @@ def _index(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     frame.locations[ir.lvalue] = index_location(frame, base, key)
 
 
+def _slice_bound(interp: "Interpreter", frame: Frame, bound: object, default: int) -> int:
+    if bound is None:
+        return default
+    value = interp.read(frame, bound)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise Unsupported(f"slice bound {value!r}")
+    return value
+
+
+def _index_range(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, IndexRange)
+    base = interp.read(frame, ir.base)
+    if isinstance(base, BytesValue):
+        items: bytes | bytearray | list[Value] = base.data
+    elif isinstance(base, ArrayValue):
+        items = base.items
+    else:
+        raise Unsupported(f"slice of {base!r}")
+    start = _slice_bound(interp, frame, ir.start, 0)
+    end = _slice_bound(interp, frame, ir.end, len(items))
+    if start > end or end > len(items):
+        raise Revert(b"", "slice out of bounds")
+    if isinstance(base, BytesValue):
+        result: Value = BytesValue(base.data[start:end], base.is_string)
+    else:
+        result = ArrayValue(base.elem_type, list(base.items[start:end]))
+    interp.write(frame, ir.lvalue, result)
+
+
 def _contract_member(
     interp: "Interpreter", frame: Frame, contract: Contract, name: str
 ) -> Location:
@@ -416,13 +446,25 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         location = _contract_member(interp, frame, left, name)
     else:
         base = interp.read(frame, left)
-        if isinstance(base, StructValue):
+        function = ir.lvalue.type if ir.lvalue is not None else None
+        if isinstance(function, Function) and isinstance(base, int):
+            # this.f, c.f: an external function pointer
+            location = ValueLocation(external_pointer(base, function))
+        elif isinstance(base, StructValue):
             location = MemoryLocation(frame.storage, base, name)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
         else:
             raise Unsupported(f"member {name} of {base!r}")
     frame.locations[ir.lvalue] = location
+
+
+def external_pointer(address: int, function: Function) -> FunctionValue:
+    from slither.slithir.interpreter.abi import selector_of
+    from slither.slithir.interpreter.types import type_of
+
+    types = [type_of(p) for p in function.parameters]
+    return FunctionValue(None, address, selector_of(function.name, types))
 
 
 def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -519,6 +561,7 @@ HANDLERS: dict[type, Handler] = {
     Return: _return,
     Nop: _nop,
     Index: _index,
+    IndexRange: _index_range,
     Member: _member,
     Length: _length,
     Delete: _delete,

@@ -65,6 +65,7 @@ from slither.slithir.operations import (
     InternalCall,
     InternalDynamicCall,
     Length,
+    IndexRange,
     LibraryCall,
     LowLevelCall,
     Member,
@@ -176,9 +177,10 @@ def format_type(t: object) -> str:
 def _format_function_type(t: FunctionType) -> str:
     params = ",".join(format_type(p.type) for p in t.params)
     returns = ",".join(format_type(r.type) for r in t.return_values)
+    text = f"function({params})" + (" external" if t.is_external else "")
     if t.return_values:
-        return f"function({params}) returns({returns})"
-    return f"function({params})"
+        return f"{text} returns({returns})"
+    return text
 
 
 def _format_solidity_type(t: Type) -> str:
@@ -497,6 +499,8 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., str]] = {
     Member: lambda op: f"MEMBER {format_operand(op.variable_left)}, {format_operand(op.variable_right)}"
     + _options(op, ["call_value", "call_gas"]),
     Length: lambda op: f"LENGTH {format_operand(op.value)}",
+    IndexRange: lambda op: f"INDEX_RANGE {format_operand(op.base)}"
+    + _options(op, ["start", "end"]),
     CodeSize: lambda op: f"CODESIZE {format_operand(op.value)}",
     Delete: lambda op: f"DELETE {format_operand(op.variable)}",
     Condition: lambda op: f"CONDITION {format_operand(op.value)}",
@@ -572,6 +576,7 @@ def _function_attributes(function: Function) -> list[str]:
         "shadowed": function.is_shadowed,
         "shadows": function.shadows,
         "unimplemented": not function.is_implemented,
+        "implicit": function.is_implicit_constructor,
     }
     attributes += [name for name, value in flags.items() if value]
     if function.function_type is None:
@@ -637,7 +642,8 @@ def _modifier_statement(
 ) -> str:
     nodes = ", ".join(str(n.node_id) for n in statement.nodes)
     target = format_operand(statement.modifier)
-    return f"{keyword} {target} entry {statement.entry_point.node_id} nodes({nodes})"
+    text = f"{keyword} {target} entry {statement.entry_point.node_id} nodes({nodes})"
+    return text + (" inheritance_list" if statement.in_inheritance_list else "")
 
 
 class IRPrinter:
@@ -808,7 +814,8 @@ def _event(event: Event) -> str:
     params = ", ".join(
         format_variable_declaration(e) + (" indexed" if e.indexed else "") for e in event.elems
     )
-    return f"event {quote_name(event.name)}({params})"
+    anonymous = " anonymous" if event.anonymous else ""
+    return f"event {quote_name(event.name)}({params}){anonymous}"
 
 
 def _state_variable(variable: StateVariable) -> str:

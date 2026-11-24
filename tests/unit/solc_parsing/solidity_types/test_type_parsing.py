@@ -1,0 +1,53 @@
+"""Solidity types parsed from type names and from the compiler's type strings."""
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+
+from slither import Slither
+from slither.core.solidity_types import FunctionType
+from slither.core.variables.variable import Variable
+
+SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
+
+SOURCE = """
+contract C {
+    function(uint256) external returns (uint256) public ext;
+    function(uint256) internal pure returns (uint256) internalPointer;
+    function(uint256) returns (uint256) defaultPointer;
+    function f() external {
+        var a = ext;
+        var b = internalPointer;
+    }
+}
+"""
+
+
+def _types(slither: Slither) -> dict[str, FunctionType]:
+    contract = slither.get_contract_from_name("C")[0]
+    function = contract.get_function_from_signature("f()")
+    assert function is not None
+    variables: list[Variable] = [*contract.state_variables, *function.local_variables]
+    types: dict[str, FunctionType] = {}
+    for variable in variables:
+        assert isinstance(variable.type, FunctionType), variable
+        types[str(variable.name)] = variable.type
+    return types
+
+
+def test_function_type_visibility(slither_from_solidity_source: SlitherFromSource) -> None:
+    for version, legacy in (("0.4.24", True), ("0.4.24", False)):
+        with slither_from_solidity_source(SOURCE, version, legacy=legacy) as slither:
+            types = _types(slither)
+            # From type names (state variables) and type strings (var declarations)
+            visibilities = {name: t.visibility for name, t in types.items()}
+            assert visibilities == {
+                "ext": "external",
+                "internalPointer": "internal",
+                "defaultPointer": "internal",
+                "a": "external",
+                "b": "internal",
+            }
+            # An external function is an address and a selector, an internal one a code offset
+            assert types["ext"].storage_size == (24, False)
+            assert types["internalPointer"].storage_size == (8, False)
+            assert types["ext"] != types["defaultPointer"]

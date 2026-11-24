@@ -622,6 +622,7 @@ def _event_definition(raw: JsonDict) -> n.EventDefinition:
         id=opt_int(raw, "id"),
         name=get_str(raw, "name"),
         parameters=_parameter_list(get_dict(raw, "parameters")),
+        anonymous=opt_bool(raw, "anonymous") or False,
     )
 
 

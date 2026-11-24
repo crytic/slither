@@ -72,10 +72,19 @@ class StorageRef:
 @final
 @dataclass(frozen=True)
 class FunctionValue:
-    """Function pointer; `function` is None for the zero-initialised pointer."""
+    """Function pointer.
+
+    An internal pointer holds its `function` (None when zero-initialised). An external pointer
+    is an `address` and a `selector`, like in the EVM, and has no `function`.
+    """
 
     function: Function | None
     address: int | None = None
+    selector: bytes | None = None
+
+    @property
+    def is_external(self) -> bool:
+        return self.address is not None
 
 
 Value: TypeAlias = (
@@ -122,7 +131,9 @@ def _default_scalar(t: Type) -> Value | None:
     size = bytes_n(t)
     if size is not None:
         return bytes(size)
-    return FunctionValue(None) if isinstance(t, FunctionType) else None
+    if not isinstance(t, FunctionType):
+        return None
+    return FunctionValue(None, 0, bytes(4)) if t.is_external else FunctionValue(None)
 
 
 def copy_memory(value: Value) -> Value:

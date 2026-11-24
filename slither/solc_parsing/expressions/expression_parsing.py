@@ -13,6 +13,7 @@ from slither.core.expressions import (
     ElementaryTypeNameExpression,
     Identifier,
     IndexAccess,
+    IndexRangeAccess,
     Literal,
     MemberAccess,
     NewArray,
@@ -491,6 +492,7 @@ def _literal_type(literal: n.Literal, value: str) -> ElementaryType:
 def _parse_literal(expression: n.Literal, caller_context: CallerContextExpression) -> Expression:
     value = expression.value
     subdenomination = None
+    hex_written = value is None
     if value is not None and value != "":
         subdenomination = expression.subdenomination or None
     elif value is None:
@@ -498,7 +500,10 @@ def _parse_literal(expression: n.Literal, caller_context: CallerContextExpressio
         if expression.hex_value is None:
             raise ParsingError(f"Literal without value at {expression.src}")
         value = "0x" + expression.hex_value
-    literal = Literal(value, _literal_type(expression, value), subdenomination)
+    literal_type = _literal_type(expression, value)
+    # solc only gives the hex value of string literals that are not valid UTF-8
+    hex_written = hex_written and literal_type.name == "string"
+    literal = Literal(value, literal_type, subdenomination, hex_written)
     literal.set_offset(expression.src, caller_context.compilation_unit)
     return literal
 
@@ -625,9 +630,13 @@ def _parse_new_expression(
 def _parse_index_range_access(
     expression: n.IndexRangeAccess, caller_context: CallerContextExpression
 ) -> Expression:
-    # For now, we convert array slices to a direct array access
-    # As a result the generated IR will lose the slices information
-    # As far as I understand, array slice are only used in abi.decode
-    # https://solidity.readthedocs.io/en/v0.6.12/types.html
-    # TODO: Investigate array slices usage and implication for the IR
-    return parse_expression(expression.base_expression, caller_context)
+    base = parse_expression(expression.base_expression, caller_context)
+    start = expression.start_expression
+    end = expression.end_expression
+    index_range = IndexRangeAccess(
+        base,
+        None if start is None else parse_expression(start, caller_context),
+        None if end is None else parse_expression(end, caller_context),
+    )
+    index_range.set_offset(expression.src, caller_context.compilation_unit)
+    return index_range
