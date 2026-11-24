@@ -61,7 +61,11 @@ As a result, the second contract cannot be analyzed.
     def _detect(self) -> list[Output]:
         results = []
         compilation_unit = self.compilation_unit
-        if compilation_unit.core.crytic_compile.platform != PlatformType.TRUFFLE:
+        # Only Truffle compiles contracts that share a name together; IR loaded from SlithIR text
+        # has no compilation platform
+        if not compilation_unit.has_crytic_compile:
+            return []
+        if compilation_unit.crytic_compile.platform != PlatformType.TRUFFLE:
             return []
 
         all_contracts = compilation_unit.contracts

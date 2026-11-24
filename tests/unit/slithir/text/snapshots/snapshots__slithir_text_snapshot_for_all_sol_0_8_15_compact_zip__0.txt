@@ -1,0 +1,216 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    function normalLoopBlockBody() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IFLOOP -> 6, 3
+            $TMP_0: bool = %i < 10:uint256
+            CONDITION $TMP_0
+        node 6 EXPRESSION -> 7
+            $TMP_1: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 7 EXPRESSION -> 5
+            $TMP_2: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function normalLoopExprBody() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IFLOOP -> 6, 3
+            $TMP_3: bool = %i < 10:uint256
+            CONDITION $TMP_3
+        node 6 EXPRESSION -> 7
+            $TMP_4: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 7 EXPRESSION -> 5
+            $TMP_5: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function normalLoopNoBody() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IFLOOP -> 6, 3
+            $TMP_6: bool = %i < 10:uint256
+            CONDITION $TMP_6
+        node 6 EXPRESSION -> 5
+            $TMP_7: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPre() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 2
+        node 2 VARIABLE decl %i -> 3
+            %i = ASSIGN 0:uint256
+        node 3 STARTLOOP -> 5
+        node 4 ENDLOOP
+        node 5 IFLOOP -> 6, 4
+            $TMP_8: bool = %i < 10:uint256
+            CONDITION $TMP_8
+        node 6 EXPRESSION -> 7
+            $TMP_9: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 7 EXPRESSION -> 5
+            $TMP_10: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoCond() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IF -> 6, 7
+            $TMP_11: bool = %i >= 10:uint256
+            CONDITION $TMP_11
+        node 6 BREAK -> 3
+        node 7 ENDIF -> 8
+        node 8 EXPRESSION -> 9
+            $TMP_12: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 9 EXPRESSION -> 2
+            $TMP_13: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPost() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IFLOOP -> 6, 3
+            $TMP_14: bool = %i < 10:uint256
+            CONDITION $TMP_14
+        node 6 EXPRESSION -> 7
+            $TMP_15: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 7 EXPRESSION -> 5
+            $TMP_16: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPreCond() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 2
+        node 2 VARIABLE decl %i -> 3
+            %i = ASSIGN 0:uint256
+        node 3 STARTLOOP -> 5
+        node 4 ENDLOOP
+        node 5 IF -> 6, 7
+            $TMP_17: bool = %i >= 10:uint256
+            CONDITION $TMP_17
+        node 6 BREAK -> 4
+        node 7 ENDIF -> 8
+        node 8 EXPRESSION -> 9
+            $TMP_18: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 9 EXPRESSION -> 3
+            $TMP_19: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPrePost() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 2
+        node 2 VARIABLE decl %i -> 3
+            %i = ASSIGN 0:uint256
+        node 3 STARTLOOP -> 5
+        node 4 ENDLOOP
+        node 5 IFLOOP -> 6, 4
+            $TMP_20: bool = %i < 10:uint256
+            CONDITION $TMP_20
+        node 6 EXPRESSION -> 7
+            $TMP_21: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 7 EXPRESSION -> 5
+            $TMP_22: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoCondPost() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 4
+        node 2 STARTLOOP -> 5
+        node 3 ENDLOOP
+        node 4 VARIABLE decl %i -> 2
+            %i = ASSIGN 0:uint256
+        node 5 IF -> 6, 7
+            $TMP_23: bool = %i >= 10:uint256
+            CONDITION $TMP_23
+        node 6 BREAK -> 3
+        node 7 ENDIF -> 8
+        node 8 EXPRESSION -> 9
+            $TMP_24: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 9 EXPRESSION -> 2
+            $TMP_25: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPreCondPost() public {
+        var %c: uint256 default
+        var %i: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %c -> 2
+        node 2 VARIABLE decl %i -> 3
+            %i = ASSIGN 0:uint256
+        node 3 STARTLOOP -> 5
+        node 4 ENDLOOP
+        node 5 IF -> 6, 7
+            $TMP_26: bool = %i >= 10:uint256
+            CONDITION $TMP_26
+        node 6 BREAK -> 4
+        node 7 ENDIF -> 8
+        node 8 EXPRESSION -> 9
+            $TMP_27: uint256 = ASSIGN %c
+            %c = %c + 1:uint256
+        node 9 EXPRESSION -> 3
+            $TMP_28: uint256 = ASSIGN %i
+            %i = %i + 1:uint256
+    }
+    function loopNoPreCondPostBody() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 STARTLOOP -> 1, 2
+        node 2 ENDLOOP
+    }
+}

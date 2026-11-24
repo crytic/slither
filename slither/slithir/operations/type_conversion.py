@@ -15,7 +15,7 @@ class TypeConversion(OperationWithLValue):
         self,
         result: TemporaryVariableSSA | TemporaryVariable,
         variable: SourceMapping,
-        variable_type: TypeAlias | UserDefinedType | ElementaryType,
+        variable_type: TypeAlias | UserDefinedType | ElementaryType | ArrayType,
     ) -> None:
         super().__init__()
         assert is_valid_rvalue(variable) or isinstance(variable, Contract)

@@ -1,0 +1,55 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    state m: mapping(uint256 => uint256) internal
+    function returnConstant() returns (uint256 memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN 0:uint256
+    }
+    function returnVariable() returns (uint256 memory) public {
+        var %x: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %x -> 2
+            %x = ASSIGN 0:uint256
+        node 2 RETURN
+            RETURN %x
+    }
+    function returnTuple() returns (uint256 memory, uint256 memory) public {
+        var %x: uint256 default
+        var %y: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %x -> 2
+            %x = ASSIGN 0:uint256
+        node 2 VARIABLE decl %y -> 3
+            %y = ASSIGN 0:uint256
+        node 3 RETURN
+            RETURN %x, %y
+    }
+    function returnTernary() returns (uint256 memory) public {
+        var %x: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %x -> 3
+            %x = ASSIGN 0:uint256
+        node 3 IF -> 4, 5
+            $TMP_0: bool = %x == 0:uint256
+            CONDITION $TMP_0
+        node 4 RETURN
+            RETURN 1:uint256
+        node 5 RETURN
+            RETURN 2:uint256
+    }
+    function returnDelete() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $REF_0: uint256 -> @C.m = INDEX @C.m, 0:uint256
+            @C.m = DELETE $REF_0
+            RETURN $REF_0
+    }
+}

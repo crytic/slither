@@ -1,0 +1,46 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    function f() public {
+        entry 0
+        node 0 ENTRYPOINT -> 6
+        node 6 IF -> 7, 8
+            CONDITION false:bool
+        node 7 EXPRESSION -> 9
+        node 8 EXPRESSION -> 9
+        node 9 ENDIF -> 10
+        node 10 IF -> 11, 12
+            $TMP_0: bool = 5:uint256 == 6:uint256
+            CONDITION $TMP_0
+        node 11 EXPRESSION -> 13
+        node 12 EXPRESSION -> 13
+        node 13 ENDIF -> 14
+        node 14 IF -> 26, 16
+            $TMP_1: uint256 = 1:uint256 + 2:uint256
+            $TMP_2: bool = $TMP_1 == 3:uint256
+            CONDITION $TMP_2
+        node 16 EXPRESSION -> 17
+            $TMP_3: uint256 = 0:uint256 - 2:uint256
+        node 17 ENDIF -> 18
+        node 18 IF -> 19, 20
+            CONDITION true:bool
+        node 19 EXPRESSION -> 21
+        node 20 EXPRESSION -> 21
+        node 21 ENDIF -> 22
+        node 22 IF -> 23, 24
+            CONDITION false:bool
+        node 23 EXPRESSION -> 25
+        node 24 EXPRESSION -> 25
+        node 25 ENDIF
+        node 26 IF -> 27, 28
+            $TMP_4: uint256 = 4:uint256 + 5:uint256
+            $TMP_5: bool = $TMP_4 == 6:uint256
+            CONDITION $TMP_5
+        node 27 EXPRESSION -> 29
+            $TMP_6: int8 = CONVERT 0:uint256 to int8
+        node 28 EXPRESSION -> 29
+            $TMP_7: uint256 = 0:uint256 - 1:uint256
+        node 29 ENDIF -> 17
+    }
+}

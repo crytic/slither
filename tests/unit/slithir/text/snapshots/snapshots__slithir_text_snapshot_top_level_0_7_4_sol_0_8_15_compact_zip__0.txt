@@ -1,0 +1,8 @@
+slithir 1
+compiler solidity "0.8.15"
+struct Fixed { %value: uint256 }
+const EXPONENT: uint256
+const MULTIPLIER: uint256
+
+function toFixed() unimplemented {
+}

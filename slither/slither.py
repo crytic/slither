@@ -1,10 +1,12 @@
 import logging
+from typing import Any
 
 from crytic_compile import CryticCompile, InvalidCompilation
 
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.slither_core import SlitherCore
+from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
@@ -123,7 +125,51 @@ class Slither(SlitherCore):
 
         self.no_fail = kwargs.get("no_fail", False)
 
-        self._parsers: list[SlitherCompilationUnitSolc] = []
+        self._parsers: list[SlitherCompilationUnitSolc | VyperCompilationUnit] = []
+        if isinstance(target, str) and target.endswith(SLITHIR_EXTENSION):
+            # SlithIR text: no compilation, the IR is loaded as it is written
+            self.filename = target
+            load_slithir_file(target, core=self)
+        else:
+            self._compile_and_parse(target, kwargs)
+
+        if kwargs.get("generate_patches", False):
+            self.generate_patches = True
+
+        self._markdown_root = kwargs.get("markdown_root", "")
+
+        self._detectors = []
+        self._printers = []
+
+        filter_paths = kwargs.get("filter_paths", [])
+        for p in filter_paths:
+            self.add_path_to_filter(p)
+
+        include_paths = kwargs.get("include_paths", [])
+        for p in include_paths:
+            self.add_path_to_include(p)
+
+        self._exclude_dependencies = kwargs.get("exclude_dependencies", False)
+
+        triage_mode = kwargs.get("triage_mode", False)
+        triage_database = kwargs.get("triage_database", "slither.db.json")
+        self._triage_mode = triage_mode
+        self._previous_results_filename = triage_database
+
+        self.context_insensitive_data_dependency = kwargs.get(
+            "context_insensitive_data_dependency", False
+        )
+
+        printers_to_run = kwargs.get("printers_to_run", "")
+        if printers_to_run == "echidna":
+            self.skip_data_dependency = True
+
+        # Used in inheritance-graph printer
+        self.include_interfaces = kwargs.get("include_interfaces", False)
+
+        self._init_parsing_and_analyses(kwargs.get("skip_analyze", False))
+
+    def _compile_and_parse(self, target: str | CryticCompile, kwargs: dict[str, Any]) -> None:
         try:
             if isinstance(target, CryticCompile):
                 crytic_compile = target
@@ -163,42 +209,6 @@ class Slither(SlitherCore):
                     sol_parser._compilation_unit.contracts.append(contract)
 
                 _update_file_scopes(sol_parser)
-
-        if kwargs.get("generate_patches", False):
-            self.generate_patches = True
-
-        self._markdown_root = kwargs.get("markdown_root", "")
-
-        self._detectors = []
-        self._printers = []
-
-        filter_paths = kwargs.get("filter_paths", [])
-        for p in filter_paths:
-            self.add_path_to_filter(p)
-
-        include_paths = kwargs.get("include_paths", [])
-        for p in include_paths:
-            self.add_path_to_include(p)
-
-        self._exclude_dependencies = kwargs.get("exclude_dependencies", False)
-
-        triage_mode = kwargs.get("triage_mode", False)
-        triage_database = kwargs.get("triage_database", "slither.db.json")
-        self._triage_mode = triage_mode
-        self._previous_results_filename = triage_database
-
-        self.context_insensitive_data_dependency = kwargs.get(
-            "context_insensitive_data_dependency", False
-        )
-
-        printers_to_run = kwargs.get("printers_to_run", "")
-        if printers_to_run == "echidna":
-            self.skip_data_dependency = True
-
-        # Used in inheritance-graph printer
-        self.include_interfaces = kwargs.get("include_interfaces", False)
-
-        self._init_parsing_and_analyses(kwargs.get("skip_analyze", False))
 
     def _init_parsing_and_analyses(self, skip_analyze: bool) -> None:
         from slither.utils.timing import PhaseTimer
@@ -310,7 +320,11 @@ class Slither(SlitherCore):
         :return: List of registered printers outputs.
         """
 
-        return [p.output(self._crytic_compile.target).data for p in self._printers]
+        if self._crytic_compile is not None:
+            target = self._crytic_compile.target
+        else:
+            target = self.filename or ""
+        return [p.output(target).data for p in self._printers]
 
     @property
     def triage_mode(self) -> bool:

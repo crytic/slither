@@ -49,6 +49,14 @@ class CustomError(SourceMapping):
         return str(t)
 
     @property
+    def is_signature_built(self) -> bool:
+        """
+        False until set_solidity_sig is called, once the types of the parameters are known.
+        Name resolution can run before that: check this instead of catching an exception.
+        """
+        return self._solidity_signature is not None
+
+    @property
     def solidity_signature(self) -> str:
         """
         Return a signature following the Solidity Standard
@@ -76,7 +84,7 @@ class CustomError(SourceMapping):
         self._solidity_signature = self.name + "(" + ",".join(solidity_parameters) + ")"
 
     @property
-    def full_name(self) -> str | None:
+    def full_name(self) -> str:
         """
         Return the error signature without
         converting contract into address

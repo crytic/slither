@@ -1,6 +1,6 @@
 from slither.core.solidity_types import ElementaryType
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue
+from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, RVALUE
 from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
@@ -10,7 +10,7 @@ from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
 class CodeSize(OperationWithLValue):
     def __init__(
         self,
-        value: LocalVariable | LocalIRVariable,
+        value: RVALUE,
         lvalue: ReferenceVariableSSA | ReferenceVariable,
     ) -> None:
         super().__init__()
@@ -21,11 +21,11 @@ class CodeSize(OperationWithLValue):
         lvalue.set_type(ElementaryType("uint256"))
 
     @property
-    def read(self) -> list[LocalIRVariable | LocalVariable]:
+    def read(self) -> list[RVALUE]:
         return [self._value]
 
     @property
-    def value(self) -> LocalVariable:
+    def value(self) -> RVALUE:
         return self._value
 
     def __str__(self) -> str:

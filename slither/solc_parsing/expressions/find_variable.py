@@ -151,15 +151,12 @@ def find_top_level(
     # For example, a top variable that use another top level variable
     # IF more top level objects are added to Solidity, we have to be careful with the order of the lookup
     # in this function
-    try:
-        for custom_error in scope.custom_errors:
-            if custom_error.solidity_signature == var_name:
-                return custom_error, False
-    except ValueError:
-        # This can happen as custom error sol signature might not have been built
-        # when find_variable was called
-        # TODO refactor find_variable to prevent this from happening
-        pass
+    # The signature of a custom error is only known once its parameters are analyzed, which can
+    # happen after find_variable is first called
+    # TODO refactor find_variable to prevent this from happening
+    for custom_error in scope.custom_errors:
+        if custom_error.is_signature_built and custom_error.solidity_signature == var_name:
+            return custom_error, False
 
     return None, False
 

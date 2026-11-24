@@ -1,13 +1,11 @@
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.slithir.utils.utils import is_valid_rvalue, RVALUE
+from slither.slithir.utils.utils import is_valid_rvalue, RVALUE, LVALUE
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
 class InitArray(OperationWithLValue):
-    def __init__(
-        self, init_values: list[RVALUE], lvalue: TemporaryVariableSSA | TemporaryVariable
-    ) -> None:
+    def __init__(self, init_values: list[RVALUE], lvalue: LVALUE) -> None:
         # init_values can be an array of n dimension
         # reduce was removed in py3
         super().__init__()

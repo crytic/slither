@@ -10,8 +10,8 @@ if TYPE_CHECKING:
 class MappingType(Type):
     def __init__(
         self,
-        type_from: Union["ElementaryType", "TypeAlias"],
-        type_to: Union["MappingType", "TypeAlias", "ElementaryType"],
+        type_from: Type,
+        type_to: Type,
     ) -> None:
         assert isinstance(type_from, Type)
         assert isinstance(type_to, Type)

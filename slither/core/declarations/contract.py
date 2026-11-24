@@ -598,6 +598,14 @@ class Contract(SourceMapping):
         """
         return [c.constructor for c in self._explicit_base_constructor_calls if c.constructor]
 
+    @property
+    def explicit_base_constructor_contracts(self) -> list["Contract"]:
+        """
+        list(Contract): The contracts whose constructor is called in this contract's definition
+        ("contract B is A(1)"), including those without an explicit constructor.
+        """
+        return list(self._explicit_base_constructor_calls)
+
     # endregion
     ###################################################################################
     ###################################################################################
@@ -1332,6 +1340,9 @@ class Contract(SourceMapping):
     ###################################################################################
 
     def is_from_dependency(self) -> bool:
+        if not self.compilation_unit.has_crytic_compile:
+            # Loaded from SlithIR text: there is no dependency information
+            return False
         return self.compilation_unit.core.crytic_compile.is_dependency(
             self.source_mapping.filename.absolute
         )
@@ -1349,6 +1360,8 @@ class Contract(SourceMapping):
         Return true if the contract is the Migrations contract needed for Truffle
         :return:
         """
+        if not self.compilation_unit.has_crytic_compile:
+            return False
         if self.compilation_unit.core.crytic_compile.platform == PlatformType.TRUFFLE:
             if self.name == "Migrations":
                 paths = Path(self.source_mapping.filename.absolute).parts

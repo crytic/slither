@@ -1,0 +1,8 @@
+slithir 1
+compiler solidity "0.8.15"
+struct S3 { %e: bytes32 }
+
+contract C {
+    struct S1 { %a: uint256, %b: int256, %c: mapping(address => bool) }
+    struct S2 { %d: bool }
+}

@@ -20,7 +20,7 @@ class LowLevelCall(Call, OperationWithLValue):
 
     def __init__(
         self,
-        destination: LocalVariable | LocalIRVariable | TemporaryVariableSSA | TemporaryVariable,
+        destination: Variable | SolidityVariable,
         function_name: Constant,
         nbr_arguments: int,
         result: TupleVariable | TupleVariableSSA,
@@ -92,7 +92,7 @@ class LowLevelCall(Call, OperationWithLValue):
     @property
     def destination(
         self,
-    ) -> LocalVariable | LocalIRVariable | TemporaryVariableSSA | TemporaryVariable:
+    ) -> Variable | SolidityVariable:
         return self._destination
 
     @property

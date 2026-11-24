@@ -13,7 +13,10 @@ class Return(Operation):
     Only present as last operation in RETURN node
     """
 
-    def __init__(self, values: RVALUE | TupleVariable | Function | list[RVALUE] | None) -> None:
+    def __init__(
+        self,
+        values: RVALUE | TupleVariable | Function | list[RVALUE | TupleVariable | Function] | None,
+    ) -> None:
         # Note: Can return None
         # ex: return call()
         # where call() dont return

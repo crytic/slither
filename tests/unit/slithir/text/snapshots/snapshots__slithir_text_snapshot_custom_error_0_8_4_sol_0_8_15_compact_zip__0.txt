@@ -1,0 +1,136 @@
+slithir 1
+compiler solidity "0.8.15"
+struct St { %v: uint256 }
+error ErrorSimple()
+error ErrorWithArgs(uint256 memory, uint256 memory)
+error ErrorWithStruct(%s: St memory)
+error ErrorWithConst(uint256[5] memory)
+const MAX: uint256
+
+interface I {
+    enum SomeEnum { ONE, TWO, THREE }
+    error ErrorWithEnum(%e: I.SomeEnum memory)
+}
+
+contract VendingMachine is I {
+    error CErrorWithConst(uint256[10] memory)
+    state CMAX: uint256 internal constant
+    function err0() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_0: none = SOLIDITY_CALL revert ErrorSimple()() type_call "tuple()"
+    }
+    function err1() public {
+        var %s: St memory
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %s -> 2
+        node 2 EXPRESSION
+            $TMP_1: none = SOLIDITY_CALL revert ErrorWithStruct(St)(%s) type_call "tuple()"
+    }
+    function err2() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION -> 2
+            $TMP_2: uint256 = 10:uint256 + 10:uint256
+            $TMP_3: none = SOLIDITY_CALL revert ErrorWithArgs(uint256,uint256)($TMP_2, 10:uint256) type_call "tuple()"
+        node 2 EXPRESSION
+            $REF_0: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
+            $TMP_4: uint256 = CONVERT $REF_0 to uint256
+            $REF_1: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
+            $TMP_5: uint256 = CONVERT $REF_1 to uint256
+            $TMP_6: none = SOLIDITY_CALL revert ErrorWithArgs(uint256,uint256)($TMP_4, $TMP_5) type_call "tuple()"
+    }
+    function err3() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_7: none = SOLIDITY_CALL solfn "revert(string)"("test":string) type_call "tuple()"
+    }
+    function err4() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $REF_2: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
+            $TMP_8: none = SOLIDITY_CALL revert I.ErrorWithEnum(I.SomeEnum)($REF_2) type_call "tuple()"
+    }
+    function err5(%a: uint256[5] calldata) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_9: none = SOLIDITY_CALL revert ErrorWithConst(uint256[5])(%a) type_call "tuple()"
+    }
+    function err6(%a: uint256[10] calldata) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_10: none = SOLIDITY_CALL revert VendingMachine.CErrorWithConst(uint256[10])(%a) type_call "tuple()"
+    }
+    function slitherConstructorConstantVariables() internal unimplemented kind constructor_constant_variables {
+        entry 0
+        node 0 OTHER_ENTRYPOINT dead
+            @VendingMachine.CMAX = ASSIGN 10:uint256
+    }
+}
+
+contract A {
+    error MyError(uint256 memory)
+    function f() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_11: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
+    }
+}
+
+contract B is A {
+    function f() public from A {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_12: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
+    }
+    function g() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_13: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
+    }
+    function h() returns (bytes4 memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $REF_3: bytes4 = ASSIGN "816952677":bytes4
+            RETURN $REF_3
+    }
+}
+
+contract ContractArgCustomError {
+    error E(%a: ContractArgCustomError memory)
+    function f() external payable {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            INTERNAL_CALL ContractArgCustomError.g()() type_call "tuple()"
+    }
+    function g() private {
+        var %something: bool default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %something -> 2
+            $TMP_15: bool = INTERNAL_CALL ContractArgCustomError.h()() type_call "bool"
+            %something = ASSIGN $TMP_15
+        node 2 IF -> 3, 4
+            CONDITION %something
+        node 3 EXPRESSION -> 4
+            $TMP_16: none = SOLIDITY_CALL revert ContractArgCustomError.E(ContractArgCustomError)(this) type_call "tuple()"
+        node 4 ENDIF
+    }
+    function h() returns (%something: bool memory) private {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN %something
+    }
+}

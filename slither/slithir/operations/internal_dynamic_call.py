@@ -14,7 +14,7 @@ class InternalDynamicCall(Call, OperationWithLValue):
     def __init__(
         self,
         lvalue: TemporaryVariableSSA | TemporaryVariable | None,
-        function: LocalVariable | LocalIRVariable,
+        function: Variable,
         function_type: FunctionType,
     ) -> None:
         assert isinstance(function_type, FunctionType)

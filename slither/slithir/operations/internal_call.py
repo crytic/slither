@@ -4,7 +4,6 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 from slither.slithir.variables.tuple import TupleVariable
@@ -54,11 +53,19 @@ class InternalCall(Call, OperationWithLValue):
         return self._function
 
     @function.setter
-    def function(self, f):
+    def function(self, f: Function | None) -> None:
         self._function = f
+        if isinstance(f, Function):
+            # Keep the names consistent with the resolved target; the candidates were only
+            # needed to find it
+            self._function_name = f.name
+            self._contract_name = (
+                f.contract_declarer.name if isinstance(f, FunctionContract) else ""
+            )
+            self.function_candidates = None
 
     @property
-    def function_name(self) -> Constant:
+    def function_name(self) -> str:
         return self._function_name
 
     @property

@@ -7,6 +7,7 @@ from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
 from slither.core.context.context import Context
+from slither.exceptions import SlitherException
 from slither.core.declarations import (
     Contract,
     Pragma,
@@ -46,12 +47,26 @@ class Language(Enum):
 
 
 class SlitherCompilationUnit(Context):
-    def __init__(self, core: "SlitherCore", crytic_compilation_unit: CompilationUnit) -> None:
+    def __init__(
+        self,
+        core: "SlitherCore",
+        crytic_compilation_unit: CompilationUnit | None,
+        compiler_version: CompilerVersion | None = None,
+    ) -> None:
+        """
+        A compilation unit is built either from crytic-compile's output, or, without any
+        compilation artifact, from a compiler version alone (e.g. when loading SlithIR text).
+        """
         super().__init__()
 
         self._core = core
         self._crytic_compile_compilation_unit = crytic_compilation_unit
-        self._language = Language.from_str(crytic_compilation_unit.compiler_version.compiler)
+        if crytic_compilation_unit is not None:
+            compiler_version = crytic_compilation_unit.compiler_version
+        if compiler_version is None:
+            raise ValueError("A compilation unit needs a crytic-compile unit or a compiler version")
+        self._compiler_version: CompilerVersion = compiler_version
+        self._language = Language.from_str(compiler_version.compiler)
 
         # Top level object
         self.contracts: list[Contract] = []
@@ -120,20 +135,29 @@ class SlitherCompilationUnit(Context):
 
     @property
     def compiler_version(self) -> CompilerVersion:
-        return self._crytic_compile_compilation_unit.compiler_version
+        return self._compiler_version
 
     @property
     def solc_version(self) -> str:
         # TODO: make version a non optional argument of compiler version in cc
-        return self._crytic_compile_compilation_unit.compiler_version.version  # type:ignore
+        return self._compiler_version.version  # type:ignore
+
+    @property
+    def has_crytic_compile(self) -> bool:
+        """False when the unit was built without compilation artifacts (e.g. from SlithIR text)."""
+        return self._crytic_compile_compilation_unit is not None
 
     @property
     def crytic_compile_compilation_unit(self) -> CompilationUnit:
+        if self._crytic_compile_compilation_unit is None:
+            raise SlitherException(
+                "This compilation unit has no compilation artifacts (it was built from SlithIR)"
+            )
         return self._crytic_compile_compilation_unit
 
     @property
     def crytic_compile(self) -> CryticCompile:
-        return self._crytic_compile_compilation_unit.crytic_compile
+        return self.crytic_compile_compilation_unit.crytic_compile
 
     # endregion
     ###################################################################################
@@ -304,9 +328,7 @@ class SlitherCompilationUnit(Context):
     ###################################################################################
 
     def get_scope(self, filename_str: str) -> FileScope:
-        filename = self._crytic_compile_compilation_unit.crytic_compile.filename_lookup(
-            filename_str
-        )
+        filename = self.crytic_compile.filename_lookup(filename_str)
 
         if filename not in self.scopes:
             self.scopes[filename] = FileScope(filename)
