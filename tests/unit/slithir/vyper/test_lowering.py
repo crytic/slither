@@ -418,3 +418,20 @@ def f() -> uint256:
         function = _function(sl, "f()")
         assert not any(isinstance(ir, Delete) for ir in _irs(function))
 
+
+def test_append_reads_the_length_before_growing(slither_from_vyper_source: VyperSource) -> None:
+    source = """
+xs: DynArray[uint256, 4]
+
+@external
+def f():
+    self.xs.append(len(self.xs))
+"""
+    with slither_from_vyper_source(source) as sl:
+        irs = list(_irs(_function(sl, "f()")))
+        stored = irs[-1]
+        assert isinstance(stored, Assignment)
+        # The appended value is a copy of the length read before the length is increased
+        read = next(ir for ir in irs if isinstance(ir, Assignment) and ir.lvalue == stored.rvalue)
+        assert irs.index(read) < next(i for i, ir in enumerate(irs) if isinstance(ir, Binary))
+

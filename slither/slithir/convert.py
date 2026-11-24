@@ -1631,10 +1631,31 @@ def convert_to_push(ir: HighLevelCall, node: "Node") -> list[Operation]:
 
     ret: list[Operation] = []
 
+    _read_pushed_reference(ir, node, ret)
     length_val = convert_to_push_expand_arr(ir, node, ret)
     convert_to_push_set_val(ir, node, length_val, ret)
 
     return ret
+
+
+def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]) -> None:
+    """Read a pushed value that refers into the array itself before the array grows.
+
+    A reference is read when it is used: ``arr.push(arr.length)`` must push the length from
+    before the push.
+    """
+    if not ir.arguments:
+        return
+    pushed = ir.arguments[0]
+    if not isinstance(pushed, ReferenceVariable) or pushed.points_to_origin != ir.destination:
+        return
+    value = TemporaryVariable(node)
+    value.set_type(pushed.type)
+    read = Assignment(value, pushed, pushed.type)
+    read.set_expression(ir.expression)
+    read.set_node(ir.node)
+    ret.append(read)
+    ir.arguments[0] = value
 
 
 def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
