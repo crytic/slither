@@ -6,6 +6,7 @@ from slither.core.expressions.assignment_operation import (
     AssignmentOperation,
     AssignmentOperationType,
 )
+from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.solidity_types.type import Type
 from slither.solc_parsing.ast import nodes as n
@@ -37,51 +38,57 @@ class NodeSolc:
         self._unparsed_expression = expression
 
     def analyze_expressions(self, caller_context: Union["FunctionSolc", "ModifierSolc"]) -> None:
-        if self._node.type == NodeType.VARIABLE and not self._node.expression:
+        if self._node.type is NodeType.VARIABLE and not self._node.expression:
             variable = self._node.variable_declaration
             assert variable is not None
             if variable.expression is not None:
                 self._node.add_expression(variable.expression)
+        if self._unparsed_expression is not None:
+            self._node.add_expression(self._parse_unparsed_expression(caller_context))
+
+        expression = self._node.expression
+        if not expression:
+            return
+        if self._node.type is NodeType.VARIABLE:
+            # Update the expression to be an assignement to the variable
+            expression = self._assignment_to_variable(expression)
+            self._node.add_expression(expression, bypass_verif_empty=True)
+        self._analyze_expression_uses(expression)
+
+    def _parse_unparsed_expression(
+        self, caller_context: Union["FunctionSolc", "ModifierSolc"]
+    ) -> Expression:
+        assert self._unparsed_expression is not None
         if isinstance(self._unparsed_expression, n.ModifierInvocation):
-            invocation = parse_modifier_invocation(self._unparsed_expression, caller_context)
-            self._node.add_expression(invocation)
-        elif self._unparsed_expression is not None:
-            expression = parse_expression(self._unparsed_expression, caller_context)
-            self._node.add_expression(expression)
-            # self._unparsed_expression = None
+            return parse_modifier_invocation(self._unparsed_expression, caller_context)
+        return parse_expression(self._unparsed_expression, caller_context)
 
-        if self._node.expression:
-            if self._node.type == NodeType.VARIABLE:
-                variable = self._node.variable_declaration
-                assert variable is not None
-                variable_type = variable.type
-                # Solidity variables are typed by parse_type
-                assert variable_type is None or isinstance(variable_type, Type)
-                # Update the expression to be an assignement to the variable
-                _expression = AssignmentOperation(
-                    Identifier(variable),
-                    self._node.expression,
-                    AssignmentOperationType.ASSIGN,
-                    variable_type,
-                )
-                source_mapping = self._node.expression.source_mapping
-                if source_mapping is not None:
-                    _expression.set_offset(source_mapping, self._node.compilation_unit)
-                self._node.add_expression(_expression, bypass_verif_empty=True)
+    def _assignment_to_variable(self, value: Expression) -> AssignmentOperation:
+        variable = self._node.variable_declaration
+        assert variable is not None
+        variable_type = variable.type
+        # Solidity variables are typed by parse_type
+        assert variable_type is None or isinstance(variable_type, Type)
+        assignment = AssignmentOperation(
+            Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
+        )
+        if value.source_mapping is not None:
+            assignment.set_offset(value.source_mapping, self._node.compilation_unit)
+        return assignment
 
-            expression = self._node.expression
-            read_var = ReadVar(expression)
-            self._node.variables_read_as_expression = read_var.result()
+    def _analyze_expression_uses(self, expression: Expression) -> None:
+        read_var = ReadVar(expression)
+        self._node.variables_read_as_expression = read_var.result()
 
-            write_var = WriteVar(expression)
-            self._node.variables_written_as_expression = write_var.result()
+        write_var = WriteVar(expression)
+        self._node.variables_written_as_expression = write_var.result()
 
-            find_call = FindCalls(expression)
-            self._node.calls_as_expression = find_call.result()
+        find_call = FindCalls(expression)
+        self._node.calls_as_expression = find_call.result()
 
-            # Classify calls into internal and external
-            # Internal: direct calls, Solidity built-ins (abi.encode, etc.), library calls
-            # External: calls to external contracts
-            internal, external = classify_calls(self._node.calls_as_expression)
-            self._node.internal_calls_as_expressions = internal
-            self._node.external_calls_as_expressions = external
+        # Classify calls into internal and external
+        # Internal: direct calls, Solidity built-ins (abi.encode, etc.), library calls
+        # External: calls to external contracts
+        internal, external = classify_calls(self._node.calls_as_expression)
+        self._node.internal_calls_as_expressions = internal
+        self._node.external_calls_as_expressions = external
