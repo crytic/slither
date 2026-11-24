@@ -3,6 +3,8 @@
 import random
 import re
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -119,16 +121,10 @@ def run_generated(
 ) -> tuple[ProgramReport, str]:
     """Generate the program for `seed`, then compare the EVM and the interpreter on it."""
     source = generated_program(seed, version, options)
-    directory = keep or Path(tempfile.mkdtemp(prefix="slithir-fuzz-"))
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"fuzz_{seed}.sol"
-    path.write_text(source)
-    reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir, ssa=ssa)
+    with _program_file(source, f"fuzz_{seed}.sol", keep) as path:
+        reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir, ssa=ssa)
     reports = [r for r in reports if r.contract != "FuzzBase"]
     report = reports[0] if reports else ProgramReport("Fuzz", "skipped", reason="no contract")
-    if keep is None:
-        path.unlink()
-        directory.rmdir()
     return report, source
 
 
@@ -142,16 +138,26 @@ def run_generated_vyper(
 ) -> tuple[ProgramReport, str]:
     """Generate the Vyper program for `seed`, then compare the EVM and the interpreter on it."""
     source = VyperProgramGenerator(seed).program()
-    directory = keep or Path(tempfile.mkdtemp(prefix="slithir-vyper-fuzz-"))
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"fuzz_{seed}.vy"
-    path.write_text(source)
-    reports = run_file(path, "vyper", seed, transactions, trace=trace, ssa=ssa)
-    report = reports[0] if reports else ProgramReport(path.stem, "skipped", reason="no contract")
-    if keep is None:
-        path.unlink()
-        directory.rmdir()
+    name = f"fuzz_{seed}"
+    with _program_file(source, f"{name}.vy", keep) as path:
+        reports = run_file(path, "vyper", seed, transactions, trace=trace, ssa=ssa)
+    report = reports[0] if reports else ProgramReport(name, "skipped", reason="no contract")
     return report, source
+
+
+@contextmanager
+def _program_file(source: str, name: str, keep: Path | None) -> Generator[Path]:
+    """A file holding `source`: kept in `keep`, else in a directory removed afterwards."""
+    if keep is not None:
+        keep.mkdir(parents=True, exist_ok=True)
+        path = keep / name
+        path.write_text(source)
+        yield path
+        return
+    with tempfile.TemporaryDirectory(prefix="slithir-fuzz-") as directory:
+        path = Path(directory) / name
+        path.write_text(source)
+        yield path
 
 
 def report_json(report: ProgramReport) -> dict[str, object]:
