@@ -5,7 +5,8 @@ Module detecting unused return values from low level
 from slither.core.cfg.node import Node
 from slither.slithir.operations import LowLevelCall
 
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
+from slither.core.variables.variable import Variable
 from slither.core.variables.state_variable import StateVariable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -47,7 +48,7 @@ If the low level is used to prevent blocking operations, consider logging failed
     WIKI_RECOMMENDATION = "Ensure that the return value of a low-level call is checked or logged."
 
     @staticmethod
-    def detect_unused_return_values(f: FunctionContract) -> list[Node]:
+    def detect_unused_return_values(f: Function) -> list[Node]:
         """
         Return the nodes where the return value of a call is unused
         Args:
@@ -55,8 +56,8 @@ If the low level is used to prevent blocking operations, consider logging failed
         Returns:
             list(Node)
         """
-        values_returned = []
-        nodes_origin = {}
+        values_returned: list[Variable] = []
+        nodes_origin: dict[Variable, LowLevelCall] = {}
         for n in f.nodes:
             for ir in n.irs:
                 if isinstance(ir, LowLevelCall):
@@ -66,14 +67,15 @@ If the low level is used to prevent blocking operations, consider logging failed
                         nodes_origin[ir.lvalue] = ir
 
                 for read in ir.read:
-                    if read in values_returned:
+                    # Only variables can be in values_returned
+                    if isinstance(read, Variable) and read in values_returned:
                         values_returned.remove(read)
 
         return [nodes_origin[value].node for value in values_returned]
 
     def _detect(self) -> list[Output]:
         """Detect low level calls where the success value is not checked"""
-        results = []
+        results: list[Output] = []
         for c in self.compilation_unit.contracts_derived:
             for f in c.functions_and_modifiers:
                 unused_return = UncheckedLowLevel.detect_unused_return_values(f)

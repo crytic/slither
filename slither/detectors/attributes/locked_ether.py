@@ -57,7 +57,9 @@ Every Ether sent to `Locked` will be lost."""
             explored += to_explore
             to_explore = []
             for function in functions:
-                calls = [ir.function.name for ir in function.internal_calls]
+                calls = [
+                    ir.function.name for ir in function.internal_calls if ir.function is not None
+                ]
                 if "suicide(address)" in calls or "selfdestruct(address)" in calls:
                     return False
                 for node in function.nodes:

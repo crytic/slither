@@ -25,7 +25,8 @@ def _is_correctly_used(type_: Type, library: Contract) -> bool:
     for f in library.functions:
         if len(f.parameters) == 0:
             continue
-        if f.parameters[0].type and not _implicitly_convertible_to(type_, f.parameters[0].type):
+        param_type = f.parameters[0].type
+        if isinstance(param_type, Type) and not _implicitly_convertible_to(type_, param_type):
             continue
         return True
     return False

@@ -8,7 +8,7 @@ from collections import defaultdict
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
-from slither.core.declarations.function import ModifierStatements
+from slither.core.declarations.function import Function, ModifierStatements
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.local_variable import LocalVariable
@@ -58,7 +58,7 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
     WIKI_RECOMMENDATION = "Check that the address is not zero."
 
     def _zero_address_validation_in_modifier(
-        self, var: LocalVariable, modifier_exprs: list[ModifierStatements]
+        self, var: LocalVariable, modifier_exprs: list[ModifierStatements[Function]]
     ) -> bool:
         for mod in modifier_exprs:
             for node in mod.nodes:
@@ -106,10 +106,10 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
         :param contract: The contract to check
         :return: Functions with nodes where addresses used are not zero address validated earlier
         """
-        results = []
+        results: list[tuple[FunctionContract, defaultdict[LocalVariable, list[Node]]]] = []
 
         for function in contract.functions_entry_points:
-            var_nodes = defaultdict(list)
+            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
 
             for node in function.nodes:
                 sv_addrs_written = [

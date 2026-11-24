@@ -7,7 +7,9 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 
 from collections import namedtuple, defaultdict
 
-from slither.detectors.abstract_detector import DetectorClassification
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
+from slither.detectors.abstract_detector import DetectorClassification, DETECTOR_INFO
 from slither.detectors.reentrancy.reentrancy import Reentrancy
 from slither.utils.output import Output
 from slither.slithir.operations import Binary, SolidityCall, HighLevelCall
@@ -108,11 +110,13 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
                         for prior_ir in prior_calls:
                             found = False
                             for ir in node.irs:
-                                if found:
-                                    break
                                 if isinstance(ir, Binary):
                                     for v in ir.read:
-                                        if is_dependent(v, prior_ir.lvalue, node):
+                                        if (
+                                            isinstance(v, (Variable, SolidityVariable))
+                                            and prior_ir.lvalue is not None
+                                            and is_dependent(v, prior_ir.lvalue, node)
+                                        ):
                                             # Sort external calls by node_id for deterministic output
                                             sorted_ext_calls = tuple(
                                                 sorted(external_call_nodes, key=lambda x: x.node_id)
@@ -145,7 +149,7 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
         super()._detect()
         reentrancies = self.find_reentrancies()
 
-        results = []
+        results: list[Output] = []
 
         result_sorted = sorted(
             reentrancies.items(),
@@ -154,7 +158,7 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
         for (func, call_node, external_calls, balance_node), findings in result_sorted:
             findings = sorted(findings, key=lambda x: (x.variable.name, x.guard_node.node_id))
 
-            info: list = ["Reentrancy in ", func, ":\n"]
+            info: DETECTOR_INFO = ["Reentrancy in ", func, ":\n"]
 
             info += ["\tExternal call allowing reentrancy:\n"]
             info += ["\t- ", call_node, "\n"]

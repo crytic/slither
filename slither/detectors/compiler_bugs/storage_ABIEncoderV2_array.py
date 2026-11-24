@@ -19,7 +19,7 @@ from slither.slithir.operations import HighLevelCall
 from slither.utils.utils import unroll
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
 from slither.utils.output import Output
 
 
@@ -62,14 +62,14 @@ contract A {
     @staticmethod
     def _detect_storage_abiencoderv2_arrays(
         contract: Contract,
-    ) -> set[tuple[FunctionContract, Node]]:
+    ) -> set[tuple[Function, Node]]:
         """
         Detects and returns all nodes with storage-allocated abiencoderv2 arrays of arrays/structs in abi.encode, events or external calls
         :param contract: Contract to detect within
         :return: A list of tuples with (function, node) where function node has storage-allocated abiencoderv2 arrays of arrays/structs
         """
         # Create our result set.
-        results = set()
+        results: set[tuple[Function, Node]] = set()
 
         # Loop for each function and modifier.
 

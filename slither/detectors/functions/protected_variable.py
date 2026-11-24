@@ -48,10 +48,13 @@ contract Buggy{
     WIKI_RECOMMENDATION = "Add access controls to the vulnerable function"
 
     def _analyze_function(self, function: Function, contract: Contract) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
         for state_variable_written in function.all_state_variables_written():
-            if state_variable_written.write_protection:
+            if (
+                state_variable_written.write_protection is not None
+                and len(state_variable_written.write_protection) > 0
+            ):
                 for function_sig in state_variable_written.write_protection:
                     function_protection = contract.get_function_from_signature(function_sig)
                     if not function_protection:
@@ -77,7 +80,7 @@ contract Buggy{
 
     def _detect(self) -> list[Output]:
         """Detect the suicidal functions"""
-        results = []
+        results: list[Output] = []
         for contract in self.compilation_unit.contracts_derived:
             for function in contract.functions_entry_points:
                 results += self._analyze_function(function, contract)

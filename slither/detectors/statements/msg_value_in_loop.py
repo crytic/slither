@@ -58,7 +58,7 @@ def msg_value_in_loop(
                 ):
                     continue
             results.append((ir.node, calls_stack.copy()))
-        if isinstance(ir, (InternalCall)):
+        if isinstance(ir, (InternalCall)) and ir.function is not None:
             calls_stack.append(node.function.canonical_name)
             msg_value_in_loop(
                 ir.function.entry_point, in_loop_counter, visited, calls_stack, results

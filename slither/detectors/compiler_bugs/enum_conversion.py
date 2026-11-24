@@ -4,7 +4,8 @@ Module detecting dangerous conversion to enum
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -16,7 +17,9 @@ from slither.core.declarations.enum import Enum
 from slither.utils.output import Output
 
 
-def _detect_dangerous_enum_conversions(contract: Contract) -> list[tuple[Node, SourceMapping]]:
+def _detect_dangerous_enum_conversions(
+    contract: Contract,
+) -> list[tuple[Node, Variable | SolidityVariable]]:
     """Detect dangerous conversion to enum by checking IR
     Args:
          contract (Contract)
@@ -28,7 +31,11 @@ def _detect_dangerous_enum_conversions(contract: Contract) -> list[tuple[Node, S
         for f in contract.functions_declared
         for n in f.nodes
         for ir in n.irs
-        if isinstance(ir, TypeConversion) and isinstance(ir.type.type, Enum)
+        if isinstance(ir, TypeConversion)
+        and isinstance(ir.type.type, Enum)
+        # The converted value is an rvalue: a variable (including constants) or a
+        # Solidity variable such as msg.value
+        and isinstance(ir.variable, (Variable, SolidityVariable))
     ]
 
 
@@ -68,16 +75,18 @@ Attackers can trigger unexpected behaviour by calling `bug(1)`."""
 
     def _detect(self) -> list[Output]:
         """Detect dangerous conversion to enum"""
-        results = []
+        results: list[Output] = []
 
         for c in self.compilation_unit.contracts:
             ret = _detect_dangerous_enum_conversions(c)
             for node, var in ret:
                 func_info: DETECTOR_INFO = [node, " has a dangerous enum conversion\n"]
                 # Output each node with the function info header as a separate result.
+                # Solidity variables (e.g. msg.value) cannot be added as JSON elements,
+                # so they are reported by name
                 variable_info: DETECTOR_INFO = [
                     "\t- Variable: ",
-                    var,
+                    var.name if isinstance(var, SolidityVariable) else var,
                     f" of type: {var.type!s}\n",
                 ]
                 node_info: DETECTOR_INFO = ["\t- Enum conversion: ", node, "\n"]

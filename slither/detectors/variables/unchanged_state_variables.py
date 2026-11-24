@@ -5,6 +5,7 @@ Module detecting state variables that could be declared as constant
 from packaging import version
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.variables.variable import Variable
 
@@ -61,7 +62,10 @@ def _constant_initial_expression(v: Variable) -> bool:
     if not values:
         return True
 
-    return all(val in valid_solidity_function or _is_constant_var(val) for val in values)
+    return all(
+        val in valid_solidity_function or (isinstance(val, Variable) and _is_constant_var(val))
+        for val in values
+    )
 
 
 class UnchangedStateVariables:
@@ -89,23 +93,15 @@ class UnchangedStateVariables:
         for c in self.compilation_unit.contracts_derived:
             if c.is_signature_only():
                 continue
-            variables = []
-            functions = []
-
-            variables.append(c.storage_variables_ordered)
-            functions.append(c.all_functions_called)
-
             valid_candidates: set[StateVariable] = {
-                item for sublist in variables for item in sublist if _valid_candidate(item)
+                item for item in c.storage_variables_ordered if _valid_candidate(item)
             }
 
-            all_functions: list[Function] = list(
-                {item1 for sublist in functions for item1 in sublist if isinstance(item1, Function)}
-            )
+            all_functions: list[Function] = list(set(c.all_functions_called))
 
-            variables_written = []
-            constructor_variables_written = []
-            variables_initialized = []
+            variables_written: list[StateVariable] = []
+            constructor_variables_written: list[StateVariable] = []
+            variables_initialized: list[StateVariable] = []
             for f in all_functions:
                 if f.is_constructor_variables:
                     variables_initialized.extend(f.state_variables_written)
@@ -120,7 +116,8 @@ class UnchangedStateVariables:
                         self.constant_candidates.append(v)
 
                     elif (
-                        not v.type.is_dynamic
+                        isinstance(v.type, Type)
+                        and not v.type.is_dynamic
                         and version.parse(self.compilation_unit.solc_version)
                         >= version.parse("0.6.5")
                         and (v in constructor_variables_written or v in variables_initialized)

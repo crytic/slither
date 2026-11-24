@@ -70,7 +70,7 @@ As a result, Bob's usage of the contract is incorrect."""
         :return: A set of functions which take an array not located in storage as a parameter and writes to it.
         """
         # Initialize our resulting set of functions which modify non-reference array parameters
-        results = set()
+        results: set[FunctionContract] = set()
 
         # Loop through all functions in all contracts.
         for contract in contracts:
@@ -115,11 +115,15 @@ As a result, Bob's usage of the contract is incorrect."""
             for function in contract.functions_and_modifiers_declared:
                 for ir in [ir for _, ir in function.high_level_calls] + function.internal_calls:
                     # Verify this references a function in our array modifying functions collection.
-                    if ir.function not in array_modifying_funcs:
+                    called = ir.function
+                    if (
+                        not isinstance(called, FunctionContract)
+                        or called not in array_modifying_funcs
+                    ):
                         continue
 
                     # Verify one of these parameters is an array in storage.
-                    for param, arg in zip(ir.function.parameters, ir.arguments, strict=False):
+                    for param, arg in zip(called.parameters, ir.arguments, strict=False):
                         # Verify this argument is a variable that is an array type.
                         if not isinstance(arg, (StateVariable, LocalVariable)):
                             continue
@@ -127,11 +131,11 @@ As a result, Bob's usage of the contract is incorrect."""
                             continue
 
                         # If it is a state variable OR a local variable referencing storage, we add it to the list.
-                        if (
-                            isinstance(arg, StateVariable)
-                            or (isinstance(arg, LocalVariable) and arg.location == "storage")
-                        ) and (isinstance(param.type, ArrayType) and param.location != "storage"):
-                            results.append((ir.node, arg, ir.function))
+                        # (arg is a LocalVariable when it is not a StateVariable)
+                        if (isinstance(arg, StateVariable) or arg.location == "storage") and (
+                            isinstance(param.type, ArrayType) and param.location != "storage"
+                        ):
+                            results.append((ir.node, arg, called))
         return results
 
     def _detect(self) -> list[Output]:

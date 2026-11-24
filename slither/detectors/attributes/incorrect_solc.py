@@ -3,6 +3,9 @@ Check if an incorrect version of solc is used
 """
 
 import re
+from typing import Any, cast
+
+from slither.core.compilation_unit import SlitherCompilationUnit
 
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -76,10 +79,9 @@ Consider using the latest version of Solidity for testing."""
         return None
 
     def _check_pragma(self, version: str) -> str | None:
-        versions = PATTERN.findall(version)
+        versions = cast("list[tuple[str, str, str, str, str]]", PATTERN.findall(version))
         if len(versions) == 1:
-            version = versions[0]
-            return self._check_version(version)
+            return self._check_version(versions[0])
         if len(versions) == 2:
             version_left = versions[0]
             version_right = versions[1]
@@ -152,5 +154,5 @@ Consider using the latest version of Solidity for testing."""
         return results
 
     @staticmethod
-    def _format(slither, result):
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

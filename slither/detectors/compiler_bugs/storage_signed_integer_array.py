@@ -73,13 +73,17 @@ contract A {
         if not isinstance(ir, OperationWithLValue):
             return False
 
+        lvalue = ir.lvalue
+        if not (
+            isinstance(lvalue, StateVariable)
+            or (isinstance(lvalue, LocalVariable) and lvalue.is_storage)
+        ):
+            return False
+        lvalue_type = lvalue.type
         return (
-            (
-                isinstance(ir.lvalue, StateVariable)
-                or (isinstance(ir.lvalue, LocalVariable) and ir.lvalue.is_storage)
-            )
-            and isinstance(ir.lvalue.type.type, ElementaryType)  # type: ignore
-            and ir.lvalue.type.type.type in Int  # type: ignore
+            isinstance(lvalue_type, ArrayType)
+            and isinstance(lvalue_type.type, ElementaryType)
+            and lvalue_type.type.type in Int
         )
 
     def detect_storage_signed_integer_arrays(
@@ -105,14 +109,20 @@ contract A {
                             results.add((function, node))
                         # Assignment expression with lvalue being a storage-allocated signed integer array and
                         # rvalue being a signed integer array of different base type than lvalue
-                        if (
-                            isinstance(ir, Assignment)
-                            and isinstance(ir.lvalue.type, ArrayType)
-                            and self._is_vulnerable_type(ir)
-                            # Base type is signed integer and lvalue base type is different from rvalue base type
-                            and ir.lvalue.type.type != ir.rvalue.type.type
-                        ):
-                            results.add((function, node))
+                        if isinstance(ir, Assignment) and ir.lvalue is not None:
+                            lvalue_type = ir.lvalue.type
+                            rvalue_type = ir.rvalue.type
+                            if (
+                                isinstance(lvalue_type, ArrayType)
+                                and self._is_vulnerable_type(ir)
+                                # Base type is signed integer and lvalue base type is different
+                                # from rvalue base type
+                                and (
+                                    not isinstance(rvalue_type, ArrayType)
+                                    or lvalue_type.type != rvalue_type.type
+                                )
+                            ):
+                                results.add((function, node))
 
         # Return the resulting set of tuples
         return results

@@ -3,6 +3,8 @@ Module detecting constant functions
 Recursively check the called functions
 """
 
+from typing import Any
+
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -86,5 +88,5 @@ All the calls to `get` revert, breaking Bob's smart contract execution."""
         return results
 
     @staticmethod
-    def _format(comilation_unit: SlitherCompilationUnit, result: dict) -> None:
-        custom_format(comilation_unit, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

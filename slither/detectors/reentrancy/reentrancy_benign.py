@@ -52,7 +52,7 @@ Only report reentrancy that acts as a double call (see `reentrancy-eth`, `reentr
     STANDARD_JSON = False
 
     def find_reentrancies(self) -> defaultdict[FindingKey, set[FindingValue]]:
-        result = defaultdict(set)
+        result: defaultdict[FindingKey, set[FindingValue]] = defaultdict(set)
         for contract in self.contracts:
             for f in contract.functions_and_modifiers_declared:
                 for node in f.nodes:
@@ -98,10 +98,11 @@ Only report reentrancy that acts as a double call (see `reentrancy-eth`, `reentr
 
         result_sorted = sorted(reentrancies.items(), key=lambda x: x[0].function.name)
         varsWritten: list[FindingValue]
-        for (func, calls, send_eth), varsWritten in result_sorted:
+        varsWrittenSet: set[FindingValue]
+        for (func, calls, send_eth), varsWrittenSet in result_sorted:
             calls = sorted(set(calls), key=lambda x: x[0].node_id)
             send_eth = sorted(set(send_eth), key=lambda x: x[0].node_id)
-            varsWritten = sorted(varsWritten, key=lambda x: (x.variable.name, x.node.node_id))
+            varsWritten = sorted(varsWrittenSet, key=lambda x: (x.variable.name, x.node.node_id))
 
             info = ["Reentrancy in ", func, ":\n"]
 

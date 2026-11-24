@@ -36,8 +36,8 @@ def _is_bitwise_xor_on_constant(ir: Operation) -> bool:
 
 def _detect_incorrect_operator(contract: Contract) -> list[tuple[Function, Node]]:
     ret: list[tuple[Function, Node]] = []
-    f: Function
-    for f in contract.functions + contract.modifiers:  # type:ignore
+    functions: list[Function] = [*contract.functions, *contract.modifiers]
+    for f in functions:
         # Heuristic: look for binary expressions with ^ operator where at least one of the operands is a constant, and
         # the constant is not in hex, because hex typically is used with bitwise xor and not exponentiation
         nodes = [node for node in f.nodes for ir in node.irs if _is_bitwise_xor_on_constant(ir)]

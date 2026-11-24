@@ -1,3 +1,5 @@
+from slither.core.compilation_unit import SlitherCompilationUnit
+from typing import Any
 import re
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -121,12 +123,13 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
 
                 for argument in func.parameters:
                     # Ignore parameter names that are not specified i.e. empty strings
-                    if argument.name == "":
+                    argument_name = argument.name
+                    if argument_name is None or argument_name == "":
                         continue
                     if argument in func.variables_read_or_written:
-                        correct_naming = self.is_mixed_case(argument.name)
+                        correct_naming = self.is_mixed_case(argument_name)
                     else:
-                        correct_naming = self.is_mixed_case_with_underscore(argument.name)
+                        correct_naming = self.is_mixed_case_with_underscore(argument_name)
                     if not correct_naming:
                         info = ["Parameter ", argument, " is not in mixedCase\n"]
 
@@ -135,7 +138,10 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
                         results.append(res)
 
             for var in contract.state_variables_declared:
-                if self.should_avoid_name(var.name):
+                var_name = var.name
+                if var_name is None:
+                    continue
+                if self.should_avoid_name(var_name):
                     info = [
                         "Variable ",
                         var,
@@ -154,11 +160,11 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
 
                 if var.is_constant is True:
                     # For ERC20 compatibility
-                    if var.name in ["symbol", "name", "decimals"]:
+                    if var_name in ["symbol", "name", "decimals"]:
                         continue
                     if var.visibility == "public":
                         continue
-                    if not self.is_upper_case_with_underscores(var.name):
+                    if not self.is_upper_case_with_underscores(var_name):
                         info = [
                             "Constant ",
                             var,
@@ -178,14 +184,14 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
                 else:
                     if var.visibility in ["private", "internal"]:
                         correct_naming = self.is_mixed_case_with_underscore(
-                            var.name
-                        ) or self.is_state_naming(var.name)
+                            var_name
+                        ) or self.is_state_naming(var_name)
 
                         if not correct_naming and var.is_immutable:
-                            correct_naming = self.is_immutable_naming(var.name)
+                            correct_naming = self.is_immutable_naming(var_name)
 
                     else:
-                        correct_naming = self.is_mixed_case(var.name)
+                        correct_naming = self.is_mixed_case(var_name)
 
                     if not correct_naming:
                         info = ["Variable ", var, " is not in mixedCase\n"]
@@ -213,5 +219,5 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
         return results
 
     @staticmethod
-    def _format(slither, result):
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

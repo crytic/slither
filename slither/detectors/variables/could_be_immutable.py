@@ -1,3 +1,4 @@
+from typing import Any
 from slither.utils.output import Output
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.formatters.variables.unchanged_state_variables import custom_format
@@ -39,5 +40,5 @@ class CouldBeImmutable(AbstractDetector):
         return [results[k] for k in sorted(results)]
 
     @staticmethod
-    def _format(compilation_unit: SlitherCompilationUnit, result: dict) -> None:
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
         custom_format(compilation_unit, result, "immutable")

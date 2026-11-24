@@ -3,6 +3,7 @@ Module detecting possible loss of precision due to divide before multiple
 """
 
 from collections import defaultdict
+from typing import TypeGuard
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
@@ -13,37 +14,47 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import Binary, Assignment, BinaryType, LibraryCall, Operation
-from slither.slithir.utils.utils import LVALUE
+from slither.core.variables.variable import Variable
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
 
-def is_division(ir: Operation) -> bool:
+def is_division(ir: Operation) -> TypeGuard[Binary | LibraryCall]:
     if isinstance(ir, Binary):
         if ir.type == BinaryType.DIVISION:
             return True
 
     if isinstance(ir, LibraryCall):
-        if ir.function.name and ir.function.name.lower() in [
-            "div",
-            "safediv",
-        ]:
+        if (
+            ir.function is not None
+            and ir.function.name is not None
+            and ir.function.name.lower()
+            in [
+                "div",
+                "safediv",
+            ]
+        ):
             if len(ir.arguments) == 2:
                 if ir.lvalue:
                     return True
     return False
 
 
-def is_multiplication(ir: Operation) -> bool:
+def is_multiplication(ir: Operation) -> TypeGuard[Binary | LibraryCall]:
     if isinstance(ir, Binary):
         if ir.type == BinaryType.MULTIPLICATION:
             return True
 
     if isinstance(ir, LibraryCall):
-        if ir.function.name and ir.function.name.lower() in [
-            "mul",
-            "safemul",
-        ]:
+        if (
+            ir.function is not None
+            and ir.function.name is not None
+            and ir.function.name.lower()
+            in [
+                "mul",
+                "safemul",
+            ]
+        ):
             if len(ir.arguments) == 2:
                 if ir.lvalue:
                     return True
@@ -56,13 +67,17 @@ def is_assert(node: Node) -> bool:
     # Old Solidity code where using an internal 'assert(bool)' function
     # While we dont check that this function is correct, we assume it is
     # To avoid too many FP
-    if "assert(bool)" in [ir.function.full_name for ir in node.internal_calls]:
+    if "assert(bool)" in [
+        ir.function.full_name for ir in node.internal_calls if ir.function is not None
+    ]:
         return True
     return False
 
 
 def _explore(
-    to_explore: list[Node], f_results: list[list[Node]], divisions: defaultdict[LVALUE, list[Node]]
+    to_explore: list[Node],
+    f_results: list[list[Node]],
+    divisions: defaultdict[Variable, list[Node]],
 ) -> None:
     explored = set()
     while to_explore:
@@ -77,27 +92,31 @@ def _explore(
         node_results: list[Node] = []
 
         for ir in node.irs:
-            if isinstance(ir, Assignment):
-                if ir.rvalue in divisions:
+            # The lvalue of an assignment is always set
+            if isinstance(ir, Assignment) and ir.lvalue is not None:
+                rvalue = ir.rvalue
+                if isinstance(rvalue, Variable) and rvalue in divisions:
                     # Avoid duplicate. We dont use set so we keep the order of the nodes
-                    if node not in divisions[ir.rvalue]:  # type: ignore
-                        divisions[ir.lvalue] = divisions[ir.rvalue] + [node]  # type: ignore
+                    if node not in divisions[rvalue]:
+                        divisions[ir.lvalue] = divisions[rvalue] + [node]
                     else:
-                        divisions[ir.lvalue] = divisions[ir.rvalue]  # type: ignore
+                        divisions[ir.lvalue] = divisions[rvalue]
                 else:
                     # rvalue is not division-tainted, so the lvalue is being
                     # fully overwritten. Clear any stale taint left over from
                     # a previous division assignment to the same lvalue.
-                    divisions.pop(ir.lvalue, None)  # type: ignore
+                    divisions.pop(ir.lvalue, None)
 
-            if is_division(ir):
-                divisions[ir.lvalue] = [node]  # type: ignore
+            # The lvalue of a division is always set (see is_division)
+            if is_division(ir) and ir.lvalue is not None:
+                divisions[ir.lvalue] = [node]
 
             if is_multiplication(ir):
-                mul_arguments = ir.read if isinstance(ir, Binary) else ir.arguments  # type: ignore
-                nodes = []
+                mul_arguments = ir.read if isinstance(ir, Binary) else ir.arguments
+                nodes: list[Node] = []
                 for r in mul_arguments:
-                    if not isinstance(r, Constant) and (r in divisions):
+                    # Only variables can be division results
+                    if isinstance(r, Variable) and not isinstance(r, Constant) and (r in divisions):
                         # Dont add node already present to avoid duplicate
                         # We dont use set to keep the order of the nodes
                         if node in divisions[r]:
@@ -147,7 +166,7 @@ def detect_divide_before_multiply(
 
         # lvalue -> node
         # track all the division results (and the assignment of the division results)
-        divisions: defaultdict[LVALUE, list[Node]] = defaultdict(list)
+        divisions: defaultdict[Variable, list[Node]] = defaultdict(list)
 
         _explore([function.entry_point], f_results, divisions)
 

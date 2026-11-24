@@ -11,9 +11,7 @@ from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import DetectorClassification
 from slither.detectors.reentrancy.reentrancy import Reentrancy, to_hashable
 from slither.slithir.operations import Send, Transfer, EventCall
-from slither.slithir.operations.high_level_call import HighLevelCall
-from slither.slithir.operations.member import Member
-from slither.slithir.operations.return_operation import Return
+from slither.slithir.operations.operation import Operation
 from slither.utils.output import Output
 
 FindingKey = namedtuple("FindingKey", ["function", "calls", "send_eth"])
@@ -55,7 +53,7 @@ Only report reentrancy that is based on `transfer` or `send`."""
     WIKI_RECOMMENDATION = "Apply the [`check-effects-interactions` pattern](http://solidity.readthedocs.io/en/v0.4.21/security-considerations.html#re-entrancy)."
 
     @staticmethod
-    def can_callback(ir: Member | Return | HighLevelCall) -> bool:
+    def can_callback(ir: Operation) -> bool:
         """
         Same as Reentrancy, but also consider Send and Transfer
 

@@ -1,4 +1,8 @@
+from typing import Any
+
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function, FunctionContract, Contract
+from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.declarations.structure import Structure
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.user_defined_type import UserDefinedType
@@ -9,6 +13,7 @@ from slither.detectors.abstract_detector import (
     ALL_SOLC_VERSIONS_04,
     ALL_SOLC_VERSIONS_05,
     make_solc_versions,
+    DETECTOR_INFO,
 )
 from slither.formatters.functions.external_function import custom_format
 from slither.slithir.operations import InternalDynamicCall
@@ -39,23 +44,23 @@ class ExternalFunction(AbstractDetector):
     )
 
     @staticmethod
-    def detect_functions_called(contract: Contract) -> list[Function]:
+    def detect_functions_called(contract: Contract) -> list[Function | SolidityFunction]:
         """Returns a list of InternallCall, SolidityCall
             calls made in a function
 
         Returns:
             (list): List of all InternallCall, SolidityCall
         """
-        result = []
+        result: list[Function | SolidityFunction] = []
 
         # Obtain all functions reachable by this contract.
         for func in contract.all_functions_called:
-            if not isinstance(func, Function):
-                continue
-
             # Loop through all internal and solidity calls in the function, add them to a list.
-            for ir in func.internal_calls + func.solidity_calls:
-                result.append(ir.function)
+            for internal_call in func.internal_calls:
+                if internal_call.function is not None:
+                    result.append(internal_call.function)
+            for solidity_call in func.solidity_calls:
+                result.append(solidity_call.function)
 
         return result
 
@@ -68,8 +73,6 @@ class ExternalFunction(AbstractDetector):
             (boolean): True if this contract contains a dynamic call (including through inheritance).
         """
         for func in contract.all_functions_called:
-            if not isinstance(func, Function):
-                continue
             for node in func.nodes:
                 for ir in node.irs:
                     if isinstance(ir, (InternalDynamicCall)):
@@ -117,7 +120,6 @@ class ExternalFunction(AbstractDetector):
             for derived_contract in base_most_function.contract.derived_contracts
             for function in derived_contract.functions
             if function.full_name == base_most_function.full_name
-            and isinstance(function, FunctionContract)
         ]
 
     @staticmethod
@@ -230,9 +232,7 @@ class ExternalFunction(AbstractDetector):
                 all_function_definitions: list[FunctionContract] = [
                     f
                     for f in all_function_definitions
-                    if isinstance(f, FunctionContract)
-                    and f.visibility == "public"
-                    and f.contract == f.contract_declarer
+                    if f.visibility == "public" and f.contract == f.contract_declarer
                 ]
                 if all_function_definitions:
                     all_function_definitions = sorted(
@@ -241,7 +241,9 @@ class ExternalFunction(AbstractDetector):
                     function_definition = all_function_definitions[0]
                     all_function_definitions = all_function_definitions[1:]
 
-                    info = [f"{function_definition.full_name} should be declared external:\n"]
+                    info: DETECTOR_INFO = [
+                        f"{function_definition.full_name} should be declared external:\n"
+                    ]
                     info += ["\t- ", function_definition, "\n"]
                     if self.compilation_unit.solc_version >= "0.5.":
                         info += [
@@ -259,5 +261,5 @@ class ExternalFunction(AbstractDetector):
         return results
 
     @staticmethod
-    def _format(slither, result):
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

@@ -60,7 +60,7 @@ Either mark the function as `payable` if it should receive ETH, or remove the
     LANGUAGE = "solidity"
 
     def _detect(self) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
         for contract in self.compilation_unit.contracts_derived:
             for func in contract.functions:
@@ -107,8 +107,8 @@ Either mark the function as `payable` if it should receive ETH, or remove the
         Returns:
             (payable_callers, non_payable_callers) - only public/external functions
         """
-        payable_callers = []
-        non_payable_callers = []
+        payable_callers: list[Function] = []
+        non_payable_callers: list[Function] = []
 
         # Include the function itself if it's an entry point
         if function.visibility in ("public", "external"):
@@ -119,8 +119,6 @@ Either mark the function as `payable` if it should receive ETH, or remove the
 
         # Check all functions that can reach this one
         for caller in function.all_reachable_from_functions:
-            if not isinstance(caller, Function):
-                continue
             if caller.visibility not in ("public", "external"):
                 continue
 

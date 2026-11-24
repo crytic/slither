@@ -43,8 +43,7 @@ def _handle_ir(
         all_read = ir.function.all_state_variables_read()
         for read in all_read:
             if (
-                isinstance(read, Variable)
-                and isinstance(read.type, ElementaryType)
+                isinstance(read.type, ElementaryType)
                 and not isinstance(read, SlithIRVariable)
                 and read in written
             ):

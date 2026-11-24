@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from slither.core.declarations import SolidityFunction, Function
 from slither.core.declarations.contract import Contract
 from slither.detectors.abstract_detector import (
@@ -30,7 +32,7 @@ def _can_be_destroyed(contract: Contract) -> list[Function]:
     return targets
 
 
-def _has_initializing_protection(functions: list[Function]) -> bool:
+def _has_initializing_protection(functions: Sequence[Function]) -> bool:
     # Detects "initializer" constructor modifiers and "_disableInitializers()" constructor internal calls
     # https://docs.openzeppelin.com/upgrades-plugins/1.x/writing-upgradeable#initializing_the_implementation_contract
 
@@ -39,7 +41,7 @@ def _has_initializing_protection(functions: list[Function]) -> bool:
             if m.name == "initializer":
                 return True
         for ir in f.all_internal_calls():
-            if ir.function.name == "_disableInitializers":
+            if ir.function is not None and ir.function.name == "_disableInitializers":
                 return True
 
     # to avoid future FPs in different modifier + function naming implementations, we can also implement a broader check for state var "_initialized" being written to in the constructor

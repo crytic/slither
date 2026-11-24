@@ -1,8 +1,8 @@
 import abc
 import re
 from logging import Logger
-from typing import TYPE_CHECKING
-from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Sequence
 
 from slither.core.compilation_unit import SlitherCompilationUnit, Language
 from slither.core.declarations import Contract
@@ -180,12 +180,12 @@ class AbstractDetector(metaclass=abc.ABCMeta):
             self.logger.info(self.color(info))
 
     def _is_applicable_detector(self) -> bool:
-        if self.VULNERABLE_SOLC_VERSIONS:
+        if self.VULNERABLE_SOLC_VERSIONS is not None and len(self.VULNERABLE_SOLC_VERSIONS) > 0:
             return (
                 self.compilation_unit.is_solidity
                 and self.compilation_unit.solc_version in self.VULNERABLE_SOLC_VERSIONS
             )
-        if self.LANGUAGE:
+        if self.LANGUAGE is not None and self.LANGUAGE != "":
             return self.compilation_unit.language.value == self.LANGUAGE
         return True
 
@@ -194,8 +194,8 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         """TODO Documentation"""
         return []
 
-    def detect(self) -> list[dict]:
-        results: list[dict] = []
+    def detect(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
 
         # check solc version
         if not self._is_applicable_detector():
@@ -272,11 +272,11 @@ class AbstractDetector(metaclass=abc.ABCMeta):
 
     def generate_result(
         self,
-        info: DETECTOR_INFO,
-        additional_fields: dict | None = None,
+        info: str | Sequence[str | SupportedOutput],
+        additional_fields: dict[str, Any] | None = None,
     ) -> Output:
         output = Output(
-            info,
+            info if isinstance(info, str) else list(info),
             additional_fields,
             standard_format=self.STANDARD_JSON,
             markdown_root=self.slither.markdown_root,
@@ -290,11 +290,11 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         return output
 
     @staticmethod
-    def _format(_compilation_unit: SlitherCompilationUnit, _result: dict) -> None:
+    def _format(_compilation_unit: SlitherCompilationUnit, _result: dict[str, Any], /) -> None:
         """Implement format"""
         return
 
-    def _log_result(self, results: list[dict]) -> None:
+    def _log_result(self, results: list[dict[str, Any]]) -> None:
         info = "\n"
         info += f"Detector: {self.ARGUMENT}\n"
         for idx, result in enumerate(results):

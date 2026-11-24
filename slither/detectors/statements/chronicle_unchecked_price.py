@@ -98,6 +98,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                     "latestRoundData",
                 ):
                     found = False
+                    possible_unchecked_variable_ir: Variable | None = None
                     if ir.function_name in ("read", "latestAnswer"):
                         # We need to iterate the IRs as we are not always sure that the following IR is the assignment
                         # for example in case of type conversion it isn't
@@ -126,7 +127,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                     # If we did not find the variable assignment we know it's not checked
                     checked = (
                         self._var_is_checked(ir.node.sons, possible_unchecked_variable_ir)
-                        if found
+                        if found and possible_unchecked_variable_ir is not None
                         else False
                     )
 

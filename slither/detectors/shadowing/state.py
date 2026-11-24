@@ -14,8 +14,8 @@ from slither.utils.output import Output
 
 
 def detect_shadowing(contract: Contract) -> list[list[StateVariable]]:
-    ret = []
-    variables_fathers = []
+    ret: list[list[StateVariable]] = []
+    variables_fathers: list[StateVariable] = []
     for father in contract.inheritance:
         if any(f.is_implemented for f in father.functions + father.modifiers):
             variables_fathers += father.state_variables_declared

@@ -17,14 +17,17 @@ from slither.utils.output import Output
 
 def is_revert(node: Node) -> bool:
     return node.type == NodeType.THROW or any(
-        ir.function.name == "revert()"
-        or ir.function.name == "revert(string)"
-        or ir.function.name.startswith("revert ")  # SolidityCustomRevert
+        ir.function is not None
+        and (
+            ir.function.name == "revert()"
+            or ir.function.name == "revert(string)"
+            or ir.function.name.startswith("revert ")  # SolidityCustomRevert
+        )
         for ir in node.internal_calls
     )
 
 
-def _get_false_son(node: Node) -> Node:
+def _get_false_son(node: Node) -> Node | None:
     """Select the son node corresponding to a false branch
     Following this node stays on the outer scope of the function
     """
@@ -69,7 +72,7 @@ If the condition in `myModif` is false, the execution of `get()` will return 0."
     WIKI_RECOMMENDATION = "All the paths in a modifier must execute `_` or revert."
 
     def _detect(self) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
         for c in self.contracts:
             for mod in c.modifiers:
@@ -77,7 +80,7 @@ If the condition in `myModif` is false, the execution of `get()` will return 0."
                     continue
                 # Walk down the tree, only looking at nodes in the outer scope
                 node = mod.entry_point
-                node_seen = []
+                node_seen: list[Node] = []
                 while node is not None:
                     node_seen.append(node)
                     # If any node in the outer scope executes _; or reverts,

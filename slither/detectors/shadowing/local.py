@@ -15,6 +15,9 @@ from slither.detectors.abstract_detector import (
 )
 from slither.utils.output import Output
 
+# Declarations a local variable can shadow
+Shadowed = FunctionContract | Modifier | Event | StateVariable | LocalVariable
+
 
 class LocalShadowing(AbstractDetector):
     """
@@ -64,23 +67,13 @@ contract Bug {
 
     def detect_shadowing_definitions(
         self, contract: Contract
-    ) -> list[
-        tuple[LocalVariable, list[tuple[str, StateVariable]]]
-        | tuple[LocalVariable, list[tuple[str, FunctionContract]]]
-        | tuple[LocalVariable, list[tuple[str, Modifier]]]
-        | tuple[LocalVariable, list[tuple[str, Event]]]
-    ]:
+    ) -> list[tuple[LocalVariable, list[tuple[str, Shadowed]]]]:
         """Detects if functions, access modifiers, events, state variables, and local variables are named after
         reserved keywords. Any such definitions are returned in a list.
 
         Returns:
             list of tuple: (type, contract name, definition)"""
-        result: list[
-            tuple[LocalVariable, list[tuple[str, StateVariable]]]
-            | tuple[LocalVariable, list[tuple[str, FunctionContract]]]
-            | tuple[LocalVariable, list[tuple[str, Modifier]]]
-            | tuple[LocalVariable, list[tuple[str, Event]]]
-        ] = []
+        result: list[tuple[LocalVariable, list[tuple[str, Shadowed]]]] = []
 
         # Loop through all functions + modifiers in this contract.
         for function in contract.functions + list(contract.modifiers):
@@ -90,7 +83,7 @@ contract Bug {
 
             # This function was declared in this contract, we check what its local variables might shadow.
             for variable in function.variables:
-                overshadowed = []
+                overshadowed: list[tuple[str, Shadowed]] = []
                 for scope_contract in [contract] + contract.inheritance:
                     # Check functions
                     for scope_function in scope_contract.functions_declared:
@@ -115,7 +108,8 @@ contract Bug {
                         # Shadowed local declarations in the same function will have "_scope_" in their name.
                         # See `FunctionSolc._add_local_variable`
                         if (
-                            "_scope_" in variable.name
+                            variable.name is not None
+                            and "_scope_" in variable.name
                             and variable.name.split("_scope_")[0] == named_return.name
                         ):
                             overshadowed.append((self.OVERSHADOWED_RETURN_VARIABLE, named_return))
@@ -135,7 +129,7 @@ contract Bug {
 
         """
 
-        results = []
+        results: list[Output] = []
         for contract in self.contracts:
             shadows = self.detect_shadowing_definitions(contract)
             if shadows:

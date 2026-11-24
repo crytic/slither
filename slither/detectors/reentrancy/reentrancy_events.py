@@ -72,7 +72,7 @@ If the external call `d.f()` re-enters `BugReentrancyEvents`, the `Counter` even
     STANDARD_JSON = False
 
     def find_reentrancies(self) -> defaultdict[FindingKey, set[FindingValue]]:
-        result = defaultdict(set)
+        result: defaultdict[FindingKey, set[FindingValue]] = defaultdict(set)
         for contract in self.contracts:
             for f in contract.functions_and_modifiers_declared:
                 if not f.is_reentrant:

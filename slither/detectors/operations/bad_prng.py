@@ -17,7 +17,7 @@ from slither.slithir.operations import SolidityCall
 from slither.utils.output import Output, AllSupportedOutput
 
 
-def collect_return_values_of_bad_PRNG_functions(f: Function) -> list:
+def collect_return_values_of_bad_PRNG_functions(f: Function) -> list[Variable]:
     """
         Return the return-values of calls to blockhash()
     Args:
@@ -25,7 +25,7 @@ def collect_return_values_of_bad_PRNG_functions(f: Function) -> list:
     Returns:
         list(values)
     """
-    values_returned = []
+    values_returned: list[Variable] = []
     for n in f.nodes:
         for ir in n.irs_ssa:
             if (

@@ -77,7 +77,7 @@ The shift statement will right-shift the constant 8 by `a` bits"""
         return results
 
     def _detect(self) -> list[Output]:
-        results = []
+        results: list[Output] = []
         for c in self.contracts:
             for f in c.functions:
                 if f.contract_declarer != c:

@@ -6,7 +6,11 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.elementary_type import Int, Uint
-from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.detectors.abstract_detector import (
+    AbstractDetector,
+    DetectorClassification,
+    DETECTOR_INFO,
+)
 from slither.slithir.operations import Binary, BinaryType
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
@@ -15,9 +19,9 @@ from slither.utils.output import Output
 def typeRange(t: str) -> tuple[int, int]:
     bits = int(t.split("int")[1])
     if t in Uint:
-        return 0, (2**bits) - 1
+        return 0, (1 << bits) - 1
     assert t in Int
-    v = (2 ** (bits - 1)) - 1
+    v = (1 << (bits - 1)) - 1
     return -v, v
 
 
@@ -126,7 +130,7 @@ contract A {
 
         # Loop for each function and modifier.
         for function in contract.functions_declared:
-            f_results = set()
+            f_results: set[Node] = set()
 
             for node in function.nodes:
                 for ir in node.irs:
@@ -135,7 +139,8 @@ contract A {
                         if isinstance(ir.variable_left, Constant):
                             cval = ir.variable_left.value
                             rtype = str(ir.variable_right.type)
-                            if rtype in allInts:
+                            # Constants compared with integers are integers
+                            if rtype in allInts and isinstance(cval, int):
                                 (low, high) = typeRange(rtype)
                                 if _detect_tautology_or_contradiction(
                                     low, high, cval, self.flip_table[ir.type]
@@ -145,7 +150,7 @@ contract A {
                         if isinstance(ir.variable_right, Constant):
                             cval = ir.variable_right.value
                             ltype = str(ir.variable_left.type)
-                            if ltype in allInts:
+                            if ltype in allInts and isinstance(cval, int):
                                 (low, high) = typeRange(ltype)
                                 if _detect_tautology_or_contradiction(low, high, cval, ir.type):
                                     f_results.add(node)
@@ -158,13 +163,13 @@ contract A {
         """
         Detect tautological (or contradictory) comparisons
         """
-        results = []
+        results: list[Output] = []
         for contract in self.contracts:
             tautologies = self.detect_type_based_tautologies(contract)
             if tautologies:
                 for func, nodes in tautologies:
                     for node in nodes:
-                        info = [func, " contains a tautology or contradiction:\n"]
+                        info: DETECTOR_INFO = [func, " contains a tautology or contradiction:\n"]
                         info += ["\t- ", node, "\n"]
 
                         res = self.generate_result(info)
