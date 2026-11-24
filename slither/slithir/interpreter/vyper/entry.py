@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from eth_abi.exceptions import DecodingError
 from eth_utils.crypto import keccak
 
 from slither.core.declarations.contract import Contract
@@ -204,14 +203,6 @@ def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[T
         _check_bound(var.name, value, bounds[index] if index < len(bounds) else None)
 
 
-def _decode(data: bytes, types: list[Type]) -> list[Value]:
-    """The calldata arguments; Vyper's ABI decoder reverts on malformed calldata."""
-    try:
-        return abi_decode(data, types)
-    except DecodingError as error:
-        raise Revert(b"", f"invalid calldata: {error}") from error
-
-
 def _literal(literal: Literal, t: Type) -> Value:
     text = str(literal.value)
     if is_bool(t):
@@ -249,7 +240,7 @@ def _arguments(
     interp: "Interpreter", function: Function, entry: VyperEntry, frame: Frame
 ) -> list[Value]:
     types = [type_of(p) for p in function.parameters]
-    args = _decode(frame.message.data[4:], types[: entry.arity])
+    args = abi_decode(frame.message.data[4:], types[: entry.arity])
     for param, value, t in zip(function.parameters, args, types, strict=False):
         validate_argument(value, t)
         _check_declared_bound(param, value)
@@ -310,7 +301,7 @@ def getter(
         value = instance.immutables.get(var, default_value(type_of(var)))
         return abi_encode([value], [type_of(var)])
     types = entry_types(entry)
-    args = _decode(message.data[4:], types)
+    args = abi_decode(message.data[4:], types)
     _check_getter_arguments(var, args, types)
     storage = instance.storage
     ref = interp.state_ref(instance, var)
