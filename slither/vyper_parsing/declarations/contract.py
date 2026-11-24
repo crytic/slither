@@ -206,8 +206,11 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
     def resolve_imports(self) -> None:
         for imported in self._imports:
             module = None
-            if imported.import_source_id is not None:
-                module = self.unit.module_from_source_id(imported.import_source_id)
+            source_id = imported.import_source_id
+            if source_id is not None and source_id >= 0:
+                module = self.unit.module_from_source_id(source_id)
+            elif imported.resolved_path is not None:
+                module = self.unit.module_from_path(imported.resolved_path)
             if module is None:
                 raise ParsingError(
                     f"Imported module {imported.qualified_name} was not compiled "

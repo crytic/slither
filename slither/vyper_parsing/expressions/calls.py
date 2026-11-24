@@ -11,6 +11,7 @@ from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.structure import Structure
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
 from slither.core.expressions.call_expression import CallExpression
@@ -116,12 +117,46 @@ def _returns_string(function: Function) -> str:
 # region Internal and external calls
 
 
+def _internal_function(func: Attribute, ctx: ExpressionContext) -> FunctionContract | None:
+    """The function of ctx.contract called by ``self.f`` or ``module.f``."""
+    decl = func.vy_type.decl if func.vy_type is not None else None
+    if decl is not None and decl.source_id >= 0:
+        return ctx.module.unit.function_in(ctx.contract, decl)
+    if not isinstance(func.value, Name):
+        return None
+    module = ctx.module if func.value.id == "self" else ctx.module.find_module(func.value.id)
+    if module is None:
+        return None
+    declarer = module.underlying_contract
+    return next(
+        (
+            f
+            for f in ctx.contract.functions
+            if f.name == func.attr and f.contract_declarer == declarer
+        ),
+        None,
+    )
+
+
+def _interface_function(func: Attribute, arity: int, ctx: ExpressionContext) -> Function | None:
+    """The function, taking arity arguments, of the interface called by an external call."""
+    decl = func.vy_type.decl if func.vy_type is not None else None
+    if decl is not None and decl.source_id >= 0:
+        return ctx.module.unit.declared_function(decl, arity=arity)
+    receiver_type = value_type(func.value, ctx)
+    if not isinstance(receiver_type, UserDefinedType) or not isinstance(
+        receiver_type.type, Contract
+    ):
+        return None
+    candidates = [f for f in receiver_type.type.functions if f.name == func.attr]
+    return next((f for f in candidates if len(f.parameters) == arity), None)
+
+
 def _internal_call(node: Call, ctx: ExpressionContext) -> Expression:
     func = node.func
-    assert func.vy_type is not None and isinstance(func, Attribute)
+    assert isinstance(func, Attribute)
     unit = ctx.module.unit
-    decl = func.vy_type.decl
-    function = unit.function_in(ctx.contract, decl) if decl is not None else None
+    function = _internal_function(func, ctx)
     if function is None:
         raise ParsingError(f"Function {func.attr} not found at {node.src}")
     defaults = unit.default_arguments(function)
@@ -135,10 +170,10 @@ def _internal_call(node: Call, ctx: ExpressionContext) -> Expression:
 def parse_external_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
     call = node.call
     func = call.func
-    if not isinstance(func, Attribute) or func.vy_type is None or func.vy_type.decl is None:
+    if not isinstance(func, Attribute):
         raise ParsingError(f"Unsupported external call at {node.src}")
     # The selector is the one of the function taking as many arguments as given
-    method = ctx.module.unit.declared_function(func.vy_type.decl, arity=len(call.args))
+    method = _interface_function(func, len(call.args), ctx)
     if method is None:
         raise ParsingError(f"Interface function {func.attr} not found at {node.src}")
     receiver = parse_expression(func.value, ctx)

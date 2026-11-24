@@ -1,0 +1,13 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+vault.asset()
+
+IRs:
+TMP_3(address) = HIGH_LEVEL_CALL, dest:vault(IERC4626), function:asset, arguments:[]  
+RETURN TMP_3"];
+}

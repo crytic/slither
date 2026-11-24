@@ -37,6 +37,20 @@ from slither.vyper_parsing.declarations.function import FunctionVyper
 Declaration = Contract | FunctionContract | StateVariable | Event
 
 _NO_SOURCE = "-1:-1:-1"
+_BUILTIN_SOURCE_ID_BASE = 1_000_000
+
+
+def _renumber_source_mapping(raw: Any, source_id: int) -> None:
+    if isinstance(raw, dict):
+        src = raw.get("src")
+        if isinstance(src, str) and src.count(":") == 2:
+            start, length, _ = src.split(":")
+            raw["src"] = f"{start}:{length}:{source_id}"
+        for value in raw.values():
+            _renumber_source_mapping(value, source_id)
+    elif isinstance(raw, list):
+        for value in raw:
+            _renumber_source_mapping(value, source_id)
 
 
 def _strip_source_mapping(raw: Any) -> None:
@@ -63,6 +77,7 @@ class VyperCompilationUnit:
     _functions: dict[tuple[int, DeclRef], FunctionContract] = field(default_factory=dict)
     _function_parsers: dict[FunctionContract, FunctionVyper] = field(default_factory=dict)
     _interface_functions: dict[tuple[DeclRef, int], FunctionContract] = field(default_factory=dict)
+    _modules_by_path: dict[str, ContractVyper] = field(default_factory=dict)
     _next_contract_id: int = 0
 
     def __post_init__(self) -> None:
@@ -91,10 +106,14 @@ class VyperCompilationUnit:
         self._declarations[ref] = declaration
 
     def declaration(self, ref: DeclRef) -> Declaration | None:
+        # References to the interfaces bundled with the compiler are ambiguous (they share
+        # a negative source id): they are resolved by name instead
+        if ref.source_id < 0:
+            return None
         return self._declarations.get(ref)
 
     def contract_from_decl(self, ref: DeclRef) -> Contract | None:
-        declaration = self._declarations.get(ref)
+        declaration = self.declaration(ref)
         return declaration if isinstance(declaration, Contract) else None
 
     def register_function(
@@ -121,7 +140,7 @@ class VyperCompilationUnit:
         """
         if arity is not None and (ref, arity) in self._interface_functions:
             return self._interface_functions[(ref, arity)]
-        declaration = self._declarations.get(ref)
+        declaration = self.declaration(ref)
         return declaration if isinstance(declaration, FunctionContract) else None
 
     def register_function_parser(self, function: FunctionContract, parser: FunctionVyper) -> None:
@@ -143,13 +162,18 @@ class VyperCompilationUnit:
 
     def parse_module(self, raw: dict[str, Any], filename: str) -> None:
         source_id = int(raw.get("source_id", 0))
-        self._compilation_unit.source_units[source_id] = filename
         core = self._compilation_unit.core
+        if source_id < 0:
+            # The interfaces bundled with the compiler share one negative source id
+            source_id = _BUILTIN_SOURCE_ID_BASE + len(self._modules_by_path)
+            _renumber_source_mapping(raw, source_id)
         if os.path.isfile(filename):
             if filename not in core.source_code:
                 core.add_source_code(filename)
         else:
             _strip_source_mapping(raw)
+        self._compilation_unit.source_units[source_id] = filename
+        raw["source_id"] = source_id
         module = parse_module(raw)
 
         scope = self._compilation_unit.get_scope(filename)
@@ -157,7 +181,12 @@ class VyperCompilationUnit:
         contract.set_offset(module.src, self._compilation_unit)
         parser = ContractVyper(self, contract, module)
         self._modules_by_source_id[source_id] = parser
+        for path in (module.path, module.resolved_path, filename):
+            self._modules_by_path[path] = parser
         self.register_declaration(DeclRef(source_id=source_id, node_id=module.node_id), contract)
+
+    def module_from_path(self, path: str) -> ContractVyper | None:
+        return self._modules_by_path.get(path)
 
     def parse_contracts(self) -> None:
         parsers = list(self._underlying_contract_to_parser.values())

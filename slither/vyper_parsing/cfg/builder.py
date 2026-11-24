@@ -511,8 +511,8 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
     def _split_ternary(self, node: Node) -> None:
         """Replace a node evaluating ``c ? a : b`` by IF(c) -> {a, b} -> END_IF."""
         expression = node.expression
-        if not isinstance(expression, (AssignmentOperation, ConditionalExpression)):
-            raise ParsingError(f"Unsupported ternary in {expression} {node.source_mapping}")
+        if expression is None:
+            raise ParsingError(f"No expression to split at {node.source_mapping}")
         split = SplitTernaryExpression(expression)
         src = node.source_mapping
         if split.condition is None or src is None:
