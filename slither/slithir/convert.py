@@ -1961,6 +1961,14 @@ def remove_unused(result: list[Operation]) -> list[Operation]:
 ###################################################################################
 
 
+def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
+    return (
+        isinstance(ir, Binary)
+        and operand is ir.variable_right
+        and ir.type in (BinaryType.LEFT_SHIFT, BinaryType.RIGHT_SHIFT, BinaryType.POWER)
+    )
+
+
 def convert_constant_types(irs: list[Operation]) -> None:
     """
     late conversion of uint -> type for constant (Literal)
@@ -1978,6 +1986,9 @@ def convert_constant_types(irs: list[Operation]) -> None:
                     and ir.lvalue.type.type in ElementaryTypeInt
                 ):
                     for r in ir.read:
+                        if _is_shift_amount_or_exponent(ir, r):
+                            # Unsigned, whatever the type of the shifted value or the base
+                            continue
                         if isinstance(r, Constant) and r.type.type not in ElementaryTypeInt:
                             r.set_type(ElementaryType(ir.lvalue.type.type))
                             was_changed = True

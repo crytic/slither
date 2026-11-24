@@ -68,3 +68,17 @@ def test_negation_of_reference_is_typed_by_the_reference(slither_from_solidity_s
         function = slither.get_contract_from_name("Negate")[0].functions[0]
         negation = next(ir for ir in function.slithir_operations if isinstance(ir, Binary))
         assert str(negation.lvalue.type) == "int256"
+
+
+def test_shift_amount_literal_keeps_an_unsigned_type(slither_from_solidity_source) -> None:
+    """In `x >> 200` with an int8 `x`, 200 is not an int8."""
+    source = """
+    contract Shift {
+        function f(int8 x) external pure returns (int8) { return x >> 200; }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        function = slither.get_contract_from_name("Shift")[0].functions[0]
+        shift = next(ir for ir in function.slithir_operations if isinstance(ir, Binary))
+        assert str(shift.lvalue.type) == "int8"
+        assert str(shift.variable_right.type) == "uint256"
