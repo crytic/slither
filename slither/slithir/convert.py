@@ -980,7 +980,6 @@ def _convert_member_of_value(
 ) -> Length | SolidityCall | CodeSize | None:
     """Convert the members of an array or address that are computed (length, balance...)"""
     left_type = left.type
-    # TODO we should convert the reference to a temporary if the member is a length or a balance
     if ir.variable_right == "length" and isinstance(left_type, (ElementaryType, ArrayType)):
         new_length = Length(left, lvalue)
         assert ir.expression
@@ -996,8 +995,8 @@ def _convert_member_of_value(
     # function return_addr() internal returns(addresss)
     #
     # return_addr().balance
-    # Here slithIR will incorrectly create a REF variable instead of a Temp variable
-    # However this pattern does not appear so often
+    # The REF variable created for the member is turned into a temporary by
+    # convert_value_references
     if ir.variable_right.name in ["balance", "code", "codehash"]:
         sol_func = SolidityFunction(ir.variable_right.name + "(address)")
         s = SolidityCall(sol_func, 1, lvalue, sol_func.return_type)
@@ -1833,13 +1832,6 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
 
     element_to_delete = ReferenceVariable(node)
     ir_assign_element_to_delete = Index(element_to_delete, arr, val)
-    # TODO the following is equivalent to length.points_to = arr
-    # Should it be removed?
-    length.points_to = arr
-    # Note bytes is an ElementaryType not ArrayType and bytes1 should be returned
-    # since bytes is bytes1[] without padding between the elements
-    # while in other cases such as uint256[] (ArrayType) we use ir.destination.type.type
-    # in this way we will have the type always set to the corresponding ElementaryType
     element_to_delete.set_type(_array_element_type(arr_type))
     ir_assign_element_to_delete.set_expression(ir.expression)
     ir_assign_element_to_delete.set_node(ir.node)
@@ -1993,14 +1985,6 @@ def get_type(
         if isinstance(t.type, Contract):
             return "address"
     return str(t)
-
-
-def _can_be_implicitly_converted(source: str, target: str) -> bool:
-    if source in ElementaryTypeInt and target in ElementaryTypeInt:
-        return int(source[3:]) <= int(target[3:])
-    if source in Uint and target in Uint:
-        return int(source[4:]) <= int(target[4:])
-    return source == target
 
 
 def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> LibraryCall | None:
@@ -2272,25 +2256,6 @@ def find_references_origin(irs: list[Operation]) -> None:
 # region Operation filtering
 ###################################################################################
 ###################################################################################
-
-
-def remove_temporary(result: list[Operation]) -> list[Operation]:
-    result = [
-        ins
-        for ins in result
-        if not isinstance(
-            ins,
-            (
-                Argument,
-                TmpNewElementaryType,
-                TmpNewContract,
-                TmpNewArray,
-                TmpNewStructure,
-            ),
-        )
-    ]
-
-    return result
 
 
 def remove_unused(result: list[Operation]) -> list[Operation]:
