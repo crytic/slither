@@ -155,13 +155,16 @@ def get_unit_alias(raw: JsonDict) -> str | None:
 
 
 def state_mutability(raw: JsonDict) -> str:
-    """stateMutability was added in solc 0.4.16; older versions only have payable and constant."""
+    """
+    stateMutability was added in solc 0.4.16; older versions only have payable and constant, which
+    the compact AST of solc 0.4.12 to 0.4.15 names isDeclaredConst.
+    """
     mutability = opt_str(raw, "stateMutability")
     if mutability is not None:
         return mutability
     if raw.get("payable"):
         return "payable"
-    if raw.get("constant"):
+    if raw.get("constant") or raw.get("isDeclaredConst"):
         return "view"
     return "nonpayable"
 

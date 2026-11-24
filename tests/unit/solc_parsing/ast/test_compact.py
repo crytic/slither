@@ -161,6 +161,12 @@ def test_function_attributes_before_0_5() -> None:
     assert not function.virtual
 
 
+def test_constant_function_before_0_4_16() -> None:
+    # solc 0.4.12 to 0.4.15 flag constant functions with isDeclaredConst in the compact AST
+    function = _only_function(_function(isConstructor=False, isDeclaredConst=True, payable=False))
+    assert function.state_mutability == "view"
+
+
 def test_function_attributes() -> None:
     raw = _function(
         kind="receive",
