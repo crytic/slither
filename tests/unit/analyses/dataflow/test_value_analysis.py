@@ -182,6 +182,13 @@ def test_custom_error_and_yul_reverts_end_the_path(slither_from_solidity_source)
             assert value is not None and value.nullness is Nullness.NONZERO, signature
 
 
+def test_exit_without_return_keeps_both_outcomes(slither_from_solidity_source) -> None:
+    """isZero(0) falls through and returns false, so !isZero(x) does not prove x != 0."""
+    with slither_from_solidity_source(REVERT_SOURCE) as slither:
+        value = _first_return(slither, "implicitReturn(uint256)")
+        assert value is not None and value.nullness is Nullness.UNKNOWN
+
+
 def test_recursion_widened_above_its_fixpoint_terminates(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(REVERT_SOURCE) as slither:
         value = _first_return(slither, "widenedRecursion(uint256)")
