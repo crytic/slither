@@ -287,3 +287,29 @@ def test_is_tainted_keeps_generic_taint_out_of_inputs(slither_from_solidity_sour
         owner = contract.get_state_variable_from_name("owner")
         assert is_tainted(owner, contract)
         assert not is_tainted(owner, contract, ignore_generic_taint=True)
+
+
+RETURNED_POINTER = """
+contract G {
+    struct S { uint x; uint y; }
+    S st;
+    uint out;
+    function get() internal view returns (S storage) { return st; }
+    function via_temporary(uint a) public { get().x = a; }
+    function via_local(uint b) public { S storage p = get(); p.x = b; }
+    function reader() public { out = st.x; }
+}
+"""
+
+
+def test_store_through_returned_storage_pointer(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(RETURNED_POINTER) as slither:
+        contract = slither.get_contract_from_name("G")[0]
+        st = contract.get_state_variable_from_name("st")
+        out = contract.get_state_variable_from_name("out")
+        for signature in ("via_temporary(uint256)", "via_local(uint256)"):
+            function = contract.get_function_from_signature(signature)
+            assert function is not None
+            value = function.parameters[0]
+            assert is_dependent(st, value, contract)
+            assert is_dependent(out, value, contract)

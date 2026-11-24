@@ -30,6 +30,7 @@ from slither.analyses.access_path import (
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
+from slither.analyses.storage_pointer.storage_pointer import points_to
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     entry_parameter_index,
@@ -76,6 +77,7 @@ from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
     StateIRVariable,
+    TemporaryVariableSSA,
     TupleVariable,
 )
 
@@ -361,6 +363,10 @@ class FunctionDependency:
             return (AccessPath(LocalRoot(var)),)
         if isinstance(var, LocalIRVariable):
             return self._local_paths(var)
+        if isinstance(var, TemporaryVariableSSA) and self._fallback:
+            # A storage reference returned by a call
+            targets = points_to(self.function, var.non_ssa_version)
+            return tuple(AccessPath(StateRoot(t), (), True) for t in _by_name(targets))
         return ()
 
     def _local_paths(self, var: LocalIRVariable) -> tuple[AccessPath, ...]:
@@ -517,6 +523,10 @@ def _origin(path: AccessPath) -> Deps:
     if isinstance(root, ParamRoot):
         return frozenset({Formal(root.function, root.index, path.steps)})
     return EMPTY
+
+
+def _by_name(variables: Iterable[StateVariable]) -> list[StateVariable]:
+    return sorted(variables, key=lambda v: v.canonical_name)
 
 
 def _step(ir: Index | Member) -> Step:
