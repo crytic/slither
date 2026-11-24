@@ -419,6 +419,34 @@ def f() -> uint256:
         assert not any(isinstance(ir, Delete) for ir in _irs(function))
 
 
+def test_membership_in_a_list_short_circuits(slither_from_vyper_source: VyperSource) -> None:
+    # Like x != a and x != b, the elements after the deciding one are not evaluated
+    source = """
+@internal
+def fa() -> uint256:
+    return 1
+
+@internal
+def fb() -> uint256:
+    raise
+
+@external
+def f(x: uint256) -> bool:
+    return x not in [self.fa(), self.fb()]
+
+@external
+def g(x: uint256) -> bool:
+    return x in [1, 2, 3]
+"""
+    with slither_from_vyper_source(source) as sl:
+        guarded = _function(sl, "f(uint256)")
+        assert any(n.type == NodeType.IF for n in guarded.nodes)
+        calls = [n for n in guarded.nodes if any(isinstance(ir, InternalCall) for ir in n.irs)]
+        assert len(calls) == 2 and calls[0] is not calls[1]
+        plain = _function(sl, "g(uint256)")
+        assert not any(n.type == NodeType.IF for n in plain.nodes)
+
+
 def test_append_reads_the_length_before_growing(slither_from_vyper_source: VyperSource) -> None:
     source = """
 xs: DynArray[uint256, 4]

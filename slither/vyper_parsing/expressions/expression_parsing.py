@@ -7,7 +7,7 @@ resolved through the declarations the compiler attached to them.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from slither.core.declarations.contract import Contract
@@ -353,23 +353,33 @@ def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
     ``and`` and ``or`` short-circuit: when the right operand can revert or has side effects,
     it is lowered to a conditional (split into branches), ``b if a else False`` for ``a and b``.
     """
-    # Folded from the right (``a or (b or c)``): once an operand needs branches, the
-    # operands after it are only evaluated in the branch that needs them
-    is_and = node.op == "&&"
-    operator = BinaryOperationType.get_type(node.op)
-    result = parse_expression(node.values[-1], ctx)
-    right_is_safe = cannot_revert(node.values[-1])
-    for value in reversed(node.values[:-1]):
-        left = parse_expression(value, ctx)
+    operands = [(parse_expression(v, ctx), cannot_revert(v), v.src) for v in node.values]
+    return _short_circuit(operands, node.op == "&&", node.src, ctx)
+
+
+def _short_circuit(
+    operands: Sequence[tuple[Expression, bool, str]],
+    is_and: bool,
+    src: str,
+    ctx: ExpressionContext,
+) -> Expression:
+    """Chain (expression, cannot revert, source) operands with && or ||, short-circuiting.
+
+    Folded from the right (``a or (b or c)``): once an operand needs branches, the operands
+    after it are only evaluated in the branch that needs them.
+    """
+    operator = BinaryOperationType.ANDAND if is_and else BinaryOperationType.OROR
+    result, right_is_safe, _ = operands[-1]
+    for left, left_is_safe, left_src in reversed(operands[:-1]):
         if right_is_safe:
             result = BinaryOperation(left, result, operator)
         else:
             constant = Literal("false" if is_and else "true", ElementaryType("bool"))
-            constant.set_offset(value.src, ctx.compilation_unit)
+            constant.set_offset(left_src, ctx.compilation_unit)
             then, otherwise = (result, constant) if is_and else (constant, result)
             result = ConditionalExpression(left, then, otherwise)
-        result.set_offset(node.src, ctx.compilation_unit)
-        right_is_safe = right_is_safe and cannot_revert(value)
+        result.set_offset(src, ctx.compilation_unit)
+        right_is_safe = right_is_safe and left_is_safe
     return result
 
 
@@ -397,8 +407,12 @@ def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
     element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
     chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
     if isinstance(node.right, (Tuple, VyList)):
-        elements = [parse_expression(x, ctx) for x in node.right.elements]
-        return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
+        # Like ``x == a or x == b``, the elements after the first match are not evaluated
+        operands = [
+            (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
+            for x in node.right.elements
+        ]
+        return _short_circuit(operands, negated, node.src, ctx)
 
     rhs = parse_expression(node.right, ctx)
     rhs_type = value_type(node.right, ctx)

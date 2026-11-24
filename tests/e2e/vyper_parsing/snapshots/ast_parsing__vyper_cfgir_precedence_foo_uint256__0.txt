@@ -1,17 +1,34 @@
 digraph{
 0[label="Node Type: ENTRY_POINT 0
 "];
-0->1;
-1[label="Node Type: RETURN 1
+0->2;
+2[label="Node Type: IF 2
 
 EXPRESSION:
-x != self.fa() && x != self.fb()
+x != self.fa()
 
 IRs:
 TMP_1(uint256) = INTERNAL_CALL, precedence.fa()()
 TMP_2(bool) = x != TMP_1
+CONDITION TMP_2"];
+2->3[label="True"];
+2->4[label="False"];
+3[label="Node Type: RETURN 3
+
+EXPRESSION:
+x != self.fb()
+
+IRs:
 TMP_3(uint256) = INTERNAL_CALL, precedence.fb()()
 TMP_4(bool) = x != TMP_3
-TMP_5(bool) = TMP_2 && TMP_4
-RETURN TMP_5"];
+RETURN TMP_4"];
+4[label="Node Type: RETURN 4
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+5[label="Node Type: END_IF 5
+"];
 }
