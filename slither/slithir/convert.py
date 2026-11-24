@@ -1644,6 +1644,21 @@ def convert_to_push(ir: HighLevelCall, node: "Node") -> list[Operation]:
     return ret
 
 
+def _may_read_pushed_array(pushed: ReferenceVariable, array: object) -> bool:
+    """Whether the pushed reference is a length that may be the one of the pushed array.
+
+    Only a Length points somewhere this early (Index and Member references point to their
+    variable once find_references_origin runs), so a reference chain ending at an unresolved
+    reference (``s.a.push(s.a.length)``) may be the pushed array, reached by another path.
+    """
+    origin = pushed.points_to
+    if origin is None:
+        return False
+    while isinstance(origin, ReferenceVariable) and origin.points_to is not None:
+        origin = origin.points_to
+    return isinstance(origin, ReferenceVariable) or origin == array
+
+
 def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]) -> None:
     """Read a pushed value that refers into the array itself before the array grows.
 
@@ -1653,7 +1668,9 @@ def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]
     if not ir.arguments:
         return
     pushed = ir.arguments[0]
-    if not isinstance(pushed, ReferenceVariable) or pushed.points_to_origin != ir.destination:
+    if not isinstance(pushed, ReferenceVariable) or not _may_read_pushed_array(
+        pushed, ir.destination
+    ):
         return
     value = TemporaryVariable(node)
     value.set_type(pushed.type)
