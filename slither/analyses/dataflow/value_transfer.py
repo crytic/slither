@@ -1,0 +1,532 @@
+"""
+Value-set analysis transfer functions for one function.
+
+Each SSA variable gets an `AbstractValue` (constants, interval, nullness). Branch
+conditions, `require` and `assert` refine the operands of the comparisons they
+test, including through `&&`, `||`, `!`, copies and value-preserving
+conversions. Internal calls and modifiers are applied through summaries, so a check
+done in a helper or a modifier refines the caller's argument. `revert` and failed
+checks make the rest of the path unreachable (`None`).
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from slither.analyses.dataflow.graph import Direction
+from slither.analyses.dataflow.interproc import CallContext
+from slither.analyses.dataflow.ssa import (
+    entry_parameter_index,
+    parameter_entry_versions,
+    phi_incoming,
+)
+from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
+from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations import SolidityFunction, SolidityVariable
+from slither.core.declarations.function import Function
+from slither.core.solidity_types import ElementaryType
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import (
+    Assignment,
+    Binary,
+    BinaryType,
+    Condition,
+    InternalCall,
+    NewContract,
+    OperationWithLValue,
+    Phi,
+    PhiCallback,
+    SolidityCall,
+    TypeConversion,
+    Unary,
+    UnaryType,
+)
+from slither.slithir.operations.operation import Operation
+from slither.slithir.variables import Constant
+
+if TYPE_CHECKING:
+    from slither.analyses.dataflow.value_analysis import ValueDriver, ValueSummary
+
+NONZERO_SOURCES = {"msg.sender", "tx.origin", "this"}
+REVERTS = {"revert()", "revert(string)", "throw"}
+CHECKS = {"require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"}
+NEGATED = {
+    BinaryType.EQUAL: BinaryType.NOT_EQUAL,
+    BinaryType.NOT_EQUAL: BinaryType.EQUAL,
+    BinaryType.LESS: BinaryType.GREATER_EQUAL,
+    BinaryType.GREATER_EQUAL: BinaryType.LESS,
+    BinaryType.GREATER: BinaryType.LESS_EQUAL,
+    BinaryType.LESS_EQUAL: BinaryType.GREATER,
+}
+COMPARISONS = set(NEGATED)
+MAX_ASSUME_DEPTH = 16
+
+
+@dataclass(frozen=True)
+class Compare:
+    op: BinaryType
+    left: object
+    right: object
+
+
+@dataclass(frozen=True)
+class Logic:
+    op: str
+    operands: tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class CallCheck:
+    """A boolean returned by a call: what each outcome implies for the arguments."""
+
+    args: tuple[object, ...]
+    when_true: tuple[AbstractValue, ...] | None
+    when_false: tuple[AbstractValue, ...] | None
+
+
+Predicate = Compare | Logic | CallCheck
+
+
+@dataclass(eq=True)
+class ValueState:
+    """Values of SSA variables. A missing variable is unconstrained, unless the function
+    defines it, in which case the path did not define it yet (bottom)."""
+
+    values: dict[Variable, AbstractValue] = field(default_factory=dict)
+    defined: frozenset[Variable] = frozenset()
+
+    def _missing(self, var: Variable) -> AbstractValue | None:
+        return None if var in self.defined else TOP
+
+    def join(self, other: "ValueState") -> "ValueState":
+        return self._combine(other, widen=False)
+
+    def widen(self, other: "ValueState") -> "ValueState":
+        return self._combine(other, widen=True)
+
+    def _combine(self, other: "ValueState", widen: bool) -> "ValueState":
+        result: dict[Variable, AbstractValue] = {}
+        for var in self.values.keys() | other.values.keys():
+            mine = self.values.get(var, self._missing(var))
+            theirs = other.values.get(var, self._missing(var))
+            if mine is None or theirs is None:
+                value = theirs if mine is None else mine
+            else:
+                value = mine.widen(theirs) if widen else mine.join(theirs)
+            if value is not None and not (value.is_top and var not in self.defined):
+                result[var] = value
+        return ValueState(result, self.defined)
+
+    def leq(self, other: "ValueState") -> bool:
+        for var in self.values.keys() | other.values.keys():
+            mine = self.values.get(var, self._missing(var))
+            theirs = other.values.get(var, self._missing(var))
+            if mine is None:
+                continue
+            if theirs is None or not mine.leq(theirs):
+                return False
+        return True
+
+
+class FunctionValues:
+    """Forward value-set analysis of one function in one calling context."""
+
+    def __init__(self, function: Function, context: CallContext, driver: "ValueDriver") -> None:
+        self.function = function
+        self.context = context
+        self.driver = driver
+        self.predicates: dict[Variable, Predicate] = {}
+        self.aliases = _alias_classes(function)
+        self.defined = frozenset(
+            ir.lvalue
+            for node in function.nodes
+            for ir in node.irs_ssa
+            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+        )
+
+    @property
+    def direction(self) -> Direction:
+        return Direction.FORWARD
+
+    def boundary(self, root: Node) -> ValueState:
+        values: dict[Variable, AbstractValue] = {}
+        entry = self.context.entry
+        if isinstance(entry, tuple):
+            for param, value in zip(parameter_entry_versions(self.function), entry, strict=False):
+                if param is not None and isinstance(value, AbstractValue) and not value.is_top:
+                    values[param] = value
+        return ValueState(values, self.defined)
+
+    def transfer_node(self, node: Node, state: ValueState) -> ValueState | None:
+        return self.run(node, state, None)
+
+    def run(self, node: Node, state: ValueState, stop: Operation | None) -> ValueState | None:
+        """Apply the node's operations, stopping before `stop` if given."""
+        values: dict[Variable, AbstractValue] | None = dict(state.values)
+        for ir in node.irs_ssa:
+            if ir is stop or values is None:
+                break
+            values = self.transfer_ir(node, ir, values)
+        if values is None:
+            return None
+        if node.type is NodeType.THROW:
+            return None
+        return ValueState(values, self.defined)
+
+    def transfer_edge(self, source: Node, target: Node, state: ValueState) -> ValueState | None:
+        if source.type not in (NodeType.IF, NodeType.IFLOOP) or not source.irs_ssa:
+            return state
+        condition = source.irs_ssa[-1]
+        if not isinstance(condition, Condition) or source.son_true is source.son_false:
+            return state
+        truth = target is source.son_true
+        refined = self.assume(dict(state.values), condition.value, truth, 0)
+        return None if refined is None else ValueState(refined, self.defined)
+
+    # region operations
+
+    def transfer_ir(
+        self, node: Node, ir: Operation, values: dict[Variable, AbstractValue]
+    ) -> dict[Variable, AbstractValue] | None:
+        if isinstance(ir, SolidityCall):
+            return self._solidity_call(ir, values)
+        if isinstance(ir, InternalCall) and _has_body(ir.function):
+            return self.driver.apply_call(self, ir, values)
+        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+            return values
+        lvalue = ir.lvalue
+        values[lvalue] = self._evaluate(node, ir, values)
+        return values
+
+    def _evaluate(
+        self, node: Node, ir: Operation, values: dict[Variable, AbstractValue]
+    ) -> AbstractValue:
+        if isinstance(ir, (Phi, PhiCallback)):
+            return self._merge(node, ir, values)
+        if isinstance(ir, Assignment):
+            return self.value(ir.rvalue, values)
+        if isinstance(ir, TypeConversion):
+            return self._conversion(ir, values)
+        if isinstance(ir, Binary):
+            return self._binary(ir, values)
+        if isinstance(ir, Unary) and ir.type is UnaryType.BANG and ir.lvalue is not None:
+            self.predicates[ir.lvalue] = Logic("!", (ir.rvalue,))
+            return BOOL
+        if isinstance(ir, NewContract):
+            return NONZERO
+        return TOP
+
+    def _merge(
+        self, node: Node, ir: Phi | PhiCallback, values: dict[Variable, AbstractValue]
+    ) -> AbstractValue:
+        index = entry_parameter_index(self.function, node, ir)
+        if index is not None:
+            entry = self.context.entry
+            if isinstance(entry, tuple) and index < len(entry):
+                value = entry[index]
+                return value if isinstance(value, AbstractValue) else TOP
+            return TOP
+        if isinstance(ir, PhiCallback):
+            return TOP
+        result: AbstractValue | None = None
+        for operand in phi_incoming(ir):
+            if operand in self.defined and operand not in values:
+                continue
+            value = self.value(operand, values)
+            result = value if result is None else result.join(value)
+        return TOP if result is None else result
+
+    def _conversion(
+        self, ir: TypeConversion, values: dict[Variable, AbstractValue]
+    ) -> AbstractValue:
+        source = ir.variable
+        if isinstance(source, Constant) or _preserves_value(ir):
+            return self.value(source, values)
+        return TOP
+
+    def _binary(self, ir: Binary, values: dict[Variable, AbstractValue]) -> AbstractValue:
+        lvalue = ir.lvalue
+        op = ir.type
+        if op in COMPARISONS:
+            if lvalue is not None:
+                self.predicates[lvalue] = Compare(op, ir.variable_left, ir.variable_right)
+            return _compare(
+                op, self.value(ir.variable_left, values), self.value(ir.variable_right, values)
+            )
+        if op in (BinaryType.ANDAND, BinaryType.OROR):
+            if lvalue is not None:
+                self.predicates[lvalue] = Logic(op.value, (ir.variable_left, ir.variable_right))
+            return BOOL
+        left = self.value(ir.variable_left, values)
+        right = self.value(ir.variable_right, values)
+        return _arithmetic(ir, left, right)
+
+    def _solidity_call(
+        self, ir: SolidityCall, values: dict[Variable, AbstractValue]
+    ) -> dict[Variable, AbstractValue] | None:
+        name = ir.function.name
+        if name in REVERTS:
+            return None
+        if name in CHECKS and ir.arguments:
+            return self.assume(values, ir.arguments[0], True, 0)
+        if ir.lvalue is not None:
+            values[ir.lvalue] = TOP
+        return values
+
+    # endregion
+    # region values and refinement
+
+    def value(self, var: object, values: dict[Variable, AbstractValue]) -> AbstractValue:
+        if isinstance(var, Constant):
+            return _constant(var)
+        if isinstance(var, SolidityVariable):
+            return NONZERO if var.name in NONZERO_SOURCES else TOP
+        if isinstance(var, Variable):
+            known = values.get(var)
+            if known is not None and not known.is_top:
+                return known
+            bounds = _type_bounds(var.type)
+            return TOP if bounds is None else AbstractValue.interval(*bounds)
+        return TOP
+
+    def refine(
+        self, values: dict[Variable, AbstractValue], var: object, constraint: AbstractValue
+    ) -> dict[Variable, AbstractValue] | None:
+        """Meet `var` (and the variables holding the same value) with `constraint`."""
+        if not isinstance(var, Variable) or isinstance(var, Constant):
+            if isinstance(var, Constant) and _constant(var).meet(constraint) is None:
+                return None
+            return values
+        for member in self.aliases.get(var, (var,)):
+            refined = self.value(member, values).meet(constraint)
+            if refined is None:
+                return None
+            values[member] = refined
+        return values
+
+    def assume(
+        self, values: dict[Variable, AbstractValue], condition: object, truth: bool, depth: int
+    ) -> dict[Variable, AbstractValue] | None:
+        """Refine `values` under the assumption that `condition` evaluates to `truth`."""
+        constraint = AbstractValue.constant(1) if truth else AbstractValue.constant(0)
+        refined = self.refine(values, condition, constraint)
+        if refined is None or depth > MAX_ASSUME_DEPTH or not isinstance(condition, Variable):
+            return refined
+        predicate = self.predicates.get(condition)
+        if isinstance(predicate, Compare):
+            return self._assume_compare(refined, predicate, truth)
+        if isinstance(predicate, Logic):
+            return self._assume_logic(refined, predicate, truth, depth)
+        if isinstance(predicate, CallCheck):
+            return self._assume_call(refined, predicate, truth)
+        return refined
+
+    def _assume_logic(
+        self, values: dict[Variable, AbstractValue], predicate: Logic, truth: bool, depth: int
+    ) -> dict[Variable, AbstractValue] | None:
+        if predicate.op == "!":
+            return self.assume(values, predicate.operands[0], not truth, depth + 1)
+        conjunction = (predicate.op == "&&") == truth
+        if not conjunction:
+            return values
+        result: dict[Variable, AbstractValue] | None = values
+        for operand in predicate.operands:
+            if result is None:
+                return None
+            result = self.assume(result, operand, truth, depth + 1)
+        return result
+
+    def _assume_compare(
+        self, values: dict[Variable, AbstractValue], predicate: Compare, truth: bool
+    ) -> dict[Variable, AbstractValue] | None:
+        op = predicate.op if truth else NEGATED[predicate.op]
+        left, right = predicate.left, predicate.right
+        if op in (BinaryType.GREATER, BinaryType.GREATER_EQUAL):
+            op = BinaryType.LESS if op is BinaryType.GREATER else BinaryType.LESS_EQUAL
+            left, right = right, left
+        left_value, right_value = self.value(left, values), self.value(right, values)
+        left_bound, right_bound = _bounds(op, left_value, right_value)
+        result = self.refine(values, left, left_bound)
+        return None if result is None else self.refine(result, right, right_bound)
+
+    def _assume_call(
+        self, values: dict[Variable, AbstractValue], predicate: CallCheck, truth: bool
+    ) -> dict[Variable, AbstractValue] | None:
+        implied = predicate.when_true if truth else predicate.when_false
+        if implied is None:
+            return None
+        result: dict[Variable, AbstractValue] | None = values
+        for arg, value in zip(predicate.args, implied, strict=False):
+            if result is None:
+                return None
+            result = self.refine(result, arg, value)
+        return result
+
+    # endregion
+
+
+def _bounds(
+    op: BinaryType, left: AbstractValue, right: AbstractValue
+) -> tuple[AbstractValue, AbstractValue]:
+    """Constraints implied on each side by `left op right` holding."""
+    if op is BinaryType.EQUAL:
+        return right, left
+    if op is BinaryType.NOT_EQUAL:
+        return _excluding(right), _excluding(left)
+    strict = 1 if op is BinaryType.LESS else 0
+    upper = None if right.high is None else right.high - strict
+    lower = None if left.low is None else left.low + strict
+    return AbstractValue.interval(None, upper), AbstractValue.interval(lower, None)
+
+
+def _excluding(value: AbstractValue) -> AbstractValue:
+    single = value.singleton
+    if single is None:
+        return TOP
+    return TOP.exclude(single) or TOP
+
+
+def _compare(op: BinaryType, left: AbstractValue, right: AbstractValue) -> AbstractValue:
+    holds = _bounds(op, left, right)
+    if left.meet(holds[0]) is None or right.meet(holds[1]) is None:
+        return AbstractValue.constant(0)
+    negated = _bounds(NEGATED[op], left, right)
+    if left.meet(negated[0]) is None or right.meet(negated[1]) is None:
+        return AbstractValue.constant(1)
+    return BOOL
+
+
+ARITHMETIC = {
+    BinaryType.ADDITION: lambda a, b: a + b,
+    BinaryType.SUBTRACTION: lambda a, b: a - b,
+    BinaryType.MULTIPLICATION: lambda a, b: a * b,
+}
+
+
+def _arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> AbstractValue:
+    operation = ARITHMETIC.get(ir.type)
+    if operation is None or left.constants is None or right.constants is None:
+        return _interval_arithmetic(ir, left, right)
+    results = frozenset(operation(a, b) for a in left.constants for b in right.constants)
+    return _fit(ir, AbstractValue.of_constants(results))
+
+
+def _interval_arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> AbstractValue:
+    low = high = None
+    if ir.type is BinaryType.ADDITION:
+        low, high = _add(left.low, right.low), _add(left.high, right.high)
+    elif ir.type is BinaryType.SUBTRACTION:
+        low, high = _sub(left.low, right.high), _sub(left.high, right.low)
+    else:
+        return TOP
+    return _fit(ir, AbstractValue.interval(low, high))
+
+
+def _add(a: int | None, b: int | None) -> int | None:
+    return None if a is None or b is None else a + b
+
+
+def _sub(a: int | None, b: int | None) -> int | None:
+    return None if a is None or b is None else a - b
+
+
+def _fit(ir: Binary, value: AbstractValue) -> AbstractValue:
+    """Keep a result within its type: checked arithmetic reverts, unchecked wraps."""
+    bounds = _type_bounds(ir.lvalue.type if ir.lvalue is not None else None)
+    if bounds is None:
+        return TOP
+    low, high = bounds
+    if value.low is not None and value.high is not None and low <= value.low <= value.high <= high:
+        return value
+    if ir.node.scope.is_checked:
+        return value.meet(AbstractValue.interval(low, high)) or TOP
+    return TOP
+
+
+def _type_bounds(type_: object) -> tuple[int, int] | None:
+    if not isinstance(type_, ElementaryType) or type_.size is None:
+        return None
+    bits = type_.size
+    if type_.name.startswith("uint") or type_.name == "address":
+        return 0, (1 << bits) - 1
+    if type_.name.startswith("int"):
+        return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    return None
+
+
+def _constant(var: Constant) -> AbstractValue:
+    value = var.value
+    if isinstance(value, bool):
+        return AbstractValue.constant(int(value))
+    if isinstance(value, int):
+        return AbstractValue.constant(value)
+    if value.startswith("0x"):
+        try:
+            return AbstractValue.constant(int(value, 16))
+        except ValueError:
+            return TOP
+    return TOP
+
+
+SAME_VALUE_TYPES = {"address", "uint160", "bytes20"}
+
+
+def _preserves_value(ir: TypeConversion) -> bool:
+    """Conversions that keep the integer value (and so its nullness)."""
+    source_type = ir.variable.type if isinstance(ir.variable, Variable) else None
+    target = str(ir.type)
+    source = str(source_type) if source_type is not None else ""
+    source = "address" if source == "address payable" else source
+    target = "address" if target == "address payable" else target
+    if source in SAME_VALUE_TYPES and target in SAME_VALUE_TYPES:
+        return True
+    return (
+        source.startswith("uint") and target.startswith("uint") and _width(target) >= _width(source)
+    )
+
+
+def _width(name: str) -> int:
+    digits = name.removeprefix("uint")
+    return int(digits) if digits.isdigit() else 256
+
+
+def _has_body(function: object) -> bool:
+    return isinstance(function, Function) and function.is_implemented and bool(function.nodes)
+
+
+def _alias_classes(function: Function) -> dict[Variable, tuple[Variable, ...]]:
+    """SSA variables that always hold the same value (copies and value-preserving casts)."""
+    parent: dict[Variable, Variable] = {}
+
+    def find(var: Variable) -> Variable:
+        while parent.get(var, var) is not var:
+            var = parent[var]
+        return var
+
+    for left, right in _copies(function):
+        parent[find(left)] = find(right)
+    groups: dict[Variable, list[Variable]] = {}
+    for var in parent:
+        groups.setdefault(find(var), []).append(var)
+    result: dict[Variable, tuple[Variable, ...]] = {}
+    for root, members in groups.items():
+        everything = tuple(dict.fromkeys([*members, root]))
+        for member in everything:
+            result[member] = everything
+    return result
+
+
+def _copies(function: Function) -> Iterable[tuple[Variable, Variable]]:
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+            if lvalue is None:
+                continue
+            if isinstance(ir, Assignment) and _is_plain(ir.rvalue):
+                yield lvalue, ir.rvalue
+            elif isinstance(ir, TypeConversion) and _is_plain(ir.variable) and _preserves_value(ir):
+                yield lvalue, ir.variable
+
+
+def _is_plain(var: object) -> bool:
+    return isinstance(var, Variable) and not isinstance(var, Constant)

@@ -23,7 +23,12 @@ from slither.analyses.dataflow.access_path import (
 )
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
-from slither.analyses.dataflow.ssa import entry_parameter_index, is_merge, phi_incoming
+from slither.analyses.dataflow.ssa import (
+    entry_parameter_index,
+    is_merge,
+    parameter_entry_versions,
+    phi_incoming,
+)
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
     Contract,
@@ -230,8 +235,9 @@ class FunctionDependency:
 
     def boundary(self, root: Node) -> DepState:
         initial: dict[Variable, Deps] = {}
-        for index, param in enumerate(self.function.parameters_ssa):
-            initial[param] = frozenset({Formal(self.function, index)})
+        for index, param in enumerate(parameter_entry_versions(self.function)):
+            if param is not None:
+                initial[param] = frozenset({Formal(self.function, index)})
         return DepState(SetMap(initial), SetMap())
 
     def transfer_edge(self, source: Node, target: Node, state: DepState) -> DepState | None:

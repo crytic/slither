@@ -39,13 +39,39 @@ def entry_parameter_index(function: Function, node: Node, ir: Operation) -> int 
 
 
 def parameter_entry_versions(function: Function) -> list[Variable | None]:
-    """The SSA variable holding each parameter's value at function entry."""
+    """The SSA variable holding each parameter's value at function entry.
+
+    It is the lvalue of the parameter's entry merge when there is one. Slither drops a
+    merge whose operands are all constants, and the body then reads a version that no
+    operation defines: that version is the entry value.
+    """
     result: list[Variable | None] = list(function.parameters_ssa)
     entry = function.entry_point
     if entry is None:
         return result
+    merged: set[int] = set()
     for ir in entry.irs_ssa:
         index = entry_parameter_index(function, entry, ir)
         if index is not None and isinstance(ir, Phi):
             result[index] = ir.lvalue
+            merged.add(index)
+    undefined = _undefined_parameter_versions(function)
+    for index, param in enumerate(function.parameters):
+        if index not in merged and param in undefined:
+            result[index] = undefined[param]
     return result
+
+
+def _undefined_parameter_versions(function: Function) -> dict[Variable, Variable]:
+    """For each parameter, an SSA version that is read but never defined, if any."""
+    defined: set[Variable] = set()
+    read: dict[Variable, Variable] = {}
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            lvalue = getattr(ir, "lvalue", None)
+            if isinstance(lvalue, Variable):
+                defined.add(lvalue)
+            for var in ir.read:
+                if isinstance(var, LocalIRVariable) and var.non_ssa_version in function.parameters:
+                    read.setdefault(var.non_ssa_version, var)
+    return {param: var for param, var in read.items() if var not in defined}

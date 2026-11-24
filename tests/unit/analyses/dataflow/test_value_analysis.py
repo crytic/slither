@@ -1,0 +1,85 @@
+"""Interprocedural value-set analysis with branch refinement."""
+
+from slither.analyses.dataflow.value_analysis import ValueDriver
+from slither.analyses.dataflow.values import Nullness
+from slither.slithir.operations import Assignment, Return
+
+SOURCE = """
+contract V {
+    uint stored;
+    function add1(uint x) internal pure returns (uint) { return x + 1; }
+    function constants() public returns (uint) {
+        uint a = add1(1);
+        uint b = add1(5);
+        stored = a;
+        return b;
+    }
+    function loop(uint n) public returns (uint) {
+        uint i = 0;
+        while (i < n) { i = i + 1; }
+        return i;
+    }
+    function dead(uint v) public returns (uint) {
+        if (v == 0) { revert(); }
+        require(v < 10);
+        return v;
+    }
+    function countdown(uint n) internal returns (uint) {
+        if (n == 0) return 0;
+        return countdown(n - 1);
+    }
+    function recursion(uint n) public returns (uint) { return countdown(n); }
+}
+"""
+
+
+def _returned(driver: ValueDriver, function):
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            if isinstance(ir, Return) and ir.values:
+                return driver.value_before(node, ir, ir.values[0])
+    return None
+
+
+def _assigned(driver: ValueDriver, function, name: str):
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            if (
+                isinstance(ir, Assignment)
+                and ir.lvalue is not None
+                and ir.lvalue.name.startswith(name)
+            ):
+                return driver.value_before(node, ir, ir.rvalue)
+    return None
+
+
+def test_constants_flow_through_call_contexts(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        contract = slither.get_contract_from_name("V")[0]
+        driver = ValueDriver()
+        constants = contract.get_function_from_signature("constants()")
+        stored = _assigned(driver, constants, "stored")
+        assert stored is not None and stored.singleton == 2
+        returned = _returned(driver, constants)
+        assert returned is not None and returned.singleton == 6
+
+
+def test_loop_widening_and_refinement(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        contract = slither.get_contract_from_name("V")[0]
+        driver = ValueDriver()
+        returned = _returned(driver, contract.get_function_from_signature("loop(uint256)"))
+        assert returned is not None and returned.low == 0
+        dead = contract.get_function_from_signature("dead(uint256)")
+        value = _returned(driver, dead)
+        assert value is not None
+        assert value.nullness is Nullness.NONZERO
+        assert (value.low, value.high) == (1, 9)
+
+
+def test_recursive_summary(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        contract = slither.get_contract_from_name("V")[0]
+        driver = ValueDriver()
+        value = _returned(driver, contract.get_function_from_signature("recursion(uint256)"))
+        assert value is not None and value.singleton == 0
