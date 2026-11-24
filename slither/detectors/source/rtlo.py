@@ -3,7 +3,6 @@ import re
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
-    DETECTOR_INFO,
 )
 from slither.utils.output import Output
 
@@ -80,7 +79,10 @@ contract Token
                 idx = start_index + result_index
 
                 relative = self.compilation_unit.crytic_compile.filename_lookup(filename).relative
-                info: str = f"{relative} contains a unicode right-to-left-override character at byte offset {idx}:\n"
+                info = (
+                    f"{relative} contains a unicode right-to-left-override character "
+                    f"at byte offset {idx}:\n"
+                )
 
                 # We have a patch, so pattern.find will return at least one result
 

@@ -8,7 +8,6 @@ from typing import TypeGuard
 
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.core.declarations import Function
-from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
