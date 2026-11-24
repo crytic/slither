@@ -393,7 +393,6 @@ def find_variable(
     :rtype:
     """
     from slither.solc_parsing.declarations.function import FunctionSolc
-    from slither.solc_parsing.declarations.contract import ContractSolc
     from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
 
     # variable are looked from the contract declarer
@@ -420,27 +419,13 @@ def find_variable(
     if var_name is not None and var_name in current_scope.renaming:
         var_name = current_scope.renaming[var_name]
 
-    contract: Contract | None = None
-    contract_declarer: Contract | None = None
-    if isinstance(caller_context, ContractSolc):
-        contract = caller_context.underlying_contract
-        contract_declarer = caller_context.underlying_contract
-    elif isinstance(caller_context, FunctionSolc):
-        underlying_func = caller_context.underlying_function
-        if isinstance(underlying_func, FunctionContract):
-            contract = underlying_func.contract
-            contract_declarer = underlying_func.contract_declarer
-        else:
-            assert isinstance(underlying_func, FunctionTopLevel)
-    elif isinstance(caller_context, CustomErrorSolc):
-        underlying_custom_error = caller_context.underlying_custom_error
-        if isinstance(underlying_custom_error, CustomErrorContract):
-            contract = underlying_custom_error.contract
-            # We check for contract variables here because _find_in_contract
-            # will return since in this case the contract_declarer is None
-            for var in contract.variables:
-                if var_name == var.name:
-                    return var, False
+    contract, contract_declarer = _lookup_contracts(caller_context)
+    if isinstance(caller_context, CustomErrorSolc) and contract is not None:
+        # We check for contract variables here because _find_in_contract
+        # will return since in this case the contract_declarer is None
+        for var in contract.variables:
+            if var_name == var.name:
+                return var, False
 
     function_parser: FunctionSolc | None = (
         caller_context if isinstance(caller_context, FunctionSolc) else None
@@ -458,16 +443,10 @@ def find_variable(
 
     if var_name is None:
         # Without a name (e.g. user defined operators), only the reference declaration can match
-        ret_ref = _find_variable_from_ref_declaration(
-            referenced_declaration,
-            list(current_scope.contracts.values()),
-            list(current_scope.functions),
-            None,
-            None,
-        )
-        if ret_ref:
-            return ret_ref, False
-        raise VariableNotFound(f"Variable not found: {referenced_declaration} (no name)")
+        ret_ref = _find_in_scope_from_ref_declaration(referenced_declaration, current_scope)
+        if ret_ref is None:
+            raise VariableNotFound(f"Variable not found: {referenced_declaration} (no name)")
+        return ret_ref, False
 
     ret1 = _find_variable_in_function_parser(var_name, function_parser)
     if ret1:
@@ -487,11 +466,9 @@ def find_variable(
     if var_name in contracts:
         return contracts[var_name], False
 
-    if var_name in SOLIDITY_VARIABLES:
-        return SolidityVariable(var_name), False
-
-    if var_name in SOLIDITY_FUNCTIONS:
-        return SolidityFunction(var_name), False
+    builtin = _find_solidity_builtin(var_name)
+    if builtin is not None:
+        return builtin, False
 
     # Top level must be at the end, if nothing else was found
     ret, var_was_created = find_top_level(var_name, current_scope)
@@ -519,17 +496,60 @@ def find_variable(
     # }
     # get's AST will say that the ref declaration for _f() is A._f(), but in the context of B, its not
 
-    ret = _find_variable_from_ref_declaration(
-        referenced_declaration,
-        list(current_scope.contracts.values()),
-        list(current_scope.functions),
-        None,
-        None,
-    )
+    ret = _find_in_scope_from_ref_declaration(referenced_declaration, current_scope)
     if ret:
         return ret, False
 
+    raise _variable_not_found(var_name, contract)
+
+
+def _lookup_contracts(
+    caller_context: CallerContextExpression,
+) -> tuple[Contract | None, Contract | None]:
+    """The contract a name is looked up in, and the contract declaring the caller.
+
+    The declarer is None for top level callers and for custom errors.
+    """
+    from slither.solc_parsing.declarations.function import FunctionSolc
+    from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
+
+    if isinstance(caller_context, ContractSolc):
+        return caller_context.underlying_contract, caller_context.underlying_contract
+    if isinstance(caller_context, FunctionSolc):
+        underlying_func = caller_context.underlying_function
+        if isinstance(underlying_func, FunctionContract):
+            return underlying_func.contract, underlying_func.contract_declarer
+        assert isinstance(underlying_func, FunctionTopLevel)
+    elif isinstance(caller_context, CustomErrorSolc):
+        underlying_custom_error = caller_context.underlying_custom_error
+        if isinstance(underlying_custom_error, CustomErrorContract):
+            return underlying_custom_error.contract, None
+    return None, None
+
+
+def _find_solidity_builtin(var_name: str) -> SolidityVariable | SolidityFunction | None:
+    if var_name in SOLIDITY_VARIABLES:
+        return SolidityVariable(var_name)
+    if var_name in SOLIDITY_FUNCTIONS:
+        return SolidityFunction(var_name)
+    return None
+
+
+def _find_in_scope_from_ref_declaration(
+    referenced_declaration: int | None, scope: FileScope
+) -> Variable | Contract | Function | None:
+    return _find_variable_from_ref_declaration(
+        referenced_declaration,
+        list(scope.contracts.values()),
+        list(scope.functions),
+        None,
+        None,
+    )
+
+
+def _variable_not_found(var_name: str, contract: Contract | None) -> VariableNotFound:
     context_source = ""
     if contract is not None and contract.source_mapping is not None:
         context_source = f" {contract.source_mapping.to_detailed_str()}"
-    raise VariableNotFound(f"Variable not found: {var_name} (context {contract}{context_source})")
+    return VariableNotFound(f"Variable not found: {var_name} (context {contract}{context_source})")
