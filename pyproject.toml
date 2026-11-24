@@ -46,7 +46,8 @@ simil = ["fasttext>=0.9.0"]
 [dependency-groups]
 lint = [
     "ruff==0.14.13",
-    "yamllint==1.38.0"
+    "yamllint==1.38.0",
+    "ty==0.0.109",
 ]
 test = [
     "pytest",
@@ -204,3 +205,17 @@ all = "error"
 # Requiring @override on every overriding method is a style choice, not type safety
 # (mypy --strict and pyright strict do not require it), and needs typing_extensions on 3.10.
 missing-override-decorator = "ignore"
+
+[[tool.ty.overrides]]
+# Tests stay type checked, but not with the strict extras: they dereference Optional lookups
+# (get_contract_from_name, get_function_from_signature, ...) directly, and a None there fails
+# the test loudly anyway.
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+missing-union-attribute = "ignore"
+missing-type-argument = "ignore"
+unsound-assignment = "ignore"
+unsound-return = "ignore"
+truthiness-test-of-none-union = "ignore"
+
