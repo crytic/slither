@@ -34,7 +34,6 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.operations import (
     Assignment,
     BlockArgumentPhi,

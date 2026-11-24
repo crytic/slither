@@ -1,9 +1,6 @@
-import logging
 from typing import Any
 from collections.abc import Callable
 
-import slither.slithir.variables.tuple_ssa
-from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import (
     Contract,
     Enum,
@@ -20,7 +17,6 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
-from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
@@ -44,8 +40,6 @@ from slither.slithir.operations import (
     NewElementaryType,
     NewStructure,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
     Return,
     Send,
     SolidityCall,
@@ -69,8 +63,6 @@ from slither.slithir.variables import (
     TupleVariable,
     TupleVariableSSA,
 )
-
-logger = logging.getLogger("SSA_Conversion")
 
 ###################################################################################
 ###################################################################################
@@ -111,9 +103,7 @@ def transform_slithir_vars_to_ssa(
 
 def add_ssa_ir(
     function: FunctionContract | Modifier | FunctionTopLevel,
-    all_state_variables_instances: dict[
-        str, slither.slithir.variables.state_variable.StateIRVariable
-    ],
+    all_state_variables_instances: dict[str, StateIRVariable],
 ) -> None:
     """
     Add the SSA version of the IR (node.irs_ssa, block parameters and jump arguments)
@@ -130,55 +120,6 @@ def add_ssa_ir(
         return
 
     SSABuilder(function, all_state_variables_instances).run()
-
-
-# endregion
-###################################################################################
-###################################################################################
-# region Helpers
-###################################################################################
-###################################################################################
-
-
-def is_used_later(
-    initial_node: Node,
-    variable: StateIRVariable | LocalVariable | TemporaryVariableSSA,
-) -> bool:
-    # TODO: does not handle the case where its read and written in the declaration node
-    # It can be problematic if this happens in a loop/if structure
-    # Ex:
-    # for(;true;){
-    #   if(true){
-    #     uint a = a;
-    #    }
-    #     ..
-    to_explore = {initial_node}
-    explored = set()
-
-    while to_explore:
-        node = to_explore.pop()
-        explored.add(node)
-        if isinstance(variable, LocalVariable):
-            if any(v.name == variable.name for v in node.local_variables_read):
-                return True
-            if any(v.name == variable.name for v in node.local_variables_written):
-                return False
-        if isinstance(variable, StateVariable):
-            if any(
-                v.name == variable.name and v.contract == variable.contract
-                for v in node.state_variables_read
-            ):
-                return True
-            if any(
-                v.name == variable.name and v.contract == variable.contract
-                for v in node.state_variables_written
-            ):
-                return False
-        for son in node.sons:
-            if son not in explored:
-                to_explore.add(son)
-
-    return False
 
 
 # endregion

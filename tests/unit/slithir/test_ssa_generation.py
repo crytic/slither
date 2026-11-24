@@ -34,7 +34,6 @@ from slither.slithir.operations import (
     NewArray,
 )
 from slither.slithir.exceptions import SlithIRError
-from slither.slithir.utils.ssa import is_used_later
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
     Constant,
@@ -209,6 +208,43 @@ def dominance_properties(f: Function) -> None:
             assert find_path(node.immediate_dominator, node)
 
 
+def _is_used_later(
+    initial_node: Node,
+    variable: StateIRVariable | LocalVariable | TemporaryVariableSSA,
+) -> bool:
+    """True if variable may be read from initial_node on, before being written
+
+    Reads and writes in the same node count as a read.
+    """
+    to_explore = {initial_node}
+    explored = set()
+
+    while to_explore:
+        node = to_explore.pop()
+        explored.add(node)
+        if isinstance(variable, LocalVariable):
+            if any(v.name == variable.name for v in node.local_variables_read):
+                return True
+            if any(v.name == variable.name for v in node.local_variables_written):
+                return False
+        if isinstance(variable, StateVariable):
+            if any(
+                v.name == variable.name and v.contract == variable.contract
+                for v in node.state_variables_read
+            ):
+                return True
+            if any(
+                v.name == variable.name and v.contract == variable.contract
+                for v in node.state_variables_written
+            ):
+                return False
+        for son in node.sons:
+            if son not in explored:
+                to_explore.add(son)
+
+    return False
+
+
 def phi_values_inserted(f: Function) -> None:
     """Verifies that phi-values are inserted at the right places
 
@@ -244,7 +280,7 @@ def phi_values_inserted(f: Function) -> None:
                     ssa_lvalue = ssa.lvalue
                     if isinstance(
                         ssa_lvalue, (StateIRVariable, LocalIRVariable, TemporaryVariableSSA)
-                    ) and is_used_later(df, ssa_lvalue):
+                    ) and _is_used_later(df, ssa_lvalue):
                         assert have_phi_for_var(df, ssa_lvalue)
 
 
