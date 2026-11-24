@@ -684,6 +684,11 @@ ALL_TESTS = [
         "uninitialized_local_variable.sol",
         "0.7.6",
     ),
+    Test(
+        all_detectors.UninitializedLocalVars,
+        "uninitialized_local_variable_fields.sol",
+        "0.8.0",
+    ),
     Test(all_detectors.ConstantFunctionsAsm, "constant.sol", "0.4.25"),
     Test(
         all_detectors.ConstantFunctionsState,
