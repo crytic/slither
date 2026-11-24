@@ -530,6 +530,8 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
     node_function = node.function
     contract = node_function.contract if isinstance(node_function, FunctionContract) else None
 
+    # The results of the calls found to return nothing
+    voided: list[Variable] = []
     idx = 0
     # use of while len() as result can be modified during the iteration
     while idx < len(result):
@@ -548,8 +550,37 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
             del result[idx]
             continue
 
-        idx = _replace_by_propagated(result, idx, node) + 1
+        lvalue = ins.lvalue if isinstance(ins, OperationWithLValue) else None
+        idx = _replace_by_propagated(result, idx, node)
+        replaced = result[idx]
+        if (
+            lvalue is not None
+            and isinstance(replaced, OperationWithLValue)
+            and replaced.lvalue is None
+        ):
+            voided.append(lvalue)
+        idx = idx + 1
+    _drop_void_returned_values(result, voided)
     return result
+
+
+def _drop_void_returned_values(irs: list[Operation], voided: list[Variable]) -> None:
+    """
+    ``return f();`` with f returning nothing returns no value: the Return built for the result
+    of the call (before the call was found to return nothing) does not read it
+    """
+    for idx, ir in enumerate(irs):
+        if not isinstance(ir, Return):
+            continue
+        values: list[RVALUE | TupleVariable | Function | None] = [
+            v for v in ir.values if not any(v is result for result in voided)
+        ]
+        if len(values) == len(ir.values):
+            continue
+        new_return = Return(values)
+        new_return.set_expression(ir.expression)
+        new_return.set_node(ir.node)
+        irs[idx] = new_return
 
 
 class _PendingArguments:
