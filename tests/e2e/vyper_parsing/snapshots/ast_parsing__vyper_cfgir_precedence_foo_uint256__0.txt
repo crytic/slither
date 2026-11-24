@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: RETURN 1
 
 EXPRESSION:
-x != fa() && x != fb()
+x != self.fa() && x != self.fb()
 
 IRs:
 TMP_1(uint256) = INTERNAL_CALL, precedence.fa()()

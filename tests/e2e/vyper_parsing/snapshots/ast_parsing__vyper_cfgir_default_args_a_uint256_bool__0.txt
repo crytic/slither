@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: EXPRESSION 1
 
 EXPRESSION:
-b(x,true)
+self.b(x,true)
 
 IRs:
 INTERNAL_CALL, default_args.b(uint256,bool)(x,True)"];
@@ -13,7 +13,7 @@ INTERNAL_CALL, default_args.b(uint256,bool)(x,True)"];
 2[label="Node Type: EXPRESSION 2
 
 EXPRESSION:
-b(1,self.config)
+self.b(1,self.config)
 
 IRs:
 INTERNAL_CALL, default_args.b(uint256,bool)(1,config)"];
@@ -21,7 +21,7 @@ INTERNAL_CALL, default_args.b(uint256,bool)(1,config)"];
 3[label="Node Type: EXPRESSION 3
 
 EXPRESSION:
-b(1,z)
+self.b(1,z)
 
 IRs:
 INTERNAL_CALL, default_args.b(uint256,bool)(1,z)"];

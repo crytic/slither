@@ -21,7 +21,7 @@ b(int128) := 0(int128)"];
 3[label="Node Type: EXPRESSION 3
 
 EXPRESSION:
-(a,b) = foo()
+(a,b) = self.foo()
 
 IRs:
 TUPLE_2(int128,int128) = INTERNAL_CALL, interface_conversion.foo()()

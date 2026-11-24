@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: EXPRESSION 1
 
 EXPRESSION:
-check_owner()
+self.check_owner()
 
 IRs:
 INTERNAL_CALL, ownable.check_owner()()"];
@@ -13,7 +13,7 @@ INTERNAL_CALL, ownable.check_owner()()"];
 2[label="Node Type: EXPRESSION 2
 
 EXPRESSION:
-_transfer_ownership(new_owner)
+self._transfer_ownership(new_owner)
 
 IRs:
 INTERNAL_CALL, ownable._transfer_ownership(address)(new_owner)"];

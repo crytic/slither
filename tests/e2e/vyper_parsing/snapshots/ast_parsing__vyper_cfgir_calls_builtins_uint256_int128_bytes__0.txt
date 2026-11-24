@@ -156,41 +156,41 @@ e(bytes) := TMP_48(bytes)"];
 15[label="Node Type: NEW VARIABLE 15
 
 EXPRESSION:
-code = msg.sender.code.length > 0
+code = code(address)(msg.sender).length > 0
 
 IRs:
-REF_11(bytes) = SOLIDITY_CALL code(address)(msg.sender)
-REF_12(None) -> REF_11.length
-TMP_49(bool) = REF_12 > 0
-code(bool) := TMP_49(bool)"];
+TMP_49(bytes) = SOLIDITY_CALL code(address)(msg.sender)
+REF_11 -> LENGTH TMP_49
+TMP_50(bool) = REF_11 > 0
+code(bool) := TMP_50(bool)"];
 15->16;
 16[label="Node Type: NEW VARIABLE 16
 
 EXPRESSION:
-size = msg.sender.code.length
+size = code(address)(msg.sender).length
 
 IRs:
-REF_13(bytes) = SOLIDITY_CALL code(address)(msg.sender)
-REF_14(None) -> REF_13.length
-size(uint256) := REF_14(None)"];
+TMP_51(bytes) = SOLIDITY_CALL code(address)(msg.sender)
+REF_12 -> LENGTH TMP_51
+size(uint256) := REF_12(uint256)"];
 16->17;
 17[label="Node Type: NEW VARIABLE 17
 
 EXPRESSION:
-bal = msg.sender.balance
+bal = balance(address)(msg.sender)
 
 IRs:
-REF_15(uint256) = SOLIDITY_CALL balance(address)(msg.sender)
-bal(uint256) := REF_15(uint256)"];
+TMP_52(uint256) = SOLIDITY_CALL balance(address)(msg.sender)
+bal(uint256) := TMP_52(uint256)"];
 17->18;
 18[label="Node Type: NEW VARIABLE 18
 
 EXPRESSION:
-hsh = msg.sender.codehash
+hsh = codehash(address)(msg.sender)
 
 IRs:
-REF_16(bytes32) = SOLIDITY_CALL codehash(address)(msg.sender)
-hsh(bytes32) := REF_16(bytes32)"];
+TMP_53(bytes32) = SOLIDITY_CALL codehash(address)(msg.sender)
+hsh(bytes32) := TMP_53(bytes32)"];
 18->21;
 20[label="Node Type: RETURN 20
 
@@ -198,24 +198,24 @@ EXPRESSION:
 m + w + y + mx + u + am + bits + inv + uint256(small)
 
 IRs:
-TMP_50(uint256) = m (c)+ w
-TMP_51(uint256) = TMP_50 (c)+ y
-TMP_52(uint256) = TMP_51 (c)+ mx
-TMP_53(uint256) = TMP_52 (c)+ u
-TMP_54(uint256) = TMP_53 (c)+ am
-TMP_55(uint256) = TMP_54 (c)+ bits
-TMP_56(uint256) = TMP_55 (c)+ inv
-TMP_57 = CONVERT small to uint256
-TMP_58(uint256) = TMP_56 (c)+ TMP_57
-RETURN TMP_58"];
+TMP_54(uint256) = m (c)+ w
+TMP_55(uint256) = TMP_54 (c)+ y
+TMP_56(uint256) = TMP_55 (c)+ mx
+TMP_57(uint256) = TMP_56 (c)+ u
+TMP_58(uint256) = TMP_57 (c)+ am
+TMP_59(uint256) = TMP_58 (c)+ bits
+TMP_60(uint256) = TMP_59 (c)+ inv
+TMP_61 = CONVERT small to uint256
+TMP_62(uint256) = TMP_60 (c)+ TMP_61
+RETURN TMP_62"];
 21[label="Node Type: IF 21
 
 EXPRESSION:
 a > 2
 
 IRs:
-TMP_59(bool) = a > 2
-CONDITION TMP_59"];
+TMP_63(bool) = a > 2
+CONDITION TMP_63"];
 21->22[label="True"];
 21->23[label="False"];
 22[label="Node Type: EXPRESSION 22
@@ -232,8 +232,8 @@ EXPRESSION:
 z = - s
 
 IRs:
-TMP_60(int128) = 0 (c)- s
-z(int128) := TMP_60(int128)"];
+TMP_64(int128) = 0 (c)- s
+z(int128) := TMP_64(int128)"];
 23->24;
 24[label="Node Type: END_IF 24
 "];

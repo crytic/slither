@@ -275,8 +275,22 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         _link(current, node)
         return None if _call_name(value) in _TERMINATING_BUILTINS else node
 
+    def _condition(self, current: Node | None, test: ASTNode) -> tuple[Expression, Node | None]:
+        """
+        A condition that evaluates branches (a short-circuiting ``and``/``or``, ``x if c else y``)
+        is first evaluated into a variable, whose node is split into the branches.
+        """
+        expression = self._parse(test)
+        if not HasConditional(expression).result():
+            return expression, current
+        variable = self._declare(f"condition_{test.node_id}", ElementaryType("bool"), test.src)
+        node = self._variable_node(variable, expression, test.src)
+        _link(current, node)
+        return Identifier(variable), node
+
     def _if(self, current: Node | None, statement: If, loop: _Loop | None) -> Node | None:
-        condition = self._new_node(NodeType.IF, statement.test.src, self._parse(statement.test))
+        test, current = self._condition(current, statement.test)
+        condition = self._new_node(NodeType.IF, statement.test.src, test)
         _link(current, condition)
         end_if = self._new_node(NodeType.ENDIF, statement.src)
         true_end = self._block(condition, statement.body, loop)

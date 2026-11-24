@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: RETURN 1
 
 EXPRESSION:
-mul_div(a,SCALE,1)
+self.mul_div(a,SCALE,1)
 
 IRs:
 TMP_18(uint256) = INTERNAL_CALL, fixedpoint.mul_div(uint256,uint256,uint256)(a,SCALE,1)

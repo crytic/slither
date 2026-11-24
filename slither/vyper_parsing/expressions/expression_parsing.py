@@ -211,12 +211,21 @@ def _attribute_of_name(node: Attribute, base: Name, ctx: ExpressionContext) -> E
     return None
 
 
+_ADDRESS_MEMBERS = {"balance": "uint256", "code": "bytes", "codehash": "bytes32"}
+
+
 def _address_member(attr: str, receiver: Expression) -> Expression | None:
-    if attr == "codesize":
-        code = MemberAccess("code", "bytes", receiver)
-        return MemberAccess("length", "uint256", code)
-    if attr == "is_contract":
-        code_size = MemberAccess("length", "uint256", MemberAccess("code", "bytes", receiver))
+    """``x.balance``, ``x.code``, ``x.codehash``, ``x.codesize`` and ``x.is_contract``."""
+    from slither.core.expressions.call_expression import CallExpression
+
+    if attr in _ADDRESS_MEMBERS:
+        return_type = _ADDRESS_MEMBERS[attr]
+        return CallExpression(builtin(f"{attr}(address)"), [receiver], return_type)
+    if attr in ("codesize", "is_contract"):
+        code = CallExpression(builtin("code(address)"), [receiver], "bytes")
+        code_size = MemberAccess("length", "uint256", code)
+        if attr == "codesize":
+            return code_size
         return BinaryOperation(code_size, uint_literal(0), BinaryOperationType.GREATER)
     return None
 
@@ -271,11 +280,43 @@ def _parse_binary(node: BinOp, ctx: ExpressionContext) -> Expression:
     return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op))
 
 
+def cannot_revert(node: ASTNode) -> bool:
+    """True when evaluating node has no side effect and cannot revert."""
+    if isinstance(node, (Name, Int, NameConstant, Str, Hex, Bytes, Decimal)):
+        return True
+    if isinstance(node, Attribute):
+        return cannot_revert(node.value)
+    if isinstance(node, Compare):
+        return node.op not in ("in", "not in") and all(
+            cannot_revert(x) for x in (node.left, node.right)
+        )
+    if isinstance(node, BoolOp):
+        return all(cannot_revert(x) for x in node.values)
+    if isinstance(node, UnaryOp):
+        return node.op == "!" and cannot_revert(node.operand)
+    if isinstance(node, Subscript):
+        is_mapping = node.value.vy_type is not None and node.value.vy_type.typeclass == "hashmap"
+        return is_mapping and cannot_revert(node.value) and cannot_revert(node.slice)
+    return False
+
+
 def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
+    """
+    ``and`` and ``or`` short-circuit: when the right operand can revert or has side effects,
+    it is lowered to a conditional (split into branches), ``b if a else False`` for ``a and b``.
+    """
+    is_and = node.op == "&&"
     operator = BinaryOperationType.get_type(node.op)
     result = parse_expression(node.values[0], ctx)
     for value in node.values[1:]:
-        result = BinaryOperation(result, parse_expression(value, ctx), operator)
+        right = parse_expression(value, ctx)
+        if cannot_revert(value):
+            result = BinaryOperation(result, right, operator)
+        else:
+            constant = Literal("false" if is_and else "true", ElementaryType("bool"))
+            constant.set_offset(value.src, ctx.compilation_unit)
+            then, otherwise = (right, constant) if is_and else (constant, right)
+            result = ConditionalExpression(result, then, otherwise)
         result.set_offset(node.src, ctx.compilation_unit)
     return result
 

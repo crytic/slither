@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: EXPRESSION 1
 
 EXPRESSION:
-_locked()
+self._locked()
 
 IRs:
 INTERNAL_CALL, nonreentrant._locked()()"];
