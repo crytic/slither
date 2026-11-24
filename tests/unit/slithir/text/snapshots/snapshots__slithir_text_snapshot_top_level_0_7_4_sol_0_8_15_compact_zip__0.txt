@@ -8,8 +8,8 @@ function toFixed(%x: uint256 memory) returns (%ret: Fixed memory) internal view 
         entry 0
         node 0 ENTRYPOINT -> 1
         node 1 EXPRESSION -> 2
-            $REF_0: uint256 -> %ret = MEMBER %ret, "value":string
             $TMP_0: uint256 = %x * @MULTIPLIER
+            $REF_0: uint256 -> %ret = MEMBER %ret, "value":string
             $REF_0: uint256 -> %ret = ASSIGN $TMP_0 rtype "uint256"
         node 2 RETURN
             RETURN %ret

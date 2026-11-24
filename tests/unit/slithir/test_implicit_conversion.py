@@ -106,9 +106,11 @@ def test_assignment_conversions(contract: Contract) -> None:
     assert _conversions(_node(function, "si = y")) == [("y", "int256")]
     assert _conversions(_node(function, "b32 = z")) == [("z", "bytes32")]
     assert _conversions(_node(function, "a += x")) == [("x", "uint256")]
-    # Literal arithmetic is computed by solc before the conversion to the declared type
-    [folded] = _conversions(_node(function, "folded = 1 + 2"))
-    assert folded[1] == "uint8"
+    # Literal arithmetic is folded to a constant, which takes the declared type
+    [folded] = _node(function, "folded = 1 + 2").irs
+    assert isinstance(folded, Assignment) and isinstance(folded.rvalue, Constant)
+    assert (folded.rvalue.value, str(folded.rvalue.type)) == (3, "uint8")
+    assert folded.rvalue.original_value == "1 + 2"
 
 
 def test_literals_take_their_target_type(contract: Contract) -> None:

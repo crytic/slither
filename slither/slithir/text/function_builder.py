@@ -239,12 +239,14 @@ class FunctionBodyBuilder:
 
     def _constant(self, syntax: ConstantSyntax) -> Constant:
         constant_type = ElementaryType(syntax.type_name)
-        if syntax.original is not None:
+        literal = str(syntax.value)
+        if isinstance(syntax.value, bool):
+            literal = "true" if syntax.value else "false"
+        if syntax.original is not None and syntax.subdenomination is not None:
             constant = Constant(syntax.original, constant_type, syntax.subdenomination)
-        elif isinstance(syntax.value, bool):
-            constant = Constant("true" if syntax.value else "false", constant_type)
         else:
-            constant = Constant(str(syntax.value), constant_type)
+            # The original text can be a folded expression (1 + 2): it is kept as written
+            constant = Constant(literal, constant_type, original_value=syntax.original)
         if constant.value != syntax.value:
             raise IRTextBuildError(
                 f"constant {syntax.value} does not match its literal", syntax.line
