@@ -1,5 +1,6 @@
 import logging
 from dataclasses import replace
+from functools import partial
 import re
 from typing import TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
@@ -102,33 +103,50 @@ def with_base_constructor_calls(
     The base constructor calls are sorted like the bases in the linearization (most derived
     first): solc evaluates the arguments in that order, before any constructor runs.
     """
-    calls = [
-        _base_constructor_invocation(b)
-        for b in contract.base_contracts
-        if b.arguments is not None and len(b.arguments) > 0
-    ]
-    constructor = next((f for f in functions if _is_constructor(f, contract)), None)
+    calls = _inheritance_list_calls(contract)
+    constructor = _find_constructor(contract, functions)
     if not calls and constructor is None:
         return functions
     if constructor is None:
         constructor = _implicit_constructor(contract, calls[0].src)
         functions = [*functions, constructor]
-    order = contract.linearized_base_contracts
+    updated = _add_base_constructor_calls(constructor, calls, contract.linearized_base_contracts)
+    return [updated if f is constructor else f for f in functions]
 
-    def position(invocation: n.ModifierInvocation) -> int:
-        referenced = invocation.modifier_name.referenced_declaration
-        if referenced is None or referenced not in order:
-            return -1
-        return order.index(referenced)
 
+def _inheritance_list_calls(contract: n.ContractDefinition) -> list[n.ModifierInvocation]:
+    return [
+        _base_constructor_invocation(b)
+        for b in contract.base_contracts
+        if b.arguments is not None and len(b.arguments) > 0
+    ]
+
+
+def _find_constructor(
+    contract: n.ContractDefinition, functions: list[n.FunctionDefinition]
+) -> n.FunctionDefinition | None:
+    return next((f for f in functions if _is_constructor(f, contract)), None)
+
+
+def _linearization_position(invocation: n.ModifierInvocation, order: list[int]) -> int:
+    """Position of the invoked base contract in the linearization, -1 for a modifier"""
+    referenced = invocation.modifier_name.referenced_declaration
+    if referenced is None or referenced not in order:
+        return -1
+    return order.index(referenced)
+
+
+def _add_base_constructor_calls(
+    constructor: n.FunctionDefinition, calls: list[n.ModifierInvocation], order: list[int]
+) -> n.FunctionDefinition:
+    position = partial(_linearization_position, order=order)
     bases = [m for m in constructor.modifiers if position(m) > 0]
     # Before 0.5 a base can get arguments twice: solc uses the constructor's
     given = {position(m) for m in bases}
     bases += [call for call in calls if position(call) not in given]
     modifiers = [m for m in constructor.modifiers if position(m) <= 0]
     # Modifiers first: each base constructor call is inserted before them in the CFG
-    updated = replace(constructor, modifiers=modifiers + sorted(bases, key=position))
-    return [updated if f is constructor else f for f in functions]
+    return replace(constructor, modifiers=modifiers + sorted(bases, key=position))
 
 
 class ContractSolc(CallerContextExpression):
@@ -138,8 +156,6 @@ class ContractSolc(CallerContextExpression):
         contract: Contract,
         data: n.ContractDefinition,
     ) -> None:
-        # assert slitherSolc.solc_version.startswith('0.4')
-
         self._contract = contract
         self._slither_parser = slither_parser
         self._data = data
@@ -389,18 +405,21 @@ class ContractSolc(CallerContextExpression):
             )
 
         for varNotParsed in self._variablesNotParsed:
-            var = StateVariable()
-            var.set_offset(varNotParsed.src, self._contract.compilation_unit)
-            var.set_contract(self._contract)
+            self._parse_state_variable(varNotParsed)
 
-            var_parser = StateVariableSolc(var, varNotParsed)
-            self._variables_parser.append(var_parser)
+    def _parse_state_variable(self, variable_data: n.VariableDeclaration) -> None:
+        var = StateVariable()
+        var.set_offset(variable_data.src, self._contract.compilation_unit)
+        var.set_contract(self._contract)
 
-            assert var.name is not None and var.name != ""
-            if var_parser.reference_id is not None:
-                self._contract.state_variables_by_ref_id[var_parser.reference_id] = var
-            self._contract.variables_as_dict[var.name] = var
-            self._contract.add_state_variables_ordered([var])
+        var_parser = StateVariableSolc(var, variable_data)
+        self._variables_parser.append(var_parser)
+
+        assert var.name is not None and var.name != ""
+        if var_parser.reference_id is not None:
+            self._contract.state_variables_by_ref_id[var_parser.reference_id] = var
+        self._contract.variables_as_dict[var.name] = var
+        self._contract.add_state_variables_ordered([var])
 
     def _parse_modifier(self, modifier_data: n.ModifierDefinition) -> None:
         modif = Modifier(self._contract.compilation_unit)
