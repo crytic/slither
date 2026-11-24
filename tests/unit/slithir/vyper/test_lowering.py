@@ -483,3 +483,21 @@ def f(c: bool, x: uint256) -> int128:
         inner = [n for n in branching if n.fathers and n.fathers[0].type == NodeType.IF]
         assert len(inner) == 2
         assert inner[0].sons == inner[1].sons and len(inner[0].sons) == 2
+
+
+def test_membership_evaluates_the_value_once(slither_from_vyper_source: VyperSource) -> None:
+    source = """
+n: uint256
+
+@internal
+def h() -> uint256:
+    self.n += 1
+    return self.n
+
+@external
+def f() -> bool:
+    return self.h() in [1, 2, 3]
+"""
+    with slither_from_vyper_source(source) as sl:
+        calls = [ir for ir in _irs(_function(sl, "f()")) if isinstance(ir, InternalCall)]
+        assert len(calls) == 1

@@ -147,6 +147,10 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return interp.constant_of(frame.instance, frame.message, var)
     if isinstance(var, SolidityVariableComposed | SolidityVariable):
         return environment(interp, frame, var.name)
+    if isinstance(var, list) and var:
+        # An array literal passed to a call (Vyper's ``x in [a, b]``)
+        items = [read_variable(interp, frame, item) for item in var]
+        return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
 
 

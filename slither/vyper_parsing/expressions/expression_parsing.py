@@ -23,6 +23,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.declarations.structure import Structure
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
+from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.conditional_expression import ConditionalExpression
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
@@ -406,6 +407,14 @@ def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
 
     element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
     chain_op = BinaryOperationType.ANDAND if negated else BinaryOperationType.OROR
+    if isinstance(node.right, (Tuple, VyList)) and not cannot_revert(node.left):
+        # The value is evaluated once (a chain of comparisons would evaluate it again)
+        contained = CallExpression(
+            builtin("vyper.contains()", [ElementaryType("bool")]),
+            [parse_expression(node.right, ctx), lhs],
+            "bool",
+        )
+        return UnaryOperation(contained, UnaryOperationType.BANG) if negated else contained
     if isinstance(node.right, (Tuple, VyList)):
         # Like ``x == a or x == b``, the elements after the first match are not evaluated
         operands = [
@@ -421,8 +430,6 @@ def _membership(node: Compare, ctx: ExpressionContext) -> Expression:
         elements = [IndexAccess(rhs, uint_literal(i)) for i in range(length)]
         return _chain([BinaryOperation(lhs, e, element_op) for e in elements], chain_op)
     contains = builtin("vyper.contains()", [ElementaryType("bool")])
-    from slither.core.expressions.call_expression import CallExpression
-
     found: Expression = CallExpression(contains, [rhs, lhs], "bool")
     if negated:
         found = UnaryOperation(found, UnaryOperationType.BANG)
