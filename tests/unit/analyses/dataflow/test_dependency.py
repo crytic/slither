@@ -313,3 +313,23 @@ def test_store_through_returned_storage_pointer(slither_from_solidity_source) ->
             value = function.parameters[0]
             assert is_dependent(st, value, contract)
             assert is_dependent(out, value, contract)
+
+
+REASSIGNED_PARAMETER = """
+contract Q {
+    struct S { uint x; }
+    uint out;
+    function h(S memory p) internal pure returns (uint r) { r = p.x; p = S(0); }
+    function run(uint a) public { S memory s = S(a); out = h(s); }
+}
+"""
+
+
+def test_read_through_reassigned_memory_parameter(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(REASSIGNED_PARAMETER) as slither:
+        contract = slither.get_contract_from_name("Q")[0]
+        out = contract.get_state_variable_from_name("out")
+        run = contract.get_function_from_signature("run(uint256)")
+        assert out is not None and run is not None
+        assert is_dependent(out, run.parameters[0], run)
+        assert is_dependent(out, run.parameters[0], contract)

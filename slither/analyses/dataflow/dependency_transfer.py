@@ -382,9 +382,10 @@ class FunctionDependency:
                 return known
             targets = [t.non_ssa_version for t in var.refers_to if isinstance(t, StateIRVariable)]
             return tuple(AccessPath(StateRoot(t), (), True) for t in targets)
-        if root not in self.untracked:
-            return (AccessPath(LocalRoot(root)),)
-        return ()
+        # A reassigned parameter aliases the caller's argument before the new value
+        if root in self.untracked or root in self.function.parameters:
+            return ()
+        return (AccessPath(LocalRoot(root)),)
 
     # endregion
     # region transfers
