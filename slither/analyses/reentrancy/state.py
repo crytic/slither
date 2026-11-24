@@ -99,7 +99,6 @@ class CallFlags:
 class CallInfo:
     flags: CallFlags
     reads_before: frozenset[Access]
-    writes_before: frozenset[Access]
     facts_at: Facts
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
@@ -109,7 +108,6 @@ class CallInfo:
         return CallInfo(
             self.flags,
             self.reads_before | other.reads_before,
-            self.writes_before | other.writes_before,
             meet_facts(self.facts_at, other.facts_at),
             self.active_before | other.active_before,
             self.depends | other.depends,
@@ -259,7 +257,7 @@ class EffectState(Domain):
         self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
     ) -> None:
         depends = depends | self.conditions
-        info = CallInfo(flags, self.reads, self.writes, dict(self.facts), self.active, depends)
+        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends)
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
@@ -309,7 +307,6 @@ class EffectState(Domain):
         appended = CallInfo(
             info.flags,
             self.reads | frozenset(access(a) for a in info.reads_before),
-            self.writes | frozenset(access(a) for a in info.writes_before),
             dict(info.facts_at),
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
