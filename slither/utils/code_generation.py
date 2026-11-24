@@ -1,4 +1,5 @@
 # Functions for generating Solidity code
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from slither.utils.type import (
@@ -58,45 +59,8 @@ def generate_interface(
         for enum in contract.enums:
             interface += f"    enum {enum.name} {{ {', '.join(enum.values)} }}\n"
     if include_structs:
-        # Include structures defined in this contract and at the top level
-        structs: list[Structure] = [
-            *contract.structures,
-            *contract.compilation_unit.structures_top_level,
-        ]
-        # Function signatures may reference other structures as well
-        # Include structures defined in libraries used for them
-        for _for in contract.using_for:
-            if (
-                isinstance(_for, UserDefinedType)
-                and isinstance(_for.type, StructureContract)
-                and _for.type not in structs
-            ):
-                structs.append(_for.type)
-        # Include any other structures used as function arguments/returns
-        for func in contract.functions_entry_points:
-            for arg in func.parameters + func.returns:
-                _type = arg.type
-                if isinstance(_type, ArrayType):
-                    _type = _type.type
-                while isinstance(_type, MappingType):
-                    _type = _type.type_to
-                if isinstance(_type, UserDefinedType):
-                    _type = _type.type
-                if isinstance(_type, Structure) and _type not in structs:
-                    structs.append(_type)
-        for struct in structs:
-            interface += generate_struct_interface_str(struct, indent=4)
-            for elem in struct.elems_ordered:
-                if (
-                    isinstance(elem.type, UserDefinedType)
-                    and isinstance(elem.type.type, StructureContract)
-                    and elem.type.type not in structs
-                ):
-                    structs.append(elem.type.type)
+        interface += _generate_interface_structs(contract)
     for var in contract.state_variables_entry_points:
-        # if any(func.name == var.name for func in contract.functions_entry_points):
-        #     # ignore public variables that override a public function
-        #     continue
         var_sig = generate_interface_variable_signature(var, unroll_structs)
         if var_sig is not None and var_sig != "":
             interface += f"    function {var_sig};\n"
@@ -149,6 +113,69 @@ def generate_interface_variable_signature(
             ret = "address"
         returns.append(ret)
     return f"{var.name}({','.join(params)}) external returns ({', '.join(returns)})"
+
+
+def _append_new_structures(
+    structs: list[Structure], candidates: Iterable[Structure | None]
+) -> None:
+    for candidate in candidates:
+        if candidate is not None and candidate not in structs:
+            structs.append(candidate)
+
+
+def _parameter_structure(parameter_type: object) -> Structure | None:
+    """Structure used by a parameter of this type (through arrays and mapping values)"""
+    if isinstance(parameter_type, ArrayType):
+        parameter_type = parameter_type.type
+    while isinstance(parameter_type, MappingType):
+        parameter_type = parameter_type.type_to
+    if isinstance(parameter_type, UserDefinedType) and isinstance(parameter_type.type, Structure):
+        return parameter_type.type
+    return None
+
+
+def _structs_definitions(structs: list[Structure]) -> str:
+    """Definitions of the structures, adding the contract structures their fields use"""
+    interface = ""
+    for struct in structs:
+        interface += generate_struct_interface_str(struct, indent=4)
+        _append_new_structures(
+            structs,
+            [
+                elem.type.type
+                for elem in struct.elems_ordered
+                if isinstance(elem.type, UserDefinedType)
+                and isinstance(elem.type.type, StructureContract)
+            ],
+        )
+    return interface
+
+
+def _generate_interface_structs(contract: "Contract") -> str:
+    """Struct definitions an interface of the contract needs"""
+    # Include structures defined in this contract and at the top level
+    structs: list[Structure] = [
+        *contract.structures,
+        *contract.compilation_unit.structures_top_level,
+    ]
+    # Function signatures may reference other structures as well
+    # Include structures defined in libraries used for them
+    library_structs = [
+        _for.type
+        for _for in contract.using_for
+        if isinstance(_for, UserDefinedType) and isinstance(_for.type, StructureContract)
+    ]
+    _append_new_structures(structs, library_structs)
+    # Include any other structures used as function arguments/returns
+    _append_new_structures(
+        structs,
+        [
+            _parameter_structure(arg.type)
+            for func in contract.functions_entry_points
+            for arg in func.parameters + func.returns
+        ],
+    )
+    return _structs_definitions(structs)
 
 
 def generate_interface_function_signature(
