@@ -838,13 +838,13 @@ def _add_json_results(
     results_printers: list[JsonDict],
 ) -> None:
     """Add the results of the --json-types selected by the user to the JSON output"""
-    # Add our compilation information to JSON
+    # Add our compilation information to JSON (SlithIR text is loaded without compilation)
     if "compilations" in args.json_types:
-        compilation_results = []
-        for slither_instance in slither_instances:
-            assert slither_instance.crytic_compile
-            compilation_results.append(generate_standard_export(slither_instance.crytic_compile))
-        json_results["compilations"] = compilation_results
+        json_results["compilations"] = [
+            generate_standard_export(slither_instance.crytic_compile)
+            for slither_instance in slither_instances
+            if slither_instance.crytic_compile is not None
+        ]
 
     # Add our detector results to JSON if desired.
     if results_detectors and "detectors" in args.json_types:
