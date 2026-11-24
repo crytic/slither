@@ -117,6 +117,34 @@ def test_ecrecover_result_merged_at_a_join(slither_from_solidity_source) -> None
     assert "without a zero check" in descriptions[0]
 
 
+ECRECOVER_LIBRARY = """
+pragma solidity 0.8.30;
+library SigLib {
+    function recover(bytes32 d, uint8 v, bytes32 r, bytes32 s) internal pure returns (address) {
+        return ecrecover(d, v, r, s);
+    }
+}
+contract L {
+    using SigLib for bytes32;
+    address owner;
+    function viaLibrary(bytes32 d, uint8 v, bytes32 r, bytes32 s) external view returns (bool) {
+        return SigLib.recover(d, v, r, s) == owner;
+    }
+    function viaUsingFor(bytes32 d, uint8 v, bytes32 r, bytes32 s) external view returns (bool) {
+        return d.recover(v, r, s) == owner;
+    }
+}
+"""
+
+
+def test_ecrecover_library_wrapper(slither_from_solidity_source) -> None:
+    """A library function returning the recovered address is a wrapper like an internal one."""
+    with slither_from_solidity_source(ECRECOVER_LIBRARY, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    reported = sorted(d.split("(")[0] for d in descriptions)
+    assert reported == ["L.viaLibrary", "L.viaUsingFor"]
+
+
 UNINITIALIZED_FIELDS = """
 pragma solidity 0.8.30;
 contract U {

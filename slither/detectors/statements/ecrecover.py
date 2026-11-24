@@ -33,6 +33,7 @@ from slither.slithir.operations import (
     EventCall,
     Index,
     InternalCall,
+    LibraryCall,
     Member,
     OperationWithLValue,
     Phi,
@@ -68,7 +69,7 @@ class _Recovered:
         return self._copies(function, found)
 
     def _wrapper_call(self, ir: Operation) -> bool:
-        callee = ir.function if isinstance(ir, InternalCall) else None
+        callee = ir.function if isinstance(ir, (InternalCall, LibraryCall)) else None
         return isinstance(callee, Function) and self.returns_recovered(callee)
 
     def returns_recovered(self, function: Function) -> bool:
