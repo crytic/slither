@@ -282,6 +282,34 @@ def _parse_binary(node: BinOp, ctx: ExpressionContext) -> Expression:
     return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op))
 
 
+# Builtins that neither revert nor have side effects
+_SAFE_BUILTINS = (
+    "empty",
+    "len",
+    "min",
+    "max",
+    "min_value",
+    "max_value",
+    "epsilon",
+    "keccak256",
+    "sha256",
+    "concat",
+    "method_id",
+    "abi_encode",
+    "unsafe_add",
+    "unsafe_sub",
+    "unsafe_mul",
+    "unsafe_div",
+)
+
+
+def _call_cannot_revert(node: Call) -> bool:
+    if not isinstance(node.func, Name) or node.func.id not in _SAFE_BUILTINS:
+        return False
+    # Type arguments (``empty(uint256)``) are names
+    return all(cannot_revert(a) for a in node.args)
+
+
 def _subscript_cannot_revert(node: Subscript) -> bool:
     # Reading a HashMap never reverts, indexing an array past its length does
     is_mapping = node.value.vy_type is not None and node.value.vy_type.typeclass == "hashmap"
@@ -303,6 +331,7 @@ _CANNOT_REVERT: dict[type[ASTNode], Callable[[Any], bool]] = {
     BoolOp: lambda n: all(cannot_revert(x) for x in n.values),
     UnaryOp: lambda n: n.op == "!" and cannot_revert(n.operand),
     Subscript: _subscript_cannot_revert,
+    Call: _call_cannot_revert,
 }
 
 
@@ -317,19 +346,23 @@ def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
     ``and`` and ``or`` short-circuit: when the right operand can revert or has side effects,
     it is lowered to a conditional (split into branches), ``b if a else False`` for ``a and b``.
     """
+    # Folded from the right (``a or (b or c)``): once an operand needs branches, the
+    # operands after it are only evaluated in the branch that needs them
     is_and = node.op == "&&"
     operator = BinaryOperationType.get_type(node.op)
-    result = parse_expression(node.values[0], ctx)
-    for value in node.values[1:]:
-        right = parse_expression(value, ctx)
-        if cannot_revert(value):
-            result = BinaryOperation(result, right, operator)
+    result = parse_expression(node.values[-1], ctx)
+    right_is_safe = cannot_revert(node.values[-1])
+    for value in reversed(node.values[:-1]):
+        left = parse_expression(value, ctx)
+        if right_is_safe:
+            result = BinaryOperation(left, result, operator)
         else:
             constant = Literal("false" if is_and else "true", ElementaryType("bool"))
             constant.set_offset(value.src, ctx.compilation_unit)
-            then, otherwise = (right, constant) if is_and else (constant, right)
-            result = ConditionalExpression(result, then, otherwise)
+            then, otherwise = (result, constant) if is_and else (constant, result)
+            result = ConditionalExpression(left, then, otherwise)
         result.set_offset(node.src, ctx.compilation_unit)
+        right_is_safe = right_is_safe and cannot_revert(value)
     return result
 
 

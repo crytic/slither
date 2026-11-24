@@ -335,6 +335,27 @@ def test_module_internal_call(modules: Slither) -> None:
     assert [v.canonical_name for v in call.function.state_variables_written] == ["lib.counter"]
 
 
+def test_detectors_semantics(slither_from_vyper_source: VyperSource) -> None:
+    from slither.detectors.shadowing.local import LocalShadowing
+    from slither.detectors.variables.unused_state_variables import UnusedStateVars
+
+    source = """
+BOUND: constant(uint256) = 4
+owner: address
+
+@external
+def f(owner: address, xs: DynArray[uint256, BOUND]) -> uint256:
+    self.owner = owner
+    return len(xs)
+"""
+    with slither_from_vyper_source(source) as sl:
+        sl.register_detector(UnusedStateVars)
+        sl.register_detector(LocalShadowing)
+        results = [r for detector in sl.run_detectors() for r in detector]
+        # BOUND is used as the bound of the DynArray; a local cannot shadow self.owner
+        assert results == []
+
+
 def test_conditions(slither_from_vyper_source: VyperSource) -> None:
     source = """
 @external

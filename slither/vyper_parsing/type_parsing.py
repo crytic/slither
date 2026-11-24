@@ -95,7 +95,10 @@ def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
         first, second = annotation.slice.elements
         if base.id == "HashMap":
             return MappingType(parse_annotation(first, module), parse_annotation(second, module))
-        return BoundedArrayType(parse_annotation(first, module), _constant_length(second, module))
+        bound = None if isinstance(second, Int) else _length_expression(second, module)
+        return BoundedArrayType(
+            parse_annotation(first, module), _constant_length(second, module), bound
+        )
     element = parse_annotation(base, module)
     return ArrayType(element, _length_expression(annotation.slice, module))
 
@@ -187,6 +190,10 @@ def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     if typeclass == "interface":
         decl = vy_type.decl
         contract = module.unit.contract_from_decl(decl) if decl is not None else None
+        if contract is None:
+            # Interfaces bundled with the compiler are named by their path
+            interface = module.unit.module_from_path(vy_type.name)
+            contract = interface.underlying_contract if interface is not None else None
         return user_type(contract) if contract is not None else None
     if typeclass in ("struct", "flag"):
         declaration = module.find_type(vy_type.name) or module.unit.find_type_anywhere(vy_type.name)

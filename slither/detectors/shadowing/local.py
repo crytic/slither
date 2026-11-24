@@ -25,6 +25,9 @@ class LocalShadowing(AbstractDetector):
     HELP = "Local variables shadowing"
     IMPACT = DetectorClassification.LOW
     CONFIDENCE = DetectorClassification.HIGH
+    # Vyper accesses storage and module members through `self.x` and `module.x`, and rejects
+    # locals named like a constant or an immutable: a local cannot shadow them
+    LANGUAGE = "solidity"
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#local-variable-shadowing"
 

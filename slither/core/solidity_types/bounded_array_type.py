@@ -1,5 +1,6 @@
 from typing import Any
 
+from slither.core.expressions.expression import Expression
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.type import Type
 
@@ -10,15 +11,23 @@ class BoundedArrayType(ArrayType):
 
     It is a dynamic array (``length`` is None): its ABI type is ``T[]``. Appending past
     ``max_length`` elements, or indexing past the current length, reverts.
+    ``max_length_expression`` is the bound as written, such as a constant.
     """
 
-    def __init__(self, t: Type, max_length: int) -> None:
+    def __init__(
+        self, t: Type, max_length: int, max_length_expression: Expression | None = None
+    ) -> None:
         super().__init__(t, None)
         self._max_length = max_length
+        self._max_length_expression = max_length_expression
 
     @property
     def max_length(self) -> int:
         return self._max_length
+
+    @property
+    def max_length_expression(self) -> Expression | None:
+        return self._max_length_expression
 
     @property
     def storage_size(self) -> tuple[int, bool]:
