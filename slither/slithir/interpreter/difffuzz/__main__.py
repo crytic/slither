@@ -1,0 +1,81 @@
+"""Command line: python -m slither.slithir.interpreter.difffuzz {generate,files} ..."""
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from slither.slithir.interpreter.difffuzz.fuzz import report_json, run_file, run_generated
+from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
+from slither.slithir.interpreter.difffuzz.harness import ProgramReport
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Differentially test the SlithIR interpreter against solc bytecode in revm."
+    )
+    sub = parser.add_subparsers(dest="mode", required=True)
+    generate = sub.add_parser("generate", help="fuzz with generated programs")
+    generate.add_argument("--seed", type=int, default=0, help="first seed")
+    generate.add_argument("--count", type=int, default=20, help="number of programs")
+    generate.add_argument("--keep", type=Path, help="directory where programs are kept")
+    generate.add_argument(
+        "--short-circuit-side-effects",
+        action="store_true",
+        help="allow calls with side effects on the right of && and ||",
+    )
+    files = sub.add_parser("files", help="test the deployable contracts of Solidity files")
+    files.add_argument("paths", nargs="+", type=Path)
+    for sub_parser in (generate, files):
+        sub_parser.add_argument(
+            "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
+        )
+        sub_parser.add_argument("--txs", type=int, default=20, help="transactions per contract")
+        sub_parser.add_argument("--json", action="store_true", help="print JSON lines")
+        sub_parser.add_argument(
+            "--trace",
+            action="store_true",
+            help="trace the EVM to also compare every slot it wrote (slow)",
+        )
+        sub_parser.add_argument(
+            "--via-ir",
+            action="store_true",
+            help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
+        )
+    return parser
+
+
+def _print(report: ProgramReport, label: str, as_json: bool) -> None:
+    if as_json:
+        data = report_json(report)
+        data["label"] = label
+        print(json.dumps(data))
+        return
+    print(f"{label} {report.contract}: {report.status} {report.reason}")
+    for mismatch in report.mismatches:
+        print(f"    {mismatch}")
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    statuses: Counter[str] = Counter()
+    if args.mode == "generate":
+        options = GeneratorOptions(side_effects_in_short_circuit=args.short_circuit_side_effects)
+        for seed in range(args.seed, args.seed + args.count):
+            report, _ = run_generated(
+                seed, args.solc, args.txs, options, args.keep, args.trace, args.via_ir
+            )
+            statuses[report.status] += 1
+            _print(report, f"seed {seed}", args.json)
+    else:
+        for path in args.paths:
+            for report in run_file(path, args.solc, 0, args.txs, args.trace, args.via_ir):
+                statuses[report.status] += 1
+                _print(report, str(path), args.json)
+    print(json.dumps({"summary": dict(statuses)}), file=sys.stderr)
+    return 1 if statuses["mismatch"] or statuses["interpreter-error"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

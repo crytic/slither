@@ -57,6 +57,7 @@ test = [
     "coverage[toml]",
     "filelock",
     "pytest-insta",
+    "pyrevm",
 ]
 doc = [
     "pdoc",
