@@ -287,3 +287,20 @@ def test_tuple_string_literal_with_commas_is_not_a_hole() -> None:
     attributes: JsonDict = {"type": 'tuple(literal_string "a,,b",uint256)'}
     components = _tuple(attributes, [literal, _identifier("c")]).components
     assert [type(c) for c in components] == [n.Literal, n.Identifier]
+
+
+def _range(src: str, children: list[JsonDict]) -> n.IndexRangeAccess:
+    raw: JsonDict = {"name": "IndexRangeAccess", "src": src, "id": 8, "children": children}
+    expression = convert_expression(raw)
+    assert isinstance(expression, n.IndexRangeAccess)
+    return expression
+
+
+def test_index_range_bound_without_hints_is_on_the_side_of_the_colon() -> None:
+    # solc 0.7 does not report the null bound: "x[:4]" and "x[4:]"
+    end_only = _range("65:5:0", [_identifier("x", "65:1:0"), _identifier("e", "68:1:0")])
+    assert end_only.start_expression is None
+    assert end_only.end_expression is not None
+    start_only = _range("80:5:0", [_identifier("x", "80:1:0"), _identifier("s", "82:1:0")])
+    assert start_only.start_expression is not None
+    assert start_only.end_expression is None

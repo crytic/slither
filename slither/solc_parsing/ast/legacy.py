@@ -336,13 +336,27 @@ def _index_access(raw: JsonDict) -> n.IndexAccess:
     )
 
 
-def _index_range_access(raw: JsonDict) -> n.IndexRangeAccess:
-    children = _children(raw)[1:]
-    start: JsonDict | None = children[0] if children else None
-    end: JsonDict | None = children[1] if len(children) > 1 else None
+def _index_range_bounds(raw: JsonDict) -> tuple[JsonDict | None, JsonDict | None]:
+    """
+    The start and end of "x[start:end]", the children after the base that are present. When only
+    one is, the null hint tells which, or without hints (solc 0.7) the source location: the colon
+    is between the bound and the bracket farther from it.
+    """
+    base, *bounds = _children(raw)
+    if len(bounds) != 1:
+        return (bounds[0], bounds[1]) if bounds else (None, None)
+    bound = bounds[0]
     attributes = _attributes(raw)
-    if len(children) == 1 and "startExpression" in attributes and not attributes["startExpression"]:
-        start, end = None, children[0]
+    if _is_null_hint(attributes, "startExpression") or _is_null_hint(attributes, "endExpression"):
+        return (None, bound) if _is_null_hint(attributes, "startExpression") else (bound, None)
+    bound_start, bound_end = _src_range(bound)
+    after_open_bracket = bound_start - (_src_range(base)[1] + 1)
+    before_close_bracket = _src_range(raw)[1] - 1 - bound_end
+    return (None, bound) if after_open_bracket > before_close_bracket else (bound, None)
+
+
+def _index_range_access(raw: JsonDict) -> n.IndexRangeAccess:
+    start, end = _index_range_bounds(raw)
     return n.IndexRangeAccess(
         src=_src(raw),
         id=opt_int(raw, "id"),
