@@ -2,8 +2,9 @@
 
 from slither import Slither
 from slither.core.declarations import Function
-from slither.slithir.operations import Phi, PhiCallback
+from slither.slithir.operations import Delete, Member, Phi, PhiCallback
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
+from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
 
 def _function(slither: Slither, signature: str) -> Function:
@@ -42,3 +43,40 @@ def test_store_merges_the_version_left_by_a_call_in_the_index(
         [callback] = [ir for node in f.nodes for ir in node.irs_ssa if isinstance(ir, PhiCallback)]
         [store_phi] = [phi for phi in _phis_defining(f, "s") if phi.node is callback.node]
         assert store_phi.rvalues == [callback.lvalue]
+
+
+def test_delete_through_storage_pointer_updates_the_pointed_state(
+    slither_from_solidity_source,
+) -> None:
+    """delete p.arr keeps what p points to, and versions the state p points to"""
+    source = """
+    contract C {
+        struct S { uint x; uint[] arr; }
+        S a;
+        function f(uint v) public returns (uint) {
+            S storage p = a;
+            delete p.arr;
+            p.x = v;
+            return a.x;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        f = _function(slither, "f(uint256)")
+        assert verify_function_ssa(f) == []
+        [delete] = [ir for node in f.nodes for ir in node.irs_ssa if isinstance(ir, Delete)]
+        pointer = delete.lvalue
+        assert isinstance(pointer, LocalIRVariable)
+        assert {str(v.name) for v in pointer.refers_to} == {"a"}
+        # Weak updates of a through p: by the delete, then by the store p.x = v
+        by_delete, by_store = [
+            phi
+            for phi in _phis_defining(f, "a")
+            if any(isinstance(v, LocalIRVariable) for v in phi.rvalues)
+        ]
+        assert by_delete.node is delete.node
+        assert by_delete.rvalues[1] is pointer
+        assert by_store.rvalues[0] is by_delete.lvalue
+        [read] = [ir for ir in f.nodes[-1].irs_ssa if isinstance(ir, Member)]
+        assert isinstance(read.variable_left, StateIRVariable)
+        assert read.variable_left is by_store.lvalue

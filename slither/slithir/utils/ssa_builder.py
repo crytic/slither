@@ -38,6 +38,7 @@ from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.operations import (
     Assignment,
     BlockArgumentPhi,
+    Delete,
     HighLevelCall,
     Index,
     InternalCall,
@@ -110,6 +111,17 @@ def is_store(ir: Operation) -> bool:
         return False
     lvalue = ir.lvalue
     return isinstance(lvalue, ReferenceVariable) and lvalue.points_to is not None
+
+
+def deletes_through_pointer(ir: Operation) -> bool:
+    """True if ir is delete p.f (or delete p[i]) with p a storage pointer: it changes p's pointee
+
+    The IR defines a version of the pointer p, which keeps pointing to the same storage.
+    """
+    if not isinstance(ir, Delete):
+        return False
+    lvalue = ir.lvalue
+    return isinstance(lvalue, LocalVariable) and lvalue.is_storage
 
 
 def may_modify_state(ir: Operation) -> bool:
@@ -392,6 +404,8 @@ class SSABuilder:
         if not isinstance(ir, OperationWithLValue) or is_store(ir):
             return
         lvalue = ir.lvalue
+        if deletes_through_pointer(ir):
+            return
         if isinstance(lvalue, LocalVariable) and lvalue.is_storage:
             targets = _EMPTY
             if isinstance(ir, Assignment):
@@ -445,16 +459,30 @@ class SSABuilder:
         if not is_store(ir):
             family = self._family(lvalue)
             is_variable = isinstance(lvalue, (LocalVariable, StateVariable))
-            return [("kill", family, position)] if is_variable and family is not None else []
+            if not is_variable or family is None:
+                return []
+            if deletes_through_pointer(ir):
+                assert isinstance(lvalue, LocalVariable)
+                return [
+                    ("kill", family, position),
+                    *self._alias_events(node, position, lvalue, aliases),
+                ]
+            return [("kill", family, position)]
         assert isinstance(lvalue, ReferenceVariable)
         origin = lvalue.points_to_origin
         family = self._family(origin)
         events: list[Event] = [] if family is None else [("weak", family, position)]
         if isinstance(origin, LocalVariable) and origin.is_storage:
-            targets = aliases.get(local_key(origin), _EMPTY)
-            self._store_aliases[(node, position)] = targets
-            events += [("weak", target, position) for target in sorted(targets, key=self._rank)]
+            events += self._alias_events(node, position, origin, aliases)
         return events
+
+    def _alias_events(
+        self, node: Node, position: int, pointer: LocalVariable, aliases: AliasState
+    ) -> list[Event]:
+        """Weak updates of what a storage pointer may point to, on a write through it"""
+        targets = aliases.get(local_key(pointer), _EMPTY)
+        self._store_aliases[(node, position)] = targets
+        return [("weak", target, position) for target in sorted(targets, key=self._rank)]
 
     def _rank(self, family: Family) -> int:
         self._register(family)
@@ -690,6 +718,8 @@ class SSABuilder:
             return [], []
         version = self._new_version(family, locals_, states)
         new_ir.lvalue = version
+        if deletes_through_pointer(new_ir):
+            return [], self._alias_phis(node, position, version, locals_, states)
         return [], []
 
     def _define_through_reference(
@@ -712,13 +742,25 @@ class SSABuilder:
         version = self._new_version(family, locals_, states)
         last.points_to = version
         before: list[Operation] = [_phi(version, node, [previous])]
-        after: list[Operation] = []
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
-            for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
-                previous = self._current(target, locals_, states)
-                updated = self._new_version(target, locals_, states)
-                after.append(_phi(updated, node, [previous, version]))
-        return before, after
+            return before, self._alias_phis(node, position, version, locals_, states)
+        return before, []
+
+    def _alias_phis(
+        self,
+        node: Node,
+        position: int,
+        pointer: SSAVariable,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> list[Operation]:
+        """New versions of what a storage pointer may point to, after a write through it"""
+        phis: list[Operation] = []
+        for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
+            previous = self._current(target, locals_, states)
+            updated = self._new_version(target, locals_, states)
+            phis.append(_phi(updated, node, [previous, pointer]))
+        return phis
 
     # endregion
 
@@ -752,6 +794,9 @@ def _pointer_sources(ir: Operation) -> list[object] | None:
         return list(ir.rvalues)
     if isinstance(ir, Assignment):
         return [ir.rvalue]
+    if deletes_through_pointer(ir):
+        assert isinstance(ir, Delete)
+        return [ir.variable]
     return None
 
 
