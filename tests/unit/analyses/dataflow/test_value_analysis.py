@@ -29,6 +29,13 @@ contract V {
         return countdown(n - 1);
     }
     function recursion(uint n) public returns (uint) { return countdown(n); }
+    function dynamicTypes(bytes memory data, string memory text) public pure returns (uint) {
+        bytes memory copy = data;
+        string memory label = text;
+        uint256 size = copy.length;
+        require(size > 0 && bytes(label).length != 0);
+        return size;
+    }
 }
 """
 
@@ -83,3 +90,12 @@ def test_recursive_summary(slither_from_solidity_source) -> None:
         driver = ValueDriver()
         value = _returned(driver, contract.get_function_from_signature("recursion(uint256)"))
         assert value is not None and value.singleton == 0
+
+
+def test_dynamic_types_are_unbounded(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(SOURCE) as slither:
+        contract = slither.get_contract_from_name("V")[0]
+        driver = ValueDriver()
+        function = contract.get_function_from_signature("dynamicTypes(bytes,string)")
+        value = _returned(driver, function)
+        assert value is not None and value.nullness is Nullness.NONZERO

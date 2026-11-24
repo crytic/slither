@@ -444,14 +444,19 @@ def _fit(ir: Binary, value: AbstractValue) -> AbstractValue:
 
 
 def _type_bounds(type_: object) -> tuple[int, int] | None:
-    if not isinstance(type_, ElementaryType) or type_.size is None:
+    """Range of an integer or address type (None for every other type)."""
+    if not isinstance(type_, ElementaryType):
         return None
-    bits = type_.size
-    if type_.name.startswith("uint") or type_.name == "address":
-        return 0, (1 << bits) - 1
-    if type_.name.startswith("int"):
+    name = type_.name
+    if name == "address":
+        return 0, (1 << 160) - 1
+    signed = name.startswith("int")
+    if not (signed or name.startswith("uint")):
+        return None
+    bits = type_.size or 256
+    if signed:
         return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-    return None
+    return 0, (1 << bits) - 1
 
 
 def _constant(var: Constant) -> AbstractValue:
