@@ -1,9 +1,12 @@
 import re
 import logging
+from typing import Any
 
 from collections.abc import Callable, Sequence
 
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
+from slither.core.solidity_types.type import Type
 from slither.core.variables import Variable
 from slither.slithir.operations import (
     Send,
@@ -27,7 +30,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("Slither.Format")
 
 
-def custom_format(compilation_unit: SlitherCompilationUnit, result: dict) -> None:
+def custom_format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
     elements = result["elements"]
     for element in elements:
         target = element["additional_fields"]["target"]
@@ -135,10 +138,14 @@ def _name_already_use(slither: SlitherCompilationUnit, name: str) -> bool:
             all_names = all_names.union({st.name for st in contract.structures})
             all_names = all_names.union({f.name for f in contract.functions_and_modifiers})
             all_names = all_names.union({e.name for e in contract.enums})
-            all_names = all_names.union({s.name for s in contract.state_variables if s.name})
+            all_names = all_names.union(
+                {s.name for s in contract.state_variables if s.name is not None and s.name != ""}
+            )
 
             for function in contract.functions:
-                all_names = all_names.union({v.name for v in function.variables if v.name})
+                all_names = all_names.union(
+                    {v.name for v in function.variables if v.name is not None and v.name != ""}
+                )
 
         slither.context[KEY] = all_names
     return name in slither.context[KEY]
@@ -173,9 +180,11 @@ def _convert_mixedCase(original_name: str | bytes, compilation_unit: SlitherComp
 
     name = name[0].lower() + name[1:]
     if _name_already_use(compilation_unit, name):
-        raise FormatImpossible(f"{original_name} cannot be converted to {name} (already used)")  # type: ignore
+        raise FormatImpossible(f"{original_name!s} cannot be converted to {name} (already used)")
     if name in SOLIDITY_KEYWORDS:
-        raise FormatImpossible(f"{original_name} cannot be converted to {name} (Solidity keyword)")  # type: ignore
+        raise FormatImpossible(
+            f"{original_name!s} cannot be converted to {name} (Solidity keyword)"
+        )
     return name
 
 
@@ -189,7 +198,7 @@ def _convert_UPPER_CASE_WITH_UNDERSCORES(
     return name.upper()
 
 
-TARGET_TYPE = Contract | Variable | Function
+TARGET_TYPE = Contract | Variable | Function | Structure | Event | Enum
 CONVENTION_F_TYPE = Callable[[str, SlitherCompilationUnit], str]
 
 conventions: dict[str, CONVENTION_F_TYPE] = {
@@ -208,12 +217,24 @@ conventions: dict[str, CONVENTION_F_TYPE] = {
 
 
 def _get_from_contract(
-    compilation_unit: SlitherCompilationUnit, element: dict, name: str, getter: str
-) -> TARGET_TYPE:
+    compilation_unit: SlitherCompilationUnit, element: dict[str, Any], name: str, getter: str
+) -> TARGET_TYPE | None:
     scope = compilation_unit.get_scope(element["source_mapping"]["filename_absolute"])
     contract_name = element["type_specific_fields"]["parent"]["name"]
     contract = scope.get_contract_from_name(contract_name)
-    return getattr(contract, getter)(name)
+    if contract is None:
+        raise FormatError(f"Contract {contract_name} not found")
+    target = getattr(contract, getter)(name)
+    if target is None or isinstance(target, (Contract, Variable, Function, Structure, Event, Enum)):
+        return target
+    raise FormatError(f"Unexpected target {target} for {name}")
+
+
+def _source_mapping(obj: SourceMapping) -> Source:
+    source_mapping = obj.source_mapping
+    if source_mapping is None:
+        raise FormatError(f"No source mapping for {obj}")
+    return source_mapping
 
 
 # endregion
@@ -225,7 +246,10 @@ def _get_from_contract(
 
 
 def _patch(
-    compilation_unit: SlitherCompilationUnit, result: dict, element: dict, _target: str
+    compilation_unit: SlitherCompilationUnit,
+    result: dict[str, Any],
+    element: dict[str, Any],
+    _target: str,
 ) -> None:
     scope = compilation_unit.get_scope(element["source_mapping"]["filename_absolute"])
 
@@ -295,7 +319,7 @@ def _patch(
 
     elif _target == "enum":
         target = _get_from_contract(
-            compilation_unit, element, element["name"], "get_enum_from_canonical_name"
+            compilation_unit, element, element["name"], "get_enum_from_name"
         )
 
     else:
@@ -342,10 +366,10 @@ def _is_var_declaration(slither: SlitherCompilationUnit, filename: str, start: i
 
 def _explore_type(
     slither: SlitherCompilationUnit,
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
-    custom_type: type | list[type] | None,
+    custom_type: Type | list[Type] | Function | None,
     filename_source_code: str,
     start: int,
     end: int,
@@ -394,11 +418,16 @@ def _explore_type(
         # Ex: mapping (mapping (badName => uint) => uint)
 
         # Do the comparison twice, so we can factor together the re matching
-        # mapping can only have elementary type in type_from
-        if isinstance(custom_type.type_to, (UserDefinedType, MappingType)) or target in [
-            custom_type.type_from,
-            custom_type.type_to,
-        ]:
+        # type_from/type_to are types, while target is a declaration
+        type_from = custom_type.type_from
+        type_to = custom_type.type_to
+        type_from_is_target = isinstance(type_from, UserDefinedType) and type_from.type == target
+        type_to_is_target = isinstance(type_to, UserDefinedType) and type_to.type == target
+        if (
+            isinstance(type_to, (UserDefinedType, MappingType))
+            or type_from_is_target
+            or type_to_is_target
+        ):
             full_txt_start = start
             full_txt_end = end
             full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
@@ -407,8 +436,8 @@ def _explore_type(
             re_match = re.match(RE_MAPPING, full_txt)
             assert re_match
 
-            if custom_type.type_from == target:
-                old_str = custom_type.type_from.name
+            if isinstance(type_from, UserDefinedType) and type_from_is_target:
+                old_str = type_from.type.name
                 new_str = convert(old_str, slither)
 
                 loc_start = start + re_match.start(1)
@@ -416,8 +445,8 @@ def _explore_type(
 
                 create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
 
-            if custom_type.type_to == target:
-                old_str = custom_type.type_to.name
+            if isinstance(type_to, UserDefinedType) and type_to_is_target:
+                old_str = type_to.type.name
                 new_str = convert(old_str, slither)
 
                 loc_start = start + re_match.start(2)
@@ -443,16 +472,17 @@ def _explore_type(
 def _explore_variables_declaration(
     slither: SlitherCompilationUnit,
     variables: Sequence[Variable],
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
     patch_comment: bool = False,
 ) -> None:
     for variable in variables:
         # First explore the type of the variable
-        filename_source_code = variable.source_mapping.filename.absolute
-        full_txt_start = variable.source_mapping.start
-        full_txt_end = full_txt_start + variable.source_mapping.length
+        variable_source_mapping = _source_mapping(variable)
+        filename_source_code = variable_source_mapping.filename.absolute
+        full_txt_start = variable_source_mapping.start
+        full_txt_end = full_txt_start + variable_source_mapping.length
         full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
             full_txt_start:full_txt_end
         ]
@@ -465,7 +495,7 @@ def _explore_variables_declaration(
             variable.type,
             filename_source_code,
             full_txt_start,
-            variable.source_mapping.start + variable.source_mapping.length,
+            variable_source_mapping.start + variable_source_mapping.length,
         )
 
         # If the variable is the target
@@ -482,9 +512,10 @@ def _explore_variables_declaration(
 
             # Patch comment only makes sense for local variable declaration in the parameter list
             if patch_comment and isinstance(variable, LocalVariable):
-                if variable.source_mapping.lines:
+                if variable_source_mapping.lines:
                     func = variable.function
-                    end_line = func.source_mapping.lines[0]
+                    func_source_mapping = _source_mapping(func)
+                    end_line = func_source_mapping.lines[0]
                     if variable in func.parameters:
                         idx = len(func.parameters) - func.parameters.index(variable) + 1
                         first_line = end_line - idx - 2
@@ -496,8 +527,8 @@ def _explore_variables_declaration(
                             first_line : end_line - 1
                         ]
 
-                        idx_beginning = func.source_mapping.start
-                        idx_beginning += -func.source_mapping.starting_column + 1
+                        idx_beginning = func_source_mapping.start
+                        idx_beginning += -func_source_mapping.starting_column + 1
                         idx_beginning += -sum(len(c) for c in potential_comments)
 
                         old_comment = f"@param {old_str}".encode()
@@ -525,7 +556,7 @@ def _explore_variables_declaration(
 def _explore_structures_declaration(
     slither: SlitherCompilationUnit,
     structures: Sequence[Structure],
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -538,9 +569,10 @@ def _explore_structures_declaration(
             old_str = st.name
             new_str = convert(old_str, slither)
 
-            filename_source_code = st.source_mapping.filename.absolute
-            full_txt_start = st.source_mapping.start
-            full_txt_end = full_txt_start + st.source_mapping.length
+            st_source_mapping = _source_mapping(st)
+            filename_source_code = st_source_mapping.filename.absolute
+            full_txt_start = st_source_mapping.start
+            full_txt_end = full_txt_start + st_source_mapping.length
             full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
                 full_txt_start:full_txt_end
             ]
@@ -557,7 +589,7 @@ def _explore_structures_declaration(
 def _explore_events_declaration(
     slither: SlitherCompilationUnit,
     events: Sequence[Event],
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -567,19 +599,20 @@ def _explore_events_declaration(
 
         # If the event is the target
         if event == target:
-            filename_source_code = event.source_mapping.filename.absolute
+            event_source_mapping = _source_mapping(event)
+            filename_source_code = event_source_mapping.filename.absolute
 
             old_str = event.name
             new_str = convert(old_str, slither)
 
-            loc_start = event.source_mapping.start
+            loc_start = event_source_mapping.start
             loc_end = loc_start + len(old_str)
 
             create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
 
 
-def get_ir_variables(ir: Operation) -> list[Variable | Function]:
-    all_vars = ir.read
+def get_ir_variables(ir: Operation) -> list[SourceMapping]:
+    all_vars: list[SourceMapping | None] = list(ir.read)
 
     if isinstance(ir, (InternalCall, InternalDynamicCall, HighLevelCall)):
         all_vars += [ir.function]
@@ -593,13 +626,13 @@ def get_ir_variables(ir: Operation) -> list[Variable | Function]:
     if isinstance(ir, OperationWithLValue):
         all_vars += [ir.lvalue]
 
-    return [v for v in all_vars if v]
+    return [v for v in all_vars if v is not None]
 
 
 def _explore_irs(
     slither: SlitherCompilationUnit,
     irs: list[Operation],
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -612,7 +645,9 @@ def _explore_irs(
                 and isinstance(v, Function)
                 and v.canonical_name == target.canonical_name
             ):
-                source_mapping = ir.expression.source_mapping
+                if ir.expression is None:
+                    raise FormatError(f"No expression for {ir}")
+                source_mapping = _source_mapping(ir.expression)
                 filename_source_code = source_mapping.filename.absolute
                 full_txt_start = source_mapping.start
                 full_txt_end = full_txt_start + source_mapping.length
@@ -620,11 +655,14 @@ def _explore_irs(
                     full_txt_start:full_txt_end
                 ]
 
-                if target.name.encode("utf8") not in full_txt:
-                    raise FormatError(f"{target} not found in {full_txt} ({source_mapping}")
+                target_name = target.name
+                if target_name is None:
+                    raise FormatError(f"{target} has no name")
+                old_str = target_name.encode("utf8")
+                if old_str not in full_txt:
+                    raise FormatError(f"{target} not found in {full_txt!r} ({source_mapping}")
 
-                old_str = target.name.encode("utf8")
-                new_str = convert(old_str, slither)
+                new_name = convert(target_name, slither)
 
                 counter = 0
                 # Can be found multiple time on the same IR
@@ -643,15 +681,15 @@ def _explore_irs(
                         filename_source_code,
                         loc_start,
                         loc_end,
-                        old_str,
-                        new_str,
+                        target_name,
+                        new_name,
                     )
 
 
 def _explore_functions(
     slither: SlitherCompilationUnit,
-    functions: list[Function],
-    result: dict,
+    functions: Sequence[Function],
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -663,9 +701,10 @@ def _explore_functions(
             old_str = function.name
             new_str = convert(old_str, slither)
 
-            filename_source_code = function.source_mapping.filename.absolute
-            full_txt_start = function.source_mapping.start
-            full_txt_end = full_txt_start + function.source_mapping.length
+            function_source_mapping = _source_mapping(function)
+            filename_source_code = function_source_mapping.filename.absolute
+            full_txt_start = function_source_mapping.start
+            full_txt_end = full_txt_start + function_source_mapping.length
             full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
                 full_txt_start:full_txt_end
             ]
@@ -685,7 +724,7 @@ def _explore_functions(
 def _explore_enums(
     slither: SlitherCompilationUnit,
     enums: Sequence[Enum],
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -694,9 +733,10 @@ def _explore_enums(
             old_str = enum.name
             new_str = convert(old_str, slither)
 
-            filename_source_code = enum.source_mapping.filename.absolute
-            full_txt_start = enum.source_mapping.start
-            full_txt_end = full_txt_start + enum.source_mapping.length
+            enum_source_mapping = _source_mapping(enum)
+            filename_source_code = enum_source_mapping.filename.absolute
+            full_txt_start = enum_source_mapping.start
+            full_txt_end = full_txt_start + enum_source_mapping.length
             full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
                 full_txt_start:full_txt_end
             ]
@@ -713,7 +753,7 @@ def _explore_enums(
 def _explore_contract(
     slither: SlitherCompilationUnit,
     contract: Contract,
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:
@@ -723,9 +763,10 @@ def _explore_contract(
     _explore_enums(slither, contract.enums, result, target, convert)
 
     if contract == target:
-        filename_source_code = contract.source_mapping.filename.absolute
-        full_txt_start = contract.source_mapping.start
-        full_txt_end = full_txt_start + contract.source_mapping.length
+        contract_source_mapping = _source_mapping(contract)
+        filename_source_code = contract_source_mapping.filename.absolute
+        full_txt_start = contract_source_mapping.start
+        full_txt_end = full_txt_start + contract_source_mapping.length
         full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
             full_txt_start:full_txt_end
         ]
@@ -734,7 +775,7 @@ def _explore_contract(
         new_str = convert(old_str, slither)
 
         # The name is after the space
-        matches = re.finditer(b"contract[ ]*", full_txt)
+        matches = re.finditer(b"(contract|library|interface)[ ]*", full_txt)
         # Look for the end offset of the largest list of ' '
         loc_start = full_txt_start + max(matches, key=lambda x: len(x.group())).end()
 
@@ -745,7 +786,7 @@ def _explore_contract(
 
 def _explore(
     compilation_unit: SlitherCompilationUnit,
-    result: dict,
+    result: dict[str, Any],
     target: TARGET_TYPE,
     convert: CONVENTION_F_TYPE,
 ) -> None:

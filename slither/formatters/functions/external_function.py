@@ -1,10 +1,12 @@
 import re
+from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.formatters.exceptions import FormatError
 from slither.formatters.utils.patches import create_patch
 
 
-def custom_format(compilation_unit: SlitherCompilationUnit, result):
+def custom_format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
     for file_scope in compilation_unit.scopes.values():
         elements = result["elements"]
         for element in elements:
@@ -16,18 +18,26 @@ def custom_format(compilation_unit: SlitherCompilationUnit, result):
                     element["type_specific_fields"]["signature"]
                 )
                 if function:
+                    parameters_src = function.parameters_src().source_mapping
+                    returns_src = function.returns_src().source_mapping
+                    if parameters_src is None or returns_src is None:
+                        raise FormatError(f"No source mapping for {function.canonical_name}")
                     _patch(
-                        file_scope,
+                        compilation_unit,
                         result,
                         element["source_mapping"]["filename_absolute"],
-                        int(function.parameters_src().source_mapping.start),
-                        int(function.returns_src().source_mapping.start),
+                        int(parameters_src.start),
+                        int(returns_src.start),
                     )
 
 
 def _patch(
-    compilation_unit: SlitherCompilationUnit, result, in_file, modify_loc_start, modify_loc_end
-):
+    compilation_unit: SlitherCompilationUnit,
+    result: dict[str, Any],
+    in_file: str,
+    modify_loc_start: int,
+    modify_loc_end: int,
+) -> None:
     in_file_str = compilation_unit.core.source_code[in_file].encode("utf8")
     old_str_of_interest = in_file_str[modify_loc_start:modify_loc_end]
     # Search for 'public' keyword which is in-between the function name and modifier name (if present)
