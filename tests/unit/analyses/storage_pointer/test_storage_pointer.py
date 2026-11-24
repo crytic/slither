@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from slither import Slither
+from slither.analyses.data_dependency.data_dependency import is_dependent
 from slither.analyses.storage_pointer.pointer_analysis import ParameterRoot
 from slither.analyses.storage_pointer.storage_pointer import (
     call_site_state_reads,
@@ -31,6 +32,12 @@ def _function(contract: Contract, full_name: str) -> Function:
     function = contract.get_function_from_full_name(full_name)
     assert function is not None, full_name
     return function
+
+
+def _state_variable(contract: Contract, name: str) -> StateVariable:
+    variable = contract.get_state_variable_from_name(name)
+    assert variable is not None, name
+    return variable
 
 
 def _names(variables: list[StateVariable] | frozenset[StateVariable]) -> set[str]:
@@ -180,6 +187,34 @@ def test_library_effects_are_visible_to_callers(solc_binary_path) -> None:
     assert _names(_function(contract, "notifyPublic(uint256)").all_state_variables_written()) == {
         "Vault.boxPublic"
     }
+
+
+@pytest.mark.parametrize(
+    ("function", "state_variable"),
+    [
+        ("viaLocal", "sLocal"),
+        ("viaLib", "sLib"),
+        ("viaPublic", "sPublic"),
+        ("viaInternal", "sInternal"),
+        ("viaNested", "sNested"),
+    ],
+)
+def test_data_dependency_through_storage_parameters(
+    solc_binary_path, function: str, state_variable: str
+) -> None:
+    contract = _contract(_slither(solc_binary_path, "data_dependency.sol"), "D")
+    f = _function(contract, f"{function}(uint256)")
+    variable = _state_variable(contract, state_variable)
+    parameter = f.parameters[0]
+    assert is_dependent(variable, parameter, f)
+    assert is_dependent(variable, parameter, contract)
+
+
+def test_no_data_dependency_on_unrelated_parameter(solc_binary_path) -> None:
+    contract = _contract(_slither(solc_binary_path, "data_dependency.sol"), "D")
+    f = _function(contract, "constantOnly(uint256)")
+    variable = _state_variable(contract, "sUnrelated")
+    assert not is_dependent(variable, f.parameters[0], f)
 
 
 def test_legacy_storage_pointers(solc_binary_path) -> None:

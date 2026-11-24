@@ -17,6 +17,7 @@ from slither.core.declarations import (
 )
 from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types.type import Type
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import Index, OperationWithLValue, InternalCall, Operation
@@ -471,10 +472,27 @@ def compute_dependency_function(function: Function) -> None:
                         add_dependency(lvalue, function, ir, is_protected)
                 add_dependency(ir.lvalue, function, ir, is_protected)
 
+    _add_storage_call_dependencies(function, is_protected)
+
     function.context[KEY_NON_SSA] = convert_to_non_ssa(function.context[KEY_SSA])
     function.context[KEY_NON_SSA_UNPROTECTED] = convert_to_non_ssa(
         function.context[KEY_SSA_UNPROTECTED]
     )
+
+
+def _add_storage_call_dependencies(function: Function, is_protected: bool) -> None:
+    """
+    A call writing a value through a storage parameter makes the state variable passed
+    as argument depend on that value (e.g. "s.set(v)" with a library "set(S storage, uint)")
+    """
+    from slither.analyses.storage_pointer.storage_pointer import storage_call_dependencies
+
+    for state_variable, arguments in storage_call_dependencies(function):
+        values = {argument for argument in arguments if not isinstance(argument, Constant)}
+        function.context[KEY_SSA].setdefault(state_variable, set()).update(values)
+        if not is_protected:
+            unprotected = function.context[KEY_SSA_UNPROTECTED]
+            unprotected.setdefault(state_variable, set()).update(values)
 
 
 def convert_variable_to_non_ssa(v: SUPPORTED_TYPES) -> SUPPORTED_TYPES:
@@ -502,6 +520,8 @@ def convert_variable_to_non_ssa(v: SUPPORTED_TYPES) -> SUPPORTED_TYPES:
             Type,
             SolidityImportPlaceHolder,
             TopLevelVariable,
+            # Added by _add_storage_call_dependencies
+            StateVariable,
         ),
     )
     return v

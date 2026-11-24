@@ -234,6 +234,38 @@ def _context_free(
     return [v for v in accessed if v in direct or v not in through_parameters]
 
 
+def _paired_ssa_calls(function: Function) -> list[tuple[StorageCall, StorageCall]]:
+    """Storage calls of function with their SSA counterpart (SSA keeps the calls order)"""
+    pairs: list[tuple[StorageCall, StorageCall]] = []
+    for node in function.nodes:
+        calls = [ir for ir in node.irs if isinstance(ir, StorageCall)]
+        calls_ssa = [ir for ir in node.irs_ssa if isinstance(ir, StorageCall)]
+        if len(calls) != len(calls_ssa):
+            continue
+        pairs += [
+            (ir, ssa)
+            for ir, ssa in zip(calls, calls_ssa, strict=True)
+            if ir.function == ssa.function
+        ]
+    return pairs
+
+
+def storage_call_dependencies(function: Function) -> list[tuple[StateVariable, list[Variable]]]:
+    """
+    Values stored into state variables by the calls of function through storage
+    parameters, as (state variable, SSA arguments of the call whose value is stored)
+    """
+    result = storage_pointer_result(function)
+    if result is None:
+        return []
+    dependencies: list[tuple[StateVariable, list[Variable]]] = []
+    for ir, ssa in _paired_ssa_calls(function):
+        for location, indexes in result.info.call_write_dependencies.get(ir, {}).items():
+            arguments = [ssa.arguments[index] for index in sorted(indexes)]
+            dependencies += [(variable, arguments) for variable in result.resolve([location])]
+    return dependencies
+
+
 def transitive_state_variables_written(function: Function) -> list[StateVariable]:
     """State variables written by function and its callees through storage pointers"""
     result = storage_pointer_result(function)
