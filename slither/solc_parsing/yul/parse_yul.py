@@ -70,6 +70,19 @@ class YulNode:
         self._unparsed_expression = expression
 
     def analyze_expressions(self) -> None:
+        self._add_expression()
+        expression = self._node.expression
+        if not expression:
+            return
+        variable_declaration = self._node.variable_declaration
+        if self._node.type == NodeType.VARIABLE and variable_declaration:
+            # Update the expression to be an assignement to the variable
+            expression = self._assignment_to_variable(variable_declaration, expression)
+            self._node.add_expression(expression, bypass_verif_empty=True)
+        self._analyze_expression_uses(expression)
+
+    def _add_expression(self) -> None:
+        """Give the node the initial value of its variable, or its parsed expression"""
         if self._node.type == NodeType.VARIABLE and not self._node.expression:
             variable_declaration = self._node.variable_declaration
             assert variable_declaration is not None
@@ -80,16 +93,6 @@ class YulNode:
             expression = parse_yul(self._scope, self, self._unparsed_expression)
             if expression:
                 self._node.add_expression(expression)
-
-        expression = self._node.expression
-        if not expression:
-            return
-        variable_declaration = self._node.variable_declaration
-        if self._node.type == NodeType.VARIABLE and variable_declaration:
-            # Update the expression to be an assignement to the variable
-            expression = self._assignment_to_variable(variable_declaration, expression)
-            self._node.add_expression(expression, bypass_verif_empty=True)
-        self._analyze_expression_uses(expression)
 
     def _assignment_to_variable(
         self, variable: LocalVariable, value: Expression
