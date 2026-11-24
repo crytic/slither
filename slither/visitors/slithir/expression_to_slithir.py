@@ -244,6 +244,14 @@ def _literal_text(expression: Expression) -> str:
     return str(expression)
 
 
+def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
+    """True if assigning earlier_targets may change value: the same variable, or a reference
+    (which may point to what a target writes)"""
+    if value is None or all(target is None for target in earlier_targets):
+        return False
+    return isinstance(value, ReferenceVariable) or any(t is value for t in earlier_targets)
+
+
 class ExpressionToSlithIR(ExpressionVisitor):
     def __init__(self, expression: Expression, node: "Node") -> None:
         from slither.core.cfg.node import NodeType
@@ -281,10 +289,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         values = list(right)
         for idx in range(1, len(values)):
             value = values[idx]
-            earlier = [target for target in left[:idx] if target is not None]
-            if not earlier or value is None:
-                continue
-            if isinstance(value, ReferenceVariable) or any(t is value for t in earlier):
+            if _may_be_overwritten(value, left[:idx]):
                 snapshot = TemporaryVariable(self._node)
                 operation = Assignment(snapshot, value, value.type)
                 operation.set_expression(expression)
@@ -292,30 +297,28 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 values[idx] = snapshot
         return values
 
+    def _convert_unbox_assignment(
+        self, left: list[Any], right: list[Any], expression: AssignmentOperation
+    ) -> None:
+        """`(a, b) = (x, y)`: one assignment per component"""
+        assert len(left) == len(right)
+        right = self._snapshot_tuple_components(left, right, expression)
+        return_type = expression.expression_return_type
+        if not expression.type or return_type is None or return_type == "":
+            return
+        for target, value in zip(left, right, strict=True):
+            if target is not None:
+                operation = convert_assignment(target, value, expression.type, return_type)
+                operation.set_expression(expression)
+                self._result.append(operation)
+
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         operation: Operation
         if isinstance(left, list):  # tuple expression:
             if isinstance(right, list):  # unbox assignment
-                assert len(left) == len(right)
-                right = self._snapshot_tuple_components(left, right, expression)
-                for idx, _ in enumerate(left):
-                    expression_return_type = expression.expression_return_type
-                    if (
-                        left[idx] is not None
-                        and expression.type
-                        and expression_return_type is not None
-                        and expression_return_type != ""
-                    ):
-                        operation = convert_assignment(
-                            left[idx],
-                            right[idx],
-                            expression.type,
-                            expression_return_type,
-                        )
-                        operation.set_expression(expression)
-                        self._result.append(operation)
+                self._convert_unbox_assignment(left, right, expression)
                 set_val(expression, None)
             else:
                 assert isinstance(right, TupleVariable)
