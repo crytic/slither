@@ -1,0 +1,18 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    state arr: uint256[][] internal
+    function f() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $REF_1: uint256 -> @C.arr = LENGTH @C.arr
+            $TMP_1: uint256 = ASSIGN $REF_1
+            $TMP_2: uint256 = $TMP_1 + 1:uint256
+            $REF_1: uint256 -> @C.arr = ASSIGN $TMP_2
+            $REF_2: uint256[] -> @C.arr = INDEX @C.arr, $TMP_1
+            $TMP_3: uint256[] = INIT_ARRAY [1:uint256, 2:uint256]
+            $REF_2: uint256[] -> @C.arr = ASSIGN $TMP_3
+    }
+}

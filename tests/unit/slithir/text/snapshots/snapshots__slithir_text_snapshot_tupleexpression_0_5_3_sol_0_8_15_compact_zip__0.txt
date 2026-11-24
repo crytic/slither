@@ -1,0 +1,16 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    function f() public {
+        var %a: uint256 default
+        var %b: uint256 default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %a -> 2
+        node 2 VARIABLE decl %b -> 3
+        node 3 EXPRESSION -> 4
+        node 4 EXPRESSION -> 5
+        node 5 EXPRESSION
+    }
+}

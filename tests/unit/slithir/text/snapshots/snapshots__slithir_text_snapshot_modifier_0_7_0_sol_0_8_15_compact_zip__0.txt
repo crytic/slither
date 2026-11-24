@@ -1,0 +1,39 @@
+slithir 1
+compiler solidity "0.8.15"
+
+abstract contract A {
+    function f() public {
+        modifier_call func A.m() entry 0 nodes(0, 1)
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            INTERNAL_CALL A.m()() type_call "Modifier"
+    }
+    modifier m() internal virtual unimplemented {
+    }
+}
+
+contract C {
+    modifier onePlaceholder() internal {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 PLACEHOLDER
+    }
+    modifier multiplePlaceholders() internal {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 PLACEHOLDER -> 2
+        node 2 PLACEHOLDER -> 3
+        node 3 PLACEHOLDER
+    }
+    modifier acceptsVar(%a: uint256 memory) internal {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 PLACEHOLDER
+    }
+    modifier noParams() internal {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 PLACEHOLDER
+    }
+}

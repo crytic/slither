@@ -1,0 +1,40 @@
+// A vault whose withdraw sends ether before updating the balance.
+slithir 1
+compiler solidity "0.8.28"
+
+contract Vault {
+    state balances: mapping(address => uint256) internal
+    state total: uint256 internal
+
+    function deposit() public payable {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION -> 2
+            $REF_0: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
+            $REF_0: uint256 -> @Vault.balances = $REF_0 + msg.value
+        node 2 EXPRESSION
+            @Vault.total = @Vault.total + msg.value
+    }
+
+    function withdraw(%amount: uint256 memory) public {
+        var %balance: uint256 default
+        var %ok: bool default from_tuple 0
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %balance -> 2
+            $REF_1: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
+            %balance = ASSIGN $REF_1
+        node 2 IF -> 3, 6
+            $TMP_0: bool = %balance >= %amount
+            CONDITION $TMP_0
+        node 3 VARIABLE decl %ok -> 4
+            $TUPLE_0: (bool, bytes) = LOW_LEVEL_CALL msg.sender "call"("":string) type_call "tuple(bool,bytes memory)" value %amount
+            %ok = UNPACK $TUPLE_0 index 0
+        node 4 EXPRESSION -> 5
+            $TMP_1: none = SOLIDITY_CALL solfn "require(bool)"(%ok) type_call "tuple()"
+        node 5 EXPRESSION -> 6
+            $REF_2: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
+            $REF_2: uint256 -> @Vault.balances = $REF_2 - %amount
+        node 6 ENDIF
+    }
+}

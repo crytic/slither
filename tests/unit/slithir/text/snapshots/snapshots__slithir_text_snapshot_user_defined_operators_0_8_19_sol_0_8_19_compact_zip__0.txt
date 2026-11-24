@@ -1,0 +1,86 @@
+slithir 1
+compiler solidity "0.8.19"
+type Int is int256
+
+library Lib {
+    function f(%r: Int memory) internal {
+        entry 0
+        node 0 ENTRYPOINT
+    }
+}
+
+contract T {
+    function add_function_call(%b: Int memory, %c: Int memory) returns (Int memory) public {
+        var %res: Int default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %res -> 2
+            $TMP_0: Int = INTERNAL_CALL add(Int,Int)(%b, %c) type_call "Int"
+            %res = ASSIGN $TMP_0
+        node 2 RETURN
+            RETURN %res
+    }
+    function add_op(%b: Int memory, %c: Int memory) returns (Int memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $TMP_1: Int = INTERNAL_CALL add(Int,Int)(%b, %c) type_call "Int"
+            RETURN $TMP_1
+    }
+    function lib_call(%b: Int memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            LIBRARY_CALL contract Lib "f"(%b) nargs 0 target func Lib.f(Int) type_call "tuple()"
+            RETURN $TMP_2
+    }
+    function neg_usertype(%b: Int memory) returns (Int memory) public {
+        var %res: Int default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %res -> 2
+            $TMP_3: Int = INTERNAL_CALL neg(Int)(%b) type_call "Int"
+            %res = ASSIGN $TMP_3
+        node 2 RETURN
+            RETURN %res
+    }
+    function neg_int(%b: int256 memory) returns (int256 memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $TMP_4: int256 = 0:int256 - %b
+            RETURN $TMP_4
+    }
+    function eq_op(%b: Int memory, %c: Int memory) returns (bool memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $TMP_5: bool = INTERNAL_CALL eq(Int,Int)(%b, %c) type_call "bool"
+            RETURN $TMP_5
+    }
+}
+
+function add(%a: Int memory, %b: Int memory) returns (Int memory) internal view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $TMP_6: int256 = CONVERT %a to int256
+            $TMP_7: int256 = CONVERT %b to int256
+            $TMP_8: int256 = $TMP_6 + $TMP_7
+            $TMP_9: Int = CONVERT $TMP_8 to Int
+            RETURN $TMP_9
+}
+
+function eq(%a: Int memory, %b: Int memory) returns (bool memory) internal view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN true:bool
+}
+
+function neg(%a: Int memory) returns (Int memory) internal view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN %a
+}

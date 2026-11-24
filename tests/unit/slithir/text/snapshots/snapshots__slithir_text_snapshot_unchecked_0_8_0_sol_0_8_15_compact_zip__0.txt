@@ -1,0 +1,19 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    function f(%a: uint256 memory, %b: uint256 memory) returns (uint256 memory) public view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN unchecked
+            $TMP_0: uint256 = %a - %b
+            RETURN $TMP_0
+    }
+    function g(%a: uint256 memory, %b: uint256 memory) returns (uint256 memory) public view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            $TMP_1: uint256 = %a - %b
+            RETURN $TMP_1
+    }
+}

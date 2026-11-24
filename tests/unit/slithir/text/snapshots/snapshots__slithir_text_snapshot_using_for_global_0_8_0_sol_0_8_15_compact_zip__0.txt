@@ -1,0 +1,49 @@
+slithir 1
+compiler solidity "0.8.15"
+struct Data { %flags: mapping(uint256 => bool) }
+
+contract C {
+    state knownValues: Data internal
+    function libCall(%value: uint256 memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_0: bool = LIBRARY_CALL contract L1 "a"(@C.knownValues, %value) nargs 1 target func L1.a(Data,uint256) type_call "bool"
+            $TMP_1: none = SOLIDITY_CALL solfn "require(bool)"($TMP_0) type_call "tuple()"
+    }
+    function topLevelCall(%value: uint256 memory) public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_2: bool = INTERNAL_CALL d(Data,uint256)(@C.knownValues, %value) nargs 1 type_call "bool"
+            $TMP_3: none = SOLIDITY_CALL solfn "require(bool)"($TMP_2) type_call "tuple()"
+    }
+}
+
+library L1 {
+    function a(%self: Data storage, %value: uint256 memory) returns (bool memory) public view {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN true:bool
+    }
+    function b(%self: Data storage, %value: uint256 memory) returns (bool memory) public view {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN true:bool
+    }
+    function c(%self: Data storage, %value: uint256 memory) returns (bool memory) public view {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN true:bool
+    }
+}
+
+function d(%self: Data storage, %value: uint256 memory) returns (bool memory) internal {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 RETURN
+            RETURN true:bool
+}

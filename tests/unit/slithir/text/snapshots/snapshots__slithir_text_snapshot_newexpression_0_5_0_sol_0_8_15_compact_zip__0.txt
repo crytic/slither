@@ -1,0 +1,19 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract B {
+    function constructor() public kind constructor {
+        entry 0
+        node 0 ENTRYPOINT
+    }
+}
+
+contract C {
+    function f() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION -> 2
+        node 2 EXPRESSION -> 3
+        node 3 EXPRESSION
+    }
+}

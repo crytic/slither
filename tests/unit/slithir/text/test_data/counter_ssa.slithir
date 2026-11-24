@@ -1,0 +1,32 @@
+// SSA written by hand: the builder keeps it instead of computing its own.
+slithir 1 ssa
+compiler solidity "0.8.28"
+
+contract Counter {
+    state count: uint256 internal
+
+    function bump(%step: uint256 memory) returns (%result: uint256 memory) public {
+        ssa_params(%step#0) returns(%result#0)
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        ssa
+            @Counter.count#1 = PHI(@Counter.count#0) nodes()
+        node 1 IF -> 2, 3
+            $TMP_0: bool = %step > 0:uint256
+            CONDITION $TMP_0
+        ssa
+            $TMP_0: bool = %step#0 > 0:uint256
+            CONDITION $TMP_0
+        node 2 EXPRESSION -> 3
+            @Counter.count = @Counter.count + %step
+        ssa
+            @Counter.count#2 = @Counter.count#1 + %step#0
+        node 3 ENDIF -> 4
+        ssa
+            @Counter.count#3 = PHI(@Counter.count#1, @Counter.count#2) nodes(1, 2)
+        node 4 RETURN
+            RETURN @Counter.count
+        ssa
+            RETURN @Counter.count#3
+    }
+}

@@ -1,0 +1,32 @@
+slithir 1
+compiler solidity "0.8.0"
+
+contract Test {
+    function test() public {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 EXPRESSION
+            $TMP_0: uint256 = INTERNAL_CALL top_level_yul(int256)(10:int256) type_call "uint256"
+    }
+}
+
+function top_level_yul(%c: int256 memory) returns (%result: uint256 memory) internal view pure {
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 ASSEMBLY unchecked yul -> 2
+        node 2 EXPRESSION unchecked yul -> 3
+            $TMP_1: uint256 = INTERNAL_CALL top_level_yul.asm_0.internal_yul(uint256)(%c) type_call "uint256"
+            %result = ASSIGN $TMP_1 rtype "None"
+        node 3 ENDASSEMBLY -> 4
+        node 4 RETURN
+            RETURN %result
+}
+
+function internal_yul(%a_top_level_yul_asm_0_internal_yul: uint256 memory) returns (%b_top_level_yul_asm_0_internal_yul: uint256 memory) private kind none language yul scope("top_level_yul", "asm_0") unlisted {
+        entry 0
+        node 0 ASSEMBLY unchecked yul dead -> 1
+        node 1 ENTRYPOINT unchecked yul dead -> 2
+        node 2 VARIABLE unchecked yul dead decl %a_top_level_yul_asm_0_internal_yul -> 3
+        node 3 VARIABLE unchecked yul dead decl %b_top_level_yul_asm_0_internal_yul -> 4
+        node 4 EXPRESSION unchecked yul dead
+}

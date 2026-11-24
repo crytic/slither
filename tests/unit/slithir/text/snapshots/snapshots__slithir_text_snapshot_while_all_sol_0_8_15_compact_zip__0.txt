@@ -1,0 +1,26 @@
+slithir 1
+compiler solidity "0.8.15"
+
+contract C {
+    function f() public {
+        var %go: bool default
+        entry 0
+        node 0 ENTRYPOINT -> 1
+        node 1 VARIABLE decl %go -> 2
+            %go = ASSIGN true:bool
+        node 2 STARTLOOP -> 3
+        node 3 IFLOOP -> 4, 5
+            CONDITION %go
+        node 4 EXPRESSION -> 3
+            %go = ASSIGN false:bool rtype "bool"
+        node 5 ENDLOOP -> 6
+        node 6 EXPRESSION -> 7
+            %go = ASSIGN true:bool rtype "bool"
+        node 7 STARTLOOP -> 8
+        node 8 IFLOOP -> 9, 10
+            CONDITION %go
+        node 9 EXPRESSION -> 8
+            %go = ASSIGN false:bool rtype "bool"
+        node 10 ENDLOOP
+    }
+}
