@@ -15,6 +15,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.interpreter.abi import (
+    MALFORMED_DATA,
     abi_decode,
     abi_encode,
     event_topic,
@@ -224,12 +225,7 @@ def _message_call(
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
         raise Revert(output, "callee reverted")
-    try:
-        return abi_decode(output, _return_types(ir))
-    except Unsupported:
-        raise
-    except Exception:
-        raise Revert(b"", "malformed return data")
+    return abi_decode(output, _return_types(ir))
 
 
 def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -390,7 +386,7 @@ def _decode_catch(kind: TryCatchClauseKind, data: bytes) -> Value | None:
         return None
     try:
         decoded = decode(["bytes" if kind is TryCatchClauseKind.ERROR else "uint256"], data[4:])[0]
-    except Exception:
+    except MALFORMED_DATA:
         return None
     return BytesValue(decoded, True) if isinstance(decoded, bytes) else int(decoded)
 

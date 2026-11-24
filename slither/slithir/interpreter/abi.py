@@ -3,13 +3,14 @@
 from collections.abc import Sequence
 
 from eth_abi.abi import decode, encode
+from eth_abi.exceptions import DecodingError
 from eth_utils.crypto import keccak
 
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
-from slither.slithir.interpreter.errors import Unsupported
+from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
@@ -33,6 +34,9 @@ from slither.slithir.interpreter.values import (
 )
 
 AbiValue = int | bool | bytes | str | list["AbiValue"] | tuple["AbiValue", ...]
+
+# What eth_abi raises on malformed data (an OverflowError for lengths past any memory size)
+MALFORMED_DATA = (DecodingError, OverflowError)
 
 
 def _scalar_abi_type(t: Type) -> str | None:
@@ -143,7 +147,11 @@ def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:
 
 
 def abi_decode(data: bytes, types: Sequence[Type]) -> list[Value]:
-    decoded = decode([abi_type(t) for t in types], data, strict=False)
+    """Decode `data`; malformed data reverts without data, as the decoder of solc does."""
+    try:
+        decoded = decode([abi_type(t) for t in types], data, strict=False)
+    except MALFORMED_DATA as error:
+        raise Revert(b"", f"malformed ABI data ({error})") from error
     return [from_abi(v, t) for v, t in zip(decoded, types, strict=True)]
 
 

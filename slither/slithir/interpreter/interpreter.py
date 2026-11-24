@@ -133,7 +133,7 @@ class Interpreter:
         params = own.parameters if own is not None else []
         try:
             args = abi_decode(args_data, [_typed(p) for p in params])
-        except Exception:  # malformed constructor arguments: the EVM reverts
+        except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
         success, output = self.create(contract, args, message, address)
@@ -270,12 +270,7 @@ class Interpreter:
             raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
-        try:
-            args = abi_decode(message.data[4:], [_typed(p) for p in entry.parameters])
-        except Unsupported:
-            raise
-        except Exception:  # the ABI decoder of solc reverts on malformed calldata
-            raise Revert(b"", "invalid calldata")
+        args = abi_decode(message.data[4:], [_typed(p) for p in entry.parameters])
         results = self.call(entry, args, instance, message)
         results = [self.materialize(instance.storage, value) for value in results]
         return abi_encode(results, [_typed(r) for r in entry.returns])
@@ -301,10 +296,7 @@ class Interpreter:
         if var.is_immutable:
             value = instance.immutables.get(var, default_value(_typed(var)))
             return abi_encode([value], returns)
-        try:
-            args = abi_decode(message.data[4:], params)
-        except Exception:
-            raise Revert(b"", "invalid calldata")
+        args = abi_decode(message.data[4:], params)
         storage = instance.storage
         ref = self.state_ref(instance, var)
         for arg in args:
