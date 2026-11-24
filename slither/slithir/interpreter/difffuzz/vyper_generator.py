@@ -8,12 +8,16 @@ another one through raw_call, which fails while the lock is held.
 """
 
 import random
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 UNSIGNED = ["uint8", "uint16", "uint64", "uint128", "uint256"]
 SIGNED = ["int8", "int128", "int256"]
 INTS = UNSIGNED + SIGNED
+DECIMAL = "decimal"
+DECIMAL_LITERALS = ["0.0", "1.5", "-2.25", "100.0", "0.0000000001", "-7.0", "3.1415926535"]
+NUMBER = re.compile(r"\(?-?[0-9.]+\)?")
 ARRAY_BOUND = 4
 KEYS = 5
 INDENT = "    "
@@ -60,6 +64,9 @@ class VyperProgramGenerator:
     # Expressions --------------------------------------------------------------------------
 
     def literal(self, t: str, nonzero: bool = False) -> str:
+        if t == DECIMAL:
+            value = self.rng.choice(DECIMAL_LITERALS[1:] if nonzero else DECIMAL_LITERALS)
+            return f"({value})" if value.startswith("-") else value
         low, high = int_range(t)
         candidates = [0, 1, 2, 3, 7, 10, 100, high, high - 1, low, low + 1]
         if is_signed(t):
@@ -88,6 +95,8 @@ class VyperProgramGenerator:
             return self.bool_expr(scope, depth)
         if depth <= 0 or self.rng.random() < 0.25:
             return self.leaf(t, scope)
+        if t == DECIMAL:
+            return self.decimal_expr(scope, depth)
         builders: list[Callable[[str, Scope, int], str]] = [
             self.arithmetic,
             self.arithmetic,
@@ -110,7 +119,23 @@ class VyperProgramGenerator:
     def operand(self, t: str, scope: Scope, depth: int) -> str:
         """An operand that is not a literal: Vyper folds literal operations at compile time."""
         code = self.expr(t, scope, depth - 1)
-        return self.variable(t, scope) if code.strip("()-").isdigit() else code
+        return self.variable(t, scope) if NUMBER.fullmatch(code) else code
+
+    def decimal_expr(self, scope: Scope, depth: int) -> str:
+        """Decimals: + - * / (truncated toward zero), conversions from and to integers."""
+        roll = self.rng.random()
+        if roll < 0.5:
+            op = self.rng.choice(["+", "-", "*", "/"])
+            right = self.expr(DECIMAL, scope, depth - 1)
+            if op == "/" and NUMBER.fullmatch(right) and float(right.strip("()")) == 0:
+                right = self.literal(DECIMAL, nonzero=True)
+            return f"({self.operand(DECIMAL, scope, depth)} {op} {right})"
+        if roll < 0.7:
+            source = self.rng.choice(["int128", "int8", "uint64"])
+            return f"convert({self.operand(source, scope, depth)}, {DECIMAL})"
+        if roll < 0.85:
+            return self.min_max(DECIMAL, scope, depth)
+        return self.ternary(DECIMAL, scope, depth)
 
     def arithmetic(self, t: str, scope: Scope, depth: int) -> str:
         op = self.rng.choice(["+", "-", "*"])
@@ -153,7 +178,7 @@ class VyperProgramGenerator:
         return "len(self.items)"
 
     def conversion(self, t: str, scope: Scope, depth: int) -> str:
-        source = self.rng.choice([s for s in INTS if s != t] + ["bool"])
+        source = self.rng.choice([s for s in INTS if s != t] + ["bool", DECIMAL])
         return f"convert({self.operand(source, scope, depth)}, {t})"
 
     def ternary(self, t: str, scope: Scope, depth: int) -> str:
@@ -208,14 +233,14 @@ class VyperProgramGenerator:
         return [INDENT + line for line in lines] or [INDENT + "pass"]
 
     def declaration(self, scope: Scope, depth: int) -> list[str]:
-        t = self.rng.choice([*INTS, "bool"])
+        t = self.rng.choice([*INTS, "bool", DECIMAL])
         name = self.fresh("v")
         line = f"{name}: {t} = {self.expr(t, scope, depth)}"
         scope.variables.append((name, t))
         return [line]
 
     def assignment(self, scope: Scope, depth: int) -> list[str]:
-        t = self.int_type()
+        t = self.int_type() if self.rng.random() < 0.9 else DECIMAL
         # Parameters and loop variables cannot be assigned
         targets = [name for name, vt in scope.variables if vt == t and name.startswith(("v", "p"))]
         target = self.rng.choice(targets) if targets and self.rng.random() < 0.5 else f"self.s_{t}"
@@ -355,7 +380,7 @@ class VyperProgramGenerator:
             f"{INDENT}b: int128",
             "",
         ]
-        lines += [f"s_{t}: public({t})" for t in INTS]
+        lines += [f"s_{t}: public({t})" for t in [*INTS, DECIMAL]]
         lines += [
             "s_bool: public(bool)",
             f"items: public(DynArray[uint256, {ARRAY_BOUND}])",

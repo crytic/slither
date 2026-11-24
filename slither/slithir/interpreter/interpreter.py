@@ -1,6 +1,7 @@
 """Execute SlithIR (non-SSA) of Solidity contracts against an explicit EVM-like state."""
 
 from collections.abc import Callable, Sequence
+from decimal import Decimal
 
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -45,7 +46,9 @@ from slither.slithir.interpreter.vyper.entry import (
 from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
     bytes_n,
+    DECIMAL_SCALE,
     int_info,
+    is_decimal,
     is_value_type,
     name_of,
     struct_members,
@@ -530,6 +533,8 @@ class Interpreter:
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
         constant_type = constant.type if isinstance(constant.type, Type) else None
+        if constant_type is not None and is_decimal(constant_type):
+            return int(Decimal(value) * DECIMAL_SCALE)
         size = bytes_n(constant_type) if constant_type is not None else None
         if size is not None and value.isdecimal():
             # bytesN constants (e.g. a folded `.selector`) keep their number as a string

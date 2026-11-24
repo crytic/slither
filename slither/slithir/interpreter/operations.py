@@ -40,11 +40,12 @@ from slither.slithir.interpreter.frame import (
     check_index,
     to_memory_value,
 )
-from slither.slithir.interpreter.integers import arithmetic, bitwise, wrap
+from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
 from slither.slithir.interpreter.types import (
     fixed_length,
     flag_limit,
     int_info,
+    is_decimal,
     is_flag,
     is_dynamic_bytes,
     struct_members,
@@ -335,6 +336,9 @@ def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
         # pop() checks for an empty array even in unchecked blocks
         raise Panic(PanicCodes.POP_EMPTY)
     checked = ir.node.scope.is_checked and interp.version >= (0, 8, 0)
+    types = (_var_type(ir.lvalue), _var_type(ir.variable_left), _var_type(ir.variable_right))
+    if op in ("*", "/") and any(t is not None and is_decimal(t) for t in types):
+        return decimal_arithmetic(op, a, b, kind)
     return arithmetic(op, a, b, kind, checked)
 
 

@@ -204,3 +204,39 @@ def test_program_matches_evm(program: Path) -> None:
     pytest.importorskip("pyrevm")
     reports = run_file(program, "vyper", seed=3, transactions=150, ssa=True)
     assert [r.status for r in reports] == ["ok"], reports
+
+
+DECIMALS = """# pragma version ^0.4.0
+
+d: public(decimal)
+
+@external
+def arith(a: decimal, b: decimal) -> (decimal, decimal):
+    self.d = a * b + 3.5
+    return a / b, self.d
+
+@external
+def rounding(x: int128) -> (decimal, int128, int256, int256):
+    y: decimal = convert(x, decimal) / 3.0
+    return y, convert(y, int128), floor(y), ceil(y)
+"""
+
+
+def test_decimals(tmp_path: Path) -> None:
+    path = tmp_path / "decimals.vy"
+    path.write_text(DECIMALS)
+    c = Deployed(path)
+    scale = 10**10
+    result = c.call("arith(int168,int168)", ["int168", "int168"], [15 * scale // 10, -2 * scale])
+    # Products and quotients are truncated toward zero
+    assert decode(["int168", "int168"], result.output) == (-75 * scale // 100, 5 * scale // 10)
+    result = c.call("rounding(int128)", ["int128"], [-7])
+    assert decode(["int168", "int128", "int256", "int256"], result.output) == (
+        -23333333333,
+        -2,
+        -3,
+        -2,
+    )
+    pytest.importorskip("pyrevm")
+    reports = run_file(path, "vyper", seed=5, transactions=80, ssa=True)
+    assert [r.status for r in reports] == ["ok"], reports
