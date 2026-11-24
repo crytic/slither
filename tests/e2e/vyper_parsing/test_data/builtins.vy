@@ -10,7 +10,7 @@ def test_builtins():
     f: uint256 = block.timestamp
     h: bytes32 = convert(chain.id, bytes32)
     i: Bytes[32] = slice(msg.data, 0, 32)
-    j: uint256 = msg.gas
+    j: uint256 = msg.gas + msg.mana + block.gaslimit + block.basefee + block.blobbasefee
     k: address = msg.sender
     l: uint256 = msg.value
     m: address = tx.origin

@@ -42,6 +42,7 @@ SOLIDITY_VARIABLES_COMPOSED = {
     # Vyper
     "chain.id": "uint256",
     "block.prevhash": "bytes32",
+    "msg.mana": "uint256",
     "self.balance": "uint256",
 }
 

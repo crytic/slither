@@ -17,10 +17,10 @@ user_shares.append(1)
 
 IRs:
 REF_2 -> LENGTH user_shares
-TMP_5(uint256) := REF_2(uint256)
-TMP_6(uint256) = TMP_5 (c)+ 1
-REF_2(uint256) (->user_shares) := TMP_6(uint256)
-REF_3(uint256) -> user_shares[TMP_5]
+TMP_9(uint256) := REF_2(uint256)
+TMP_10(uint256) = TMP_9 (c)+ 1
+REF_2(uint256) (->user_shares) := TMP_10(uint256)
+REF_3(uint256) -> user_shares[TMP_9]
 REF_3(uint256) (->user_shares) := 1(uint256)"];
 2->3;
 3[label="Node Type: EXPRESSION 3
@@ -30,10 +30,10 @@ user_shares.pop()
 
 IRs:
 REF_5 -> LENGTH user_shares
-TMP_8(uint256) = REF_5 (c)- 1
-REF_6(uint256) -> user_shares[TMP_8]
-TMP_7(uint256) := REF_6(uint256)
+TMP_12(uint256) = REF_5 (c)- 1
+REF_6(uint256) -> user_shares[TMP_12]
+TMP_11(uint256) := REF_6(uint256)
 REF_6 = delete REF_6 
 REF_7 -> LENGTH user_shares
-REF_7(uint256) (->user_shares) := TMP_8(uint256)"];
+REF_7(uint256) (->user_shares) := TMP_12(uint256)"];
 }

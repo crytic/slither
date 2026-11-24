@@ -64,10 +64,14 @@ i(bytes) := TMP_2(bytes)"];
 8[label="Node Type: NEW VARIABLE 8
 
 EXPRESSION:
-j = msg.gas
+j = msg.gas + msg.mana + block.gaslimit + block.basefee + block.blobbasefee
 
 IRs:
-j(uint256) := msg.gas(uint256)"];
+TMP_3(uint256) = msg.gas (c)+ msg.mana
+TMP_4(uint256) = TMP_3 (c)+ block.gaslimit
+TMP_5(uint256) = TMP_4 (c)+ block.basefee
+TMP_6(uint256) = TMP_5 (c)+ block.blobbasefee
+j(uint256) := TMP_6(uint256)"];
 8->9;
 9[label="Node Type: NEW VARIABLE 9
 
