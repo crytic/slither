@@ -45,6 +45,9 @@ if TYPE_CHECKING:
         TemporaryVariable,
         TupleVariable,
     )
+
+    # The SlithIR variables of the non SSA form that are not source variables
+    NonSSAIRVariable = ReferenceVariable | TemporaryVariable | TupleVariable
     from slither.core.expressions.expression import Expression
     from slither.core.expressions.call_expression import CallExpression
     from slither.slithir.operations import (
@@ -153,6 +156,20 @@ def _ordered_merge(values: list[Any]) -> list[Any]:
     return sorted(unique.values(), key=str)
 
 
+def _storage_targets(rvalues: list[Any]) -> set["SlithIRVariable | TemporaryVariable"]:
+    """What a storage pointer merging rvalues refers to: the state variables, and the targets
+    of the storage pointers"""
+    from slither.slithir.variables import LocalIRVariable, StateIRVariable
+
+    targets: set[SlithIRVariable | TemporaryVariable] = set()
+    for rvalue in rvalues:
+        if isinstance(rvalue, StateIRVariable):
+            targets.add(rvalue)
+        elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
+            targets |= set(rvalue.refers_to)
+    return targets
+
+
 class Function(SourceMapping, metaclass=ABCMeta):
     """
     Function class
@@ -176,7 +193,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._nodes: list[Node] = []
         self._variables: dict[str, LocalVariable] = {}
         # slithir Temporary and references variables (but not SSA)
-        self._slithir_variables: list[ReferenceVariable | TemporaryVariable | TupleVariable] = []
+        self._slithir_variables: list[NonSSAIRVariable] = []
         self._parameters: list[LocalVariable] = []
         self._parameters_ssa: list[LocalIRVariable] = []
         self._parameters_src: SourceMapping = SourceMapping()
@@ -193,8 +210,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._vars_read_or_written: list[Variable | SolidityVariable] = []
         self._solidity_vars_read: list[SolidityVariable] = []
         self._state_vars_written: list[StateVariable] = []
-        # contains the SolidityCall too
-        self._internal_calls: list[InternalCall | SolidityCall] = []
+        self._internal_calls: list[InternalCall | SolidityCall] = []  # with the SolidityCall
         self._solidity_calls: list[SolidityCall] = []
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
@@ -203,7 +219,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._expression_vars_read: list[Expression] = []
         self._expression_vars_written: list[Expression] = []
         self._expression_calls: list[CallExpression] = []
-        # self._expression_modifiers: List["Expression"] = []
         self._modifiers: list[ModifierStatements[Function]] = []
         self._explicit_base_constructor_calls: list[ModifierStatements[Contract]] = []
         self._is_implicit_constructor = False
@@ -225,9 +240,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._all_state_variables_read: list[StateVariable] | None = None
         self._all_solidity_variables_read: list[SolidityVariable] | None = None
         self._all_state_variables_written: list[StateVariable] | None = None
-        self._all_slithir_variables: (
-            list[ReferenceVariable | TemporaryVariable | TupleVariable] | None
-        ) = None
+        self._all_slithir_variables: list[NonSSAIRVariable] | None = None
         self._all_nodes: list[Node] | None = None
         self._all_conditional_state_variables_read: list[StateVariable] | None = None
         self._all_conditional_state_variables_read_with_loop: list[StateVariable] | None = None
@@ -905,9 +918,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._expression_vars_written
 
     @property
-    def slithir_variables(
-        self,
-    ) -> list[Union["ReferenceVariable", "TemporaryVariable", "TupleVariable"]]:
+    def slithir_variables(self) -> list["NonSSAIRVariable"]:
         """
         Temporary and Reference Variables (not SSA form)
         """
@@ -1257,9 +1268,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             )
         return self._all_solidity_variables_read
 
-    def all_slithir_variables(
-        self,
-    ) -> list[Union["ReferenceVariable", "TemporaryVariable", "TupleVariable"]]:
+    def all_slithir_variables(self) -> list["NonSSAIRVariable"]:
         """recursive version of slithir_variables"""
         if self._all_slithir_variables is None:
             self._all_slithir_variables = self._explore_functions(lambda x: x.slithir_variables)
@@ -1903,15 +1912,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
         its initial version from external callers.
         """
         from slither.slithir.utils.ssa_builder import shift_versions_down
-        from slither.slithir.variables import Constant, StateIRVariable, LocalIRVariable
+        from slither.slithir.variables import Constant, LocalIRVariable
 
         lvalue = ir.lvalue
         assert isinstance(lvalue, LocalIRVariable)
         parameter = lvalue.non_ssa_version
         idx = self.parameters.index(parameter)
-        position, initial = next(
-            (i, p) for i, p in enumerate(self._parameters_ssa) if p.non_ssa_version is parameter
-        )
+        position = self._parameter_ssa_position(parameter)
+        initial = self._parameters_ssa[position]
         additional = unroll([n.ir.arguments[idx] for n in self.reachable_from_nodes])
         additional = [a for a in additional if not isinstance(a, Constant)]
         if not additional:
@@ -1928,13 +1936,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if lvalue.is_storage:
             # The storage pointer refers to its own placeholder and to the state
             # variables (or storage pointers' targets) passed by the callers
-            refers_to = set(initial.refers_to)
-            for rvalue in ir.rvalues:
-                if isinstance(rvalue, StateIRVariable):
-                    refers_to.add(rvalue)
-                elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
-                    refers_to |= set(rvalue.refers_to)
-            lvalue.refers_to = refers_to
+            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues)
+
+    def _parameter_ssa_position(self, parameter: LocalVariable) -> int:
+        """The index in parameters_ssa of the initial SSA version of parameter"""
+        for position, parameter_ssa in enumerate(self._parameters_ssa):
+            if parameter_ssa.non_ssa_version is parameter:
+                return position
+        raise SlitherException(f"No SSA version of the parameter {parameter} of {self}")
 
     def fix_phi(
         self,
@@ -1977,15 +1986,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     and ir.lvalue.is_storage
                     and not ir.lvalue.refers_to
                 ):
-                    # refers_to is a set (see LocalIRVariable.add_refers_to)
-                    refers_to: set[SlithIRVariable | TemporaryVariable] = set()
-                    for candidate in ir.rvalues:
-                        if isinstance(candidate, StateIRVariable):
-                            refers_to.add(candidate)
-                        if isinstance(candidate, LocalIRVariable) and candidate.is_storage:
-                            refers_to.update(candidate.refers_to)
-
-                    ir.lvalue.refers_to = refers_to
+                    ir.lvalue.refers_to = _storage_targets(ir.rvalues)
 
             node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
 
