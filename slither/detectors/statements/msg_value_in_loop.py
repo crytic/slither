@@ -35,6 +35,14 @@ def _is_msg_value_compared_to_zero(ir: Operation) -> bool:
     )
 
 
+def _loop_depth_change(node: Node) -> int:
+    if node.type == NodeType.STARTLOOP:
+        return 1
+    if node.type == NodeType.ENDLOOP:
+        return -1
+    return 0
+
+
 def _is_reportable_msg_value_use(ir: Operation) -> bool:
     if SolidityVariableComposed("msg.value") not in ir.read:
         return False
@@ -57,10 +65,7 @@ def msg_value_in_loop(
     # shared visited
     visited.append(node)
 
-    if node.type == NodeType.STARTLOOP:
-        in_loop_counter += 1
-    elif node.type == NodeType.ENDLOOP:
-        in_loop_counter -= 1
+    in_loop_counter += _loop_depth_change(node)
 
     for ir in node.irs:
         if in_loop_counter > 0 and _is_reportable_msg_value_use(ir):
