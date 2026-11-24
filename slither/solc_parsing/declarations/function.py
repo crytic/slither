@@ -62,6 +62,25 @@ _CATCH_KINDS = {
     "Panic": TryCatchClauseKind.PANIC,
 }
 
+_JUMP_NODE_TYPES: dict[type[n.Statement], NodeType] = {
+    n.Continue: NodeType.CONTINUE,
+    n.Break: NodeType.BREAK,
+    n.Throw: NodeType.THROW,
+}
+
+
+def _expression_statement(statement: n.Statement) -> tuple[NodeType, n.Expression | None]:
+    """The node type and expression of a statement that is a single expression node"""
+    if isinstance(statement, n.Return):
+        return NodeType.RETURN, statement.expression
+    if isinstance(statement, n.EmitStatement):
+        return NodeType.EXPRESSION, statement.event_call
+    if isinstance(statement, n.RevertStatement):
+        return NodeType.EXPRESSION, statement.error_call
+    if isinstance(statement, n.ExpressionStatement):
+        return NodeType.EXPRESSION, statement.expression
+    raise ParsingError(f"Statement not parsed {type(statement).__name__} at {statement.src}")
+
 
 class FunctionSolc(CallerContextExpression):
     # elems = [(type, name)]
@@ -552,25 +571,43 @@ class FunctionSolc(CallerContextExpression):
     def _parse_multiple_variable_definition(
         self, statement: n.VariableDeclarationStatement, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
-        declarations = statement.declarations
         init = statement.initial_value
         if init is None:
             raise ParsingError(f"Declaration of several variables without value at {statement.src}")
+        if isinstance(init, n.TupleExpression) and len(init.components) == len(
+            statement.declarations
+        ):
+            return self._parse_tuple_values_definition(statement, init, node, scope)
+        return self._parse_tuple_definition(statement, init, node, scope)
 
-        # var (a, b) = (1, 2) is split into one declaration per variable
-        if isinstance(init, n.TupleExpression) and len(init.components) == len(declarations):
-            new_node = node
-            for declaration, value in zip(declarations, init.components, strict=True):
-                if declaration is None:
-                    continue
-                new_statement = n.VariableDeclarationStatement(
-                    src=declaration.src, declarations=[declaration], initial_value=value
-                )
-                new_node = self._parse_variable_definition(new_statement, new_node, scope)
-            return new_node
+    def _parse_tuple_values_definition(
+        self,
+        statement: n.VariableDeclarationStatement,
+        init: n.TupleExpression,
+        node: NodeSolc,
+        scope: Scope | Function,
+    ) -> NodeSolc:
+        """var (a, b) = (1, 2) is split into one declaration per variable"""
+        new_node = node
+        for declaration, value in zip(statement.declarations, init.components, strict=True):
+            if declaration is None:
+                continue
+            new_statement = n.VariableDeclarationStatement(
+                src=declaration.src, declarations=[declaration], initial_value=value
+            )
+            new_node = self._parse_variable_definition(new_statement, new_node, scope)
+        return new_node
 
-        # var (a, b) = f() is split into declarations without value,
-        # followed by an assignment of the tuple
+    def _parse_tuple_definition(
+        self,
+        statement: n.VariableDeclarationStatement,
+        init: n.Expression,
+        node: NodeSolc,
+        scope: Scope | Function,
+    ) -> NodeSolc:
+        """var (a, b) = f() is split into declarations without value,
+        followed by an assignment of the tuple"""
+        declarations = statement.declarations
         new_node = node
         for index, declaration in enumerate(declarations):
             if declaration is not None:
@@ -639,23 +676,10 @@ class FunctionSolc(CallerContextExpression):
         Statements that become a single node.
         The successors of Continue / Break / Return / Throw are fixed later
         """
+        node_type = _JUMP_NODE_TYPES.get(type(statement))
         expression: n.Expression | None = None
-        if isinstance(statement, n.Continue):
-            node_type = NodeType.CONTINUE
-        elif isinstance(statement, n.Break):
-            node_type = NodeType.BREAK
-        elif isinstance(statement, n.Throw):
-            node_type = NodeType.THROW
-        elif isinstance(statement, n.Return):
-            node_type, expression = NodeType.RETURN, statement.expression
-        elif isinstance(statement, n.EmitStatement):
-            node_type, expression = NodeType.EXPRESSION, statement.event_call
-        elif isinstance(statement, n.RevertStatement):
-            node_type, expression = NodeType.EXPRESSION, statement.error_call
-        elif isinstance(statement, n.ExpressionStatement):
-            node_type, expression = NodeType.EXPRESSION, statement.expression
-        else:
-            raise ParsingError(f"Statement not parsed {type(statement).__name__}")
+        if node_type is None:
+            node_type, expression = _expression_statement(statement)
         new_node = self._new_node(node_type, statement.src, scope)
         if expression is not None:
             new_node.add_unparsed_expression(expression)
@@ -676,25 +700,26 @@ class FunctionSolc(CallerContextExpression):
         # SimpleStatement = VariableDefinition | ExpressionStatement
         match statement:
             case n.IfStatement():
-                return self._parse_if(statement, node, scope)
+                new_node = self._parse_if(statement, node, scope)
             case n.WhileStatement():
-                return self._parse_while(statement, node, scope)
+                new_node = self._parse_while(statement, node, scope)
             case n.ForStatement():
-                return self._parse_for(statement, node, scope)
+                new_node = self._parse_for(statement, node, scope)
             case n.DoWhileStatement():
-                return self._parse_dowhile(statement, node, scope)
+                new_node = self._parse_dowhile(statement, node, scope)
             case n.Block():
-                return self._parse_block(statement, node, scope)
+                new_node = self._parse_block(statement, node, scope)
             case n.UncheckedBlock():
-                return self._parse_unchecked_block(statement, node, scope)
+                new_node = self._parse_unchecked_block(statement, node, scope)
             case n.InlineAssembly():
-                return self._parse_inline_assembly(statement, node, scope)
+                new_node = self._parse_inline_assembly(statement, node, scope)
             case n.VariableDeclarationStatement():
-                return self._parse_variable_definition(statement, node, scope)
+                new_node = self._parse_variable_definition(statement, node, scope)
             case n.TryStatement():
-                return self._parse_try_catch(statement, node, scope)
+                new_node = self._parse_try_catch(statement, node, scope)
             case _:
-                return self._parse_simple_statement(statement, node, scope)
+                new_node = self._parse_simple_statement(statement, node, scope)
+        return new_node
 
     def _parse_block(self, block: n.Block, node: NodeSolc, scope: Scope | Function) -> NodeSolc:
         """
