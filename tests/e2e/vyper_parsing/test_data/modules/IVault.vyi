@@ -1,0 +1,14 @@
+# pragma version ^0.4.0
+
+struct Position:
+    amount: uint256
+    owner: address
+
+@external
+@view
+def position(user: address) -> Position:
+    ...
+
+@external
+def deposit(amount: uint256, receiver: address = msg.sender) -> uint256:
+    ...

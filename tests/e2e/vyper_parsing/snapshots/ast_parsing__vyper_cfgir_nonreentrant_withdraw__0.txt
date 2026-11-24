@@ -1,0 +1,31 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+amount = self.balances[msg.sender]
+
+IRs:
+REF_0(uint256) -> balances[msg.sender]
+amount(uint256) := REF_0(uint256)"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+Callback(msg.sender).callback()
+
+IRs:
+TMP_0 = CONVERT msg.sender to Callback
+HIGH_LEVEL_CALL, dest:TMP_0(Callback), function:callback, arguments:[]  "];
+2->3;
+3[label="Node Type: EXPRESSION 3
+
+EXPRESSION:
+self.balances[msg.sender] = 0
+
+IRs:
+REF_2(uint256) -> balances[msg.sender]
+REF_2(uint256) (->balances) := 0(uint256)"];
+}

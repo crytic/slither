@@ -1,0 +1,13 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+self.balances[msg.sender] += 1
+
+IRs:
+REF_4(uint256) -> balances[msg.sender]
+REF_4(-> balances) = REF_4 (c)+ 1"];
+}

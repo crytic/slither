@@ -15,12 +15,12 @@ TMP_2(int256)= UNPACK TUPLE_0 index: 1
 TMP_3(uint256)= UNPACK TUPLE_0 index: 2 
 TMP_4(uint256)= UNPACK TUPLE_0 index: 3 
 TMP_5(uint80)= UNPACK TUPLE_0 index: 4 
-chainlink_lrd(FAKE_TUPLE_0_1_2_3_4) = new FAKE_TUPLE_0_1_2_3_4(TMP_1,TMP_2,TMP_3,TMP_4,TMP_5)"];
+chainlink_lrd(tuple_struct.FAKE_TUPLE_0_1_2_3_4) = new FAKE_TUPLE_0_1_2_3_4(TMP_1,TMP_2,TMP_3,TMP_4,TMP_5)"];
 1->2;
 2[label="Node Type: RETURN 2
 
 EXPRESSION:
-chainlink_lrd[0]
+chainlink_lrd._0
 
 IRs:
 REF_1(uint80) -> chainlink_lrd._0

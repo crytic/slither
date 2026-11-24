@@ -1,0 +1,243 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+total = 0
+
+IRs:
+total(uint256) := 0(uint256)"];
+1->2;
+2[label="Node Type: NEW VARIABLE 2
+
+EXPRESSION:
+i = 3
+
+IRs:
+i(uint256) := 3(uint256)"];
+2->3;
+3[label="Node Type: BEGIN_LOOP 3
+"];
+3->4;
+4[label="Node Type: IF_LOOP 4
+
+EXPRESSION:
+i < 7
+
+IRs:
+TMP_0(bool) = i < 7
+CONDITION TMP_0"];
+4->7[label="True"];
+4->5[label="False"];
+5[label="Node Type: END_LOOP 5
+"];
+5->8;
+6[label="Node Type: EXPRESSION 6
+
+EXPRESSION:
+i += 1
+
+IRs:
+i(uint256) = i (c)+ 1"];
+6->4;
+7[label="Node Type: EXPRESSION 7
+
+EXPRESSION:
+total += i
+
+IRs:
+total(uint256) = total (c)+ i"];
+7->6;
+8[label="Node Type: NEW VARIABLE 8
+
+EXPRESSION:
+j = 0
+
+IRs:
+j(uint256) := 0(uint256)"];
+8->9;
+9[label="Node Type: NEW VARIABLE 9
+
+EXPRESSION:
+j_range_end = n
+
+IRs:
+j_range_end(uint256) := n(uint256)"];
+9->10;
+10[label="Node Type: EXPRESSION 10
+
+EXPRESSION:
+require(bool)(j_range_end <= 8)
+
+IRs:
+TMP_1(bool) = j_range_end <= 8
+TMP_2(None) = SOLIDITY_CALL require(bool)(TMP_1)"];
+10->11;
+11[label="Node Type: BEGIN_LOOP 11
+"];
+11->12;
+12[label="Node Type: IF_LOOP 12
+
+EXPRESSION:
+j < j_range_end
+
+IRs:
+TMP_3(bool) = j < j_range_end
+CONDITION TMP_3"];
+12->15[label="True"];
+12->13[label="False"];
+13[label="Node Type: END_LOOP 13
+"];
+13->16;
+14[label="Node Type: EXPRESSION 14
+
+EXPRESSION:
+j += 1
+
+IRs:
+j(uint256) = j (c)+ 1"];
+14->12;
+15[label="Node Type: EXPRESSION 15
+
+EXPRESSION:
+total += j
+
+IRs:
+total(uint256) = total (c)+ j"];
+15->14;
+16[label="Node Type: NEW VARIABLE 16
+
+EXPRESSION:
+k = start
+
+IRs:
+k(uint256) := start(uint256)"];
+16->17;
+17[label="Node Type: NEW VARIABLE 17
+
+EXPRESSION:
+k_range_end = start + n
+
+IRs:
+TMP_4(uint256) = start (c)+ n
+k_range_end(uint256) := TMP_4(uint256)"];
+17->18;
+18[label="Node Type: EXPRESSION 18
+
+EXPRESSION:
+require(bool)(start <= k_range_end)
+
+IRs:
+TMP_5(bool) = start <= k_range_end
+TMP_6(None) = SOLIDITY_CALL require(bool)(TMP_5)"];
+18->19;
+19[label="Node Type: EXPRESSION 19
+
+EXPRESSION:
+require(bool)(k_range_end - start <= 8)
+
+IRs:
+TMP_7(uint256) = k_range_end (c)- start
+TMP_8(bool) = TMP_7 <= 8
+TMP_9(None) = SOLIDITY_CALL require(bool)(TMP_8)"];
+19->20;
+20[label="Node Type: BEGIN_LOOP 20
+"];
+20->21;
+21[label="Node Type: IF_LOOP 21
+
+EXPRESSION:
+k < k_range_end
+
+IRs:
+TMP_10(bool) = k < k_range_end
+CONDITION TMP_10"];
+21->24[label="True"];
+21->22[label="False"];
+22[label="Node Type: END_LOOP 22
+"];
+22->25;
+23[label="Node Type: EXPRESSION 23
+
+EXPRESSION:
+k += 1
+
+IRs:
+k(uint256) = k (c)+ 1"];
+23->21;
+24[label="Node Type: EXPRESSION 24
+
+EXPRESSION:
+total += k
+
+IRs:
+total(uint256) = total (c)+ k"];
+24->23;
+25[label="Node Type: NEW VARIABLE 25
+
+EXPRESSION:
+v_iterable = (1,2,3)
+
+IRs:
+v_iterable(uint256[3]) = ['1(uint256)', '2(uint256)', '3(uint256)']"];
+25->26;
+26[label="Node Type: NEW VARIABLE 26
+
+EXPRESSION:
+v_index = 0
+
+IRs:
+v_index(uint256) := 0(uint256)"];
+26->28;
+27[label="Node Type: NEW VARIABLE 27
+
+EXPRESSION:
+v = v_iterable[v_index]
+
+IRs:
+REF_0(uint256) -> v_iterable[v_index]
+v(uint256) := REF_0(uint256)"];
+27->32;
+28[label="Node Type: BEGIN_LOOP 28
+"];
+28->29;
+29[label="Node Type: IF_LOOP 29
+
+EXPRESSION:
+v_index < v_iterable.length
+
+IRs:
+REF_1 -> LENGTH v_iterable
+TMP_11(bool) = v_index < REF_1
+CONDITION TMP_11"];
+29->27[label="True"];
+29->30[label="False"];
+30[label="Node Type: END_LOOP 30
+"];
+30->33;
+31[label="Node Type: EXPRESSION 31
+
+EXPRESSION:
+v_index += 1
+
+IRs:
+v_index(uint256) = v_index (c)+ 1"];
+31->29;
+32[label="Node Type: EXPRESSION 32
+
+EXPRESSION:
+total += v
+
+IRs:
+total(uint256) = total (c)+ v"];
+32->31;
+33[label="Node Type: RETURN 33
+
+EXPRESSION:
+total
+
+IRs:
+RETURN total"];
+}

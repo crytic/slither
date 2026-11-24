@@ -337,14 +337,14 @@ allowances: HashMap[address, HashMap[address, uint256]]
 @internal
 def add(x: int128, y: int128) -> int128:
     return x + y
-@external
+@deploy
 def __init__():
     pass
 @external
 def withdraw():
     raw_call(msg.sender, b"", value= self.balances[msg.sender])
 @external
-@nonreentrant("lock")
+@nonreentrant
 def withdraw_locked():
     self.withdraw_locked_internal()
 @internal

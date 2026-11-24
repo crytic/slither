@@ -23,7 +23,8 @@ def test(a: address):
             str(call_expr.called) for call_expr in func.external_calls_as_expressions
         ]
         assert any("raw_call" in name for name in external_called)
-        assert any("send" in name for name in external_called)
+        # Vyper's send reverts on failure: it is lowered to Solidity's transfer
+        assert any("transfer" in name for name in external_called)
 
         internal_calls = [
             call_expr for node in func.nodes for call_expr in node.internal_calls_as_expressions

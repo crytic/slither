@@ -1,4 +1,4 @@
 name: public(String[64])
-@external
+@deploy
 def __init__(name: String[64]):
     self.name = name

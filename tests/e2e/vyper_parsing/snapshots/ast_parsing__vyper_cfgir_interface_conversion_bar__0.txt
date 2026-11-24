@@ -8,7 +8,7 @@ EXPRESSION:
 a = 0
 
 IRs:
-a(int128) := 0(uint256)"];
+a(int128) := 0(int128)"];
 1->2;
 2[label="Node Type: NEW VARIABLE 2
 
@@ -16,12 +16,12 @@ EXPRESSION:
 b = 0
 
 IRs:
-b(int128) := 0(uint256)"];
+b(int128) := 0(int128)"];
 2->3;
 3[label="Node Type: EXPRESSION 3
 
 EXPRESSION:
-(a,b) = self.foo()
+(a,b) = foo()
 
 IRs:
 TUPLE_0(int128,int128) = INTERNAL_CALL, interface_conversion.foo()()

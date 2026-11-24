@@ -75,8 +75,8 @@ c = unsafe_div()(old_a * 10 ** 18,p)
 IRs:
 TMP_2(uint256) = 10 (c)** 18
 TMP_3(uint256) = old_a (c)* TMP_2
-TMP_4(None) = SOLIDITY_CALL unsafe_div()(TMP_3,p)
-c(uint256) := TMP_4(None)"];
+TMP_4(uint256) = SOLIDITY_CALL unsafe_div()(TMP_3,p)
+c(uint256) := TMP_4(uint256)"];
 10->11;
 11[label="Node Type: IF 11
 
@@ -101,8 +101,8 @@ a = unsafe_div()(old_a * 1,10 ** 18)
 IRs:
 TMP_8(uint256) = old_a (c)* 1
 TMP_9(uint256) = 10 (c)** 18
-TMP_10(None) = SOLIDITY_CALL unsafe_div()(TMP_8,TMP_9)
-a(uint256) := TMP_10(None)"];
+TMP_10(uint256) = SOLIDITY_CALL unsafe_div()(TMP_8,TMP_9)
+a(uint256) := TMP_10(uint256)"];
 13->14;
 14[label="Node Type: EXPRESSION 14
 
@@ -122,8 +122,8 @@ c = unsafe_div()(p * 10 ** 18,old_a)
 IRs:
 TMP_13(uint256) = 10 (c)** 18
 TMP_14(uint256) = p (c)* TMP_13
-TMP_15(None) = SOLIDITY_CALL unsafe_div()(TMP_14,old_a)
-c(uint256) := TMP_15(None)"];
+TMP_15(uint256) = SOLIDITY_CALL unsafe_div()(TMP_14,old_a)
+c(uint256) := TMP_15(uint256)"];
 15->16;
 16[label="Node Type: IF 16
 
@@ -148,8 +148,8 @@ a = unsafe_div()(old_a * 10 ** 18,1)
 IRs:
 TMP_19(uint256) = 10 (c)** 18
 TMP_20(uint256) = old_a (c)* TMP_19
-TMP_21(None) = SOLIDITY_CALL unsafe_div()(TMP_20,1)
-a(uint256) := TMP_21(None)"];
+TMP_21(uint256) = SOLIDITY_CALL unsafe_div()(TMP_20,1)
+a(uint256) := TMP_21(uint256)"];
 18->19;
 19[label="Node Type: EXPRESSION 19
 

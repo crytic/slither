@@ -1,8 +1,11 @@
-enum Roles:
+# pragma version ^0.4.0
+
+flag Roles:
     A
     B
 
 roles: public(HashMap[address, Roles])
+members: DynArray[uint256, 10]
 
 @external
 def baz(x: Roles) -> bool:
@@ -34,3 +37,7 @@ def foo(x: int128) -> bool:
         raise "nope"
 
     return False
+
+@external
+def qux(x: uint256) -> bool:
+    return x in self.members

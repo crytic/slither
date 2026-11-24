@@ -29,7 +29,7 @@ def bar():
 
     x: address = 0x0000000000000000000000000000000000000000
     c: uint256 = 0
-    a, c = Test(x).foo()
+    a, c = extcall Test(x).foo()
 """
     ) as sl:
         interface = next(iter(x for x in sl.contracts if x.is_interface))

@@ -1,10 +1,10 @@
+# pragma version ^0.4.0
 
 @payable
 @external
 def test_builtins():
     a: address = block.coinbase
-    b: uint256 = block.difficulty
-    c: uint256 = block.prevrandao
+    c: bytes32 = block.prevrandao
     d: uint256 = block.number
     e: bytes32 = block.prevhash
     f: uint256 = block.timestamp

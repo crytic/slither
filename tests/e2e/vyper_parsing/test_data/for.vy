@@ -1,4 +1,4 @@
-
+# pragma version ^0.4.0
 
 x: constant(uint256) = 1 + 1
 MAX_QUEUE: constant(uint256) = 1 + x
@@ -23,7 +23,5 @@ strategies: public(DynArray[address, MAX_QUEUE])
 
 @external
 def for_loop():
-
-    for strategy in self.strategies:
-        z: address = IStrategy(strategy).asset()
-
+    for strategy: address in self.strategies:
+        z: address = staticcall IStrategy(strategy).asset()

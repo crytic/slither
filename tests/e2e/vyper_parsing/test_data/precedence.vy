@@ -1,3 +1,5 @@
+# pragma version ^0.4.0
+
 @internal
 def fa() -> uint256:
     return 1
@@ -9,5 +11,3 @@ def fb() -> uint256:
 @external
 def foo(x: uint256) -> bool:
     return x not in [self.fa(), self.fb()]
-
-

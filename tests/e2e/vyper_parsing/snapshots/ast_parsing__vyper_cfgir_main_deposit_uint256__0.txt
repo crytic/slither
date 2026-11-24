@@ -1,0 +1,57 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+check_not_paused()
+
+IRs:
+INTERNAL_CALL, pausable.check_not_paused()()"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+require(bool)(self.token.transferFrom(msg.sender,self,amount))
+
+IRs:
+TMP_3(bool) = HIGH_LEVEL_CALL, dest:token(IERC20), function:transferFrom, arguments:['msg.sender', 'self', 'amount']  
+TMP_4(None) = SOLIDITY_CALL require(bool)(TMP_3)"];
+2->3;
+3[label="Node Type: NEW VARIABLE 3
+
+EXPRESSION:
+shares = self.vault.deposit(scale(amount))
+
+IRs:
+TMP_5(uint256) = INTERNAL_CALL, fixedpoint.scale(uint256)(amount)
+TMP_6(uint256) = HIGH_LEVEL_CALL, dest:vault(IVault), function:deposit, arguments:['TMP_5']  
+shares(uint256) := TMP_6(uint256)"];
+3->4;
+4[label="Node Type: NEW VARIABLE 4
+
+EXPRESSION:
+position = self.vault.position(self)
+
+IRs:
+TMP_7(IVault.Position) = HIGH_LEVEL_CALL, dest:vault(IVault), function:position, arguments:['self']  
+position(IVault.Position) := TMP_7(IVault.Position)"];
+4->5;
+5[label="Node Type: EXPRESSION 5
+
+EXPRESSION:
+self.total += position.amount
+
+IRs:
+REF_3(uint256) -> position.amount
+total(uint256) = total (c)+ REF_3"];
+5->6;
+6[label="Node Type: RETURN 6
+
+EXPRESSION:
+shares
+
+IRs:
+RETURN shares"];
+}
