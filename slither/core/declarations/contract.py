@@ -598,6 +598,14 @@ class Contract(SourceMapping):
         """
         return [c.constructor for c in self._explicit_base_constructor_calls if c.constructor]
 
+    @property
+    def explicit_base_constructor_contracts(self) -> list["Contract"]:
+        """
+        list(Contract): The contracts whose constructor is called in this contract's definition
+        ("contract B is A(1)"), including those without an explicit constructor.
+        """
+        return list(self._explicit_base_constructor_calls)
+
     # endregion
     ###################################################################################
     ###################################################################################

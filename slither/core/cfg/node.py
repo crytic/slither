@@ -678,6 +678,12 @@ class Node(SourceMapping):
         """
         return self._irs
 
+    @irs.setter
+    def irs(self, irs: list[Operation]) -> None:
+        """Set the IR directly, for IR that is not lowered from an expression (e.g. SlithIR text)"""
+        self._irs = irs
+        self._all_slithir_operations = None
+
     @property
     def irs_ssa(self) -> list[Operation]:
         """Returns the slithIR representation with SSA
