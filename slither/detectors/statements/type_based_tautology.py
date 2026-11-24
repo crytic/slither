@@ -23,8 +23,8 @@ def typeRange(t: str) -> tuple[int, int]:
     if t in Uint:
         return 0, (1 << bits) - 1
     assert t in Int
-    v = (1 << (bits - 1)) - 1
-    return -v, v
+    half = 1 << (bits - 1)
+    return -half, half - 1
 
 
 def _detect_tautology_or_contradiction(low: int, high: int, cval: int, op: BinaryType) -> bool:
