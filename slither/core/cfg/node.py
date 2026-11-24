@@ -128,11 +128,10 @@ class Node(SourceMapping):
         self._dom_successors: set[Node] = set()
         # Dominance frontier
         self._dominance_frontier: set[Node] = set()
-        # Phi origin
-        # key are variable name
-        self._phi_origins_state_variables: dict[str, tuple[StateVariable, set[Node]]] = {}
-        self._phi_origins_local_variables: dict[str, tuple[LocalVariable, set[Node]]] = {}
-        # self._phi_origins_member_variables: Dict[str, Tuple[MemberVariable, Set["Node"]]] = {}
+        # SSA block arguments: the parameters this node declares, and the arguments
+        # this node passes to the parameters of each successor
+        self._ssa_block_params: list[LocalIRVariable | StateIRVariable] = []
+        self._ssa_jump_args: dict[Node, list[LocalIRVariable | StateIRVariable]] = {}
 
         self._expression: Expression | None = None
         self._variable_declaration: LocalVariable | None = None
@@ -792,50 +791,35 @@ class Node(SourceMapping):
     # endregion
     ###################################################################################
     ###################################################################################
-    # region Phi operation
+    # region SSA block arguments
     ###################################################################################
     ###################################################################################
 
     @property
-    def phi_origins_local_variables(
-        self,
-    ) -> dict[str, tuple[LocalVariable, set["Node"]]]:
-        return self._phi_origins_local_variables
+    def ssa_block_params(self) -> list[LocalIRVariable | StateIRVariable]:
+        """SSA variables defined on entry of this node, one per variable merged here.
 
-    @property
-    def phi_origins_state_variables(
-        self,
-    ) -> dict[str, tuple[StateVariable, set["Node"]]]:
-        return self._phi_origins_state_variables
+        Each predecessor passes one argument per parameter (see ssa_jump_args).
+        The Phi operations at the start of irs_ssa are a view of these parameters.
+        """
+        return list(self._ssa_block_params)
 
-    # @property
-    # def phi_origin_member_variables(self) -> Dict[str, Tuple[MemberVariable, Set["Node"]]]:
-    #     return self._phi_origins_member_variables
+    def set_ssa_block_params(self, params: list[LocalIRVariable | StateIRVariable]) -> None:
+        self._ssa_block_params = params
 
-    def add_phi_origin_local_variable(self, variable: LocalVariable, node: "Node") -> None:
-        if variable.name not in self._phi_origins_local_variables:
-            assert variable.name
-            self._phi_origins_local_variables[variable.name] = (variable, set())
-        (v, nodes) = self._phi_origins_local_variables[variable.name]
-        assert v == variable
-        nodes.add(node)
+    def ssa_jump_args(self, successor: "Node") -> list[LocalIRVariable | StateIRVariable] | None:
+        """Arguments passed to the block parameters of successor, in the same order.
 
-    def add_phi_origin_state_variable(self, variable: StateVariable, node: "Node") -> None:
-        if variable.canonical_name not in self._phi_origins_state_variables:
-            self._phi_origins_state_variables[variable.canonical_name] = (
-                variable,
-                set(),
-            )
-        (v, nodes) = self._phi_origins_state_variables[variable.canonical_name]
-        assert v == variable
-        nodes.add(node)
+        None if this node passes nothing to successor (no parameters, or an edge
+        ignored by SSA, such as an edge from unreachable code).
+        """
+        args = self._ssa_jump_args.get(successor)
+        return None if args is None else list(args)
 
-    # def add_phi_origin_member_variable(self, variable: MemberVariable, node: "Node"):
-    #     if variable.name not in self._phi_origins_member_variables:
-    #         self._phi_origins_member_variables[variable.name] = (variable, set())
-    #     (v, nodes) = self._phi_origins_member_variables[variable.name]
-    #     assert v == variable
-    #     nodes.add(node)
+    def set_ssa_jump_args(
+        self, successor: "Node", args: list[LocalIRVariable | StateIRVariable]
+    ) -> None:
+        self._ssa_jump_args[successor] = args
 
     # endregion
     ###################################################################################

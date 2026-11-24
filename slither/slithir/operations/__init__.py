@@ -28,4 +28,5 @@ from .unpack import Unpack
 from .length import Length
 from .phi import Phi
 from .phi_callback import PhiCallback
+from .block_argument_phi import BlockArgumentPhi
 from .nop import Nop
