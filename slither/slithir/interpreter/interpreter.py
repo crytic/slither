@@ -425,7 +425,7 @@ class Interpreter:
 
     def construct(self, instance: ContractInstance, args: list[Value], message: Message) -> None:
         contract = instance.contract
-        if message.value and contract.constructor and not contract.constructor.payable:
+        if message.value and not self.accepts_value_on_creation(contract):
             raise Revert(b"", "non-payable constructor received value")
         if self.vyper:
             # Modules are initialized by explicit calls of their __init__
@@ -440,6 +440,14 @@ class Interpreter:
                 self.run_initializers(instance, initializer, current, message)
             if current in started:
                 self.finish_constructor(*started[current])
+
+    def accepts_value_on_creation(self, contract: Contract) -> bool:
+        """Only the constructor of the created contract decides; solc's implicit one is not
+        payable (Vyper accepts value without an `__init__`)."""
+        if self.vyper:
+            return contract.constructor is None or contract.constructor.payable
+        own = contract.constructors_declared
+        return own is not None and own.payable
 
     def declared_constructor(self, contract: Contract, declarer: Contract) -> Function | None:
         for function in contract.functions:

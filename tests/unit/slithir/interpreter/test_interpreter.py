@@ -530,3 +530,14 @@ def test_public_getters_are_not_payable(slither_from_solidity_source) -> None:
         assert c.returns("x()", [], [], ["uint256"]) == (5,)
         assert not c.call("x()", value=1).success
 
+
+
+def test_only_a_payable_constructor_of_the_contract_accepts_value(
+    slither_from_solidity_source,
+) -> None:
+    """solc's implicit constructor is not payable, whatever its bases declare."""
+    accepts = {"NoConstructor": False, "InheritsPayable": False, "PayableOverBase": True}
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        for name, expected in accepts.items():
+            assert Deployed(slither, name, value=1).deployment.success is expected, name
+            assert Deployed(slither, name).deployment.success, name
