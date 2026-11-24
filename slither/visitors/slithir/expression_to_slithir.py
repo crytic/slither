@@ -221,6 +221,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def result(self) -> list[Operation]:
         return self._result
 
+    def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
+        # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
+        # in `a[i()] = v()`, `v()` runs before `i()`
+        self._visit_expression(expression.expression_right)
+        self._visit_expression(expression.expression_left)
+
     def _snapshot_tuple_components(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation
     ) -> list[Any]:
