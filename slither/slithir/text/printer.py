@@ -1,6 +1,6 @@
 """Print SlithIR as text.
 
-The grammar is documented in docs/src/slithir_text_format.md. The printer and
+The grammar is documented in docs/src/api/SlithIR-text.md. The printer and
 slither.slithir.text.parser are inverses: parsing the printed text of a compilation unit and
 printing the result yields the same text, and the rebuilt IR is structurally equal to the
 original (see slither.slithir.text.compare).
@@ -99,9 +99,6 @@ from slither.slithir.variables import (
 
 FORMAT_VERSION = 1
 INDENT = "    "
-
-# The kinds of values that can appear as operands of an operation
-Operand = object
 
 
 class IRTextPrintError(SlithIRError):

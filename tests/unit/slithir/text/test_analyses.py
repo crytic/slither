@@ -8,7 +8,7 @@ from slither.analyses.data_dependency.data_dependency import get_all_dependencie
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract
 from slither.slithir.text import build_compilation_unit, print_compilation_unit
-from tests.unit.slithir.text.corpus import CORPUS, corpus_params, latest_corpus_zips
+from tests.unit.slithir.text.corpus import CORPUS, latest_corpus_zips
 
 
 def _dependencies(context: Contract | Function) -> list[str]:
@@ -36,7 +36,7 @@ def _analyses(unit: SlitherCompilationUnit) -> dict[str, list[str]]:
     return summary
 
 
-@pytest.mark.parametrize("zip_name", corpus_params(latest_corpus_zips()))
+@pytest.mark.parametrize("zip_name", latest_corpus_zips())
 def test_analyses_match_on_rebuilt_ir(zip_name: str) -> None:
     compilation = load_from_zip(str(CORPUS / zip_name))[0]
     slither = Slither(compilation, solc_force_legacy_json="legacy" in zip_name)

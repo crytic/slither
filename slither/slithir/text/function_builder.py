@@ -399,7 +399,7 @@ class FunctionBodyBuilder:
         try:
             ir = builder(self, op, lvalue)
         except AssertionError as error:
-            raise IRTextBuildError(f"invalid {op.opcode} operation {error}", op.line)
+            raise IRTextBuildError(f"invalid {op.opcode} operation {error}", op.line) from error
         if isinstance(ir, Call) and op.arguments is not None:
             # Call.arguments is annotated list[Variable], but call arguments are also Solidity
             # variables, types, contracts and nested lists (e.g. abi.decode's types)
@@ -518,33 +518,28 @@ class FunctionBodyBuilder:
                     ModifierStatements(target, entry, nodes, statement.in_inheritance_list)
                 )
 
-    def build_irs(self, ssa: bool) -> bool:
-        """Build the IR (or SSA IR) of every node. Return whether the text had any."""
+    def build_irs(self, ssa: bool) -> None:
+        """Build the IR (or SSA IR) of every node."""
         self._ssa = ssa
-        found = False
         for syntax in self.syntax.nodes:
             node = self.nodes[syntax.node_id]
             self.current_node = node
             operations = syntax.irs_ssa if ssa else syntax.irs
             if operations is None:
                 continue
-            found = True
-            irs: list[Operation] = self._block_params(node, syntax) if ssa else []
+            irs: list[Operation] = []
             if ssa:
+                # PHI_CALLBACK finds its call in node.irs_ssa while the list is being built
+                irs = self._block_params(node, syntax)
                 node.irs_ssa = irs
+            else:
+                node.irs = irs
             for op in operations:
                 ir = self.build_operation(op)
                 ir.set_node(node)
                 irs.append(ir)
-                if ssa:
-                    node.irs_ssa = irs
-            if ssa:
-                node.irs_ssa = irs
-            else:
-                node.irs = irs
         if ssa:
             self._jump_args()
-        return found
 
     def build_ssa_signature(self) -> None:
         self._ssa = True

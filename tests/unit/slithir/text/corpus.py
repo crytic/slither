@@ -17,11 +17,6 @@ UNANALYZABLE = {
 }
 
 
-def corpus_params(zip_names: list[str]) -> list[object]:
-    """Parameters for the zips of the corpus."""
-    return list(zip_names)
-
-
 def latest_corpus_zips() -> list[str]:
     """The newest compiler version of every test file of the solc parsing corpus."""
     latest: dict[str, tuple[tuple[int, ...], str]] = {}

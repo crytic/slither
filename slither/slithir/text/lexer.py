@@ -93,7 +93,9 @@ def _decode_string(literal: str, line: int, column: int) -> str:
     try:
         value = json.loads(literal)
     except json.JSONDecodeError as error:
-        raise IRTextSyntaxError(f"invalid string literal {literal}: {error}", line, column)
+        raise IRTextSyntaxError(
+            f"invalid string literal {literal}: {error}", line, column
+        ) from error
     if not isinstance(value, str):
         raise IRTextSyntaxError(f"invalid string literal {literal}", line, column)
     return value
