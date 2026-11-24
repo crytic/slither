@@ -16,6 +16,7 @@ on:
       - "**/*.yml"
       - "**/*.yaml"
       - "pyproject.toml"
+      - "uv.lock"
       - ".github/workflows/lint.yml"
 
 concurrency:
@@ -62,15 +63,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install uv
+      # ty resolves the imports of tests/ (pytest, pyrevm, ...) and of optional features
+      # (openai), so it needs the dev group; pyrevm has no Linux wheels from Python 3.13.
+      - name: Install uv and Python
         uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa  # v10.3.1
         with:
+          python-version: "3.10"
           enable-cache: true
 
       - name: Run ty
         run: |
           echo "::group::Type checking with ty"
-          uv run --frozen --no-default-groups --group lint ty check || TY_EXIT=$?
+          uv run --frozen --group dev ty check || TY_EXIT=$?
           echo "::endgroup::"
           if [ "${TY_EXIT:-0}" -ne 0 ]; then
             echo "❌ Type check failed. Run 'make typecheck' locally to reproduce."

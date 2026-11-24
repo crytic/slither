@@ -220,4 +220,3 @@ missing-type-argument = "ignore"
 unsound-assignment = "ignore"
 unsound-return = "ignore"
 truthiness-test-of-none-union = "ignore"
-
