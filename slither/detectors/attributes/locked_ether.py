@@ -2,7 +2,7 @@
 Check if ethers are locked in the contract
 """
 
-from slither.core.declarations import Contract, SolidityFunction
+from slither.core.declarations import Contract, Function, SolidityFunction
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -17,9 +17,48 @@ from slither.slithir.operations import (
     LibraryCall,
     InternalCall,
     SolidityCall,
+    Operation,
 )
 from slither.slithir.variables import Constant
+from slither.core.variables.variable import Variable
 from slither.utils.output import Output
+
+
+_ETHER_SENDING_SOLIDITY_FUNCTIONS = [
+    SolidityFunction("delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)"),
+    SolidityFunction("callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"),
+    SolidityFunction("call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"),
+]
+
+
+def _calls_selfdestruct(function: Function) -> bool:
+    calls = [ir.function.name for ir in function.internal_calls if ir.function is not None]
+    return "suicide(address)" in calls or "selfdestruct(address)" in calls
+
+
+def _can_send_ether(ir: Operation) -> bool:
+    if isinstance(ir, (Send, Transfer, HighLevelCall, LowLevelCall, NewContract)):
+        if ir.call_value and ir.call_value != 0:
+            return True
+    if isinstance(ir, LowLevelCall) and ir.function_name in ["delegatecall", "callcode"]:
+        return True
+    if isinstance(ir, SolidityCall) and ir.function in _ETHER_SENDING_SOLIDITY_FUNCTIONS:
+        return not isinstance(ir.arguments[2], Constant) or ir.arguments[2].value != 0
+    return False
+
+
+def _sends_ether(function: Function) -> bool:
+    return any(_can_send_ether(ir) for node in function.nodes for ir in node.irs)
+
+
+def _followed_callees(function: Function) -> list[Function | Variable | None]:
+    """Internal and library callees, to follow library code too."""
+    return [
+        ir.function
+        for node in function.nodes
+        for ir in node.irs
+        if isinstance(ir, (InternalCall, LibraryCall))
+    ]
 
 
 class LockedEther(AbstractDetector):
@@ -57,48 +96,9 @@ Every Ether sent to `Locked` will be lost."""
             explored += to_explore
             to_explore = []
             for function in functions:
-                calls = [
-                    ir.function.name for ir in function.internal_calls if ir.function is not None
-                ]
-                if "suicide(address)" in calls or "selfdestruct(address)" in calls:
+                if _calls_selfdestruct(function) or _sends_ether(function):
                     return False
-                for node in function.nodes:
-                    for ir in node.irs:
-                        if isinstance(
-                            ir,
-                            (Send, Transfer, HighLevelCall, LowLevelCall, NewContract),
-                        ):
-                            if ir.call_value and ir.call_value != 0:
-                                return False
-                        if isinstance(ir, (LowLevelCall)) and ir.function_name in [
-                            "delegatecall",
-                            "callcode",
-                        ]:
-                            return False
-                        if isinstance(ir, SolidityCall):
-                            call_can_send_ether = ir.function in [
-                                SolidityFunction(
-                                    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)"
-                                ),
-                                SolidityFunction(
-                                    "callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"
-                                ),
-                                SolidityFunction(
-                                    "call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"
-                                ),
-                            ]
-                            nonzero_call_value = call_can_send_ether and (
-                                not isinstance(ir.arguments[2], Constant)
-                                or ir.arguments[2].value != 0
-                            )
-                            if nonzero_call_value:
-                                return False
-                        # If a new internal call or librarycall
-                        # Add it to the list to explore
-                        # InternalCall if to follow internal call in libraries
-                        if isinstance(ir, (InternalCall, LibraryCall)):
-                            if ir.function not in explored:
-                                to_explore.append(ir.function)
+                to_explore += [f for f in _followed_callees(function) if f not in explored]
 
         return True
 
