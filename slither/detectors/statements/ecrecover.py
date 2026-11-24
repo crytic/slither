@@ -166,7 +166,11 @@ def _ecrecover_calls(function: Function) -> list[tuple[Node, SolidityCall]]:
 
 
 def _changes_state(function: Function) -> bool:
-    return bool(function.all_state_variables_written()) or bool(function.all_low_level_calls())
+    return (
+        bool(function.all_state_variables_written())
+        or bool(function.all_low_level_calls())
+        or function.can_send_eth()
+    )
 
 
 def _depends_on_written_state(function: Function, digest: object) -> bool:
@@ -281,7 +285,7 @@ vault, because the digest contains no nonce."""
         results = []
         driver = value_analysis(self.compilation_unit)
         recovered = _Recovered()
-        for contract in self.compilation_unit.contracts_derived:
+        for contract in self.compilation_unit.contracts:
             for function in contract.functions_and_modifiers_declared:
                 if not function.is_implemented:
                     continue

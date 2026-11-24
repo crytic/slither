@@ -69,6 +69,32 @@ def test_ecrecover_event_and_nested_record(slither_from_solidity_source) -> None
     assert "without replay protection" in descriptions[0]
 
 
+ECRECOVER_INHERITED = """
+pragma solidity 0.8.30;
+contract Base {
+    address owner;
+    function withdraw(uint amount, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 digest = keccak256(abi.encode(amount));
+        require(ecrecover(digest, v, r, s) == owner);
+        payable(msg.sender).transfer(amount);
+    }
+}
+contract Vault is Base {}
+contract OtherVault is Base {}
+"""
+
+
+def test_ecrecover_function_of_inherited_contract(slither_from_solidity_source) -> None:
+    """A function declared in a contract that others inherit is analyzed, once, and sending
+    ether is a state change that a replayed signature repeats."""
+    with slither_from_solidity_source(ECRECOVER_INHERITED, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Ecrecover)
+    assert len(descriptions) == 2
+    assert all(d.startswith("Base.withdraw(") for d in descriptions)
+    assert any("without a zero check" in d for d in descriptions)
+    assert any("without replay protection" in d for d in descriptions)
+
+
 UNINITIALIZED_FIELDS = """
 pragma solidity 0.8.30;
 contract U {
