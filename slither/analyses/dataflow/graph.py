@@ -48,8 +48,7 @@ def function_graph(function: Function, direction: Direction = Direction.FORWARD)
         return FlowGraph((), (), {}, {}, direction)
     sons = {node: tuple(node.sons) for node in function.nodes}
     forward_nodes = _reachable([entry], sons)
-    reachable = set(forward_nodes)
-    succ = {n: tuple(s for s in sons.get(n, ()) if s in reachable) for n in forward_nodes}
+    succ = {n: sons.get(n, ()) for n in forward_nodes}
     pred: dict[Node, list[Node]] = {n: [] for n in forward_nodes}
     for node in forward_nodes:
         for son in succ[node]:
