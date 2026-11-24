@@ -150,7 +150,7 @@ class FunctionLanguage(Enum):
     Vyper = 2
 
 
-def _ordered_merge(values: list[Any]) -> list[Any]:
+def _ordered_merge(values: list[_T]) -> list[_T]:
     """Phi operands without duplicates, in a deterministic order (by SSA name)"""
     unique = {id(value): value for value in values}
     return sorted(unique.values(), key=str)
