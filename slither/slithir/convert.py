@@ -82,6 +82,7 @@ from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElement
 from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
+from slither.slithir.operations.binary import binary_type_operand
 from slither.utils.function import get_function_id, get_event_id
 from slither.utils.type import export_nested_types_from_variable
 from slither.utils.using_for import USING_FOR
@@ -635,7 +636,8 @@ def propagate_types(ir: Operation, node: "Node"):
                 if BinaryType.return_bool(ir.type):
                     ir.lvalue.set_type(ElementaryType("bool"))
                 else:
-                    ir.lvalue.set_type(ir.variable_left.type)
+                    operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+                    ir.lvalue.set_type(operand.type)
             elif isinstance(ir, Delete):
                 # nothing to propagate
                 pass

@@ -72,6 +72,7 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
+from slither.visitors.expression.constants_folding import ConstantFolding
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -167,6 +168,39 @@ def convert_assignment(
         return Binary(left, left, right, BinaryType.MODULO)
 
     raise SlithIRError("Missing type during assignment conversion")
+
+
+def _is_literal_expression(expression: Expression) -> bool:
+    """True for expressions built only from number literals (Solidity rational constants)."""
+    if isinstance(expression, Literal):
+        return str(expression.type) not in ("bool", "string")
+    if isinstance(expression, UnaryOperation):
+        return _is_literal_expression(expression.expression)
+    if isinstance(expression, BinaryOperation):
+        return all(_is_literal_expression(e) for e in expression.expressions)
+    if isinstance(expression, TupleExpression):
+        return len(expression.expressions) == 1 and _is_literal_expression(
+            expression.expressions[0]
+        )
+    return False
+
+
+def _literal_subexpressions(expression: Expression) -> list[Expression]:
+    """All the expressions of a literal-only expression tree."""
+    found = [expression]
+    if isinstance(expression, UnaryOperation):
+        found += _literal_subexpressions(expression.expression)
+    elif isinstance(expression, BinaryOperation | TupleExpression):
+        for sub in expression.expressions:
+            if sub is not None:
+                found += _literal_subexpressions(sub)
+    return found
+
+
+def _fold_literal_negation(expression: UnaryOperation) -> Constant:
+    """`-literal` is a negative rational constant, not `0 - literal` computed in uint256."""
+    folded = ConstantFolding(expression, "int256").result()
+    return Constant(str(folded.converted_value), ElementaryType("int256"))
 
 
 class ExpressionToSlithIR(ExpressionVisitor):
@@ -786,6 +820,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
+        elif expression.type in [UnaryOperationType.MINUS_PRE] and _is_literal_expression(
+            expression.expression
+        ):
+            folded_ids = {id(e) for e in _literal_subexpressions(expression.expression)}
+            self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
+            set_val(expression, _fold_literal_negation(expression))
         elif expression.type in [UnaryOperationType.MINUS_PRE]:
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)
