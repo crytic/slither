@@ -7,14 +7,6 @@ from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.exceptions import SlitherError
 
 
-class DefinitionSource(Source):
-    """Source of a definition, with the text of the whole declaration"""
-
-    def __init__(self, source: Source) -> None:
-        super().__init__(source.compilation_unit)
-        self.txt: str = ""
-
-
 def source_of(target: SourceMapping) -> Source:
     """Return the source mapping of a parsed object.
 
@@ -27,7 +19,7 @@ def source_of(target: SourceMapping) -> Source:
     return source
 
 
-def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> DefinitionSource:
+def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Source:
     try:
         pattern = target.pattern
     except AttributeError as exc:
@@ -49,7 +41,7 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
         source.filename, source.start + start_offset + len(pattern)
     )
 
-    s = DefinitionSource(source)
+    s = Source(source.compilation_unit)
     s.start = source.start + start_offset
     s.length = len(pattern)
     s.filename = source.filename
@@ -58,7 +50,6 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
     s.starting_column = starting_column
     s.ending_column = ending_column
     s.end = s.start + s.length
-    s.txt = txt
     return s
 
 
