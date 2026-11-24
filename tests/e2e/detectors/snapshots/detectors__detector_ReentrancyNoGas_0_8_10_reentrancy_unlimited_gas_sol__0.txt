@@ -1,0 +1,14 @@
+Reentrancy in Vault.withdrawStipend() (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#18-22):
+	External calls:
+	- (ok,None) = msg.sender.call{gas: 2300,value: balances[msg.sender]}() (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#19)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#21)
+
+Reentrancy in Vault.withdrawTransfer() (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#11-15):
+	External calls:
+	- address(msg.sender).transfer(balances[msg.sender]) (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#12)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#13)
+	Event emitted after the call(s):
+	- Withdrawn(msg.sender,0) (tests/e2e/detectors/test_data/reentrancy-unlimited-gas/0.8.10/reentrancy_unlimited_gas.sol#14)
+
