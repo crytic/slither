@@ -2,9 +2,9 @@
 
 from collections.abc import Iterable
 
+from slither.analyses.access_path import RemoteRoot, StateRoot
 from slither.analyses.reentrancy.hazards import CallSiteHazards, Target, reentrancy_hazards
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
-from slither.analyses.reentrancy.storage import RootKind
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function_contract import FunctionContract
@@ -45,21 +45,17 @@ def group_calls(call_ids: Iterable[CallSiteId]) -> CallGroups:
 
 def variable_name(access: Access, function: FunctionContract) -> str:
     root = access.path.root
-    if root.kind is RootKind.REMOTE:
-        return root.name.split(".")[-1]
-    if root.kind is not RootKind.VARIABLE:
-        return str(root)
-    contract = function.contract
-    for variable in contract.state_variables:
-        if variable.canonical_name == root.name and variable.name is not None:
-            return variable.name
-    return root.name.split(".")[-1]
+    if isinstance(root, (StateRoot, RemoteRoot)):
+        return root.variable.canonical_name.split(".")[-1]
+    return str(root)
 
 
 def state_variable(access: Access, function: FunctionContract) -> StateVariable | None:
     root = access.path.root
+    if not isinstance(root, StateRoot):
+        return None
     for variable in function.contract.state_variables:
-        if root.kind is RootKind.VARIABLE and variable.canonical_name == root.name:
+        if variable.canonical_name == root.variable.canonical_name:
             return variable
     return None
 

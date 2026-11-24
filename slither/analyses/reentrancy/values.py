@@ -1,18 +1,24 @@
-"""Symbolic evaluation of SlithIR values for the reentrancy analysis."""
+"""Symbolic values of the reentrancy analysis and the evaluation of SlithIR values.
 
-from slither.analyses.reentrancy.storage import (
-    OTHER_SENDER,
-    SENDER,
+Values are constants, symbols that are fixed during a call frame (msg.sender,
+parameters at entry, this), TOP (unknown), or values derived from storage. Storage
+locations are access paths (slither.analyses.access_path); a value used as a mapping
+key or array index becomes the path's key (`key_of`).
+"""
+
+from dataclasses import dataclass
+
+from slither.analyses.access_path import (
+    CALLER,
+    OTHER_CALLER,
     TOP,
-    CallSuccess,
+    AccessPath,
     Const,
-    Derived,
-    Stored,
+    Key,
+    Opaque,
     Sym,
-    SymValue,
     Top,
-    Unchanged,
-    storage_dependencies,
+    keys_may_alias,
 )
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
@@ -24,6 +30,75 @@ from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.binary import BinaryType
 from slither.slithir.variables.constant import Constant
 from slither.utils.integer_conversion import convert_string_to_int
+
+
+@dataclass(frozen=True)
+class CallSuccess:
+    """The success flag returned by a low-level call or send, or its negation."""
+
+    call: object
+    positive: bool = True
+
+    def negated(self) -> "CallSuccess":
+        return CallSuccess(self.call, not self.positive)
+
+    def __str__(self) -> str:
+        return ("" if self.positive else "!") + "success"
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A value read from storage, with the external calls already made when it was read."""
+
+    path: AccessPath
+    epoch: frozenset[object]
+
+    def __str__(self) -> str:
+        return f"load({self.path})"
+
+
+@dataclass(frozen=True)
+class Unchanged:
+    """The result of comparing a slot with a copy of it read before some calls."""
+
+    path: AccessPath
+    calls: frozenset[object]
+
+    def __str__(self) -> str:
+        return f"unchanged({self.path})"
+
+
+@dataclass(frozen=True)
+class Derived:
+    """A value computed from storage reads."""
+
+    paths: frozenset[AccessPath]
+
+    def __str__(self) -> str:
+        return "f(" + ", ".join(sorted(str(p) for p in self.paths)) + ")"
+
+
+SymValue = Const | Sym | Top | CallSuccess | Stored | Unchanged | Derived
+
+# The length of a storage array read from storage: an index equal to it is FRESH
+STORED_LENGTH = Sym("<length>")
+
+
+def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
+    """The storage slots a value was computed from."""
+    if isinstance(value, Stored):
+        return frozenset({value.path})
+    if isinstance(value, Derived):
+        return value.paths
+    return frozenset()
+
+
+def key_of(value: SymValue) -> Key:
+    """The key of an index or slot computed as value."""
+    if isinstance(value, (Const, Sym, Top)):
+        return value
+    return Opaque(value)
+
 
 _ORDER = {
     BinaryType.LESS: lambda a, b: a < b,
@@ -41,8 +116,6 @@ _ARITHMETIC = {
     BinaryType.CARET: lambda a, b: a ^ b,
 }
 
-_DISTINCT = frozenset({SENDER, OTHER_SENDER})
-
 
 def constant_value(constant: Constant) -> SymValue:
     value = constant.value
@@ -51,10 +124,10 @@ def constant_value(constant: Constant) -> SymValue:
     return TOP
 
 
-def solidity_variable_value(variable: SolidityVariable, principal: str) -> SymValue:
+def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymValue:
     if isinstance(variable, SolidityVariableComposed):
         if variable.name == "msg.sender":
-            return Sym(principal)
+            return principal
         if variable.name == "tx.origin":
             return Sym("tx.origin")
         return TOP
@@ -95,7 +168,7 @@ def _equal(left: SymValue, right: SymValue, attacker: bool) -> SymValue:
     if isinstance(left, Sym) and isinstance(right, Sym):
         if left.name == right.name:
             return Const(True)
-        if frozenset({left.name, right.name}) == _DISTINCT:
+        if not keys_may_alias(left, right):
             return Const(False)
     return TOP
 
@@ -103,7 +176,7 @@ def _equal(left: SymValue, right: SymValue, attacker: bool) -> SymValue:
 def _is_privileged_check(left: SymValue, right: SymValue) -> bool:
     """msg.sender == x, with x an address read from storage (an owner, an admin)."""
     for caller, other in ((left, right), (right, left)):
-        if isinstance(caller, Sym) and caller.name in _DISTINCT and isinstance(other, Stored):
+        if caller in (CALLER, OTHER_CALLER) and isinstance(other, Stored):
             return True
     return False
 

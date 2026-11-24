@@ -18,16 +18,9 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from slither.analyses.access_path import TOP, AccessPath, Const, Sym
 from slither.analyses.reentrancy.framework import Domain
-from slither.analyses.reentrancy.storage import (
-    TOP,
-    Const,
-    StoragePath,
-    Sym,
-    SymValue,
-    Unchanged,
-    paths_may_alias,
-)
+from slither.analyses.reentrancy.values import SymValue, Unchanged
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.event_call import EventCall
@@ -56,7 +49,7 @@ class AccessKind(Enum):
 
 @dataclass(frozen=True)
 class Access:
-    path: StoragePath
+    path: AccessPath
     # The node in the analyzed function first, the node doing the access last
     chain: tuple[Node, ...]
     kind: AccessKind
@@ -85,15 +78,15 @@ CallSiteId = tuple[Operation, ...]
 
 # A known value: a constant, or a symbol fixed for the transaction such as this
 Fact = Const | Sym
-Facts = dict[StoragePath, Fact]
+Facts = dict[AccessPath, Fact]
 
 
 def meet_facts(left: Facts, right: Facts) -> Facts:
     return {path: value for path, value in left.items() if right.get(path) == value}
 
 
-def kill_facts(facts: Facts, written: StoragePath) -> Facts:
-    return {path: value for path, value in facts.items() if not paths_may_alias(path, written)}
+def kill_facts(facts: Facts, written: AccessPath) -> Facts:
+    return {path: value for path, value in facts.items() if not path.may_alias(written)}
 
 
 @dataclass(frozen=True)
@@ -113,7 +106,7 @@ class CallInfo:
     facts_at: Facts
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
-    depends: frozenset[StoragePath] = frozenset()
+    depends: frozenset[AccessPath] = frozenset()
 
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
@@ -164,12 +157,12 @@ class EffectState(Domain):
     after: dict[CallSiteId, AfterInfo] = field(default_factory=dict)
     facts: Facts = field(default_factory=dict)
     env: dict[Variable, SymValue] = field(default_factory=dict)
-    refs: dict[Variable, frozenset[StoragePath]] = field(default_factory=dict)
+    refs: dict[Variable, frozenset[AccessPath]] = field(default_factory=dict)
     returned: SymValue | None = None
     # Slots checked unchanged since before each active call, on every path (must)
-    verified: dict[CallSiteId, frozenset[StoragePath]] = field(default_factory=dict)
+    verified: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
     # Slots read by the conditions evaluated so far (may)
-    conditions: frozenset[StoragePath] = frozenset()
+    conditions: frozenset[AccessPath] = frozenset()
 
     def copy(self) -> "Self":
         return replace(
@@ -182,7 +175,7 @@ class EffectState(Domain):
             verified=dict(self.verified),
         )
 
-    def _join_verified(self, other: "EffectState") -> dict[CallSiteId, frozenset[StoragePath]]:
+    def _join_verified(self, other: "EffectState") -> dict[CallSiteId, frozenset[AccessPath]]:
         verified = dict(other.verified)
         for call_id, paths in self.verified.items():
             verified[call_id] = paths & other.verified[call_id] if call_id in verified else paths
@@ -205,7 +198,7 @@ class EffectState(Domain):
             after[call_id] = after[call_id].join(info) if call_id in after else info
         return after
 
-    def _join_refs(self, other: "EffectState") -> dict[Variable, frozenset[StoragePath]]:
+    def _join_refs(self, other: "EffectState") -> dict[Variable, frozenset[AccessPath]]:
         refs = dict(self.refs)
         for variable, paths in other.refs.items():
             refs[variable] = refs.get(variable, frozenset()) | paths
@@ -252,7 +245,7 @@ class EffectState(Domain):
             self.after[call_id] = new_after if current is None else current.join(new_after)
 
     def add_call(
-        self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[StoragePath]
+        self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
     ) -> None:
         depends = depends | self.conditions
         info = CallInfo(flags, self.reads, self.writes, dict(self.facts), self.active, depends)

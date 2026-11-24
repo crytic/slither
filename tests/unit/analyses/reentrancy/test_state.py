@@ -8,11 +8,12 @@ from slither.analyses.reentrancy.state import (
     EffectState,
     meet_facts,
 )
-from slither.analyses.reentrancy.storage import Const, Root, RootKind, StoragePath, Sym
+from slither.analyses.access_path import Const, Sym, state_path
+from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.nop import Nop
 
-X = StoragePath(Root(RootKind.VARIABLE, "C.x"))
-LOCK = StoragePath(Root(RootKind.VARIABLE, "C.lock"))
+X = state_path(StateVariable())
+LOCK = state_path(StateVariable())
 FLAGS = CallFlags(callback=True, limited_gas=False, sends_eth=False)
 CALL: CallSiteId = (Nop(),)
 

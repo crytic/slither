@@ -1,18 +1,40 @@
 """Compositional storage-effect analysis of functions.
 
 Every function is analyzed from an empty EffectState with its arguments bound
-to symbolic values; its exit state is its summary, memoized per calling
-context (argument values, storage pointers and the constant storage facts
-that hold at entry). Internal calls, library calls, calls to this and
-modifier bodies are appended to the caller's state, so the order of storage
-accesses and external calls inside callees is kept. Branches whose condition
-is constant under the storage facts are pruned, so a function reentered while
-a lock is held is seen to revert.
+to symbolic values; its exit state is its summary. Summaries are computed and
+memoized by the shared interprocedural engine (slither.analyses.dataflow.interproc),
+whose calling context carries an EffectEntry: who runs the function (Frame), the
+argument values, the storage pointers and the constant storage facts that hold at
+entry. Internal calls, library calls, calls to this and modifier bodies are
+appended to the caller's state, so the order of storage accesses and external
+calls inside callees is kept. Branches whose condition is constant under the
+storage facts are pruned, so a function reentered while a lock is held is seen to
+revert.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from slither.analyses.access_path import (
+    ANY_PATH,
+    FRESH,
+    LENGTH,
+    TOP,
+    AccessPath,
+    Const,
+    Element,
+    Field,
+    GhostRoot,
+    RemoteRoot,
+    Root,
+    SlotRoot,
+    StateRoot,
+    Step,
+    Sym,
+    CALLER,
+    state_path,
+)
+from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
@@ -25,31 +47,19 @@ from slither.analyses.reentrancy.state import (
     Facts,
     kill_facts,
 )
-from slither.analyses.reentrancy.storage import (
-    ANY_ROOT,
-    FRESH_INDEX,
-    LENGTH,
-    SENDER,
-    TOP,
+from slither.analyses.reentrancy.values import (
+    STORED_LENGTH,
     CallSuccess,
-    Const,
     Stored,
-    Field,
-    Key,
-    Root,
-    RootKind,
-    StoragePath,
-    Sym,
     SymValue,
     Unchanged,
-    storage_dependencies,
-)
-from slither.analyses.reentrancy.values import (
     constant_value,
     fold_binary,
+    key_of,
     literal_value,
     negate,
     solidity_variable_value,
+    storage_dependencies,
 )
 from slither.analyses.storage_pointer.storage_pointer import (
     node_state_variables_written_through_parameters,
@@ -89,18 +99,12 @@ from slither.slithir.operations import (
 )
 from slither.slithir.variables.constant import Constant
 
-ANY_PATH = StoragePath(ANY_ROOT)
 _GAS_STIPEND = 2300
-_MAX_CALL_DEPTH = 12
+# Summaries computed at once (calls and modifier bodies nested in each other); deeper
+# calls get the conservative summary
+_MAX_SUMMARY_DEPTH = 32
 
 Placeholder = Callable[[EffectState], None]
-SummaryKey = tuple[
-    Function,
-    int,
-    tuple[SymValue | None, ...],
-    tuple[frozenset[StoragePath] | None, ...],
-    frozenset[tuple[StoragePath, Fact]],
-]
 
 
 def _is_gas_capped(ir: Call) -> bool:
@@ -125,65 +129,126 @@ def classify_call(ir: Operation) -> CallFlags | None:
     return None
 
 
-def state_variable_path(variable: StateVariable) -> StoragePath:
-    return StoragePath(Root(RootKind.VARIABLE, variable.canonical_name))
-
-
 def _is_storage_pointer(variable: Variable) -> bool:
     return isinstance(variable, LocalVariable) and variable.is_storage
 
 
-@dataclass
-class SummaryEngine:
-    """Computes and memoizes function summaries for one caller identity.
+@dataclass(frozen=True)
+class Frame:
+    """Who runs the analyzed code.
 
-    principal is the symbol standing for msg.sender; frame prefixes the
-    symbols of entry-point parameters so two frames never share them.
+    principal is the symbol standing for msg.sender; prefix names the symbols of the
+    entry point's parameters, so two frames never share them, and is empty only for the
+    analyzed transaction (other frames are an attacker's or another user's).
     """
 
-    principal: str = SENDER
-    frame: str = ""
-    _memo: dict[SummaryKey, EffectState] = field(default_factory=dict)
-    _stack: list[Function] = field(default_factory=list)
-    _slot_constants: dict[StateVariable, bool] = field(default_factory=dict)
-    _relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
-    _remote: "SummaryEngine | None" = None
+    principal: Sym
+    prefix: str = ""
 
-    def entry_summary(self, function: Function, facts: Facts) -> EffectState:
+    @property
+    def is_attacker(self) -> bool:
+        return self.prefix != ""
+
+
+OUTER = Frame(CALLER)
+# The code of another contract called by this one: msg.sender is this contract
+REMOTE = Frame(Sym("this"), "remote:")
+
+
+@dataclass(frozen=True)
+class EffectEntry:
+    """The entry abstraction of a summary (CallContext.entry of the shared engine).
+
+    stage is the number of modifiers of the function already entered; values and refs
+    give, per parameter, its symbolic value or, for a storage pointer, the paths it may
+    refer to; facts are the constant storage facts that hold at entry.
+    """
+
+    frame: Frame
+    values: tuple[SymValue | None, ...]
+    refs: tuple[frozenset[AccessPath] | None, ...]
+    facts: frozenset[tuple[AccessPath, Fact]]
+    stage: int = 0
+
+    def context(self) -> CallContext:
+        return CallContext(entry=self)
+
+
+class EffectSummaries:
+    """Effect summaries of functions, computed by the shared interprocedural engine.
+
+    The engine's fixpoint iteration of recursive cycles is not used: the effect domain
+    has no finite height under recursion, since each unrolling prefixes the callee's
+    call-site ids and access chains with the recursive call once more, so the iterates
+    never become equal, and joining with the conservative summary is no fixpoint either
+    (appending it to the caller prefixes it again). A call to a function whose summary
+    the engine is computing, in any context, therefore gets conservative_summary, an
+    over-approximation of every execution of the function, and the engine never re-enters
+    an active context (bottom_summary, which the engine would use for such a re-entry,
+    returns the same conservative summary).
+
+    Contexts carry no call string: the entry abstraction is the whole calling context, so
+    two call sites with the same entry share one summary, and their number is not bounded
+    by the engine's max_contexts (a bound would fall back to the general context, which
+    this analysis has no meaning for: it needs the frame and the entry facts).
+    """
+
+    def __init__(self) -> None:
+        self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
+        self._slot_constants: dict[StateVariable, bool] = {}
+        self._relative: dict[Node, RelativeUpdates] = {}
+
+    # region InterproceduralAnalysis
+
+    def bottom_summary(self, function: Function, context: CallContext) -> EffectState:
+        entry = context.entry
+        facts = dict(entry.facts) if isinstance(entry, EffectEntry) else {}
+        return conservative_summary(function, facts)
+
+    def join_summaries(self, left: EffectState, right: EffectState, widen: bool) -> EffectState:
+        joined = left.copy()
+        joined.join(right)
+        return joined
+
+    def summarize(
+        self, engine: SummaryEngine[EffectState], function: Function, context: CallContext
+    ) -> EffectState:
+        entry = context.entry
+        if not isinstance(entry, EffectEntry):
+            raise ValueError(f"{function.canonical_name}: effect summaries need an EffectEntry")
+        return self._compute(function, entry)
+
+    # endregion
+    # region Summaries
+
+    def entry_summary(self, function: Function, facts: Facts, frame: Frame = OUTER) -> EffectState:
+        """Effects of function called as an entry point, its parameters unknown symbols."""
         values: list[SymValue | None] = []
-        refs: list[frozenset[StoragePath] | None] = []
+        refs: list[frozenset[AccessPath] | None] = []
         for parameter in function.parameters:
             storage = _is_storage_pointer(parameter)
-            values.append(None if storage else Sym(f"{self.frame}{function.name}.{parameter.name}"))
+            symbol = Sym(f"{frame.prefix}{function.name}.{parameter.name}")
+            values.append(None if storage else symbol)
             refs.append(frozenset({ANY_PATH}) if storage else None)
-        return self._summary(function, 0, tuple(values), tuple(refs), facts)
+        entry = EffectEntry(frame, tuple(values), tuple(refs), frozenset(facts.items()))
+        return self.engine.summary(function, entry.context())
 
-    def call_summary(
-        self,
-        function: Function,
-        values: tuple[SymValue | None, ...],
-        refs: tuple[frozenset[StoragePath] | None, ...],
-        facts: Facts,
-    ) -> EffectState:
-        if function in self._stack or len(self._stack) >= _MAX_CALL_DEPTH:
-            return conservative_summary(function, facts)
-        self._stack.append(function)
-        try:
-            return self._summary(function, 0, values, refs, facts)
-        finally:
-            self._stack.pop()
+    def call_summary(self, function: Function, entry: EffectEntry) -> EffectState:
+        if self._cut(function):
+            return conservative_summary(function, dict(entry.facts))
+        return self.engine.summary(function, entry.context())
 
     def remote_summary(self, function: Function) -> EffectState:
         """Effects of a function of another contract, called by this one."""
-        if function in self._stack or len(self._stack) >= _MAX_CALL_DEPTH:
+        if self._cut(function):
             return conservative_summary(function, {})
-        if self._remote is None:
-            self._remote = SummaryEngine("this", "remote:")
-        self._stack.append(function)
-        try:
-            return self._remote.entry_summary(function, {})
-        finally:
-            self._stack.pop()
+        return self.entry_summary(function, {}, REMOTE)
+
+    def _cut(self, function: Function) -> bool:
+        engine = self.engine
+        return engine.is_active(function) or engine.depth >= _MAX_SUMMARY_DEPTH
+
+    # endregion
 
     def relative_updates(self, node: Node) -> RelativeUpdates:
         if node not in self._relative:
@@ -205,63 +270,43 @@ class SummaryEngine:
             )
         return self._slot_constants[variable]
 
-    def _summary(
-        self,
-        function: Function,
-        stage: int,
-        values: tuple[SymValue | None, ...],
-        refs: tuple[frozenset[StoragePath] | None, ...],
-        facts: Facts,
-    ) -> EffectState:
-        key: SummaryKey = (function, stage, values, refs, frozenset(facts.items()))
-        if key not in self._memo:
-            self._memo[key] = self._compute(function, stage, values, refs, facts)
-        return self._memo[key]
-
-    def _compute(
-        self,
-        function: Function,
-        stage: int,
-        values: tuple[SymValue | None, ...],
-        refs: tuple[frozenset[StoragePath] | None, ...],
-        facts: Facts,
-    ) -> EffectState:
-        locks = compiler_locks(function) if stage == 0 else []
+    def _compute(self, function: Function, entry: EffectEntry) -> EffectState:
+        facts = dict(entry.facts)
+        locks = compiler_locks(function) if entry.stage == 0 else []
         if not locks:
-            return self._compute_modifiers(function, stage, values, refs, facts)
+            return self._compute_modifiers(function, entry, facts)
         if any(facts.get(lock) == Const(True) for lock in locks):
             return EffectState()
-        held = dict(facts) | {lock: Const(True) for lock in locks}
-        result = self._compute_modifiers(function, stage, values, refs, held).copy()
+        held = facts | {lock: Const(True) for lock in locks}
+        result = self._compute_modifiers(function, entry, held).copy()
         result.facts.update({lock: Const(False) for lock in locks})
         return result
 
     def _compute_modifiers(
-        self,
-        function: Function,
-        stage: int,
-        values: tuple[SymValue | None, ...],
-        refs: tuple[frozenset[StoragePath] | None, ...],
-        facts: Facts,
+        self, function: Function, entry: EffectEntry, facts: Facts
     ) -> EffectState:
         modifiers = [m for m in function.modifiers_statements if m.modifier.entry_point is not None]
         params = function.parameters
         env: dict[Variable, SymValue] = {
-            p: v for p, v in zip(params, values, strict=False) if v is not None
+            p: v for p, v in zip(params, entry.values, strict=False) if v is not None
         }
-        pointers = {p: r for p, r in zip(params, refs, strict=False) if r is not None}
-        if stage >= len(modifiers):
-            return self._run(function, function, env, pointers, facts, None)
-        statement = modifiers[stage]
+        pointers: dict[Variable, frozenset[AccessPath]] = {
+            p: r for p, r in zip(params, entry.refs, strict=False) if r is not None
+        }
+        if entry.stage >= len(modifiers):
+            start = EffectState(reachable=True, facts=facts, env=env, refs=pointers)
+            return self._run(function, function, entry.frame, start, None)
+        statement = modifiers[entry.stage]
         modifier = statement.modifier
         assert isinstance(modifier, Function)
         modifier_env = self._modifier_bindings(modifier, statement.nodes, env)
 
         def placeholder(state: EffectState) -> None:
-            body = self._summary(function, stage + 1, values, refs, state.facts)
-            state.append(body, None)
+            body_entry = replace(entry, stage=entry.stage + 1, facts=frozenset(state.facts.items()))
+            state.append(self.engine.summary(function, body_entry.context()), None)
 
-        return self._run(modifier, function, modifier_env, {}, facts, placeholder)
+        start = EffectState(reachable=True, facts=facts, env=modifier_env)
+        return self._run(modifier, function, entry.frame, start, placeholder)
 
     @staticmethod
     def _modifier_bindings(
@@ -282,16 +327,13 @@ class SummaryEngine:
         self,
         cfg: Function,
         owner: Function,
-        env: dict[Variable, SymValue],
-        pointers: dict[LocalVariable, frozenset[StoragePath]],
-        facts: Facts,
+        frame: Frame,
+        start: EffectState,
         placeholder: Placeholder | None,
     ) -> EffectState:
-        entry = cfg.entry_point
-        if entry is None:
-            return EffectState(reachable=True, facts=dict(facts))
-        start = EffectState(reachable=True, facts=dict(facts), env=dict(env), refs=dict(pointers))
-        post = solve(EffectAnalysis(self, owner, placeholder), cfg, start)
+        if cfg.entry_point is None:
+            return EffectState(reachable=True, facts=dict(start.facts))
+        post = solve(EffectAnalysis(self, owner, frame, placeholder), cfg, start)
         exit_state = EffectState()
         for node, state in post.items():
             if not node.sons and node.type is not NodeType.THROW:
@@ -299,12 +341,12 @@ class SummaryEngine:
         return exit_state
 
 
-def compiler_locks(function: Function) -> list[StoragePath]:
+def compiler_locks(function: Function) -> list[AccessPath]:
     """Locks the compiler adds: Vyper's @nonreentrant, a modifier without a body."""
     if function.function_language is not FunctionLanguage.Vyper:
         return []
     return [
-        StoragePath(Root(RootKind.VARIABLE, f"<vyper {m.name}>"))
+        AccessPath(GhostRoot(f"<vyper {m.name}>"))
         for m in function.modifiers
         if m.name.startswith("nonreentrant") and m.entry_point is None
     ]
@@ -314,12 +356,10 @@ def conservative_summary(function: Function, facts: Facts) -> EffectState:
     """Summary of a recursive callee: every access may happen before and after every call."""
     nodes = function.all_nodes()
     reads = frozenset(
-        Access(state_variable_path(v), (n,), AccessKind.READ)
-        for n in nodes
-        for v in n.state_variables_read
+        Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in n.state_variables_read
     )
     writes = frozenset(
-        Access(state_variable_path(v), (n,), AccessKind.WRITE)
+        Access(state_path(v), (n,), AccessKind.WRITE)
         for n in nodes
         for v in n.state_variables_written
     )
@@ -343,10 +383,15 @@ def conservative_summary(function: Function, facts: Facts) -> EffectState:
 
 class EffectAnalysis(ForwardAnalysis[EffectState]):
     def __init__(
-        self, engine: SummaryEngine, owner: Function, placeholder: Placeholder | None
+        self,
+        summaries: EffectSummaries,
+        owner: Function,
+        frame: Frame,
+        placeholder: Placeholder | None,
     ) -> None:
-        self.engine = engine
+        self.summaries = summaries
         self.owner = owner
+        self.frame = frame
         self.placeholder = placeholder
 
     def bottom(self) -> EffectState:
@@ -361,7 +406,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if node.type is NodeType.PLACEHOLDER and self.placeholder is not None:
             self.placeholder(state)
             return
-        NodeTransfer(self.engine, node, state).run()
+        NodeTransfer(self.summaries, self.frame, node, state).run()
 
     def successors(self, node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
         if not post.reachable:
@@ -376,7 +421,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
         if not conditions:
             return [(son, post) for son in node.sons]
-        value = NodeTransfer(self.engine, node, post).value(conditions[-1].value)
+        value = NodeTransfer(self.summaries, self.frame, node, post).value(conditions[-1].value)
         if value == Const(True):
             return [(son_true, post)]
         if value == Const(False):
@@ -393,8 +438,11 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
 class NodeTransfer:
     """Applies the operations of one node to a state."""
 
-    def __init__(self, engine: SummaryEngine, node: Node, state: EffectState) -> None:
-        self.engine = engine
+    def __init__(
+        self, summaries: EffectSummaries, frame: Frame, node: Node, state: EffectState
+    ) -> None:
+        self.summaries = summaries
+        self.frame = frame
         self.node = node
         self.state = state
         self.feeds_call = any(classify_call(ir) is not None for ir in node.irs)
@@ -411,8 +459,8 @@ class NodeTransfer:
             read = self.state.reads - reads_before
             self.state.conditions |= frozenset(a.path for a in read if a.chain[0] is self.node)
 
-    def _dependencies(self, ir: Operation) -> frozenset[StoragePath]:
-        dependencies: frozenset[StoragePath] = frozenset()
+    def _dependencies(self, ir: Operation) -> frozenset[AccessPath]:
+        dependencies: frozenset[AccessPath] = frozenset()
         for variable in ir.read:
             dependencies |= storage_dependencies(self.value(variable))
             dependencies |= self.paths(variable)
@@ -431,9 +479,9 @@ class NodeTransfer:
             else frozenset()
         )
         for variable in self.node.state_variables_written:
-            if not self.engine.is_storage_backed(variable) or variable in through_parameters:
+            if not self.summaries.is_storage_backed(variable) or variable in through_parameters:
                 continue
-            path = state_variable_path(variable)
+            path = state_path(variable)
             if path.root not in self.written_roots:
                 self.write(frozenset({path}), TOP, AccessKind.WRITE)
 
@@ -443,14 +491,14 @@ class NodeTransfer:
         if isinstance(variable, Constant):
             return constant_value(variable)
         if isinstance(variable, SolidityVariable):
-            return solidity_variable_value(variable, self.engine.principal)
-        if isinstance(variable, StateVariable) and not self.engine.is_storage_backed(variable):
+            return solidity_variable_value(variable, self.frame.principal)
+        if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             return literal_value(variable) if variable.is_constant else TOP
         paths = self.paths(variable)
         if len(paths) == 1:
             path = next(iter(paths))
-            if path.accessors and path.accessors[-1] == Field("length"):
-                return self.state.facts.get(path, Sym(LENGTH))
+            if path.steps and path.steps[-1] is LENGTH:
+                return self.state.facts.get(path, STORED_LENGTH)
             return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
         if paths:
             return TOP
@@ -458,10 +506,10 @@ class NodeTransfer:
             return self.state.env.get(variable, TOP)
         return TOP
 
-    def paths(self, variable: object) -> frozenset[StoragePath]:
+    def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
-            if self.engine.is_storage_backed(variable):
-                return frozenset({state_variable_path(variable)})
+            if self.summaries.is_storage_backed(variable):
+                return frozenset({state_path(variable)})
             return frozenset()
         if isinstance(variable, Variable):
             return self.state.refs.get(variable, frozenset())
@@ -470,7 +518,7 @@ class NodeTransfer:
     # Accesses
 
     def read_kind(self, ir: Operation, variable: object) -> AccessKind:
-        if (id(ir), id(variable)) in self.engine.relative_updates(self.node).update_reads:
+        if (id(ir), id(variable)) in self.summaries.relative_updates(self.node).update_reads:
             return AccessKind.READ_UPDATE
         if not isinstance(ir, Binary):
             return AccessKind.READ
@@ -494,7 +542,7 @@ class NodeTransfer:
                 accesses.add(Access(path, (self.node,), kind, self.feeds_call))
         self.state.add_accesses(frozenset(accesses), frozenset())
 
-    def write(self, paths: frozenset[StoragePath], value: SymValue, kind: AccessKind) -> None:
+    def write(self, paths: frozenset[AccessPath], value: SymValue, kind: AccessKind) -> None:
         if not paths:
             return
         for path in paths:
@@ -502,7 +550,7 @@ class NodeTransfer:
             self.written_roots.add(path.root)
         if len(paths) == 1:
             path = next(iter(paths))
-            if path.is_exact and isinstance(value, (Const, Sym)):
+            if path.is_precise and isinstance(value, (Const, Sym)):
                 self.state.facts[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
         self.state.add_accesses(accesses, frozenset())
@@ -550,18 +598,18 @@ class NodeTransfer:
         if isinstance(ir, Index):
             self.reads(ir, (ir.variable_left,))
             index = self.value(ir.variable_right)
-            accessor: Field | Key = Key(Sym(FRESH_INDEX) if index == Sym(LENGTH) else index)
+            step: Step = Element(FRESH if index == STORED_LENGTH else key_of(index))
             base: object = ir.variable_left
         elif isinstance(ir, Member):
-            accessor = Field(str(ir.variable_right))
+            step = Field(str(ir.variable_right))
             base = ir.variable_left
         else:
-            accessor = Field("length")
+            step = LENGTH
             base = ir.value
         paths = self.paths(base)
         lvalue = ir.lvalue
         if paths and isinstance(lvalue, Variable):
-            self.state.refs[lvalue] = frozenset(p.child(accessor) for p in paths)
+            self.state.refs[lvalue] = frozenset(p.extend(step) for p in paths)
 
     def simple(self, ir: Operation) -> None:
         flags = classify_call(ir)
@@ -592,12 +640,12 @@ class NodeTransfer:
             return
         if not isinstance(ir, OperationWithLValue):
             return
-        kind = self.engine.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
+        kind = self.summaries.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
         if isinstance(ir, Assignment):
             self.define(ir.lvalue, self.value(ir.rvalue), kind)
         elif isinstance(ir, Binary):
             left, right = self.value(ir.variable_left), self.value(ir.variable_right)
-            value = fold_binary(ir.type, left, right, self.engine.frame != "")
+            value = fold_binary(ir.type, left, right, self.frame.is_attacker)
             self.define(ir.lvalue, value, _compound_kind(ir))
         elif isinstance(ir, Unary):
             value = self.value(ir.rvalue)
@@ -640,16 +688,16 @@ class NodeTransfer:
         instance = self.value(ir.destination)
         target = ir.function
         if isinstance(target, StateVariable):
-            accesses = [Access(state_variable_path(target), (self.node,), AccessKind.READ)]
+            accesses = [Access(state_path(target), (self.node,), AccessKind.READ)]
         elif isinstance(target, Function) and target.entry_point is not None:
-            summary = self.engine.remote_summary(target)
+            summary = self.summaries.remote_summary(target)
             accesses = [a.prefixed(self.node) for a in summary.reads | summary.writes]
         else:
             return
         remote = frozenset(
             replace(a, path=_remote_path(a.path, instance), feeds_call=self.feeds_call)
             for a in accesses
-            if a.path.root.kind is RootKind.VARIABLE
+            if isinstance(a.path.root, StateRoot)
         )
         for access in remote:
             if not access.kind.is_read:
@@ -661,7 +709,7 @@ class NodeTransfer:
             self.simple(ir)
             return
         values: list[SymValue | None] = []
-        refs: list[frozenset[StoragePath] | None] = []
+        refs: list[frozenset[AccessPath] | None] = []
         pointers: list[object] = []
         for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
             if _is_storage_pointer(parameter):
@@ -672,7 +720,9 @@ class NodeTransfer:
                 values.append(self.value(argument))
                 refs.append(None)
         self.reads(ir, tuple(pointers))
-        summary = self.engine.call_summary(callee, tuple(values), tuple(refs), self.state.facts)
+        facts = frozenset(self.state.facts.items())
+        entry = EffectEntry(self.frame, tuple(values), tuple(refs), facts)
+        summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
         if self.state.reachable and ir.lvalue is not None:
             self.define(ir.lvalue, returned if returned is not None else TOP)
@@ -713,9 +763,10 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
     return failed
 
 
-def _remote_path(path: StoragePath, instance: SymValue) -> StoragePath:
-    root = Root(RootKind.REMOTE, path.root.name, instance)
-    return StoragePath(root, path.accessors)
+def _remote_path(path: AccessPath, instance: SymValue) -> AccessPath:
+    root = path.root
+    assert isinstance(root, StateRoot)
+    return AccessPath(RemoteRoot(root.variable, key_of(instance)), path.steps, path.truncated)
 
 
 def _compound_kind(ir: Binary) -> AccessKind:
@@ -724,6 +775,5 @@ def _compound_kind(ir: Binary) -> AccessKind:
     return relative_kind(ir) or AccessKind.WRITE
 
 
-def _raw_slot(name: str, slot: SymValue) -> StoragePath:
-    kind = RootKind.TRANSIENT_SLOT if name.startswith("t") else RootKind.SLOT
-    return StoragePath(Root(kind, kind.value, slot))
+def _raw_slot(name: str, slot: SymValue) -> AccessPath:
+    return AccessPath(SlotRoot(key_of(slot), transient=name.startswith("t")))

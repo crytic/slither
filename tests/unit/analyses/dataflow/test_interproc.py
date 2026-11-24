@@ -19,8 +19,10 @@ class Reachable:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.bottoms = 0
 
     def bottom_summary(self, function: Function, context: CallContext) -> frozenset[str]:
+        self.bottoms += 1
         return frozenset()
 
     def join_summaries(self, left: frozenset[str], right: frozenset[str], widen: bool):
@@ -66,3 +68,15 @@ def test_call_strings_are_bounded(slither_from_solidity_source) -> None:
         assert engine.callee_context(first, sites[0], d, "y") == GENERAL
         assert engine.stats.general_fallbacks == 1
         assert engine.callee_context(first, sites[0], d, None) == GENERAL
+
+
+def test_bottom_is_only_built_for_recursive_calls(slither_from_solidity_source) -> None:
+    """Clients whose bottom is costly (an over-approximation) pay for it only on recursion."""
+    with slither_from_solidity_source(CALLS) as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        analysis = Reachable()
+        engine = SummaryEngine(analysis, k=0)
+        engine.summary(contract.get_function_from_signature("d()"))
+        assert analysis.bottoms == 0
+        engine.summary(contract.get_function_from_signature("c(uint256)"))
+        assert analysis.bottoms == 1
