@@ -1,7 +1,5 @@
 """Exceptions raised while interpreting SlithIR."""
 
-from eth_utils.crypto import keccak
-
 PANIC_SELECTOR = bytes.fromhex("4e487b71")
 ERROR_SELECTOR = bytes.fromhex("08c379a0")
 
@@ -43,10 +41,6 @@ def error_string_data(message: bytes) -> bytes:
     from eth_abi.abi import encode
 
     return ERROR_SELECTOR + encode(["bytes"], [message])
-
-
-def selector(signature: str) -> bytes:
-    return keccak(text=signature)[:4]
 
 
 class PanicCodes:

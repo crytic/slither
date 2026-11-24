@@ -31,7 +31,6 @@ from slither.slithir.interpreter.errors import (
 )
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.machine import Log, Message
-from slither.slithir.interpreter.operations import static_type
 from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value, copy_memory
 from slither.slithir.operations import (
     EventCall,

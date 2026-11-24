@@ -96,9 +96,6 @@ class Storage:
         clone.words = dict(self.words)
         return clone
 
-    def nonzero(self) -> dict[int, int]:
-        return {slot: word for slot, word in self.words.items() if word}
-
     # Value types -------------------------------------------------------------------------
 
     def read_value(self, ref: StorageRef) -> Value:

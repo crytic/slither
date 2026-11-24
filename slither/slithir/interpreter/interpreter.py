@@ -2,12 +2,11 @@
 
 from collections.abc import Callable, Sequence
 
-from slither.core.cfg.node import Node, NodeType
+from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.mapping_type import MappingType
@@ -20,7 +19,6 @@ from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import (
     InterpreterError,
     Panic,
-    PanicCodes,
     Revert,
     StepLimitExceeded,
     Unsupported,
@@ -39,7 +37,6 @@ from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.types import (
     bytes_n,
     int_info,
-    is_dynamic_bytes,
     is_value_type,
     name_of,
     struct_members,
@@ -51,7 +48,6 @@ from slither.slithir.interpreter.values import (
     BytesValue,
     StorageRef,
     Value,
-    copy_memory,
     default_value,
 )
 from slither.slithir.operations.operation import Operation
@@ -501,9 +497,6 @@ class Interpreter:
             self.write_local(frame, var, value)
         else:
             raise InterpreterError(f"cannot assign to {var!r}")
-
-    def panic(self, code: int) -> Panic:
-        return Panic(code)
 
 
 def fold_constant(var: Variable) -> Value:
