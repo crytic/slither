@@ -128,19 +128,21 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
     if isinstance(var, StateVariable):
         return interp.read_state(frame, var)
     if isinstance(var, TopLevelVariable):
-        return interp.constant_of(frame, var)
+        return interp.constant_of(frame.instance, frame.message, var)
     if isinstance(var, SolidityVariableComposed | SolidityVariable):
         return environment(interp, frame, var.name)
-    if isinstance(var, Function):
-        return FunctionValue(var)
-    if isinstance(var, Variable):
-        if var in frame.variables:
-            return frame.variables[var]
-        if isinstance(var, LocalVariable):
-            frame.variables[var] = interp.initial_local(var)
-            return frame.variables[var]
+    return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
+
+
+def _read_local(interp: "Interpreter", frame: Frame, var: object) -> Value:
+    if not isinstance(var, Variable):
+        raise Unsupported(f"cannot read {var!r}")
+    if var in frame.variables:
+        return frame.variables[var]
+    if not isinstance(var, LocalVariable):
         raise InterpreterError(f"{var} read before it is assigned")
-    raise Unsupported(f"cannot read {var!r}")
+    frame.variables[var] = interp.initial_local(var)
+    return frame.variables[var]
 
 
 def static_type(var: object, value: Value) -> Type:
@@ -171,26 +173,32 @@ def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> No
         frame.variables[var] = interp.initial_local(var)
 
 
-def step_node(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
-    """Execute one node and return its successor."""
-    if node.type is NodeType.ASSEMBLY or (isinstance(node.scope, Scope) and node.scope.is_yul):
-        raise Unsupported(f"inline assembly in {frame.function.canonical_name}")
+def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
     if node.type is NodeType.PLACEHOLDER:
         if frame.placeholder is None:
             raise InterpreterError("placeholder outside of a modifier")
         frame.placeholder()
-    elif node.type is NodeType.THROW:
+        return
+    if node.type is NodeType.THROW:
         raise Revert(b"", "throw")
-    elif node.type is NodeType.TRY:
+    declare_uninitialized(interp, frame, node)
+    for ir in node.irs:
+        interp.execute(frame, ir)
+        if frame.stopped:
+            return
+
+
+def step_node(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
+    """Execute one node and return its successor."""
+    if node.type is NodeType.ASSEMBLY or (isinstance(node.scope, Scope) and node.scope.is_yul):
+        raise Unsupported(f"inline assembly in {frame.function.canonical_name}")
+    if node.type is NodeType.TRY:
         from slither.slithir.interpreter.calls import run_try
 
         return run_try(interp, frame, node)
-    else:
-        declare_uninitialized(interp, frame, node)
-        for ir in node.irs:
-            interp.execute(frame, ir)
-            if frame.stopped:
-                return None
+    _execute_node(interp, frame, node)
+    if frame.stopped:
+        return None
     if node.type in (NodeType.IF, NodeType.IFLOOP):
         return node.son_true if frame.condition else node.son_false
     return node.sons[0] if node.sons else None
@@ -393,7 +401,7 @@ def _contract_member(
 ) -> Location:
     for var in contract.state_variables:
         if var.name == name and var.is_constant:
-            return ValueLocation(interp.constant_of(frame, var))
+            return ValueLocation(interp.constant_of(frame.instance, frame.message, var))
     raise Unsupported(f"member {name} of contract {contract.name}")
 
 

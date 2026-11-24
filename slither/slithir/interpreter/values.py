@@ -92,13 +92,9 @@ Value: TypeAlias = (
 def default_value(t: Type) -> Value:
     """The zero value of a type in memory."""
     t = unalias(t)
-    if int_info(t) is not None or is_address(t):
-        return 0
-    if is_bool(t):
-        return False
-    size = bytes_n(t)
-    if size is not None:
-        return bytes(size)
+    scalar = _default_scalar(t)
+    if scalar is not None:
+        return scalar
     if is_dynamic_bytes(t):
         return BytesValue(b"", is_string(t))
     if isinstance(t, ArrayType):
@@ -106,15 +102,25 @@ def default_value(t: Type) -> Value:
         items = [default_value(t.type) for _ in range(length or 0)]
         return ArrayValue(t.type, items)
     struct = struct_of(t)
-    if struct is not None:
-        fields: dict[str, Value] = {}
-        for name, member_type in struct_members(struct):
-            if not isinstance(member_type, MappingType):
-                fields[name] = default_value(member_type)
-        return StructValue(t, fields)
-    if isinstance(t, FunctionType):
-        return FunctionValue(None)
-    raise Unsupported(f"no default value for type {t}")
+    if struct is None:
+        raise Unsupported(f"no default value for type {t}")
+    fields: dict[str, Value] = {}
+    for name, member_type in struct_members(struct):
+        if not isinstance(member_type, MappingType):
+            fields[name] = default_value(member_type)
+    return StructValue(t, fields)
+
+
+def _default_scalar(t: Type) -> Value | None:
+    """The zero value of a value type, None for other types."""
+    if int_info(t) is not None or is_address(t):
+        return 0
+    if is_bool(t):
+        return False
+    size = bytes_n(t)
+    if size is not None:
+        return bytes(size)
+    return FunctionValue(None) if isinstance(t, FunctionType) else None
 
 
 def copy_memory(value: Value) -> Value:

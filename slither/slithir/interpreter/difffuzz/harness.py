@@ -89,8 +89,7 @@ def _random_int(rng: random.Random, bits: int, signed: bool) -> int:
     return rng.randint(low, high)
 
 
-def random_abi_value(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue:
-    t = unalias(t)
+def _random_scalar(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue | None:
     enum = enum_of(t)
     if enum is not None:
         return rng.randrange(len(enum.values))
@@ -102,8 +101,16 @@ def random_abi_value(rng: random.Random, t: Type, addresses: list[int]) -> AbiVa
     if is_address(t):
         return rng.choice(addresses).to_bytes(20, "big")
     size = bytes_n(t)
-    if size is not None:
-        return bytes(rng.choice([0, rng.randrange(256)]) for _ in range(size))
+    if size is None:
+        return None
+    return bytes(rng.choice([0, rng.randrange(256)]) for _ in range(size))
+
+
+def random_abi_value(rng: random.Random, t: Type, addresses: list[int]) -> AbiValue:
+    t = unalias(t)
+    scalar = _random_scalar(rng, t, addresses)
+    if scalar is not None:
+        return scalar
     if is_dynamic_bytes(t):
         return bytes(rng.randrange(32, 127) for _ in range(rng.choice([0, 1, 5, 31, 32, 33, 70])))
     if isinstance(t, ArrayType):
@@ -278,6 +285,8 @@ def run_contract(
         report.status, report.reason = "skipped", str(error)
     except InterpreterError as error:
         report.status, report.reason = "interpreter-error", str(error)
+    except Exception as error:  # reported as a crash so that a corpus run covers every contract
+        report.status, report.reason = "crash", f"{type(error).__name__}: {error}"
     if report.mismatches:
         report.status = "mismatch"
     return report

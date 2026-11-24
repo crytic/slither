@@ -304,18 +304,19 @@ def _may_revert_or_have_effects(expression: "Expression", checked: bool) -> bool
     """
     if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
         return False
-    if isinstance(expression, MemberAccess):
-        return _may_revert_or_have_effects(expression.expression, checked)
-    if isinstance(expression, TupleExpression):
-        return any(_may_revert_or_have_effects(e, checked) for e in expression.expressions if e)
     if isinstance(expression, UnaryOperation):
-        safe = expression.type in (UnaryOperationType.BANG, UnaryOperationType.TILD)
-        return not safe or _may_revert_or_have_effects(expression.expression, checked)
-    if isinstance(expression, BinaryOperation):
-        if _binary_may_revert(expression, checked):
-            return True
-        return any(_may_revert_or_have_effects(e, checked) for e in expression.expressions)
-    return True
+        operands = [expression.expression]
+        reverts = expression.type not in (UnaryOperationType.BANG, UnaryOperationType.TILD)
+    elif isinstance(expression, BinaryOperation):
+        operands = expression.expressions
+        reverts = _binary_may_revert(expression, checked)
+    elif isinstance(expression, MemberAccess):
+        operands, reverts = [expression.expression], False
+    elif isinstance(expression, TupleExpression):
+        operands, reverts = [e for e in expression.expressions if e], False
+    else:
+        return True
+    return reverts or any(_may_revert_or_have_effects(e, checked) for e in operands)
 
 
 def _has_checked_arithmetic(caller_context: CallerContextExpression) -> bool:

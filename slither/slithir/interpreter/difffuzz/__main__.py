@@ -64,17 +64,26 @@ def main() -> int:
         options = GeneratorOptions(side_effects_in_short_circuit=args.short_circuit_side_effects)
         for seed in range(args.seed, args.seed + args.count):
             report, _ = run_generated(
-                seed, args.solc, args.txs, options, args.keep, args.trace, args.via_ir
+                seed,
+                args.solc,
+                args.txs,
+                options=options,
+                keep=args.keep,
+                trace=args.trace,
+                via_ir=args.via_ir,
             )
             statuses[report.status] += 1
             _print(report, f"seed {seed}", args.json)
     else:
         for path in args.paths:
-            for report in run_file(path, args.solc, 0, args.txs, args.trace, args.via_ir):
+            for report in run_file(
+                path, args.solc, 0, args.txs, trace=args.trace, via_ir=args.via_ir
+            ):
                 statuses[report.status] += 1
                 _print(report, str(path), args.json)
     print(json.dumps({"summary": dict(statuses)}), file=sys.stderr)
-    return 1 if statuses["mismatch"] or statuses["interpreter-error"] else 0
+    failures = statuses["mismatch"] + statuses["interpreter-error"] + statuses["crash"]
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -27,21 +27,27 @@ from slither.slithir.interpreter.values import ArrayValue, BytesValue, StructVal
 AbiValue = int | bool | bytes | str | list["AbiValue"] | tuple["AbiValue", ...]
 
 
-def abi_type(t: Type, signature: bool = False) -> str:
-    """The canonical ABI type; with `signature` False, strings are encoded as raw bytes."""
-    t = unalias(t)
+def _scalar_abi_type(t: Type) -> str | None:
+    """The ABI type of a value type, None for other types."""
     if enum_of(t) is not None:
         return "uint8"
     info = int_info(t)
     if info is not None:
         return f"{'int' if info[1] else 'uint'}{info[0]}"
-    if is_address(t):
-        return "address"
-    if is_bool(t):
-        return "bool"
     size = bytes_n(t)
     if size is not None:
         return f"bytes{size}"
+    if is_address(t) or is_bool(t):
+        return "address" if is_address(t) else "bool"
+    return None
+
+
+def abi_type(t: Type, signature: bool = False) -> str:
+    """The canonical ABI type; with `signature` False, strings are encoded as raw bytes."""
+    t = unalias(t)
+    scalar = _scalar_abi_type(t)
+    if scalar is not None:
+        return scalar
     if is_dynamic_bytes(t):
         return "string" if signature and is_string(t) else "bytes"
     if isinstance(t, ArrayType):
@@ -49,10 +55,10 @@ def abi_type(t: Type, signature: bool = False) -> str:
         suffix = f"[{length}]" if length is not None else "[]"
         return abi_type(t.type, signature) + suffix
     struct = struct_of(t)
-    if struct is not None:
-        members = [abi_type(_member_type(t), signature) for _, t in struct_members(struct)]
-        return "(" + ",".join(members) + ")"
-    raise Unsupported(f"no ABI type for {t}")
+    if struct is None:
+        raise Unsupported(f"no ABI type for {t}")
+    members = [abi_type(_member_type(m), signature) for _, m in struct_members(struct)]
+    return "(" + ",".join(members) + ")"
 
 
 def _member_type(t: Type) -> Type:

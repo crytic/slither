@@ -51,15 +51,8 @@ def _to_dynamic_bytes(value: Value, target: Type) -> Value:
 def convert(value: Value, target: Type) -> Value:
     """Explicit conversion `target(value)`; also used for implicit conversions."""
     target = unalias(target)
-    info = int_info(target)
-    enum = enum_of(target)
-    if enum is not None:
-        number = _to_int(value)
-        if number >= len(enum.values):
-            raise Panic(PanicCodes.ENUM_CONVERSION)
-        return number
-    if info is not None:
-        return wrap(_to_int(value), info[0], info[1])
+    if int_info(target) is not None:
+        return _to_integer_type(value, target)
     size = bytes_n(target)
     if size is not None:
         return _to_fixed_bytes(value, size)
@@ -67,9 +60,18 @@ def convert(value: Value, target: Type) -> Value:
         return _to_int(value) & ADDRESS_MASK
     if is_bool(target):
         return bool(value)
-    if is_dynamic_bytes(target):
-        return _to_dynamic_bytes(value, target)
-    return value
+    return _to_dynamic_bytes(value, target) if is_dynamic_bytes(target) else value
+
+
+def _to_integer_type(value: Value, target: Type) -> int:
+    number = _to_int(value)
+    enum = enum_of(target)
+    if enum is not None:
+        if number >= len(enum.values):
+            raise Panic(PanicCodes.ENUM_CONVERSION)
+        return number
+    bits, signed = int_info(target) or (256, False)
+    return wrap(number, bits, signed)
 
 
 def coerce(value: Value, target: Type | None) -> Value:
@@ -81,14 +83,11 @@ def coerce(value: Value, target: Type | None) -> Value:
     if target is None or isinstance(value, StorageRef):
         return value
     target = unalias(target)
-    if int_info(target) is not None and isinstance(value, int) and not isinstance(value, bool):
-        return convert(value, target) if enum_of(target) is None else value
-    if bytes_n(target) is not None and isinstance(value, int | bytes | BytesValue):
-        if isinstance(value, bool):
-            return value
+    is_number = isinstance(value, int) and not isinstance(value, bool)
+    if is_number and (int_info(target) is not None or is_address(target)):
+        return value if enum_of(target) is not None else convert(value, target)
+    if bytes_n(target) is not None and (is_number or isinstance(value, bytes | BytesValue)):
         return convert(value, target)
-    if is_address(target) and isinstance(value, int) and not isinstance(value, bool):
-        return value & ADDRESS_MASK
     if is_dynamic_bytes(target) and isinstance(value, bytes):
         return BytesValue(value, is_string(target))
     return value

@@ -170,41 +170,42 @@ class ProgramGenerator:
         return str(self.rng.choice([0, 1, 3, 7, 8, 15, 31, 64, 200, 255]))
 
     def int_expr(self, t: str, scope: Scope, depth: int) -> str:
-        kind = self.rng.choice(
-            [
-                "arith",
-                "arith",
-                "arith",
-                "bitwise",
-                "shift",
-                "pow",
-                "unary",
-                "convert",
-                "convert",
-                "ternary",
-                "call",
-                "limit",
-            ]
-        )
-        if kind == "arith":
-            return self.binary(t, self.rng.choice(["+", "-", "*", "/", "%"]), scope, depth)
-        if kind == "bitwise":
-            return self.binary(t, self.rng.choice(["&", "|", "^"]), scope, depth)
-        if kind == "shift":
-            base = self.typed(self.expr(t, scope, depth - 1), t)
-            return f"({base} {self.rng.choice(['<<', '>>'])} {self.shift_amount(scope)})"
-        if kind == "pow":
-            base = self.typed(self.expr(t, scope, depth - 1), t)
-            return f"({base} ** {self.rng.choice(['0', '1', '2', '3', '7', '8', 'uint8(5)'])})"
-        if kind == "unary":
-            inner = self.typed(self.expr(t, scope, depth - 1), t)
-            return f"(-{inner})" if signed(t) and self.rng.random() < 0.5 else f"(~{inner})"
-        if kind == "convert":
-            return self.int_conversion(t, scope, depth)
-        if kind == "ternary":
-            return self.ternary(t, scope, depth)
-        if kind == "call":
-            return self.call_expr(t, scope, depth)
+        builders = [
+            self.arithmetic,
+            self.arithmetic,
+            self.arithmetic,
+            self.bitwise,
+            self.shift,
+            self.power,
+            self.unary,
+            self.int_conversion,
+            self.int_conversion,
+            self.ternary,
+            self.call_expr,
+            self.limit,
+        ]
+        return self.rng.choice(builders)(t, scope, depth)
+
+    def arithmetic(self, t: str, scope: Scope, depth: int) -> str:
+        return self.binary(t, self.rng.choice(["+", "-", "*", "/", "%"]), scope, depth)
+
+    def bitwise(self, t: str, scope: Scope, depth: int) -> str:
+        return self.binary(t, self.rng.choice(["&", "|", "^"]), scope, depth)
+
+    def shift(self, t: str, scope: Scope, depth: int) -> str:
+        base = self.typed(self.expr(t, scope, depth - 1), t)
+        operator = self.rng.choice(["<<", ">>"]) if is_int(t) else "<<"
+        return f"({base} {operator} {self.shift_amount(scope)})"
+
+    def power(self, t: str, scope: Scope, depth: int) -> str:
+        base = self.typed(self.expr(t, scope, depth - 1), t)
+        return f"({base} ** {self.rng.choice(['0', '1', '2', '3', '7', '8', 'uint8(5)'])})"
+
+    def unary(self, t: str, scope: Scope, depth: int) -> str:
+        inner = self.typed(self.expr(t, scope, depth - 1), t)
+        return f"(-{inner})" if signed(t) and self.rng.random() < 0.5 else f"(~{inner})"
+
+    def limit(self, t: str, scope: Scope, depth: int) -> str:
         if self.version >= (0, 6, 8):
             return f"type({t}).{self.rng.choice(['max', 'min'])}"
         return self.leaf(t, scope)
@@ -270,26 +271,32 @@ class ProgramGenerator:
         return self.leaf("address", scope)
 
     def bytes_expr(self, t: str, scope: Scope, depth: int) -> str:
-        kind = self.rng.choice(["bitwise", "not", "shift", "from_uint", "resize", "leaf"])
-        size = byte_size(t)
-        if kind == "bitwise":
-            return self.binary(t, self.rng.choice(["&", "|", "^"]), scope, depth)
-        if kind == "not":
-            return f"(~{self.typed(self.expr(t, scope, depth - 1), t)})"
-        if kind == "shift":
-            return (
-                f"({self.typed(self.expr(t, scope, depth - 1), t)} << {self.shift_amount(scope)})"
-            )
-        if kind == "from_uint":
-            source = f"uint{8 * size}"
-            return f"{t}({self.typed(self.expr(source, scope, depth - 1), source)})"
-        if kind == "resize":
-            source = self.rng.choice(FIXED_BYTES)
-            if size == 1 and self.rng.random() < 0.5:
-                inner = self.typed(self.expr(source, scope, depth - 1), source)
-                return f"{inner}[{self.rng.randrange(byte_size(source))}]"
-            return f"{t}({self.typed(self.expr(source, scope, depth - 1), source)})"
+        builders = [
+            self.bitwise,
+            self.unary_bytes,
+            self.shift,
+            self.bytes_from_uint,
+            self.resize,
+            self.bytes_leaf,
+        ]
+        return self.rng.choice(builders)(t, scope, depth)
+
+    def bytes_leaf(self, t: str, scope: Scope, depth: int) -> str:
         return self.leaf(t, scope)
+
+    def unary_bytes(self, t: str, scope: Scope, depth: int) -> str:
+        return f"(~{self.typed(self.expr(t, scope, depth - 1), t)})"
+
+    def bytes_from_uint(self, t: str, scope: Scope, depth: int) -> str:
+        source = f"uint{8 * byte_size(t)}"
+        return f"{t}({self.typed(self.expr(source, scope, depth - 1), source)})"
+
+    def resize(self, t: str, scope: Scope, depth: int) -> str:
+        source = self.rng.choice(FIXED_BYTES)
+        inner = self.typed(self.expr(source, scope, depth - 1), source)
+        if byte_size(t) == 1 and self.rng.random() < 0.5:
+            return f"{inner}[{self.rng.randrange(byte_size(source))}]"
+        return f"{t}({inner})"
 
     # Statements ---------------------------------------------------------------------------
 

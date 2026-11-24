@@ -241,6 +241,11 @@ class Interpreter:
 
     def run_getter(self, instance: ContractInstance, var: StateVariable, message: Message) -> bytes:
         params, returns = getter_types(var)
+        if var.is_constant:
+            return abi_encode([self.constant_of(instance, message, var)], returns)
+        if var.is_immutable:
+            value = instance.immutables.get(var, default_value(_typed(var)))
+            return abi_encode([value], returns)
         try:
             args = abi_decode(message.data[4:], params)
         except Exception:
@@ -446,7 +451,7 @@ class Interpreter:
         string = isinstance(constant_type, ElementaryType) and constant_type.name == "string"
         return BytesValue(value.encode("utf-8"), string)
 
-    def constant_of(self, frame: Frame, var: Variable) -> Value:
+    def constant_of(self, instance: ContractInstance, message: Message, var: Variable) -> Value:
         if var in self.constants:
             return self.constants[var]
         if not isinstance(var, StateVariable):
@@ -459,14 +464,14 @@ class Interpreter:
         node = next((n for n in nodes if var in n.state_variables_written), None)
         if node is None or initializer is None:
             raise Unsupported(f"constant {var.canonical_name} has no initializer")
-        init_frame = Frame(initializer, frame.instance, frame.message)
+        init_frame = Frame(initializer, instance, message)
         for ir in node.irs:
             self.execute(init_frame, ir)
         return self.constants[var]
 
     def read_state(self, frame: Frame, var: StateVariable) -> Value:
         if var.is_constant:
-            return self.constant_of(frame, var)
+            return self.constant_of(frame.instance, frame.message, var)
         if var.is_immutable:
             return frame.instance.immutables.get(var, default_value(_typed(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))

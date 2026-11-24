@@ -53,6 +53,7 @@ def run_file(
     version: str,
     seed: int,
     transactions: int,
+    *,
     trace: bool = False,
     via_ir: bool = False,
 ) -> list[ProgramReport]:
@@ -76,6 +77,7 @@ def run_generated(
     seed: int,
     version: str,
     transactions: int,
+    *,
     options: GeneratorOptions | None = None,
     keep: Path | None = None,
     trace: bool = False,
@@ -87,7 +89,7 @@ def run_generated(
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"fuzz_{seed}.sol"
     path.write_text(source)
-    reports = run_file(path, version, seed, transactions, trace, via_ir)
+    reports = run_file(path, version, seed, transactions, trace=trace, via_ir=via_ir)
     reports = [r for r in reports if r.contract != "FuzzBase"]
     report = reports[0] if reports else ProgramReport("Fuzz", "skipped", reason="no contract")
     if keep is None:
