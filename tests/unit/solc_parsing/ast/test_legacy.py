@@ -165,3 +165,58 @@ def test_function_children_are_matched_by_kind() -> None:
     assert definition.visibility == "private"
     assert definition.state_mutability == "payable"
     assert definition.kind == "function"
+
+
+def test_omitted_declarations_are_recovered_from_assignments() -> None:
+    def declaration(name: str, node_id: int) -> JsonDict:
+        return {
+            "name": "VariableDeclaration",
+            "src": "0:1:0",
+            "id": node_id,
+            "attributes": {"name": name, "type": "uint256", "storageLocation": "default"},
+            "children": [
+                {"name": "ElementaryTypeName", "src": "0:1:0", "attributes": {"name": "uint256"}}
+            ],
+        }
+
+    raw: JsonDict = {
+        "name": "VariableDeclarationStatement",
+        "src": "0:30:0",
+        "id": 9,
+        "attributes": {"assignments": [1, None, 2]},
+        "children": [declaration("a", 1), declaration("c", 2), _identifier("f")],
+    }
+    statement = convert_statement(raw)
+    assert isinstance(statement, n.VariableDeclarationStatement)
+    names = [None if d is None else d.name for d in statement.declarations]
+    assert names == ["a", None, "c"]
+    assert isinstance(statement.initial_value, n.Identifier)
+
+
+def test_declaration_without_value_in_old_solc() -> None:
+    # solc 0.4.x reports the assignments [null] for "uint a;"
+    raw: JsonDict = {
+        "name": "VariableDeclarationStatement",
+        "src": "0:7:0",
+        "id": 9,
+        "attributes": {"assignments": [None], "initialValue": None},
+        "children": [
+            {
+                "name": "VariableDeclaration",
+                "src": "0:6:0",
+                "id": 1,
+                "attributes": {"name": "a", "type": "uint256"},
+                "children": [
+                    {
+                        "name": "ElementaryTypeName",
+                        "src": "0:4:0",
+                        "attributes": {"name": "uint256"},
+                    }
+                ],
+            }
+        ],
+    }
+    statement = convert_statement(raw)
+    assert isinstance(statement, n.VariableDeclarationStatement)
+    assert [None if d is None else d.name for d in statement.declarations] == ["a"]
+    assert statement.initial_value is None

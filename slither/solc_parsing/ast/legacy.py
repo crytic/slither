@@ -29,6 +29,7 @@ from slither.solc_parsing.ast.fields import (
     opt_list,
     opt_str,
     state_mutability,
+    unexpected,
     variable_mutability,
 )
 from slither.solc_parsing.ast.nodes import JsonDict
@@ -598,17 +599,36 @@ def _emit_statement(raw: JsonDict) -> n.EmitStatement:
     )
 
 
+def _declarations_in_order(
+    raw: JsonDict, declarations: list[n.VariableDeclaration]
+) -> list[n.VariableDeclaration | None]:
+    """
+    Omitted variables, as in "(uint a, , uint c) = f()", are not in the children. Their position
+    is only given by the ids of the variables assigned by the value, listed in the "assignments"
+    attribute, which are null for the omitted ones.
+    """
+    assignments = opt_list(_attributes(raw), "assignments")
+    if assignments is None or len(assignments) <= len(declarations):
+        # Old solc versions report [null] for a declaration without value
+        return list(declarations)
+    by_id = {declaration.id: declaration for declaration in declarations}
+    ordered = [None if a is None else by_id.get(a) for a in assignments]
+    if sum(declaration is not None for declaration in ordered) != len(declarations):
+        raise unexpected(_attributes(raw), "assignments", "the ids of the declared variables")
+    return ordered
+
+
 def _variable_declaration_statement(raw: JsonDict) -> n.VariableDeclarationStatement:
     # The declared variables, followed by the initial value if any
     children = _children(raw)
-    declarations = [c for c in children if _kind(c) == "VariableDeclaration"]
+    declarations = [_variable_declaration(c) for c in children if _kind(c) == "VariableDeclaration"]
     values = [c for c in children if _kind(c) != "VariableDeclaration"]
     if len(values) > 1:
         raise ParsingError(f"Unexpected solc AST: {describe(raw)} has several initial values")
     return n.VariableDeclarationStatement(
         src=_src(raw),
         id=opt_int(raw, "id"),
-        declarations=[_variable_declaration(declaration) for declaration in declarations],
+        declarations=_declarations_in_order(raw, declarations),
         initial_value=convert_expression(values[0]) if values else None,
     )
 

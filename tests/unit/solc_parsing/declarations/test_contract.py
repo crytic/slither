@@ -1,9 +1,16 @@
 """Contracts built from the typed AST, in both AST flavors."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+
+from slither import Slither
 from slither.core.declarations import Contract
 
 
-def test_library_before_0_4_12(slither_from_solidity_source) -> None:
+SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
+
+
+def test_library_before_0_4_12(slither_from_solidity_source: SlitherFromSource) -> None:
     # The legacy AST of solc < 0.4.12 has no contractKind
     source = """
     library L {

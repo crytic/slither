@@ -1,18 +1,27 @@
 """Function bodies built from the typed AST, in both AST flavors."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+
+from slither import Slither
 from slither.core.declarations import Contract, Function
 from slither.core.expressions import AssignmentOperation, CallExpression, TupleExpression
 from slither.slithir.operations import HighLevelCall, Unpack
 
 
-def _function(slither, name: str) -> Function:
+SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
+
+
+def _function(slither: Slither, name: str) -> Function:
     contract: Contract = slither.get_contract_from_name("C")[0]
     function = contract.get_function_from_signature(name)
     assert function is not None
     return function
 
 
-def test_tuple_declaration_with_omitted_component(slither_from_solidity_source) -> None:
+def test_tuple_declaration_with_omitted_component(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
     source = """
     contract C {
         function f() public {
@@ -27,7 +36,7 @@ def test_tuple_declaration_with_omitted_component(slither_from_solidity_source) 
         assert values == {"a": "1", "c": "3", "d": "6"}
 
 
-def test_try_returns_with_unnamed_value(slither_from_solidity_source) -> None:
+def test_try_returns_with_unnamed_value(slither_from_solidity_source: SlitherFromSource) -> None:
     source = """
     contract C {
         function g() external returns (uint, uint) {
@@ -55,10 +64,11 @@ def test_try_returns_with_unnamed_value(slither_from_solidity_source) -> None:
 
 
 def _calls(function: Function) -> list[CallExpression]:
-    return [c for node in function.nodes for c in node.calls_as_expression]
+    calls = [c for node in function.nodes for c in node.calls_as_expression]
+    return [c for c in calls if isinstance(c, CallExpression)]
 
 
-def test_legacy_named_arguments(slither_from_solidity_source) -> None:
+def test_legacy_named_arguments(slither_from_solidity_source: SlitherFromSource) -> None:
     source = """
     contract C {
         struct S { uint a; uint b; }
@@ -73,7 +83,7 @@ def test_legacy_named_arguments(slither_from_solidity_source) -> None:
             assert [call.names for call in calls] == [["b", "a"]]
 
 
-def test_legacy_call_options(slither_from_solidity_source) -> None:
+def test_legacy_call_options(slither_from_solidity_source: SlitherFromSource) -> None:
     source = """
     contract C {
         function g() external payable {}
@@ -89,7 +99,7 @@ def test_legacy_call_options(slither_from_solidity_source) -> None:
             assert [(str(c.call_value), str(c.call_gas)) for c in calls] == [("1", "2")]
 
 
-def test_legacy_inline_assembly_source(slither_from_solidity_source) -> None:
+def test_legacy_inline_assembly_source(slither_from_solidity_source: SlitherFromSource) -> None:
     source = """
     contract C {
         function f() public {
@@ -99,13 +109,13 @@ def test_legacy_inline_assembly_source(slither_from_solidity_source) -> None:
     """
     with slither_from_solidity_source(source, "0.4.24", legacy=True) as slither:
         f = _function(slither, "f()")
-        assembly = [node.inline_asm for node in f.nodes if node.inline_asm]
+        assembly = [node.inline_asm for node in f.nodes if node.inline_asm is not None]
         assert len(assembly) == 1
         assert isinstance(assembly[0], str)
         assert "let x := 1" in assembly[0]
 
 
-def test_documentation_flag(slither_from_solidity_source) -> None:
+def test_documentation_flag(slither_from_solidity_source: SlitherFromSource) -> None:
     source = """
     contract C {
         /// @notice documented
