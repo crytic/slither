@@ -1693,10 +1693,12 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
         ir_popped.set_node(ir.node)
         ret.append(ir_popped)
 
-    ir_delete = Delete(element_to_delete, element_to_delete)
-    ir_delete.set_expression(ir.expression)
-    ir_delete.set_node(ir.node)
-    ret.append(ir_delete)
+    if not node.compilation_unit.is_vyper:
+        # solc clears the popped element; Vyper only decreases the length
+        ir_delete = Delete(element_to_delete, element_to_delete)
+        ir_delete.set_expression(ir.expression)
+        ir_delete.set_node(ir.node)
+        ret.append(ir_delete)
 
     length_to_assign = ReferenceVariable(node)
     length_to_assign.set_type(ElementaryType("uint256"))

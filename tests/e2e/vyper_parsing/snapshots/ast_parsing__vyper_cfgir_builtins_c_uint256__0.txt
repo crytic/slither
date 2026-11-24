@@ -33,7 +33,6 @@ REF_5 -> LENGTH user_shares
 TMP_12(uint256) = REF_5 (c)- 1
 REF_6(uint256) -> user_shares[TMP_12]
 TMP_11(uint256) := REF_6(uint256)
-REF_6 = delete REF_6 
 REF_7 -> LENGTH user_shares
 REF_7(uint256) (->user_shares) := TMP_12(uint256)"];
 }

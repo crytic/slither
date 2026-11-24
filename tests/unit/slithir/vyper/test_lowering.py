@@ -19,6 +19,7 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Condition,
+    Delete,
     HighLevelCall,
     InternalCall,
     LowLevelCall,
@@ -402,3 +403,18 @@ def f(a: uint256, b: uint256) -> uint256:
         conditions = [ir for ir in _irs(function) if isinstance(ir, Condition)]
         # The short-circuit condition is evaluated into a variable, then tested
         assert any(str(c.value).startswith("condition_") for c in conditions)
+
+
+def test_pop_leaves_the_element_in_storage(slither_from_vyper_source: VyperSource) -> None:
+    # Vyper only decreases the length: the popped element stays in its slot
+    source = """
+xs: DynArray[uint256, 4]
+
+@external
+def f() -> uint256:
+    return self.xs.pop()
+"""
+    with slither_from_vyper_source(source) as sl:
+        function = _function(sl, "f()")
+        assert not any(isinstance(ir, Delete) for ir in _irs(function))
+
