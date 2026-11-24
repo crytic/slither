@@ -115,7 +115,7 @@ def generate_unit_test(
         elif unit_test.return_type == PropertyReturn.FAIL_OR_THROW:
             for caller in callers:
                 content += f"\t\tawait catchRevertThrowReturnFalse(instance.{unit_test.name[:-2]}.call({{from: {caller}}}));\n"
-        elif unit_test.return_type == PropertyReturn.THROW:
+        else:  # PropertyReturn.THROW
             callers = _extract_caller(unit_test.caller)
             for caller in callers:
                 content += f"\t\tawait catchRevertThrow(instance.{unit_test.name[:-2]}.call({{from: {caller}}}));\n"

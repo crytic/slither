@@ -1,6 +1,8 @@
+from eth_typing import HexStr
 from eth_typing.evm import ChecksumAddress
 from eth_utils import to_int, to_text, to_checksum_address
 from web3 import Web3
+from web3.types import BlockIdentifier
 
 
 def get_offset_value(hex_bytes: bytes, offset: int, size: int) -> bytes:
@@ -23,6 +25,13 @@ def get_offset_value(hex_bytes: bytes, offset: int, size: int) -> bytes:
     return value
 
 
+def coerce_int(value: int | str | bytes) -> int:
+    """Converts an int, a 0x-prefixed hex string or big-endian bytes to an int."""
+    if isinstance(value, str) and value.startswith("0x"):
+        return to_int(hexstr=HexStr(value))
+    return to_int(value)
+
+
 def coerce_type(solidity_type: str, value: int | str | bytes) -> int | bool | str | ChecksumAddress:
     """
     Converts input to the indicated type.
@@ -33,9 +42,7 @@ def coerce_type(solidity_type: str, value: int | str | bytes) -> int | bool | st
         (Union[int, bool, str, ChecksumAddress, hex]): The type representation of the value.
     """
     if "int" in solidity_type:
-        if str(value).startswith("0x"):
-            return to_int(hexstr=value)
-        return to_int(value)
+        return coerce_int(value)
     if "bool" in solidity_type:
         return bool(to_int(value))
     if "string" in solidity_type and isinstance(value, bytes):
@@ -47,7 +54,7 @@ def coerce_type(solidity_type: str, value: int | str | bytes) -> int | bool | st
     if "address" in solidity_type:
         if not isinstance(value, (str, bytes)):
             raise TypeError
-        return to_checksum_address(value)  # type: ignore
+        return to_checksum_address(value)
 
     if not isinstance(value, bytes):
         raise TypeError
@@ -55,7 +62,7 @@ def coerce_type(solidity_type: str, value: int | str | bytes) -> int | bool | st
 
 
 def get_storage_data(
-    web3: Web3, checksum_address: ChecksumAddress, slot: bytes, block: int | str
+    web3: Web3, checksum_address: ChecksumAddress, slot: bytes, block: BlockIdentifier
 ) -> bytes:
     """
     Retrieves the storage data from the blockchain at target address and slot.
@@ -67,6 +74,7 @@ def get_storage_data(
     Returns:
         (HexBytes): The slot's storage data.
     """
-    return bytes(web3.eth.get_storage_at(checksum_address, slot, block)).rjust(
+    position = int.from_bytes(slot, byteorder="big")
+    return bytes(web3.eth.get_storage_at(checksum_address, position, block)).rjust(
         32, bytes(1)
     )  # pad to 32 bytes

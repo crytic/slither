@@ -211,7 +211,7 @@ class OutputMarkdown(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> None:
@@ -225,7 +225,7 @@ class OutputWiki(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> Any:
@@ -235,7 +235,7 @@ class OutputWiki(argparse.Action):
         parser.exit()
 
 
-def _run_checks(detectors: list[AbstractCheck]) -> list[dict]:
+def _run_checks(detectors: list[AbstractCheck]) -> list[dict[str, Any]]:
     results_ = [d.check() for d in detectors]
     results_ = [r for r in results_ if r]
     results = [item for sublist in results_ for item in sublist]  # flatten
@@ -244,7 +244,7 @@ def _run_checks(detectors: list[AbstractCheck]) -> list[dict]:
 
 def _checks_on_contract(
     detectors: list[type[AbstractCheck]], contract: Contract
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict[str, Any]], int]:
     detectors_ = [
         d(logger, contract)
         for d in detectors
@@ -255,7 +255,7 @@ def _checks_on_contract(
 
 def _checks_on_contract_update(
     detectors: list[type[AbstractCheck]], contract_v1: Contract, contract_v2: Contract
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict[str, Any]], int]:
     detectors_ = [
         d(logger, contract_v1, contract_v2=contract_v2) for d in detectors if d.REQUIRE_CONTRACT_V2
     ]
@@ -264,7 +264,7 @@ def _checks_on_contract_update(
 
 def _checks_on_contract_and_proxy(
     detectors: list[type[AbstractCheck]], contract: Contract, proxy: Contract
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict[str, Any]], int]:
     detectors_ = [d(logger, contract, proxy=proxy) for d in detectors if d.REQUIRE_PROXY]
     return _run_checks(detectors_), len(detectors_)
 
@@ -278,7 +278,7 @@ def _checks_on_contract_and_proxy(
 
 
 def main() -> None:
-    json_results: dict = {
+    json_results: dict[str, Any] = {
         "proxy-present": False,
         "contract_v2-present": False,
         "detectors": [],

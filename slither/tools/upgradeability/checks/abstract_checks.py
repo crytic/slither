@@ -1,5 +1,6 @@
 import abc
 from logging import Logger
+from typing import Any
 from collections.abc import Callable
 
 from slither.core.declarations import Contract
@@ -127,7 +128,7 @@ class AbstractCheck(metaclass=abc.ABCMeta):
         """TODO Documentation"""
         return []
 
-    def check(self) -> list[dict]:
+    def check(self) -> list[dict[str, Any]]:
         all_outputs = self._check()
         # Keep only dictionaries
         all_results = [r.data for r in all_outputs]
@@ -144,7 +145,7 @@ class AbstractCheck(metaclass=abc.ABCMeta):
     def generate_result(
         self,
         info: CHECK_INFO,
-        additional_fields: dict | None = None,
+        additional_fields: dict[str, Any] | None = None,
     ) -> Output:
         output = Output(
             info, additional_fields, markdown_root=self.contract.compilation_unit.core.markdown_root

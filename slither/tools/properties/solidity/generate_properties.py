@@ -2,17 +2,27 @@ import logging
 from pathlib import Path
 
 from slither.core.declarations import Contract
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
+from slither.exceptions import SlitherException
 from slither.tools.properties.addresses.address import Addresses
 from slither.tools.properties.utils import write_file
 
 logger = logging.getLogger("Slither")
 
 
+def _source(element: SourceMapping) -> Source:
+    """Source mapping of a parsed element (always set during parsing)."""
+    source = element.source_mapping
+    if source is None:
+        raise SlitherException(f"{element} has no source mapping")
+    return source
+
+
 def generate_solidity_properties(
     contract: Contract, type_property: str, solidity_properties: str, output_dir: Path
 ) -> Path:
     solidity_import = 'import "./interfaces.sol";\n'
-    solidity_import += f'import "../{contract.source_mapping.filename.short}";'
+    solidity_import += f'import "../{_source(contract).filename.short}";'
 
     test_contract_name = f"Properties{contract.name}{type_property}"
 

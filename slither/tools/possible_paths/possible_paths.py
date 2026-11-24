@@ -99,7 +99,7 @@ def all_function_definitions(function: Function) -> list[Function]:
 def __find_target_paths(
     slither: SlitherCore, target_function: Function, current_path: list[Function] | None = None
 ) -> set[tuple[Function, ...]]:
-    current_path = current_path if current_path else []
+    current_path = current_path if current_path is not None else []
     # Create our results list
     results: set[tuple[Function, ...]] = set()
 
@@ -122,7 +122,9 @@ def __find_target_paths(
                 for _, ir in function.high_level_calls
                 if isinstance(ir.function, Function)
             ]
-            called_functions_list += [ir.function for ir in function.library_calls]
+            called_functions_list += [
+                ir.function for ir in function.library_calls if isinstance(ir.function, Function)
+            ]
             called_functions_list += [
                 ir.function for ir in function.internal_calls if isinstance(ir.function, Function)
             ]

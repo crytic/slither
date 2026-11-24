@@ -1,7 +1,7 @@
 import re
 from slither.core.cfg.node import NodeType
-from slither.tools.mutator.utils.patch import create_patch_with_line
-from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
+from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
+from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator, source_of
 from slither.core.variables.variable import Variable
 
 solidity_rules = [
@@ -47,8 +47,8 @@ class SBR(AbstractMutator):
     NAME = "SBR"
     HELP = "Solidity Based Replacement"
 
-    def _mutate(self) -> dict:
-        result: dict = {}
+    def _mutate(self) -> MutationResult:
+        result: MutationResult = {}
         variable: Variable
 
         for function in self.contract.functions_and_modifiers_declared:
@@ -63,10 +63,10 @@ class SBR(AbstractMutator):
                     NodeType.ENDLOOP,
                 ):
                     # Get the string
-                    start = node.source_mapping.start
-                    stop = start + node.source_mapping.length
-                    old_str = node.source_mapping.content
-                    line_no = node.source_mapping.lines
+                    start = source_of(node).start
+                    stop = start + source_of(node).length
+                    old_str = source_of(node).content
+                    line_no = source_of(node).lines
                     for value in solidity_rules:
                         left_value = value.split(" ==> ", maxsplit=1)[0]
                         right_value = value.split(" ==> ")[1]
@@ -85,10 +85,10 @@ class SBR(AbstractMutator):
         for variable in self.contract.state_variables_declared:
             node = variable.node_initialization
             if node:
-                start = node.source_mapping.start
-                stop = start + node.source_mapping.length
-                old_str = node.source_mapping.content
-                line_no = node.source_mapping.lines
+                start = source_of(node).start
+                stop = start + source_of(node).length
+                old_str = source_of(node).content
+                line_no = source_of(node).lines
                 for value in solidity_rules:
                     left_value = value.split(" ==> ", maxsplit=1)[0]
                     right_value = value.split(" ==> ")[1]

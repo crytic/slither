@@ -12,6 +12,8 @@ class Addresses:
         user: str | None = None,
         attacker: str | None = None,
     ):
-        self.owner = owner if owner else OWNER_ADDRESS
-        self.user = user if user else USER_ADDRESS
-        self.attacker = attacker if attacker else ATTACKER_ADDRESS
+        self.owner: str = owner if owner is not None and owner != "" else OWNER_ADDRESS
+        self.user: str = user if user is not None and user != "" else USER_ADDRESS
+        self.attacker: str = (
+            attacker if attacker is not None and attacker != "" else ATTACKER_ADDRESS
+        )

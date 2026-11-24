@@ -1,7 +1,11 @@
 import logging
+from typing import Any
 
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
 from slither.slithir.operations import EventCall
+from slither.slithir.utils.utils import CallArgument
 from slither.utils import output
 from slither.utils.erc import ERC, ERC_EVENT
 from slither.utils.type import (
@@ -12,7 +16,16 @@ from slither.utils.type import (
 logger = logging.getLogger("Slither-conformance")
 
 
-def _check_signature(erc_function: ERC, contract: Contract, ret: dict) -> None:
+def event_argument_type(argument: CallArgument) -> str:
+    """Type of an argument of an EventCall, as written in an event signature."""
+    if isinstance(argument, (Variable, SolidityVariable, Function)):
+        return str(argument.type)
+    return str(argument)
+
+
+def _check_signature(
+    erc_function: ERC, contract: Contract, ret: dict[str, list[dict[str, Any]]]
+) -> None:
     name = erc_function.name
     parameters = erc_function.parameters
     return_type = erc_function.return_type
@@ -63,20 +76,20 @@ def _check_signature(erc_function: ERC, contract: Contract, ret: dict) -> None:
     txt = f"[✓] {sig} is present"
     logger.info(txt)
 
-    if function_return_type:
-        function_return_type = ",".join([str(x) for x in function_return_type])
-        if function_return_type == return_type:
-            txt = f"\t[✓] {sig} -> ({function_return_type}) (correct return type)"
+    if function_return_type is not None and len(function_return_type) > 0:
+        function_return_type_str = ",".join([str(x) for x in function_return_type])
+        if function_return_type_str == return_type:
+            txt = f"\t[✓] {sig} -> ({function_return_type_str}) (correct return type)"
             logger.info(txt)
         else:
-            txt = f"\t[ ] {sig} -> ({function_return_type}) should return {return_type}"
+            txt = f"\t[ ] {sig} -> ({function_return_type_str}) should return {return_type}"
             logger.info(txt)
 
             incorrect_return = output.Output(
                 txt,
                 additional_fields={
                     "expected_return_type": return_type,
-                    "actual_return_type": function_return_type,
+                    "actual_return_type": function_return_type_str,
                 },
             )
             incorrect_return.add(function)
@@ -127,12 +140,16 @@ def _check_signature(erc_function: ERC, contract: Contract, ret: dict) -> None:
 
             else:
                 event_found = False
-                for ir in function.all_slithir_operations():
-                    if isinstance(ir, EventCall):
-                        if ir.name == event.name:
-                            if event.parameters == [str(a.type) for a in ir.arguments]:
-                                event_found = True
-                                break
+                # A public state variable getter (StateVariable) never emits events
+                if isinstance(function, Function):
+                    for ir in function.all_slithir_operations():
+                        if isinstance(ir, EventCall):
+                            if ir.name == event.name:
+                                if event.parameters == [
+                                    event_argument_type(a) for a in ir.arguments
+                                ]:
+                                    event_found = True
+                                    break
                 if event_found:
                     txt = f"\t[✓] {event_sig} is emitted"
                     logger.info(txt)
@@ -147,7 +164,9 @@ def _check_signature(erc_function: ERC, contract: Contract, ret: dict) -> None:
                     ret["missing_event_emmited"].append(missing_event_emmited.data)
 
 
-def _check_events(erc_event: ERC_EVENT, contract: Contract, ret: dict[str, list]) -> None:
+def _check_events(
+    erc_event: ERC_EVENT, contract: Contract, ret: dict[str, list[dict[str, Any]]]
+) -> None:
     name = erc_event.name
     parameters = erc_event.parameters
     indexes = erc_event.indexes
@@ -185,7 +204,7 @@ def generic_erc_checks(
     contract: Contract,
     erc_functions: list[ERC],
     erc_events: list[ERC_EVENT],
-    ret: dict[str, list],
+    ret: dict[str, list[dict[str, Any]]],
     explored: set[Contract] | None = None,
 ) -> None:
     if explored is None:

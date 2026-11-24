@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 from pathlib import Path
 
 from slither import Slither
@@ -30,7 +31,7 @@ all_detectors: dict[str, type[AbstractDetector]] = {
 }
 
 
-def slither_format(slither: Slither, **kwargs: dict) -> None:
+def slither_format(slither: Slither, **kwargs: Any) -> None:
     """'
     Keyword Args:
         detectors_to_run (str): Comma-separated list of detectors, defaults to all
@@ -116,7 +117,7 @@ def choose_detectors(
 ###################################################################################
 
 
-def print_patches(number_of_slither_results: int, patches: dict) -> None:
+def print_patches(number_of_slither_results: int, patches: dict[str, list[dict[str, Any]]]) -> None:
     logger.info("Number of Slither results: " + str(number_of_slither_results))
     number_of_patches = 0
     for file in patches:
@@ -132,7 +133,9 @@ def print_patches(number_of_slither_results: int, patches: dict) -> None:
             logger.info("Location end: " + str(patch["end"]))
 
 
-def print_patches_json(number_of_slither_results: int, patches: dict) -> None:
+def print_patches_json(
+    number_of_slither_results: int, patches: dict[str, list[dict[str, Any]]]
+) -> None:
     print("{", end="")
     print('"Number of Slither results":' + '"' + str(number_of_slither_results) + '",')
     print('"Number of patchlets":' + '"' + str(len(patches)) + '"', ",")

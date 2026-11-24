@@ -1,10 +1,13 @@
 import abc
 import logging
 from pathlib import Path
+from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.formatters.utils.patches import apply_patch, create_diff
+from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.utils.testing_generated_mutant import test_patch
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.colors import red
 
 logger = logging.getLogger("Slither-Mutate")
@@ -12,6 +15,18 @@ logger = logging.getLogger("Slither-Mutate")
 
 class IncorrectMutatorInitialization(Exception):
     pass
+
+
+def source_of(obj: SourceMapping) -> Source:
+    """Return the source mapping of a parsed object.
+
+    Mutators only handle objects coming from the parsed source (contracts, functions, nodes,
+    variables, expressions), which always have one; a missing one aborts the mutator, whose
+    error is logged by AbstractMutator.mutate.
+    """
+    if obj.source_mapping is None:
+        raise ValueError(f"{obj} has no source mapping")
+    return obj.source_mapping
 
 
 class AbstractMutator(metaclass=abc.ABCMeta):
@@ -23,7 +38,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
         compilation_unit: SlitherCompilationUnit,
         timeout: int,
         testing_command: str,
-        testing_directory: str,
+        testing_directory: str | None,
         contract_instance: Contract,
         solc_remappings: str | None,
         verbose: bool,
@@ -45,7 +60,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
         self.verbose = verbose
         self.output_folder = output_folder
         self.contract = contract_instance
-        self.in_file = self.contract.source_mapping.filename.absolute
+        self.in_file = source_of(self.contract).filename.absolute
         self.dont_mutate_line = dont_mutate_line
         self.target_selectors = target_selectors
         self.target_modifiers = target_modifiers
@@ -69,13 +84,14 @@ class AbstractMutator(metaclass=abc.ABCMeta):
                 f"rate must be between 0 and 100 {self.__class__.__name__}"
             )
 
-    def should_mutate_node(self, node) -> bool:
+    def should_mutate_node(self, node: Node) -> bool:
+        source = source_of(node)
         return (
-            node.source_mapping.lines[0] not in self.dont_mutate_line
-            and node.source_mapping.filename.absolute == self.in_file
+            source.lines[0] not in self.dont_mutate_line
+            and source.filename.absolute == self.in_file
         )
 
-    def should_mutate_function(self, function) -> bool:
+    def should_mutate_function(self, function: Function) -> bool:
         """Check if function/modifier should be mutated based on target_selectors"""
         if self.target_selectors is None:
             return True  # No filter, mutate all
@@ -95,12 +111,12 @@ class AbstractMutator(metaclass=abc.ABCMeta):
             return False
 
     @abc.abstractmethod
-    def _mutate(self) -> dict:
+    def _mutate(self) -> MutationResult:
         """Abstract placeholder, will be overwritten by each mutator"""
         return {}
 
     def mutate(self) -> tuple[list[int], list[int], list[int]]:
-        all_patches: dict = {}
+        all_patches: MutationResult = {}
 
         # call _mutate implementation of different mutation types
         try:
@@ -157,7 +173,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
                     elif self.NAME == "CR":
                         self.dont_mutate_line.append(patch["line_number"])
 
-                    patched_txt, _ = apply_patch(original_txt, patch, 0)
+                    patched_txt, _ = apply_patch(original_txt, dict(patch), 0)
                     diff = create_diff(self.compilation_unit, original_txt, patched_txt, file)
                     if not diff:
                         logger.info(f"Impossible to generate patch; empty {patches}")
