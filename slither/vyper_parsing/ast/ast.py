@@ -23,6 +23,7 @@ from slither.vyper_parsing.ast.types import (
     Decimal,
     DeclRef,
     EllipsisNode,
+    ErrorDef,
     EventDef,
     Expr,
     ExtCall,
@@ -202,6 +203,12 @@ def parse_directive(raw: JsonDict) -> ModuleDirective:
 
 def parse_event_def(raw: JsonDict) -> EventDef:
     return EventDef(
+        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+    )
+
+
+def parse_error_def(raw: JsonDict) -> ErrorDef:
+    return ErrorDef(
         name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
     )
 
@@ -470,6 +477,7 @@ PARSERS: dict[str, Callable[[JsonDict], ASTNode]] = {
     "UsesDecl": parse_directive,
     "ExportsDecl": parse_directive,
     "EventDef": parse_event_def,
+    "ErrorDef": parse_error_def,
     "StructDef": parse_struct_def,
     "FlagDef": parse_flag_def,
     "InterfaceDef": parse_interface_def,

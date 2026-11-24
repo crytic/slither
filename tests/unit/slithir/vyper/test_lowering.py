@@ -1,5 +1,6 @@
 """Lowering of Vyper 0.4 constructs to SlithIR."""
 
+import os
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -359,6 +360,32 @@ def f(owner: address, xs: DynArray[uint256, BOUND]) -> uint256:
         results = [r for detector in sl.run_detectors() for r in detector]
         # BOUND is used as the bound of the DynArray; a local cannot shadow self.owner
         assert results == []
+
+
+def test_custom_errors(tmp_path: Path) -> None:
+    from slither.vyper_parsing.compilation import vyper_version
+
+    vyper = os.environ.get("SLITHER_TEST_VYPER_05", "vyper")
+    if vyper_version(vyper).minor < 5:
+        pytest.skip("custom errors need Vyper >= 0.5 (set SLITHER_TEST_VYPER_05)")
+    target = tmp_path / "errors.vy"
+    target.write_text(
+        """
+error Insufficient:
+    needed: uint256
+    have: uint256
+
+@external
+def f(x: uint256):
+    if x > 3:
+        raise Insufficient(needed=x, have=3)
+"""
+    )
+    sl = Slither(str(target), vyper=vyper)
+    function = _function(sl, "f(uint256)")
+    (revert,) = [ir for ir in _irs(function) if isinstance(ir, SolidityCall)]
+    assert revert.function.name == "revert Insufficient(uint256,uint256)"
+    assert not revert.node.sons
 
 
 def test_conditions(slither_from_vyper_source: VyperSource) -> None:

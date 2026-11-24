@@ -111,6 +111,15 @@ class EventDef(ASTNode):
 
 
 @dataclass(slots=True, kw_only=True)
+class ErrorDef(ASTNode):
+    """Custom error (Vyper >= 0.5)."""
+
+    name: str
+    doc_string: str | None
+    body: list[ASTNode]
+
+
+@dataclass(slots=True, kw_only=True)
 class StructDef(ASTNode):
     name: str
     doc_string: str | None

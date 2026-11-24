@@ -321,6 +321,9 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             return self._builtin_call("assert(bool)", [false], statement.src)
         if statement.exc is None:
             return self._builtin_call("revert()", [], statement.src)
+        if isinstance(statement.exc, Call):
+            # A custom error (Vyper >= 0.5)
+            return self._parse(statement.exc)
         message = self._parse(statement.exc)
         return self._builtin_call("revert(string)", [message], statement.src)
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.enum import Enum
 from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.event_contract import EventContract
@@ -20,6 +21,7 @@ from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,
     DeclRef,
+    ErrorDef,
     EventDef,
     FlagDef,
     FunctionDef,
@@ -34,6 +36,7 @@ from slither.vyper_parsing.ast.types import (
     Tuple,
     VariableDecl,
 )
+from slither.vyper_parsing.declarations.custom_error import ErrorVyper
 from slither.vyper_parsing.declarations.event import EventVyper
 from slither.vyper_parsing.declarations.function import FunctionVyper, is_internal_definition
 from slither.vyper_parsing.declarations.struct import StructVyper
@@ -87,6 +90,7 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
 
         self._function_defs: list[FunctionDef] = []
         self._event_defs: list[EventDef] = []
+        self._error_defs: list[ErrorDef] = []
         self._variable_decls: list[VariableDecl] = []
         self._flag_defs: list[FlagDef] = []
         self._struct_defs: list[StructDef] = []
@@ -98,6 +102,7 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         self._state_variables: dict[str, StateVariable] = {}
         self._variables_parser: list[StateVariableVyper] = []
         self._events_parser: list[EventVyper] = []
+        self._errors_parser: list[ErrorVyper] = []
         self._structures_parser: list[StructVyper] = []
         self._functions_parser: list[FunctionVyper] = []
         self._included: list[ContractVyper] | None = None
@@ -139,6 +144,7 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
             StructDef: self._struct_defs,
             ImportDecl: self._imports,
             ModuleDirective: self._directives,
+            ErrorDef: self._error_defs,
         }
         for node in body:
             if type(node) in collections:
@@ -194,6 +200,12 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
             return self._parent.find_state_variable(name)
         return found
 
+    def find_error(self, name: str) -> CustomErrorContract | None:
+        return next(
+            (p.underlying_error for p in self._errors_parser if p.underlying_error.name == name),
+            None,
+        )
+
     def find_event(self, name: str) -> EventContract | None:
         for event_parser in self._events_parser:
             if event_parser.underlying_event.name == name:
@@ -222,6 +234,7 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
         self._parse_flags()
         self._parse_structs()
         self._parse_events()
+        self._parse_errors()
         self._parse_state_variables()
 
     def _parse_flags(self) -> None:
@@ -249,6 +262,13 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
             self.unit.register_declaration(
                 DeclRef(source_id=self.source_id, node_id=event_def.node_id), event
             )
+
+    def _parse_errors(self) -> None:
+        for error_def in self._error_defs:
+            error = CustomErrorContract(self._contract.compilation_unit)
+            error.set_contract(self._contract)
+            error.set_offset(error_def.src, self._contract.compilation_unit)
+            self._errors_parser.append(ErrorVyper(error, error_def, self))
 
     def _parse_state_variables(self) -> None:
         for declaration in self._variable_decls:
@@ -401,6 +421,10 @@ class ContractVyper:  # pylint: disable=too-many-instance-attributes
             event_parser.analyze()
             event = event_parser.underlying_event
             self._contract.events_as_dict[event.full_name] = event
+        for error_parser in self._errors_parser:
+            error_parser.analyze()
+            error = error_parser.underlying_error
+            self._contract.custom_errors_as_dict[error.name] = error
 
     def analyze_state_variables(self) -> None:
         for variable_parser in self._variables_parser:

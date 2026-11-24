@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from slither.core.declarations.contract import Contract
-from slither.core.declarations.enum import Enum
+from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -38,6 +38,7 @@ from slither.vyper_parsing.ast.types import (
 )
 from slither.vyper_parsing.expressions.context import ExpressionContext
 from slither.vyper_parsing.expressions.expression_parsing import (
+    TypeDeclaration,
     builtin,
     parse_expression,
     type_declaration,
@@ -219,11 +220,7 @@ def _ordered_by_names(
     return values
 
 
-def _type_call(
-    node: Call,
-    declaration: Structure | Enum | Contract | Event,
-    ctx: ExpressionContext,
-) -> Expression:
+def _type_call(node: Call, declaration: TypeDeclaration, ctx: ExpressionContext) -> Expression:
     if isinstance(declaration, Contract):
         if len(node.args) != 1:
             raise ParsingError(f"Interface conversion takes one argument at {node.src}")
@@ -235,6 +232,11 @@ def _type_call(
     if isinstance(declaration, Event):
         names = [e.name for e in declaration.elems if e.name is not None]
         values = _ordered_by_names(node, names, ctx, "event")
+        return CallExpression(Identifier(declaration), values, "tuple()")
+    if isinstance(declaration, CustomError):
+        # `raise E(...)`: lowered to a custom revert
+        names = [p.name for p in declaration.parameters if p.name is not None]
+        values = _ordered_by_names(node, names, ctx, "error")
         return CallExpression(Identifier(declaration), values, "tuple()")
     raise ParsingError(f"Unsupported call of {declaration.name} at {node.src}")
 

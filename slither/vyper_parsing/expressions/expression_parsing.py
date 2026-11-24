@@ -8,9 +8,10 @@ resolved through the declarations the compiler attached to them.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.enum import Enum
 from slither.core.declarations.event import Event
 from slither.core.declarations.solidity_variables import (
@@ -62,6 +63,9 @@ from slither.vyper_parsing.ast.types import (
     VyList,
 )
 from slither.vyper_parsing.expressions.context import ExpressionContext
+
+if TYPE_CHECKING:
+    from slither.vyper_parsing.declarations.contract import ContractVyper
 from slither.vyper_parsing.type_parsing import (
     DECIMAL_TYPE,
     is_tuple_structure,
@@ -132,22 +136,25 @@ def _parse_name_constant(node: NameConstant, _ctx: ExpressionContext) -> Express
 # region Names
 
 
-def type_declaration(
-    node: ASTNode, ctx: ExpressionContext
-) -> Structure | Enum | Contract | Event | None:
+TypeDeclaration = Structure | Enum | Contract | Event | CustomError
+
+
+def type_declaration(node: ASTNode, ctx: ExpressionContext) -> TypeDeclaration | None:
     """Declaration denoted by a type expression such as ``Point``, ``IERC20`` or ``lib.Point``."""
     unit = ctx.module.unit
     if node.vy_type is not None and node.vy_type.decl is not None:
         declared = unit.declaration(node.vy_type.decl)
         if isinstance(declared, (Contract, Event)):
             return declared
+    module: ContractVyper | None = None
+    name = ""
     if isinstance(node, Name):
-        return ctx.module.find_type(node.id) or ctx.module.find_event(node.id)
-    if isinstance(node, Attribute) and isinstance(node.value, Name):
-        module = ctx.module.find_module(node.value.id)
-        if module is not None:
-            return module.find_type(node.attr) or module.find_event(node.attr)
-    return None
+        module, name = ctx.module, node.id
+    elif isinstance(node, Attribute) and isinstance(node.value, Name):
+        module, name = ctx.module.find_module(node.value.id), node.attr
+    if module is None:
+        return None
+    return module.find_type(name) or module.find_event(name) or module.find_error(name)
 
 
 def _module_variable(name: str, node: Name | Attribute, ctx: ExpressionContext) -> StateVariable:
