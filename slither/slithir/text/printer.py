@@ -180,9 +180,8 @@ def _format_function_type(t: FunctionType) -> str:
     return text
 
 
-def _format_solidity_type(t: Type) -> str:
-    if isinstance(t, ElementaryType):
-        return str(t)
+def _format_composite_type(t: Type) -> str | None:
+    """Arrays, mappings and function types, or None for other types."""
     if isinstance(t, BoundedArrayType):
         return f"{format_type(t.type)}[max {t.max_length}]"
     if isinstance(t, ArrayType):
@@ -190,17 +189,30 @@ def _format_solidity_type(t: Type) -> str:
         return f"{format_type(t.type)}[{length}]"
     if isinstance(t, MappingType):
         return f"mapping({format_type(t.type_from)} => {format_type(t.type_to)})"
+    if isinstance(t, FunctionType):
+        return _format_function_type(t)
+    return None
+
+
+def _format_type_information(t: TypeInformation) -> str:
+    inner = t.type
+    if isinstance(inner, ElementaryType):
+        return f"type({inner})"
+    return f"type({_user_defined_name(inner)})"
+
+
+def _format_solidity_type(t: Type) -> str:
+    if isinstance(t, ElementaryType):
+        return str(t)
+    composite = _format_composite_type(t)
+    if composite is not None:
+        return composite
     if isinstance(t, UserDefinedType):
         return _user_defined_name(t.type)
     if isinstance(t, TypeAlias):
         return _alias_name(t)
-    if isinstance(t, FunctionType):
-        return _format_function_type(t)
     if isinstance(t, TypeInformation):
-        inner = t.type
-        if isinstance(inner, ElementaryType):
-            return f"type({inner})"
-        return f"type({_user_defined_name(inner)})"
+        return _format_type_information(t)
     raise IRTextPrintError(f"Unsupported type {t} ({type(t).__name__})")
 
 
@@ -294,14 +306,8 @@ def _shallow_operand(variable: object) -> str:
     return format_operand(variable)
 
 
-def _format_declaration_operand(value: object) -> str | None:
-    if isinstance(value, Contract):
-        return f"contract {contract_text_name(value)}"
-    if isinstance(value, Function):
-        return "func " + function_ref(value)
-    if isinstance(value, (Structure, Enum)):
-        kind = "struct" if isinstance(value, Structure) else "enum"
-        return f"{kind} {_user_defined_name(value)}"
+def _format_signature_operand(value: object) -> str | None:
+    """Events, custom errors and Solidity functions, or None for other values."""
     if isinstance(value, Event):
         return "event " + _event_ref(value)
     if isinstance(value, CustomError):
@@ -310,16 +316,26 @@ def _format_declaration_operand(value: object) -> str | None:
         return "revert " + _error_ref(value.custom_error)
     if isinstance(value, SolidityFunction):
         return f"solfn {json.dumps(value.name)}"
+    return None
+
+
+def _format_declaration_operand(value: object) -> str | None:
+    if isinstance(value, Contract):
+        return f"contract {contract_text_name(value)}"
+    if isinstance(value, Function):
+        return "func " + function_ref(value)
+    if isinstance(value, (Structure, Enum)):
+        kind = "struct" if isinstance(value, Structure) else "enum"
+        return f"{kind} {_user_defined_name(value)}"
     if isinstance(value, SolidityImportPlaceHolder):
         return f"import {json.dumps(value.name)}"
     if isinstance(value, Type):
         return "type " + format_type(value)
-    return None
+    return _format_signature_operand(value)
 
 
-def _format_variable_operand(value: object) -> str | None:
-    if isinstance(value, Constant):
-        return _format_constant(value)
+def _format_named_variable(value: object) -> str | None:
+    """Local, state and top level variables, or None for other values."""
     if isinstance(value, LocalIRVariable):
         return _format_local(value, value.index)
     if isinstance(value, LocalVariable):
@@ -328,11 +344,17 @@ def _format_variable_operand(value: object) -> str | None:
         return _format_state(value)
     if isinstance(value, TopLevelVariable):
         return "@" + quote_name(value.name or "")
+    return None
+
+
+def _format_variable_operand(value: object) -> str | None:
+    if isinstance(value, Constant):
+        return _format_constant(value)
     if isinstance(value, (TemporaryVariable, ReferenceVariable, TupleVariable)):
         return "$" + value.name
     if isinstance(value, SolidityVariable):
         return value.name
-    return None
+    return _format_named_variable(value)
 
 
 def format_operand(value: object) -> str:
@@ -620,8 +642,8 @@ def _sons(node: Node, ssa: bool) -> str:
     return " -> " + ", ".join(sons)
 
 
-def _node_header(node: Node, ssa: bool) -> str:
-    text = f"node {node.node_id} {node.type.name}"
+def _scope_attributes(node: Node) -> str:
+    text = ""
     scope = node.scope
     if scope.is_checked != node.function.is_checked:
         text += " checked" if scope.is_checked else " unchecked"
@@ -629,6 +651,11 @@ def _node_header(node: Node, ssa: bool) -> str:
         text += " yul"
     if not node.is_reachable:
         text += " dead"
+    return text
+
+
+def _node_header(node: Node, ssa: bool) -> str:
+    text = f"node {node.node_id} {node.type.name}" + _scope_attributes(node)
     if node.variable_declaration is not None:
         text += f" decl {format_operand(node.variable_declaration)}"
     if node.inline_asm is not None:
@@ -678,18 +705,26 @@ class IRPrinter:
             ]
         return lines
 
-    def _function_body(self, function: Function) -> list[str]:
-        lines: list[str] = []
+    def _declaration_lines(self, function: Function) -> list[str]:
+        """The locals of a function and its modifier and base constructor calls."""
         declared = {id(v) for v in function.parameters + function.returns}
-        for variable in function.variables:
-            if id(variable) not in declared:
-                lines.append(INDENT * 2 + "var " + format_variable_declaration(variable))
-        for variable in _unlisted_locals(function, self.ssa):
-            lines.append(INDENT * 2 + "local " + format_variable_declaration(variable))
-        for statement in function.modifiers_statements:
-            lines.append(INDENT * 2 + _modifier_statement("modifier_call", statement))
-        for statement in function.explicit_base_constructor_calls_statements:
-            lines.append(INDENT * 2 + _modifier_statement("base_constructor_call", statement))
+        lines = [
+            "var " + format_variable_declaration(v)
+            for v in function.variables
+            if id(v) not in declared
+        ]
+        lines += [
+            "local " + format_variable_declaration(v) for v in _unlisted_locals(function, self.ssa)
+        ]
+        lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
+        lines += [
+            _modifier_statement("base_constructor_call", s)
+            for s in function.explicit_base_constructor_calls_statements
+        ]
+        return [INDENT * 2 + line for line in lines]
+
+    def _function_body(self, function: Function) -> list[str]:
+        lines = self._declaration_lines(function)
         if self.ssa and (function.parameters_ssa or function.returns_ssa):
             params = ", ".join(format_operand(v) for v in function.parameters_ssa)
             returns = ", ".join(format_operand(v) for v in function.returns_ssa)
