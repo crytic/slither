@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from slither.analyses.dataflow.value_analysis import ValueDriver
 
 NONZERO_SOURCES = {"msg.sender", "tx.origin", "this"}
-REVERTS = {"revert()", "revert(string)", "revert(uint256,uint256)", "throw"}
+REVERTS = {"revert()", "revert(string)", "revert(uint256,uint256)", "invalid()", "throw"}
 CHECKS = {"require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"}
 NEGATED = {
     BinaryType.EQUAL: BinaryType.NOT_EQUAL,

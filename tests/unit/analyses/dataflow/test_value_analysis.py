@@ -152,6 +152,10 @@ contract R {
         if (a == 0) { assembly { revert(0, 0) } }
         return a;
     }
+    function invalidOpcode(uint a) public pure returns (uint) {
+        if (a == 0) { assembly { invalid() } }
+        return a;
+    }
     function isZero(uint a) internal pure returns (bool) {
         if (a != 0) { return false; }
     }
@@ -177,7 +181,7 @@ def _first_return(slither, signature: str):
 
 def test_custom_error_and_yul_reverts_end_the_path(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(REVERT_SOURCE) as slither:
-        for signature in ("customError(uint256)", "yulRevert(uint256)"):
+        for signature in ("customError(uint256)", "yulRevert(uint256)", "invalidOpcode(uint256)"):
             value = _first_return(slither, signature)
             assert value is not None and value.nullness is Nullness.NONZERO, signature
 
