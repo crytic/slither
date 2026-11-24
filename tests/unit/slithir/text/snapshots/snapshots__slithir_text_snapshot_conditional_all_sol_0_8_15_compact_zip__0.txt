@@ -11,17 +11,18 @@ contract C {
         node 8 EXPRESSION -> 9
         node 9 ENDIF -> 10
         node 10 IF -> 11, 12
-            $TMP_0: bool = 5:uint256 == 6:uint256
+            $TMP_0: bool = 5:uint8 == 6:uint8
             CONDITION $TMP_0
         node 11 EXPRESSION -> 13
         node 12 EXPRESSION -> 13
         node 13 ENDIF -> 14
         node 14 IF -> 26, 16
             $TMP_1: uint256 = 1:uint256 + 2:uint256
-            $TMP_2: bool = $TMP_1 == 3:uint256
+            $TMP_3: uint8 = CONVERT $TMP_1 to uint8
+            $TMP_2: bool = $TMP_3 == 3:uint8
             CONDITION $TMP_2
         node 16 EXPRESSION -> 17
-            $TMP_3: uint256 = 0:uint256 - 2:uint256
+            $TMP_4: uint256 = 0:uint256 - 2:uint256
         node 17 ENDIF -> 18
         node 18 IF -> 19, 20
             CONDITION true:bool
@@ -34,13 +35,14 @@ contract C {
         node 24 EXPRESSION -> 25
         node 25 ENDIF
         node 26 IF -> 27, 28
-            $TMP_4: uint256 = 4:uint256 + 5:uint256
-            $TMP_5: bool = $TMP_4 == 6:uint256
-            CONDITION $TMP_5
+            $TMP_5: uint256 = 4:uint256 + 5:uint256
+            $TMP_7: uint8 = CONVERT $TMP_5 to uint8
+            $TMP_6: bool = $TMP_7 == 6:uint8
+            CONDITION $TMP_6
         node 27 EXPRESSION -> 29
-            $TMP_6: int8 = CONVERT 0:uint256 to int8
+            $TMP_8: int8 = CONVERT 0:uint256 to int8
         node 28 EXPRESSION -> 29
-            $TMP_7: uint256 = 0:uint256 - 1:uint256
+            $TMP_9: uint256 = 0:uint256 - 1:uint256
         node 29 ENDIF -> 17
     }
 }

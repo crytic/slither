@@ -17,24 +17,9 @@ UNANALYZABLE = {
 }
 
 
-# The solc frontend only analyzes top level functions while it analyzes a contract: in files
-# without contracts they are neither analyzed nor listed by the compilation unit, while the
-# SlithIR builder lists every top level function
-UNLISTED_TOP_LEVEL_FUNCTIONS = {
-    "top-level-0.7.1.sol-0.7.3-compact.zip",
-    "top-level-0.7.4.sol-0.8.15-compact.zip",
-}
-
-
 def corpus_params(zip_names: list[str]) -> list[object]:
-    """Parameters for the zips, marking the known frontend divergence as expected failures."""
-    reason = "the solc frontend does not list top level functions of files without contracts"
-    return [
-        pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=reason))
-        if name in UNLISTED_TOP_LEVEL_FUNCTIONS
-        else name
-        for name in zip_names
-    ]
+    """Parameters for the zips of the corpus."""
+    return list(zip_names)
 
 
 def latest_corpus_zips() -> list[str]:

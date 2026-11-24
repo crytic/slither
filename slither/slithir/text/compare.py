@@ -166,7 +166,26 @@ def _describe_node(node: Node, ssa: bool) -> Description:
         "asm": str(node.inline_asm) if node.inline_asm is not None else None,
         "irs": [describe_operation(op) for op in node.irs],
         "irs_ssa": [describe_operation(op) for op in node.irs_ssa] if ssa else None,
+        "clause": _describe_clause(node),
+        "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
+        "jump_args": _describe_jump_args(node) if ssa else None,
     }
+
+
+def _describe_clause(node: Node) -> Description:
+    clause = node.try_catch_clause
+    if clause is None:
+        return None
+    return [str(clause.kind), [_shallow_key(p) for p in clause.parameters]]
+
+
+def _describe_jump_args(node: Node) -> Description:
+    described: dict[str, Description] = {}
+    for son in node.sons:
+        args = node.ssa_jump_args(son)
+        if args is not None:
+            described[str(son.node_id)] = [_shallow_key(a) for a in args]
+    return described
 
 
 def _describe_modifier_statement(statement: ModifierStatements) -> Description:

@@ -89,7 +89,10 @@ body        := "var" decl NL                  -- a local listed by the function
              | "entry" N NL
              | node
 node        := "node" N NODE_TYPE ["checked"|"unchecked"] ["yul"] ["dead"] ["decl" VAR]
-               ["asm" STRING] ["->" N ("," N)*] NL operation* ["ssa" NL operation*]
+               ["asm" STRING] [clause] ["params" "(" VAR,* ")"] ["->" son ("," son)*] NL
+               operation* ["ssa" NL operation*]
+clause      := "clause" ("success"|"error"|"panic"|"any") "(" (VAR|"none"),* ")"
+son         := N ["args" "(" VAR,* ")"]                -- SSA: arguments of the son's params
 
 type        := base ("[" [NUMBER] "]")*
 base        := ELEMENTARY | NAME                         -- contract, struct, enum or alias: C, C.S, S
@@ -153,7 +156,8 @@ real name in the header (`contract Lib$1 named "Lib"`).
 | TypeConversion | `LV = CONVERT v to T` |
 | Unpack | `LV = UNPACK tuple index n` |
 | NewArray / NewContract / NewStructure / NewElementaryType | `LV = NEW_ARRAY T[](args)`, `NEW_CONTRACT C(args) [value v] [salt v]`, `NEW_STRUCT C.S(args)`, `NEW_ELEMENTARY bytes(args)` |
-| Phi / PhiCallback | `LV = PHI(v, ...) nodes(n, ...)`, `LV = PHI_CALLBACK(v, ...) nodes(n) callee k base v` (`k`: index of the call in the node's SSA operations) |
+| Phi / PhiCallback | `LV = PHI(v, ...) nodes(n, ...)`, `LV = PHI_CALLBACK(v, ...) nodes(n) callee k base v` (`k`: index of the call in the node's SSA operations, `none` for a modifier's placeholder); a temporary among the operands (a caller's argument) carries its type: `$TMP_1: uint256` |
+| Catch | `[LV =] CATCH Error`, `CATCH Panic`, `CATCH any`: entry of a catch clause, LV receives the decoded revert data |
 | Nop | `NOP` |
 
 Optional fields (`nargs` when the argument count differs from the arguments, `call_id`,
@@ -163,12 +167,18 @@ Optional fields (`nargs` when the argument count differs from the arguments, `ca
 
 With `slithir 1 ssa`, each node may end with an `ssa` section holding its SSA operations, and
 functions list their SSA parameters with `ssa_params`. The builder then keeps this SSA as written.
+Merges at control-flow joins are block parameters: `params(...)` on the node header declares
+them and each predecessor passes their values after the son's id (`-> 3 args(%x#1, @C.s#2)`).
+The phi view of the parameters (`BlockArgumentPhi`) is not printed: the builder recreates it at
+the start of the node's SSA operations.
+
+Try/catch: the TRY node holds the call, its sons are the CATCH_NORMAL node (`clause success(...)`,
+one entry per returned value, `none` when unnamed) and the CATCH_ERROR nodes (`clause error(%reason)`,
+`clause panic(%code)`, `clause any(%data)` or `clause any()`), which all join at ENDTRY.
 Without the `ssa` header the builder computes the SSA form itself, like the Solidity frontend.
 
 ## Known limits
 
-- The SSA construction numbers versions in an order that depends on set iteration, so SSA computed
-  from the same IR in two runs can differ in its numbering; compare SSA only when the text holds it.
 - Expressions, using-for directives, imports and pragmas are not part of the format: the IR is
   already lowered.
 - Function overrides (`overrides`/`overridden_by`) and import placeholders

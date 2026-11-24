@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
+from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
 from slither.core.declarations import (
     Contract,
     Enum,
@@ -40,6 +41,8 @@ from slither.slithir.operations import (
     Assignment,
     Binary,
     BinaryType,
+    BlockArgumentPhi,
+    Catch,
     Condition,
     Delete,
     EventCall,
@@ -409,6 +412,45 @@ class FunctionBodyBuilder:
             node.add_variable_declaration(declared)
         if syntax.inline_asm is not None:
             node.add_inline_asm(syntax.inline_asm)
+        if syntax.clause_kind is not None:
+            node.set_try_catch_clause(self._clause(syntax))
+
+    def _clause(self, syntax: NodeSyntax) -> TryCatchClause:
+        kind_name = (syntax.clause_kind or "").upper()
+        if kind_name not in TryCatchClauseKind.__members__:
+            raise IRTextBuildError(f"unknown clause kind {syntax.clause_kind}", syntax.line)
+        parameters: list[LocalVariable | None] = []
+        for ref in syntax.clause_parameters:
+            parameter = None if ref is None else self.variable(ref)
+            if parameter is not None and not isinstance(parameter, LocalVariable):
+                raise IRTextBuildError("clause parameters are local variables", syntax.line)
+            parameters.append(parameter)
+        return TryCatchClause(TryCatchClauseKind[kind_name], tuple(parameters))
+
+    def _block_variable(self, ref: VariableRef, line: int) -> LocalIRVariable | StateIRVariable:
+        variable = self.variable(ref)
+        if not isinstance(variable, (LocalIRVariable, StateIRVariable)):
+            raise IRTextBuildError("block parameters and arguments are SSA variables", line)
+        return variable
+
+    def _block_params(self, node: Node, syntax: NodeSyntax) -> list[Operation]:
+        """Set the block parameters of node; return their phi view, which starts its SSA IR"""
+        params = [self._block_variable(ref, syntax.line) for ref in syntax.block_params or []]
+        node.set_ssa_block_params(params)
+        phis: list[Operation] = []
+        for param in params:
+            phi = BlockArgumentPhi(param, node)
+            phi.set_node(node)
+            phis.append(phi)
+        return phis
+
+    def _jump_args(self) -> None:
+        for syntax in self.syntax.nodes:
+            node = self.nodes[syntax.node_id]
+            self.current_node = node
+            for son_id, refs in syntax.jump_args.items():
+                args = [self._block_variable(ref, syntax.line) for ref in refs]
+                node.set_ssa_jump_args(self.node(son_id, syntax.line), args)
 
     def node(self, node_id: int, line: int) -> Node:
         if node_id not in self.nodes:
@@ -440,7 +482,9 @@ class FunctionBodyBuilder:
             if operations is None:
                 continue
             found = True
-            irs: list[Operation] = []
+            irs: list[Operation] = self._block_params(node, syntax) if ssa else []
+            if ssa:
+                node.irs_ssa = irs
             for op in operations:
                 ir = self.build_operation(op)
                 ir.set_node(node)
@@ -451,6 +495,8 @@ class FunctionBodyBuilder:
                 node.irs_ssa = irs
             else:
                 node.irs = irs
+        if ssa:
+            self._jump_args()
         return found
 
     def build_ssa_signature(self) -> None:
@@ -758,14 +804,20 @@ def _phi_variable(op: OperationSyntax, value: object) -> LocalIRVariable | State
 def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     nodes = {b.node(n, op.line) for n in op.nodes or []}
     rvalues = [b.operand(o) for o in op.operands]
+    for position, operand_type in op.operand_types.items():
+        # An argument of a caller: its definition is not in this function
+        value = rvalues[position]
+        if isinstance(value, Variable) and value.type is None:
+            set_variable_type(value, b.symbols.variable_type(operand_type))
     if op.opcode == "PHI":
         phi = Phi(_phi_variable(op, lv), nodes)
         phi.rvalues = rvalues
         return phi
-    if op.number is None or b.current_node is None:
+    if (op.number is None and not op.no_callee) or b.current_node is None:
         raise IRTextBuildError("PHI_CALLBACK needs the index of its call", op.line)
-    callee = b.current_node.irs_ssa[op.number]
-    if not isinstance(callee, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)):
+    callee = None if op.number is None else b.current_node.irs_ssa[op.number]
+    calls = (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
+    if callee is not None and not isinstance(callee, calls):
         raise _fail(op, "a call", callee)
     lvalue = _phi_variable(op, lv)
     base = _phi_variable(op, b.option(op, "base"))
@@ -806,6 +858,16 @@ def _nop(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
     return Nop()
 
 
+def _catch(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
+    kinds = {kind.value: kind for kind in TryCatchClauseKind}
+    kind = kinds.get(op.name or "")
+    if kind is None or kind is TryCatchClauseKind.SUCCESS:
+        raise IRTextBuildError(f"unknown catch kind {op.name}", op.line)
+    if lv is not None and not isinstance(lv, LocalVariable):
+        raise _fail(op, "a local variable", lv)
+    return Catch(lv, kind)
+
+
 _OPERATION_BUILDERS: dict[str, OperationFactory] = {
     "ASSIGN": _assignment,
     "BINARY": _binary,
@@ -836,6 +898,7 @@ _OPERATION_BUILDERS: dict[str, OperationFactory] = {
     "PHI": _phi,
     "PHI_CALLBACK": _phi,
     "NOP": _nop,
+    "CATCH": _catch,
 }
 
 # endregion

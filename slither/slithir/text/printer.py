@@ -53,6 +53,8 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Binary,
+    BlockArgumentPhi,
+    Catch,
     Condition,
     Delete,
     EventCall,
@@ -452,18 +454,31 @@ def _format_new_contract(op: NewContract) -> str:
     return text + _options(op, ["call_value", "call_salt", "call_id", "names"])
 
 
+def _phi_operand(value: object) -> str:
+    """A phi operand; IR variables carry their type, as they can come from a caller"""
+    text = format_operand(value)
+    if isinstance(value, (TemporaryVariable, ReferenceVariable, TupleVariable)):
+        text += f": {format_type(value.type)}"
+    return text
+
+
 def _format_phi(op: Phi) -> str:
-    values = ", ".join(sorted(format_operand(v) for v in op.rvalues))
+    values = ", ".join(sorted(_phi_operand(v) for v in op.rvalues))
     nodes = ", ".join(str(n) for n in sorted(n.node_id for n in op.nodes))
     if not isinstance(op, PhiCallback):
         return f"PHI({values}) nodes({nodes})"
-    callee = op.node.irs_ssa.index(op.callee_ir)
+    # A modifier's placeholder has no call: the modified function's body runs there
+    callee = "none" if op.callee_ir is None else op.node.irs_ssa.index(op.callee_ir)
     base = format_operand(op.rvalue_no_callback)
     return f"PHI_CALLBACK({values}) nodes({nodes}) callee {callee} base {base}"
 
 
 def _format_nop(op: Nop) -> str:
     return "NOP"
+
+
+def _format_catch(op: Catch) -> str:
+    return f"CATCH {op.kind.value}"
 
 
 def _format_event_call(op: EventCall) -> str:
@@ -504,6 +519,7 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., str]] = {
     Phi: _format_phi,
     PhiCallback: _format_phi,
     Nop: _format_nop,
+    Catch: _format_catch,
 }
 
 
@@ -573,7 +589,26 @@ def _function_attributes(function: Function) -> list[str]:
     return attributes
 
 
-def _node_header(node: Node) -> str:
+def _clause(node: Node) -> str:
+    clause = node.try_catch_clause
+    if clause is None:
+        return ""
+    params = ", ".join("none" if p is None else format_operand(p) for p in clause.parameters)
+    return f" clause {clause.kind.name.lower()}({params})"
+
+
+def _sons(node: Node, ssa: bool) -> str:
+    sons = []
+    for son in node.sons:
+        text = str(son.node_id)
+        args = node.ssa_jump_args(son) if ssa else None
+        if args:
+            text += " args(" + ", ".join(format_operand(a) for a in args) + ")"
+        sons.append(text)
+    return " -> " + ", ".join(sons)
+
+
+def _node_header(node: Node, ssa: bool) -> str:
     text = f"node {node.node_id} {node.type.name}"
     scope = node.scope
     if scope.is_checked != node.function.is_checked:
@@ -586,8 +621,11 @@ def _node_header(node: Node) -> str:
         text += f" decl {format_operand(node.variable_declaration)}"
     if node.inline_asm is not None:
         text += f" asm {json.dumps(node.inline_asm, sort_keys=True)}"
+    text += _clause(node)
+    if ssa and node.ssa_block_params:
+        text += " params(" + ", ".join(format_operand(p) for p in node.ssa_block_params) + ")"
     if node.sons:
-        text += " -> " + ", ".join(str(son.node_id) for son in node.sons)
+        text += _sons(node, ssa)
     return text
 
 
@@ -610,12 +648,17 @@ class IRPrinter:
         self.ssa = ssa
 
     def _node(self, node: Node) -> list[str]:
-        lines = [INDENT * 2 + _node_header(node)]
+        lines = [INDENT * 2 + _node_header(node, self.ssa)]
         if self.irs:
             lines += [INDENT * 3 + format_operation(op) for op in node.irs]
         if self.ssa and node.irs_ssa:
+            # The phis of the block parameters are restated by the node header
             lines.append(INDENT * 2 + "ssa")
-            lines += [INDENT * 3 + format_operation(op) for op in node.irs_ssa]
+            lines += [
+                INDENT * 3 + format_operation(op)
+                for op in node.irs_ssa
+                if not isinstance(op, BlockArgumentPhi)
+            ]
         return lines
 
     def _function_body(self, function: Function) -> list[str]:
@@ -624,7 +667,7 @@ class IRPrinter:
         for variable in function.variables:
             if id(variable) not in declared:
                 lines.append(INDENT * 2 + "var " + format_variable_declaration(variable))
-        for variable in _unlisted_locals(function):
+        for variable in _unlisted_locals(function, self.ssa):
             lines.append(INDENT * 2 + "local " + format_variable_declaration(variable))
         for statement in function.modifiers_statements:
             lines.append(INDENT * 2 + _modifier_statement("modifier_call", statement))
@@ -695,15 +738,27 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
         found.setdefault(id(value), value)
 
 
-def _unlisted_locals(function: Function) -> list[LocalVariable]:
-    """Local variables the IR uses that the function does not list (e.g. Yul locals)."""
+def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
+    """Local variables the printed IR uses that the function does not list (e.g. Yul locals).
+
+    The SSA of a function's entry also reads its callers' arguments: these locals of other
+    functions are declared once per name, unless the function has a local of that name.
+    """
     found: dict[int, LocalVariable] = {}
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
-        for op in node.irs + node.irs_ssa:
+        for op in node.irs + (node.irs_ssa if ssa else []):
             _locals_in(list(vars(op).values()), found)
-    listed = {id(v) for v in function.variables + function.parameters + function.returns}
-    return [v for key, v in found.items() if key not in listed]
+    listed = function.variables + function.parameters + function.returns
+    listed_ids = {id(v) for v in listed}
+    unlisted = [v for key, v in found.items() if key not in listed_ids]
+    own = [v for v in unlisted if v.function is function]
+    names = {v.name for v in listed + own}
+    foreign: dict[str | None, LocalVariable] = {}
+    for variable in unlisted:
+        if variable.function is not function and variable.name not in names:
+            foreign.setdefault(variable.name, variable)
+    return own + list(foreign.values())
 
 
 def _top_level_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:

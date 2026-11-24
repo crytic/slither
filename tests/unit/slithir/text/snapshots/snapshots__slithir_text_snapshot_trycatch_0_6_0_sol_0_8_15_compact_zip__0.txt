@@ -26,86 +26,101 @@ contract C {
         entry 0
         node 0 ENTRYPOINT -> 1
         node 1 VARIABLE decl %actualBalance -> 2
-        node 2 TRY -> 3, 5, 7
+        node 2 TRY -> 3, 5
             $TMP_0: ERC20 = CONVERT msg.sender to ERC20
             $TMP_1: address = CONVERT this to address
             $TMP_2: uint256 = HIGH_LEVEL_CALL $TMP_0 "balanceOf"($TMP_1) target func ERC20.balanceOf(address) type_call "uint256"
-            %balance = ASSIGN $TMP_2 rtype "uint256"
-        node 3 CATCH -> 4
+        node 3 CATCH_NORMAL clause success(%balance) -> 4
+            %balance = ASSIGN $TMP_2
         node 4 EXPRESSION -> 7
             %actualBalance = ASSIGN %balance rtype "uint256"
-        node 5 CATCH -> 6
+        node 5 CATCH_ERROR clause error(%err) -> 6
+            %err = CATCH Error
         node 6 EXPRESSION -> 7
             $TMP_3: none = SOLIDITY_CALL solfn "revert(string)"(%err) type_call "tuple()"
-        node 7 TRY -> 8, 10, 12
+        node 7 ENDTRY -> 8
+        node 8 TRY -> 9, 11
             $TMP_4: ERC20 = CONVERT msg.sender to ERC20
             $TMP_5: address = CONVERT this to address
             $TMP_6: uint256 = HIGH_LEVEL_CALL $TMP_4 "balanceOf"($TMP_5) target func ERC20.balanceOf(address) type_call "uint256"
-            %balance_scope_0 = ASSIGN $TMP_6 rtype "uint256"
-        node 8 CATCH -> 9
-        node 9 EXPRESSION -> 12
+        node 9 CATCH_NORMAL clause success(%balance_scope_0) -> 10
+            %balance_scope_0 = ASSIGN $TMP_6
+        node 10 EXPRESSION -> 13
             %actualBalance = ASSIGN %balance_scope_0 rtype "uint256"
-        node 10 CATCH -> 11
-        node 11 EXPRESSION -> 12
+        node 11 CATCH_ERROR clause any(%err_scope_1) -> 12
+            %err_scope_1 = CATCH any
+        node 12 EXPRESSION -> 13
             $TMP_7: string = CONVERT %err_scope_1 to string
             $TMP_8: none = SOLIDITY_CALL solfn "revert(string)"($TMP_7) type_call "tuple()"
-        node 12 TRY -> 13, 15, 17, 19
+        node 13 ENDTRY -> 14
+        node 14 TRY -> 15, 17, 19
             $TMP_9: ERC20 = CONVERT msg.sender to ERC20
             $TMP_10: address = CONVERT this to address
             $TMP_11: uint256 = HIGH_LEVEL_CALL $TMP_9 "balanceOf"($TMP_10) target func ERC20.balanceOf(address) type_call "uint256"
-            %balance_scope_2 = ASSIGN $TMP_11 rtype "uint256"
-        node 13 CATCH -> 14
-        node 14 EXPRESSION -> 19
+        node 15 CATCH_NORMAL clause success(%balance_scope_2) -> 16
+            %balance_scope_2 = ASSIGN $TMP_11
+        node 16 EXPRESSION -> 21
             %actualBalance = ASSIGN %balance_scope_2 rtype "uint256"
-        node 15 CATCH -> 16
-        node 16 EXPRESSION -> 19
+        node 17 CATCH_ERROR clause error(%err_scope_3) -> 18
+            %err_scope_3 = CATCH Error
+        node 18 EXPRESSION -> 21
             $TMP_12: none = SOLIDITY_CALL solfn "revert(string)"(%err_scope_3) type_call "tuple()"
-        node 17 CATCH -> 18
-        node 18 EXPRESSION -> 19
+        node 19 CATCH_ERROR clause any(%err_scope_4) -> 20
+            %err_scope_4 = CATCH any
+        node 20 EXPRESSION -> 21
             $TMP_13: string = CONVERT %err_scope_4 to string
             $TMP_14: none = SOLIDITY_CALL solfn "revert(string)"($TMP_13) type_call "tuple()"
-        node 19 TRY -> 20, 21, 23
+        node 21 ENDTRY -> 22
+        node 22 TRY -> 23, 24
             $TMP_15: ERC20 = CONVERT msg.sender to ERC20
             $TMP_16: address = CONVERT this to address
             $TMP_17: uint256 = HIGH_LEVEL_CALL $TMP_15 "balanceOf"($TMP_16) target func ERC20.balanceOf(address) type_call "uint256"
-        node 20 CATCH -> 23
-        node 21 CATCH -> 22
-        node 22 EXPRESSION -> 23
+        node 23 CATCH_NORMAL clause success(none) -> 26
+        node 24 CATCH_ERROR clause any() -> 25
+            CATCH any
+        node 25 EXPRESSION -> 26
             %actualBalance = ASSIGN 0:uint256 rtype "uint256"
-        node 23 TRY -> 24, 32
+        node 26 ENDTRY -> 27
+        node 27 TRY -> 28, 36
             $TMP_18: ERC20 = CONVERT msg.sender to ERC20
             $TMP_19: address = CONVERT this to address
             $TMP_20: uint256 = HIGH_LEVEL_CALL $TMP_18 "balanceOf"($TMP_19) target func ERC20.balanceOf(address) type_call "uint256"
-            %balance_scope_5 = ASSIGN $TMP_20 rtype "uint256"
-        node 24 CATCH -> 25
-        node 25 VARIABLE decl %c -> 28
-        node 26 STARTLOOP -> 29
-        node 27 ENDLOOP
-        node 28 VARIABLE decl %i -> 26
-        node 29 IFLOOP -> 30, 27
+        node 28 CATCH_NORMAL clause success(%balance_scope_5) -> 29
+            %balance_scope_5 = ASSIGN $TMP_20
+        node 29 VARIABLE decl %c -> 32
+        node 30 STARTLOOP -> 33
+        node 31 ENDLOOP -> 37
+        node 32 VARIABLE decl %i -> 30
+        node 33 IFLOOP -> 34, 31
             $TMP_21: bool = %i < %balance_scope_5
             CONDITION $TMP_21
-        node 30 EXPRESSION -> 31
+        node 34 EXPRESSION -> 35
             $TMP_22: uint256 = ASSIGN %c
             %c = %c + 1:uint256
-        node 31 EXPRESSION -> 29
+        node 35 EXPRESSION -> 33
             $TMP_23: uint256 = ASSIGN %i
             %i = %i + 1:uint256
-        node 32 CATCH
+        node 36 CATCH_ERROR clause any() -> 37
+            CATCH any
+        node 37 ENDTRY
     }
     function tryCatchContractDeployment() public {
         var %deployed: ERC20 memory
         entry 0
         node 0 ENTRYPOINT -> 1
-        node 1 TRY -> 2, 6
+        node 1 TRY -> 2, 7
             $TMP_25: ERC20 = NEW_CONTRACT ERC20()
-            %deployed = ASSIGN $TMP_25 rtype "contract ERC20"
-        node 2 CATCH -> 3
+        node 2 CATCH_NORMAL clause success(%deployed) -> 3
+            %deployed = ASSIGN $TMP_25
         node 3 TRY -> 4, 5
             $TMP_26: address = CONVERT this to address
             $TMP_27: uint256 = HIGH_LEVEL_CALL %deployed "balanceOf"($TMP_26) target func ERC20.balanceOf(address) type_call "uint256"
-        node 4 CATCH
-        node 5 CATCH
-        node 6 CATCH
+        node 4 CATCH_NORMAL clause success(none) -> 6
+        node 5 CATCH_ERROR clause any() -> 6
+            CATCH any
+        node 6 ENDTRY -> 8
+        node 7 CATCH_ERROR clause any() -> 8
+            CATCH any
+        node 8 ENDTRY
     }
 }

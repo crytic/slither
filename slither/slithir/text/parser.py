@@ -347,6 +347,8 @@ class Parser:
                 op.type_call = parsed
             else:
                 op.type = parsed
+        elif key == "callee" and self._accept("none"):
+            op.no_callee = True
         elif key in ("nargs", "callee", "index"):
             value = self._expect_int()
             if key == "nargs":
@@ -405,7 +407,10 @@ class Parser:
                 while self._accept(","):
                     op.operands.append(self.parse_operand())
         elif opcode in ("PHI", "PHI_CALLBACK"):
-            op.operands = self._arguments()
+            self._expect("(")
+            self._comma_list(")", lambda: self._phi_operand(op))
+        elif opcode == "CATCH":
+            op.name = self._expect_kind(TokenKind.IDENT, "a catch clause kind").text
         elif opcode != "NOP":
             raise self._error(f"unknown operation {opcode}")
         self._options(op)
@@ -500,15 +505,42 @@ class Parser:
             elif word in ("asm", "asm_json"):
                 text = self._expect_kind(TokenKind.STRING, "the assembly code").text
                 setattr(node, "inline_asm" if word == "asm" else "inline_asm_json", text)
+            elif word == "clause":
+                node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
+                self._expect("(")
+                node.clause_parameters = self._comma_list(")", self._optional_variable_ref)
+            elif word == "params":
+                self._expect("(")
+                node.block_params = self._comma_list(")", self._variable_ref)
             else:
                 raise self._error(f"unknown node attribute {word!r}")
         if self._accept("->"):
-            node.sons = [self._expect_int()]
+            self._son(node)
             while self._accept(","):
-                node.sons.append(self._expect_int())
+                self._son(node)
         self._end_of_line()
         self._node_operations(node)
         return node
+
+    def _phi_operand(self, op: OperationSyntax) -> Operand:
+        """An operand of a PHI, appended to op.operands: "$TMP_n: type" for IR variables"""
+        operand = self.parse_operand()
+        if isinstance(operand, VariableRef) and operand.sigil == "$" and self._accept(":"):
+            op.operand_types[len(op.operands)] = self.parse_type()
+        op.operands.append(operand)
+        return operand
+
+    def _son(self, node: NodeSyntax) -> None:
+        son = self._expect_int()
+        node.sons.append(son)
+        if self._accept("args"):
+            self._expect("(")
+            node.jump_args[son] = self._comma_list(")", self._variable_ref)
+
+    def _optional_variable_ref(self) -> VariableRef | None:
+        if self._accept("none"):
+            return None
+        return self._variable_ref()
 
     def _node_operations(self, node: NodeSyntax) -> None:
         target = node.irs

@@ -21,6 +21,7 @@ from slither.slithir.operations import HighLevelCall, OperationWithLValue, Phi
 from slither.slithir.text import build_compilation_unit, load_slithir_file, print_compilation_unit
 from slither.slithir.text.lexer import IRTextSyntaxError
 from slither.slithir.text.symbols import IRTextBuildError
+from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import StateIRVariable
 from tests.unit.slithir.text.corpus import TEST_DATA
 
@@ -69,9 +70,16 @@ def test_ssa_is_generated_for_hand_written_ir() -> None:
 def test_given_ssa_is_kept() -> None:
     compilation_unit = load_slithir_file(TEST_DATA / "counter_ssa.slithir")
     bump = compilation_unit.contracts[0].functions[0]
-    phi = _node(bump, 3).irs_ssa[0]
-    assert isinstance(phi, Phi)
+    join = _node(bump, 3)
+    [merged] = join.ssa_block_params
+    assert [[str(v) for v in _node(bump, n).ssa_jump_args(join) or []] for n in (1, 2)] == [
+        ["count_1"],
+        ["count_2"],
+    ]
+    phi = join.irs_ssa[0]
+    assert isinstance(phi, Phi) and phi.lvalue is merged
     assert sorted(str(v) for v in phi.rvalues) == ["count_1", "count_2"]
+    assert verify_function_ssa(bump) == []
     result = _node(bump, 4).irs_ssa[0].read[0]
     assert isinstance(result, StateIRVariable) and result.index == 3
     step = bump.parameters_ssa[0]

@@ -23,8 +23,7 @@ def test_corpus_round_trip(zip_name: str, ssa: bool) -> None:
     for compilation_unit in slither.compilation_units:
         text = print_compilation_unit(compilation_unit, ssa=ssa)
         rebuilt = build_compilation_unit(text, zip_name)
-        # Without SSA in the text, the builder regenerates it, and the SSA pass numbers
-        # versions in an order that depends on set iteration: compare the SSA only when it
-        # was printed
-        assert compare_compilation_units(compilation_unit, rebuilt, ssa=ssa) == []
+        # Without SSA in the text, the builder regenerates it: SSA construction is
+        # deterministic, so the regenerated SSA is compared as well
+        assert compare_compilation_units(compilation_unit, rebuilt, ssa=True) == []
         assert print_compilation_unit(rebuilt, ssa=ssa) == text

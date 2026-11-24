@@ -11,19 +11,18 @@ contract Counter {
         node 0 ENTRYPOINT -> 1
         ssa
             @Counter.count#1 = PHI(@Counter.count#0) nodes()
-        node 1 IF -> 2, 3
+        node 1 IF -> 2, 3 args(@Counter.count#1)
             $TMP_0: bool = %step > 0:uint256
             CONDITION $TMP_0
         ssa
             $TMP_0: bool = %step#0 > 0:uint256
             CONDITION $TMP_0
-        node 2 EXPRESSION -> 3
+        node 2 EXPRESSION -> 3 args(@Counter.count#2)
             @Counter.count = @Counter.count + %step
         ssa
             @Counter.count#2 = @Counter.count#1 + %step#0
-        node 3 ENDIF -> 4
+        node 3 ENDIF params(@Counter.count#3) -> 4
         ssa
-            @Counter.count#3 = PHI(@Counter.count#1, @Counter.count#2) nodes(1, 2)
         node 4 RETURN
             RETURN @Counter.count
         ssa

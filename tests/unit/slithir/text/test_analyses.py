@@ -36,22 +36,7 @@ def _analyses(unit: SlitherCompilationUnit) -> dict[str, list[str]]:
     return summary
 
 
-# Slither's own data dependency on this file differs from run to run: the SSA construction
-# iterates over sets of nodes, and a loop-carried dependency (newValue <- newValue in
-# _checkpointPushDiff) is found or not depending on that order
-NONDETERMINISTIC = "yul-solady.sol-0.8.27-compact.zip"
-
-
-def _params() -> list[object]:
-    reason = "slither's data dependency is not deterministic on this file"
-    params = corpus_params([z for z in latest_corpus_zips() if z != NONDETERMINISTIC])
-    return [
-        *params,
-        pytest.param(NONDETERMINISTIC, marks=pytest.mark.xfail(strict=False, reason=reason)),
-    ]
-
-
-@pytest.mark.parametrize("zip_name", _params())
+@pytest.mark.parametrize("zip_name", corpus_params(latest_corpus_zips()))
 def test_analyses_match_on_rebuilt_ir(zip_name: str) -> None:
     compilation = load_from_zip(str(CORPUS / zip_name))[0]
     slither = Slither(compilation, solc_force_legacy_json="legacy" in zip_name)

@@ -207,6 +207,10 @@ class OperationSyntax:
     number: int | None = None
     nodes: list[int] | None = None
     call_id: str | None = None
+    # PHI_CALLBACK of a modifier's placeholder: "callee none"
+    no_callee: bool = False
+    # Types of the IR variables among PHI operands, by position
+    operand_types: dict[int, "TypeSyntax"] = field(default_factory=dict)
 
 
 # endregion
@@ -237,6 +241,12 @@ class NodeSyntax:
     declaration: VariableRef | None = None
     inline_asm: str | None = None
     inline_asm_json: str | None = None
+    # Try/catch clause handled by the node: kind and parameters (None: unnamed)
+    clause_kind: str | None = None
+    clause_parameters: list["VariableRef | None"] = field(default_factory=list)
+    # SSA block parameters, and the arguments passed to the parameters of each son
+    block_params: list["VariableRef"] | None = None
+    jump_args: dict[int, list["VariableRef"]] = field(default_factory=dict)
     sons: list[int] = field(default_factory=list)
     irs: list[OperationSyntax] = field(default_factory=list)
     irs_ssa: list[OperationSyntax] | None = None
