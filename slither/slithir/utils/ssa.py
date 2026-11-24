@@ -426,7 +426,10 @@ def update_lvalue(
         if isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
             if isinstance(lvalue, LocalIRVariable):
                 new_var = LocalIRVariable(lvalue)
-                new_var.index = all_local_variables_instances[lvalue.name].index + 1
+                # Variables declared without a node (the returns of try) may first be written
+                # by a phi, depending on the order in which dominated nodes are visited
+                previous = all_local_variables_instances.get(lvalue.name)
+                new_var.index = previous.index + 1 if previous is not None else 1
                 all_local_variables_instances[lvalue.name] = new_var
                 local_variables_instances[lvalue.name] = new_var
             else:

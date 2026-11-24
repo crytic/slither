@@ -114,3 +114,7 @@ def test_ternary_in_try_call_keeps_the_catch_clauses(slither_from_solidity_sourc
         assert tries[0].sons == tries[1].sons
         assert all(son.type == NodeType.CATCH for son in tries[0].sons)
         assert function.slithir_ssa_operations
+        # The order in which SSA visits the catch clauses and the two try nodes varies between
+        # runs; the returned variable must be versioned whichever comes first.
+        for _ in range(12):
+            Slither(slither.crytic_compile)
