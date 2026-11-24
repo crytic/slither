@@ -190,3 +190,23 @@ def test_mutual_recursion_reaches_fixpoint(slither_from_solidity_source) -> None
         assert is_dependent(c, steps, run)
         assert not is_dependent(c, unrelated, contract)
         assert is_tainted(c, contract)
+
+
+UNNAMED = """
+contract U {
+    uint stored;
+    function pick(uint, uint second) internal pure returns (uint) { return second; }
+    function run(uint a, uint b) public { stored = pick(a, b); }
+}
+"""
+
+
+def test_unnamed_parameters(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(UNNAMED) as slither:
+        contract = slither.get_contract_from_name("U")[0]
+        run = contract.get_function_from_signature("run(uint256,uint256)")
+        stored = contract.get_state_variable_from_name("stored")
+        assert run is not None and stored is not None
+        a, b = run.parameters
+        assert is_dependent(stored, b, contract)
+        assert not is_dependent(stored, a, contract)

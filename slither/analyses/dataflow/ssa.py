@@ -45,7 +45,11 @@ def parameter_entry_versions(function: Function) -> list[Variable | None]:
     merge whose operands are all constants, and the body then reads a version that no
     operation defines: that version is the entry value.
     """
-    result: list[Variable | None] = list(function.parameters_ssa)
+    params = function.parameters
+    result: list[Variable | None] = [None] * len(params)
+    for version in function.parameters_ssa:
+        if version.non_ssa_version in params:
+            result[params.index(version.non_ssa_version)] = version
     entry = function.entry_point
     if entry is None:
         return result
