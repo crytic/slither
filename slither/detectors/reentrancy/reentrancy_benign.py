@@ -1,5 +1,6 @@
 """
-Reentrancy detection: writes after an external call that were not read before it (see slither.analyses.reentrancy)
+Reentrancy detection: writes after an external call that were not read before it
+(see slither.analyses.reentrancy)
 """
 
 from slither.analyses.reentrancy.hazards import CallSiteHazards

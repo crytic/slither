@@ -1,5 +1,6 @@
 """
-Reentrancy detection: events emitted after an external call that can reenter (see slither.analyses.reentrancy)
+Reentrancy detection: events emitted after an external call that can reenter
+(see slither.analyses.reentrancy)
 """
 
 from slither.analyses.reentrancy.hazards import CallSiteHazards
