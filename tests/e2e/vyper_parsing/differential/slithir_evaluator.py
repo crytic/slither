@@ -448,6 +448,9 @@ class Evaluator:
             result = wrapped(_UNSAFE[name](arguments[0], arguments[1]), result_type)
         elif name == "empty()":
             result = default_value(result_type if isinstance(result_type, Type) else None)
+        elif name == "abs()":
+            # abs(min_value(int256)) does not fit an int256 and reverts
+            result = checked(abs(arguments[0]), result_type)
         elif name in _BUILTINS:
             result = _BUILTINS[name](arguments)
         else:
