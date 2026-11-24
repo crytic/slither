@@ -1,4 +1,5 @@
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.utils.output import Output
 from slither.utils.source_mapping import get_definition, get_implementation, get_references
 

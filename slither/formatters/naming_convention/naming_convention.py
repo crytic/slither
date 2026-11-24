@@ -5,7 +5,8 @@ from typing import Any
 from collections.abc import Callable, Sequence
 
 from slither.core.compilation_unit import SlitherCompilationUnit
-from slither.core.source_mapping.source_mapping import Source, SourceMapping
+from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.utils.source_mapping import source_of
 from slither.core.solidity_types.type import Type
 from slither.core.variables import Variable
 from slither.slithir.operations import (
@@ -228,13 +229,6 @@ def _get_from_contract(
     if target is None or isinstance(target, (Contract, Variable, Function, Structure, Event, Enum)):
         return target
     raise FormatError(f"Unexpected target {target} for {name}")
-
-
-def _source_mapping(obj: SourceMapping) -> Source:
-    source_mapping = obj.source_mapping
-    if source_mapping is None:
-        raise FormatError(f"No source mapping for {obj}")
-    return source_mapping
 
 
 # endregion
@@ -479,7 +473,7 @@ def _explore_variables_declaration(
 ) -> None:
     for variable in variables:
         # First explore the type of the variable
-        variable_source_mapping = _source_mapping(variable)
+        variable_source_mapping = source_of(variable)
         filename_source_code = variable_source_mapping.filename.absolute
         full_txt_start = variable_source_mapping.start
         full_txt_end = full_txt_start + variable_source_mapping.length
@@ -514,7 +508,7 @@ def _explore_variables_declaration(
             if patch_comment and isinstance(variable, LocalVariable):
                 if variable_source_mapping.lines:
                     func = variable.function
-                    func_source_mapping = _source_mapping(func)
+                    func_source_mapping = source_of(func)
                     end_line = func_source_mapping.lines[0]
                     if variable in func.parameters:
                         idx = len(func.parameters) - func.parameters.index(variable) + 1
@@ -569,7 +563,7 @@ def _explore_structures_declaration(
             old_str = st.name
             new_str = convert(old_str, slither)
 
-            st_source_mapping = _source_mapping(st)
+            st_source_mapping = source_of(st)
             filename_source_code = st_source_mapping.filename.absolute
             full_txt_start = st_source_mapping.start
             full_txt_end = full_txt_start + st_source_mapping.length
@@ -599,7 +593,7 @@ def _explore_events_declaration(
 
         # If the event is the target
         if event == target:
-            event_source_mapping = _source_mapping(event)
+            event_source_mapping = source_of(event)
             filename_source_code = event_source_mapping.filename.absolute
 
             old_str = event.name
@@ -647,7 +641,7 @@ def _explore_irs(
             ):
                 if ir.expression is None:
                     raise FormatError(f"No expression for {ir}")
-                source_mapping = _source_mapping(ir.expression)
+                source_mapping = source_of(ir.expression)
                 filename_source_code = source_mapping.filename.absolute
                 full_txt_start = source_mapping.start
                 full_txt_end = full_txt_start + source_mapping.length
@@ -701,7 +695,7 @@ def _explore_functions(
             old_str = function.name
             new_str = convert(old_str, slither)
 
-            function_source_mapping = _source_mapping(function)
+            function_source_mapping = source_of(function)
             filename_source_code = function_source_mapping.filename.absolute
             full_txt_start = function_source_mapping.start
             full_txt_end = full_txt_start + function_source_mapping.length
@@ -733,7 +727,7 @@ def _explore_enums(
             old_str = enum.name
             new_str = convert(old_str, slither)
 
-            enum_source_mapping = _source_mapping(enum)
+            enum_source_mapping = source_of(enum)
             filename_source_code = enum_source_mapping.filename.absolute
             full_txt_start = enum_source_mapping.start
             full_txt_end = full_txt_start + enum_source_mapping.length
@@ -763,7 +757,7 @@ def _explore_contract(
     _explore_enums(slither, contract.enums, result, target, convert)
 
     if contract == target:
-        contract_source_mapping = _source_mapping(contract)
+        contract_source_mapping = source_of(contract)
         filename_source_code = contract_source_mapping.filename.absolute
         full_txt_start = contract_source_mapping.start
         full_txt_end = full_txt_start + contract_source_mapping.length

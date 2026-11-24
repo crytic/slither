@@ -4,7 +4,8 @@ Module printing the inheritance relation
 The inheritance shows the relation between the contracts
 """
 
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.utils.output import Output
 from slither.utils.colors import blue, green
 

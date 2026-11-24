@@ -15,7 +15,12 @@ class DefinitionSource(Source):
         self.txt: str = ""
 
 
-def _source_of(target: SourceMapping) -> Source:
+def source_of(target: SourceMapping) -> Source:
+    """Return the source mapping of a parsed object.
+
+    Objects built from source code (contracts, functions, nodes, variables, expressions, ...)
+    get their source mapping during parsing, so a missing one is an internal error.
+    """
     source = target.source_mapping
     if source is None:
         raise SlitherError(f"{target} has no source mapping")
@@ -28,7 +33,7 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
     except AttributeError as exc:
         raise SlitherError(f"get_definition_generic not implemented for {type(target)}") from exc
 
-    source = _source_of(target)
+    source = source_of(target)
     file_content = crytic_compile.src_content_for_file(source.filename.absolute)
     if file_content is None:
         raise SlitherError(f"Source code of {source.filename.absolute} is not available")
@@ -58,7 +63,7 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Defi
 
 
 def get_implementation(target: SourceMapping) -> Source:
-    return _source_of(target)
+    return source_of(target)
 
 
 def get_all_implementations(target: SourceMapping, contracts: list[Contract]) -> set[Source]:
@@ -74,12 +79,12 @@ def get_all_implementations(target: SourceMapping, contracts: list[Contract]) ->
         if is_interface or is_implicitly_abstract or is_explicitly_abstract:
             for contract in contracts:
                 if target in contract.immediate_inheritance:
-                    implementations.add(_source_of(contract))
+                    implementations.add(source_of(contract))
 
     # Parent's virtual functions may be overridden by children
     elif isinstance(target, FunctionContract):
         for over in target.overridden_by:
-            implementations.add(_source_of(over))
+            implementations.add(source_of(over))
         # Only show implemented virtual functions
         if not target.is_virtual or target.is_implemented:
             implementations.add(get_implementation(target))

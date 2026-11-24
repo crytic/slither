@@ -26,6 +26,7 @@ from slither.core.variables.variable import Variable
 from slither.exceptions import SlitherError
 from slither.utils.colors import yellow
 from slither.utils.myprettytable import MyPrettyTable
+from slither.utils.source_mapping import source_of
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -258,13 +259,6 @@ SupportedOutput = (
 AllSupportedOutput = str | SupportedOutput
 
 
-def _source(element: SourceMapping) -> Source:
-    source = element.source_mapping
-    if source is None:
-        raise SlitherError(f"{element} has no source mapping")
-    return source
-
-
 def _format_with_location(name: str, source_mapping: Source | None) -> str:
     """Format name with optional location based on OutputConfig.EXCLUDE_LOCATION."""
     if OutputConfig.EXCLUDE_LOCATION:
@@ -302,14 +296,14 @@ def _convert_to_markdown(d: AllSupportedOutput, markdown_root: str) -> str:
 
     if isinstance(d, Node):
         if d.expression:
-            return f"[{d.expression}]({_source(d).to_markdown(markdown_root)})"
-        return f"[{d!s}]({_source(d).to_markdown(markdown_root)})"
+            return f"[{d.expression}]({source_of(d).to_markdown(markdown_root)})"
+        return f"[{d!s}]({source_of(d).to_markdown(markdown_root)})"
 
     if hasattr(d, "canonical_name"):
-        return f"[{d.canonical_name}]({_source(d).to_markdown(markdown_root)})"
+        return f"[{d.canonical_name}]({source_of(d).to_markdown(markdown_root)})"
 
     if hasattr(d, "name"):
-        return f"[{d.name}]({_source(d).to_markdown(markdown_root)})"
+        return f"[{d.name}]({source_of(d).to_markdown(markdown_root)})"
 
     raise SlitherError(f"{type(d)} cannot be converted (no name, or canonical_name")
 
@@ -434,7 +428,7 @@ class Output:
 
     def add(self, add: SupportedOutput, additional_fields: JsonDict | None = None) -> None:
         if not self._data["first_markdown_element"]:
-            self._data["first_markdown_element"] = _source(add).to_markdown(self._markdown_root)
+            self._data["first_markdown_element"] = source_of(add).to_markdown(self._markdown_root)
         if isinstance(add, Variable):
             self.add_variable(add, additional_fields=additional_fields)
         elif isinstance(add, Contract):
@@ -478,7 +472,7 @@ class Output:
         element = _create_base_element(
             "variable",
             variable.name,
-            _source(variable).to_json(),
+            source_of(variable).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -499,7 +493,7 @@ class Output:
         if additional_fields is None:
             additional_fields = {}
         element = _create_base_element(
-            "contract", contract.name, _source(contract).to_json(), {}, additional_fields
+            "contract", contract.name, source_of(contract).to_json(), {}, additional_fields
         )
         self._data["elements"].append(element)
 
@@ -520,7 +514,7 @@ class Output:
         element = _create_base_element(
             "function",
             function.name,
-            _source(function).to_json(),
+            source_of(function).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -548,7 +542,7 @@ class Output:
         element = _create_base_element(
             "enum",
             enum.name,
-            _source(enum).to_json(),
+            source_of(enum).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -568,7 +562,7 @@ class Output:
         element = _create_base_element(
             "struct",
             struct.name,
-            _source(struct).to_json(),
+            source_of(struct).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -591,7 +585,7 @@ class Output:
         element = _create_base_element(
             "event",
             event.name,
-            _source(event).to_json(),
+            source_of(event).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -617,7 +611,7 @@ class Output:
         element = _create_base_element(
             "custom_error",
             custom_error.name,
-            _source(custom_error).to_json(),
+            source_of(custom_error).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -641,7 +635,7 @@ class Output:
         element = _create_base_element(
             "node",
             node_name,
-            _source(node).to_json(),
+            source_of(node).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -665,7 +659,7 @@ class Output:
         element = _create_base_element(
             "pragma",
             pragma.version,
-            _source(pragma).to_json(),
+            source_of(pragma).to_json(),
             type_specific_fields,
             additional_fields,
         )
@@ -759,7 +753,7 @@ class Output:
 
         # If this is a source mapping object, get the underlying source mapping dictionary
         if isinstance(source_mapping, SourceMapping):
-            source_mapping = _source(source_mapping).to_json()
+            source_mapping = source_of(source_mapping).to_json()
 
         # Create the underlying element and add it to our resulting json
         element = _create_base_element("other", name, source_mapping, {}, additional_fields)

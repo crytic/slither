@@ -7,7 +7,8 @@ from typing import Any
 
 from slither.core.declarations import SolidityFunction, Function
 from slither.core.variables.state_variable import StateVariable
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.printers.summary.loc import compute_loc_metrics
 from slither.slithir.operations import (
     LowLevelCall,

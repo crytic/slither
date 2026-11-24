@@ -3,7 +3,8 @@ Module printing all the state-changing entry point functions and their variables
 """
 
 from pathlib import Path
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.utils.colors import Colors
 from slither.utils.output import Output
 from slither.utils.myprettytable import MyPrettyTable

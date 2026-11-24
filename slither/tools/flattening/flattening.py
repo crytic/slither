@@ -16,7 +16,7 @@ from slither.core.solidity_types import MappingType, ArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.exceptions import SlitherException
-from slither.core.source_mapping.source_mapping import Source, SourceMapping
+from slither.utils.source_mapping import source_of
 from slither.slithir.operations import NewContract, TypeConversion, SolidityCall, InternalCall
 from slither.tools.flattening.export.export import (
     Export,
@@ -45,14 +45,6 @@ class Strategy(PythonEnum):
 STRATEGIES_NAMES = ",".join([i.name for i in Strategy])
 
 DEFAULT_EXPORT_PATH = Path("crytic-export/flattening")
-
-
-def _source(element: SourceMapping) -> Source:
-    """Source mapping of a parsed element (always set during parsing)."""
-    source = element.source_mapping
-    if source is None:
-        raise SlitherException(f"{element} has no source mapping")
-    return source
 
 
 class Flattening:
@@ -92,7 +84,7 @@ class Flattening:
 
     def _get_source_code_top_level(self, elems: Sequence[TopLevel]) -> None:
         for elem in elems:
-            self._source_codes_top_level[elem] = _source(elem).content
+            self._source_codes_top_level[elem] = source_of(elem).content
 
     def _check_abi_encoder_v2(self):
         """
@@ -112,7 +104,7 @@ class Flattening:
         :param contract:
         :return:
         """
-        src_mapping = _source(contract)
+        src_mapping = source_of(contract)
         src_bytes = self._compilation_unit.core.source_code[src_mapping.filename.absolute].encode(
             "utf8"
         )
@@ -126,9 +118,9 @@ class Flattening:
                     continue
                 if f.visibility == "external":
                     attributes_start = (
-                        _source(f.parameters_src()).start + _source(f.parameters_src()).length
+                        source_of(f.parameters_src()).start + source_of(f.parameters_src()).length
                     )
-                    attributes_end = _source(f.returns_src()).start
+                    attributes_end = source_of(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
                     if regex:
@@ -143,8 +135,8 @@ class Flattening:
 
                     for var in f.parameters:
                         if var.location == "calldata":
-                            calldata_start = _source(var).start
-                            calldata_end = calldata_start + _source(var).length
+                            calldata_start = source_of(var).start
+                            calldata_end = calldata_start + source_of(var).length
                             calldata_idx = src_bytes[calldata_start:calldata_end].find(
                                 b" calldata "
                             )
@@ -161,9 +153,9 @@ class Flattening:
                 if f.visibility in ["external", "public"]:
                     visibility = f.visibility
                     attributes_start = (
-                        _source(f.parameters_src()).start + _source(f.parameters_src()).length
+                        source_of(f.parameters_src()).start + source_of(f.parameters_src()).length
                     )
-                    attributes_end = _source(f.returns_src()).start
+                    attributes_end = source_of(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = (
                         re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
@@ -187,8 +179,8 @@ class Flattening:
         if self._private_to_internal:
             for variable in contract.state_variables_declared:
                 if variable.visibility == "private":
-                    attributes_start = _source(variable).start
-                    attributes_end = attributes_start + _source(variable).length
+                    attributes_start = source_of(variable).start
+                    attributes_end = attributes_start + source_of(variable).length
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r" private ", attributes)
                     if regex:
@@ -210,7 +202,7 @@ class Flattening:
                         if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
                             "assert(bool)"
                         ):
-                            to_patch.append(Patch(_source(node).start, "line_removal"))
+                            to_patch.append(Patch(source_of(node).start, "line_removal"))
                             logger.info(
                                 f"Code commented: {node.expression} ({node.source_mapping})"
                             )

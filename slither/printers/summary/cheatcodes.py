@@ -7,7 +7,8 @@ This printer prints the usage of cheatcode in the code.
 from slither.core.declarations import FunctionContract
 from slither.core.expressions import Literal
 from slither.core.variables.state_variable import StateVariable
-from slither.printers.abstract_printer import AbstractPrinter, source_of
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.slithir.operations import HighLevelCall
 from slither.utils import output
 

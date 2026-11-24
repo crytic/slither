@@ -6,8 +6,7 @@ from crytic_compile import cryticparser
 from slither import Slither
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function
-from slither.core.source_mapping.source_mapping import Source, SourceMapping
-from slither.exceptions import SlitherException
+from slither.utils.source_mapping import source_of
 
 from slither.formatters.utils.patches import create_patch, apply_patch, create_diff
 from slither.utils import codex
@@ -16,14 +15,6 @@ logging.basicConfig()
 logging.getLogger("Slither").setLevel(logging.INFO)
 
 logger = logging.getLogger("Slither")
-
-
-def _source(element: SourceMapping) -> Source:
-    """Source mapping of a parsed element (always set during parsing)."""
-    source = element.source_mapping
-    if source is None:
-        raise SlitherException(f"{element} has no source mapping")
-    return source
 
 
 def parse_args() -> argparse.Namespace:
@@ -157,13 +148,13 @@ def _handle_function(
     force: bool,
 ) -> bool:
     if (
-        _source(function).is_dependency
+        source_of(function).is_dependency
         or function.has_documentation
         or function.is_constructor_variables
     ):
         return overwrite
     prompt = "Create a natpsec documentation for this solidity code with only notice and dev.\n"
-    srcmap = _source(function)
+    srcmap = source_of(function)
     src = function.compilation_unit.core.source_code[srcmap.filename.absolute]
     first_char_index = len(
         src.encode("utf8")[: srcmap.start].decode("utf8")
