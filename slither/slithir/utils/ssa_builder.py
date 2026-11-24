@@ -220,17 +220,6 @@ class _Graph:
         idom: dict[Node, Node | None] = {}
         for root in self.roots:
             idom[root] = None
-
-        def intersect(left: Node | None, right: Node | None) -> Node | None:
-            while left is not right:
-                if left is None or right is None:
-                    return None
-                if number[left] > number[right]:
-                    left = idom[left]
-                else:
-                    right = idom[right]
-            return left
-
         changed = True
         while changed:
             changed = False
@@ -240,7 +229,7 @@ class _Graph:
                 processed = [p for p in self.preds[node] if p in idom]
                 new: Node | None = processed[0]
                 for pred in processed[1:]:
-                    new = intersect(pred, new)
+                    new = _intersect(pred, new, number, idom)
                 if node not in idom or idom[node] is not new:
                     idom[node] = new
                     changed = True
@@ -257,6 +246,23 @@ class _Graph:
                     frontier[runner].add(node)
                     runner = self.idom[runner]
         return frontier
+
+
+def _intersect(
+    left: Node | None,
+    right: Node | None,
+    number: dict[Node, int],
+    idom: dict[Node, Node | None],
+) -> Node | None:
+    """Nearest common dominator of two nodes, given their reverse postorder numbers"""
+    while left is not right:
+        if left is None or right is None:
+            return None
+        if number[left] > number[right]:
+            left = idom[left]
+        else:
+            right = idom[right]
+    return left
 
 
 class SSABuilder:
@@ -509,17 +515,23 @@ class SSABuilder:
     # endregion
     # region Liveness and placement of the block parameters
 
+    def _local_liveness(self, node: Node) -> tuple[set[Family], set[Family]]:
+        """Families read before any write in node, and families written in node"""
+        upward: set[Family] = set()
+        killed: set[Family] = set()
+        for kind, family, _ in self._events[node]:
+            if kind in ("use", "weak") and family not in killed:
+                upward.add(family)
+            elif kind in ("kill", "decl"):
+                killed.add(family)
+        return upward, killed
+
     def _compute_liveness(self) -> None:
         graph = self._graph
         upward: dict[Node, set[Family]] = {}
         killed: dict[Node, set[Family]] = {}
         for node in graph.order:
-            upward[node], killed[node] = set(), set()
-            for kind, family, _ in self._events[node]:
-                if kind in ("use", "weak") and family not in killed[node]:
-                    upward[node].add(family)
-                elif kind in ("kill", "decl"):
-                    killed[node].add(family)
+            upward[node], killed[node] = self._local_liveness(node)
         live_out: dict[Node, set[Family]] = {node: set() for node in graph.order}
         self._live_in = {node: set(upward[node]) for node in graph.order}
         changed = True
@@ -555,18 +567,17 @@ class SSABuilder:
                 elif kind in ("kill", "weak", "decl"):
                     sites.setdefault(family, set()).add(node)
         for node in self._graph.nodes:
-            if node.type is not NodeType.TRY:
-                continue
-            for state in self._try_call_definitions(node):
-                for catch in node.sons_try_catch:
-                    sites.setdefault(state, set()).add(catch)
+            if node.type is NodeType.TRY:
+                self._add_catch_definition_sites(node, sites)
         return sites
 
-    def _try_call_definitions(self, node: Node) -> set[str]:
-        """State variables given a new version by the try call of a TRY node"""
+    def _add_catch_definition_sites(self, node: Node, sites: dict[Family, set[Node]]) -> None:
+        """The catch clauses of a TRY node define the state its try call defines (old versions)"""
         call = try_call(node)
         position = next(i for i, ir in enumerate(node.irs) if ir is call)
-        return self._live_after_call.get((node, position), set())
+        for state in self._live_after_call.get((node, position), set()):
+            for catch in node.sons_try_catch:
+                sites.setdefault(state, set()).add(catch)
 
     def _place_parameters(self) -> None:
         frontier = self._graph.frontier
@@ -630,11 +641,27 @@ class SSABuilder:
         node.set_ssa_block_params(params)
         for param in params:
             node.add_ssa_ir(BlockArgumentPhi(param, node))
+        self._reset_declared(node, locals_)
+        self._rename_operations(node, locals_, states, inherited)
+        if node.type is NodeType.PLACEHOLDER:
+            self._add_call_phis(node, len(node.irs), None, states)
+        self._pass_jump_args(node, locals_, states)
+
+    def _reset_declared(self, node: Node, locals_: dict[LocalKey, LocalIRVariable]) -> None:
+        """A declaration without initial value resets the local to its zero value (version 0)"""
         for kind, family, _ in self._events.get(node, []):
             if kind == "decl" and not isinstance(family, str):
                 initial = self._initial_version(family)
                 assert isinstance(initial, LocalIRVariable)
                 locals_[family] = initial
+
+    def _rename_operations(
+        self,
+        node: Node,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+        inherited: Temporaries,
+    ) -> None:
         temporaries: dict[int, TemporaryVariableSSA] = dict(inherited[0])
         references: dict[int, ReferenceVariableSSA] = {}
         tuples: dict[int, TupleVariableSSA] = dict(inherited[1])
@@ -653,10 +680,15 @@ class SSABuilder:
                     new_ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
                 )
                 self._add_call_phis(node, position, new_ir, states)
-        if node.type is NodeType.PLACEHOLDER:
-            self._add_call_phis(node, len(node.irs), None, states)
         if tried is not None:
             self._try_temporaries[node] = (temporaries, tuples)
+
+    def _pass_jump_args(
+        self,
+        node: Node,
+        locals_: dict[LocalKey, LocalIRVariable],
+        states: dict[str, StateIRVariable],
+    ) -> None:
         for son in self._graph.succs[node]:
             if self._params[son]:
                 edge_states = dict(self._states_on_edge(node, son, states))
