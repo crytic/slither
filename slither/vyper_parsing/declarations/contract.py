@@ -27,6 +27,7 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations import Contract, StructureContract, EnumContract, EventContract
 
 from slither.core.variables.state_variable import StateVariable
+from slither.solc_parsing.exceptions import ParsingError
 
 if TYPE_CHECKING:
     from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
@@ -34,7 +35,10 @@ if TYPE_CHECKING:
 
 class ContractVyper:
     def __init__(
-        self, slither_parser: "VyperCompilationUnit", contract: Contract, module: Module
+        self,
+        slither_parser: "VyperCompilationUnit",
+        contract: Contract,
+        module: Module | InterfaceDef,
     ) -> None:
         self._contract: Contract = contract
         self._slither_parser: VyperCompilationUnit = slither_parser
@@ -86,7 +90,8 @@ class ContractVyper:
                 # We create an `InterfaceDef` sense the compilation unit does not contain the actual interface
                 # https://github.com/vyperlang/vyper/tree/master/vyper/builtins/interfaces
                 if node.module == "vyper.interfaces":
-                    interfaces = {
+                    # Interfaces that are not modeled map to None and are skipped
+                    interfaces: dict[str, InterfaceDef | None] = {
                         "ERC20Detailed": InterfaceDef(
                             src="-1:-1:-1",
                             node_id=-1,
@@ -411,11 +416,13 @@ class ContractVyper:
                                 ),
                             ],
                         ),
-                        "ERC165": [],
-                        "ERC721": [],
-                        "ERC4626": [],
+                        "ERC165": None,
+                        "ERC721": None,
+                        "ERC4626": None,
                     }
-                    self._data.body.append(interfaces[node.name])
+                    interface = interfaces[node.name]
+                    if interface is not None:
+                        self._data.body.append(interface)
 
             elif isinstance(node, InterfaceDef):
                 # This needs to be done lazily as interfaces can refer to constant state variables
@@ -437,7 +444,11 @@ class ContractVyper:
         for enum in self._enumsNotParsed:
             name = enum.name
             canonicalName = self._contract.name + "." + enum.name
-            values = [x.value.id for x in enum.body]
+            values = []
+            for x in enum.body:
+                if not isinstance(x, Expr) or not isinstance(x.value, Name):
+                    raise ParsingError(f"Enum member not supported {x}")
+                values.append(x.value.id)
             new_enum = EnumContract(name, canonicalName, values)
             new_enum.set_contract(self._contract)
             new_enum.set_offset(enum.src, self._contract.compilation_unit)
@@ -467,11 +478,12 @@ class ContractVyper:
             var_parser = StateVariableVyper(var, varNotParsed)
             self._variables_parser.append(var_parser)
 
-            assert var.name
-            self._contract.variables_as_dict[var.name] = var
+            name = var.name
+            assert name is not None and name != ""
+            self._contract.variables_as_dict[name] = var
             self._contract.add_state_variables_ordered([var])
             # Interfaces can refer to constants
-            self._contract.file_scope.variables[var.name] = var
+            self._contract.file_scope.variables[name] = var
 
         self._variablesNotParsed = []
 

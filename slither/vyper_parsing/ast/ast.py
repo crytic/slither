@@ -1,4 +1,6 @@
 from collections.abc import Callable
+from typing import Any, TypeVar
+
 from slither.vyper_parsing.ast.types import (
     ASTNode,
     Module,
@@ -49,21 +51,33 @@ class ParsingError(Exception):
     pass
 
 
-def _extract_base_props(raw: dict) -> dict:
+ASTNodeT = TypeVar("ASTNodeT", bound=ASTNode)
+
+
+def _parse_as(raw: dict[str, Any], expected: type[ASTNodeT]) -> ASTNodeT:
+    node = parse(raw)
+    if not isinstance(node, expected):
+        raise ParsingError(
+            f"expected Vyper node {expected.__name__}, got {type(node).__name__}", raw
+        )
+    return node
+
+
+def _extract_base_props(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "src": raw["src"],
         "node_id": raw["node_id"],
     }
 
 
-def _extract_decl_props(raw: dict) -> dict:
+def _extract_decl_props(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "doc_string": parse_doc_str(raw["doc_string"]) if raw["doc_string"] else None,
         **_extract_base_props(raw),
     }
 
 
-def parse_module(raw: dict) -> Module:
+def parse_module(raw: dict[str, Any]) -> Module:
     nodes_parsed: list[ASTNode] = []
 
     for node in raw["body"]:
@@ -72,7 +86,7 @@ def parse_module(raw: dict) -> Module:
     return Module(name=raw["name"], body=nodes_parsed, **_extract_decl_props(raw))
 
 
-def parse_import_from(raw: dict) -> ImportFrom:
+def parse_import_from(raw: dict[str, Any]) -> ImportFrom:
     return ImportFrom(
         module=raw["module"],
         name=raw["name"],
@@ -81,7 +95,7 @@ def parse_import_from(raw: dict) -> ImportFrom:
     )
 
 
-def parse_event_def(raw: dict) -> EventDef:
+def parse_event_def(raw: dict[str, Any]) -> EventDef:
     body_parsed: list[ASTNode] = []
     for node in raw["body"]:
         body_parsed.append(parse(node))
@@ -89,40 +103,40 @@ def parse_event_def(raw: dict) -> EventDef:
     return EventDef(
         name=raw["name"],
         body=body_parsed,
-        *_extract_base_props(raw),
+        **_extract_base_props(raw),
     )
 
 
-def parse_ann_assign(raw: dict) -> AnnAssign:
+def parse_ann_assign(raw: dict[str, Any]) -> AnnAssign:
     return AnnAssign(
-        target=parse(raw["target"]),
+        target=_parse_as(raw["target"], Name),
         annotation=parse(raw["annotation"]),
         value=parse(raw["value"]) if raw["value"] else None,
         **_extract_base_props(raw),
     )
 
 
-def parse_name(raw: dict) -> Name:
+def parse_name(raw: dict[str, Any]) -> Name:
     return Name(
         id=raw["id"],
         **_extract_base_props(raw),
     )
 
 
-def parse_call(raw: dict) -> Call:
+def parse_call(raw: dict[str, Any]) -> Call:
     return Call(
         func=parse(raw["func"]),
         args=[parse(arg) for arg in raw["args"]],
         keyword=parse(raw["keyword"]) if raw["keyword"] else None,
-        keywords=[parse(keyword) for keyword in raw["keywords"]],
+        keywords=[_parse_as(keyword, Keyword) for keyword in raw["keywords"]],
         **_extract_base_props(raw),
     )
 
 
-def parse_struct_def(raw: dict) -> StructDef:
-    body_parsed: list[ASTNode] = []
+def parse_struct_def(raw: dict[str, Any]) -> StructDef:
+    body_parsed: list[AnnAssign] = []
     for node in raw["body"]:
-        body_parsed.append(parse(node))
+        body_parsed.append(_parse_as(node, AnnAssign))
 
     return StructDef(
         name=raw["name"],
@@ -131,11 +145,11 @@ def parse_struct_def(raw: dict) -> StructDef:
     )
 
 
-def parse_variable_decl(raw: dict) -> VariableDecl:
+def parse_variable_decl(raw: dict[str, Any]) -> VariableDecl:
     return VariableDecl(
         annotation=parse(raw["annotation"]),
         value=parse(raw["value"]) if raw["value"] else None,
-        target=parse(raw["target"]),
+        target=_parse_as(raw["target"], Name),
         is_constant=raw["is_constant"],
         is_immutable=raw["is_immutable"],
         is_public=raw["is_public"],
@@ -143,7 +157,7 @@ def parse_variable_decl(raw: dict) -> VariableDecl:
     )
 
 
-def parse_subscript(raw: dict) -> Subscript:
+def parse_subscript(raw: dict[str, Any]) -> Subscript:
     return Subscript(
         value=parse(raw["value"]),
         slice=parse(raw["slice"]),
@@ -151,31 +165,31 @@ def parse_subscript(raw: dict) -> Subscript:
     )
 
 
-def parse_index(raw: dict) -> Index:
+def parse_index(raw: dict[str, Any]) -> Index:
     return Index(value=parse(raw["value"]), **_extract_base_props(raw))
 
 
-def parse_bytes(raw: dict) -> Bytes:
+def parse_bytes(raw: dict[str, Any]) -> Bytes:
     return Bytes(value=raw["value"], **_extract_base_props(raw))
 
 
-def parse_hex(raw: dict) -> Hex:
+def parse_hex(raw: dict[str, Any]) -> Hex:
     return Hex(value=raw["value"], **_extract_base_props(raw))
 
 
-def parse_int(raw: dict) -> Int:
+def parse_int(raw: dict[str, Any]) -> Int:
     return Int(value=raw["value"], **_extract_base_props(raw))
 
 
-def parse_str(raw: dict) -> Str:
+def parse_str(raw: dict[str, Any]) -> Str:
     return Str(value=raw["value"], **_extract_base_props(raw))
 
 
-def parse_tuple(raw: dict) -> ASTNode:
+def parse_tuple(raw: dict[str, Any]) -> ASTNode:
     return Tuple(elements=[parse(elem) for elem in raw["elements"]], **_extract_base_props(raw))
 
 
-def parse_function_def(raw: dict) -> FunctionDef:
+def parse_function_def(raw: dict[str, Any]) -> FunctionDef:
     body_parsed: list[ASTNode] = []
     for node in raw["body"]:
         body_parsed.append(parse(node))
@@ -195,7 +209,7 @@ def parse_function_def(raw: dict) -> FunctionDef:
     )
 
 
-def parse_assign(raw: dict) -> Assign:
+def parse_assign(raw: dict[str, Any]) -> Assign:
     return Assign(
         target=parse(raw["target"]),
         value=parse(raw["value"]),
@@ -203,7 +217,7 @@ def parse_assign(raw: dict) -> Assign:
     )
 
 
-def parse_attribute(raw: dict) -> Attribute:
+def parse_attribute(raw: dict[str, Any]) -> Attribute:
     return Attribute(
         value=parse(raw["value"]),
         attr=raw["attr"],
@@ -211,7 +225,7 @@ def parse_attribute(raw: dict) -> Attribute:
     )
 
 
-def parse_arguments(raw: dict) -> Arguments:
+def parse_arguments(raw: dict[str, Any]) -> Arguments:
     return Arguments(
         args=[parse_arg(arg) for arg in raw["args"]],
         default=parse(raw["default"]) if raw["default"] else None,
@@ -220,11 +234,11 @@ def parse_arguments(raw: dict) -> Arguments:
     )
 
 
-def parse_arg(raw: dict) -> Arg:
+def parse_arg(raw: dict[str, Any]) -> Arg:
     return Arg(arg=raw["arg"], annotation=parse(raw["annotation"]), **_extract_base_props(raw))
 
 
-def parse_assert(raw: dict) -> Assert:
+def parse_assert(raw: dict[str, Any]) -> Assert:
     return Assert(
         test=parse(raw["test"]),
         msg=parse(raw["msg"]) if raw["msg"] else None,
@@ -232,11 +246,11 @@ def parse_assert(raw: dict) -> Assert:
     )
 
 
-def parse_raise(raw: dict) -> Raise:
+def parse_raise(raw: dict[str, Any]) -> Raise:
     return Raise(exc=parse(raw["exc"]) if raw["exc"] else None, **_extract_base_props(raw))
 
 
-def parse_expr(raw: dict) -> Expr:
+def parse_expr(raw: dict[str, Any]) -> Expr:
     return Expr(value=parse(raw["value"]), **_extract_base_props(raw))
 
 
@@ -244,7 +258,7 @@ def parse_expr(raw: dict) -> Expr:
 unop_ast_type_to_op_symbol = {"Not": "!", "USub": "-"}
 
 
-def parse_unary_op(raw: dict) -> UnaryOp:
+def parse_unary_op(raw: dict[str, Any]) -> UnaryOp:
     unop_str = unop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
     return UnaryOp(op=unop_str, operand=parse(raw["operand"]), **_extract_base_props(raw))
 
@@ -272,7 +286,7 @@ binop_ast_type_to_op_symbol = {
 }
 
 
-def parse_bin_op(raw: dict) -> BinOp:
+def parse_bin_op(raw: dict[str, Any]) -> BinOp:
     arith_op_str = binop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
     return BinOp(
         left=parse(raw["left"]),
@@ -282,7 +296,7 @@ def parse_bin_op(raw: dict) -> BinOp:
     )
 
 
-def parse_compare(raw: dict) -> Compare:
+def parse_compare(raw: dict[str, Any]) -> Compare:
     logical_op_str = binop_ast_type_to_op_symbol[raw["op"]["ast_type"]]
     return Compare(
         left=parse(raw["left"]),
@@ -292,19 +306,19 @@ def parse_compare(raw: dict) -> Compare:
     )
 
 
-def parse_keyword(raw: dict) -> Keyword:
+def parse_keyword(raw: dict[str, Any]) -> Keyword:
     return Keyword(arg=raw["arg"], value=parse(raw["value"]), **_extract_base_props(raw))
 
 
-def parse_log(raw: dict) -> Log:
+def parse_log(raw: dict[str, Any]) -> Log:
     return Log(value=parse(raw["value"]), **_extract_base_props(raw))
 
 
-def parse_return(raw: dict) -> Return:
+def parse_return(raw: dict[str, Any]) -> Return:
     return Return(value=parse(raw["value"]) if raw["value"] else None, **_extract_base_props(raw))
 
 
-def parse_dict(raw: dict) -> ASTNode:
+def parse_dict(raw: dict[str, Any]) -> ASTNode:
     return VyDict(
         keys=[parse(x) for x in raw["keys"]],
         values=[parse(x) for x in raw["values"]],
@@ -312,20 +326,20 @@ def parse_dict(raw: dict) -> ASTNode:
     )
 
 
-def parse_list(raw: dict) -> VyList:
+def parse_list(raw: dict[str, Any]) -> VyList:
     return VyList(elements=[parse(x) for x in raw["elements"]], **_extract_base_props(raw))
 
 
-def parse_name_constant(raw: dict) -> NameConstant:
+def parse_name_constant(raw: dict[str, Any]) -> NameConstant:
     return NameConstant(value=raw["value"], **_extract_base_props(raw))
 
 
-def parse_doc_str(raw: dict) -> str:
+def parse_doc_str(raw: dict[str, Any]) -> str:
     assert isinstance(raw["value"], str)
     return raw["value"]
 
 
-def parse_if(raw: dict) -> ASTNode:
+def parse_if(raw: dict[str, Any]) -> ASTNode:
     return If(
         test=parse(raw["test"]),
         body=[parse(x) for x in raw["body"]],
@@ -334,7 +348,7 @@ def parse_if(raw: dict) -> ASTNode:
     )
 
 
-def parse_for(raw: dict) -> For:
+def parse_for(raw: dict[str, Any]) -> For:
     return For(
         target=parse(raw["target"]),
         iter=parse(raw["iter"]),
@@ -343,21 +357,21 @@ def parse_for(raw: dict) -> For:
     )
 
 
-def parse_break(raw: dict) -> Break:
+def parse_break(raw: dict[str, Any]) -> Break:
     return Break(**_extract_base_props(raw))
 
 
-def parse_continue(raw: dict) -> Continue:
+def parse_continue(raw: dict[str, Any]) -> Continue:
     return Continue(**_extract_base_props(raw))
 
 
-def parse_pass(raw: dict) -> Pass:
+def parse_pass(raw: dict[str, Any]) -> Pass:
     return Pass(
         **_extract_base_props(raw),
     )
 
 
-def parse_interface_def(raw: dict) -> InterfaceDef:
+def parse_interface_def(raw: dict[str, Any]) -> InterfaceDef:
     nodes_parsed: list[ASTNode] = []
 
     for node in raw["body"]:
@@ -365,7 +379,7 @@ def parse_interface_def(raw: dict) -> InterfaceDef:
     return InterfaceDef(name=raw["name"], body=nodes_parsed, **_extract_base_props(raw))
 
 
-def parse_enum_def(raw: dict) -> EnumDef:
+def parse_enum_def(raw: dict[str, Any]) -> EnumDef:
     nodes_parsed: list[ASTNode] = []
 
     for node in raw["body"]:
@@ -388,7 +402,7 @@ aug_assign_ast_type_to_op_symbol = {
 }
 
 
-def parse_aug_assign(raw: dict) -> AugAssign:
+def parse_aug_assign(raw: dict[str, Any]) -> AugAssign:
     op_str = aug_assign_ast_type_to_op_symbol[raw["op"]["ast_type"]]
     return AugAssign(
         target=parse(raw["target"]),
@@ -398,19 +412,19 @@ def parse_aug_assign(raw: dict) -> AugAssign:
     )
 
 
-def parse_unsupported(raw: dict) -> ASTNode:
+def parse_unsupported(raw: dict[str, Any]) -> ASTNode:
     raise ParsingError("unsupported Vyper node", raw["ast_type"], raw.keys(), raw)
 
 
 bool_op_ast_type_to_op_symbol = {"And": "&&", "Or": "||"}
 
 
-def parse_bool_op(raw: dict) -> BoolOp:
+def parse_bool_op(raw: dict[str, Any]) -> BoolOp:
     op_str = bool_op_ast_type_to_op_symbol[raw["op"]["ast_type"]]
     return BoolOp(op=op_str, values=[parse(x) for x in raw["values"]], **_extract_base_props(raw))
 
 
-def parse(raw: dict) -> ASTNode:
+def parse(raw: dict[str, Any]) -> ASTNode:
     try:
         return PARSERS.get(raw["ast_type"], parse_unsupported)(raw)
     except ParsingError as e:
@@ -420,7 +434,7 @@ def parse(raw: dict) -> ASTNode:
         # raise ParsingError("failed to parse Vyper node", raw["ast_type"], e, raw.keys(), raw)
 
 
-PARSERS: dict[str, Callable[[dict], ASTNode]] = {
+PARSERS: dict[str, Callable[[dict[str, Any]], ASTNode]] = {
     "Module": parse_module,
     "ImportFrom": parse_import_from,
     "EventDef": parse_event_def,
@@ -435,7 +449,6 @@ PARSERS: dict[str, Callable[[dict], ASTNode]] = {
     "Hex": parse_hex,
     "Int": parse_int,
     "Str": parse_str,
-    "DocStr": parse_doc_str,
     "Tuple": parse_tuple,
     "FunctionDef": parse_function_def,
     "Assign": parse_assign,

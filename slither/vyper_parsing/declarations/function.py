@@ -7,6 +7,7 @@ from slither.core.declarations.function import (
     FunctionType,
 )
 from slither.core.declarations.function import ModifierStatements
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
@@ -39,7 +40,9 @@ from slither.vyper_parsing.ast.types import (
     Arguments,
     Continue,
     Break,
+    Str,
 )
+from slither.vyper_parsing.variables.state_variable import StateVariableVyper
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -53,7 +56,7 @@ def link_underlying_nodes(node1: NodeVyper, node2: NodeVyper):
 class FunctionVyper:
     def __init__(
         self,
-        function: Function,
+        function: FunctionContract,
         function_data: FunctionDef,
         contract_parser: "ContractVyper",
     ) -> None:
@@ -61,9 +64,9 @@ class FunctionVyper:
         self._function.name = function_data.name
         self._function.id = function_data.node_id
         self._functionNotParsed = function_data
-        self._decoratorNotParsed = None
+        self._decoratorNotParsed: Call | None = None
         self._local_variables_parser: list[LocalVariableVyper] = []
-        self._variables_renamed = []
+        self._variables_renamed: dict[int, LocalVariableVyper] = {}
         self._contract_parser = contract_parser
         self._node_to_NodeVyper: dict[Node, NodeVyper] = {}
 
@@ -83,7 +86,7 @@ class FunctionVyper:
                 elif decorator.id == "nonpayable":
                     self._function.payable = False
             else:
-                raise ValueError(f"Unknown decorator {decorator.id}")
+                raise ValueError(f"Unknown decorator {decorator}")
 
         # Interfaces do not have decorators and are external
         if self._function._visibility is None:
@@ -99,7 +102,7 @@ class FunctionVyper:
         self._analyze_function_type()
 
     @property
-    def underlying_function(self) -> Function:
+    def underlying_function(self) -> FunctionContract:
         return self._function
 
     @property
@@ -122,20 +125,20 @@ class FunctionVyper:
         # Ensure variables name are unique for SSA conversion
         # This should not apply to actual Vyper variables currently
         # but is necessary if we have nested loops where we've created artificial variables e.g. counter_var
-        if local_var_parser.underlying_variable.name:
+        variable = local_var_parser.underlying_variable
+        name = variable.name
+        assert name is not None, "LocalVariableVyper always sets the variable name"
+        if name != "":
             known_variables = [v.name for v in self._function.variables]
-            while local_var_parser.underlying_variable.name in known_variables:
-                local_var_parser.underlying_variable.name += (
-                    f"_scope_{self._counter_scope_local_variables}"
-                )
+            while name in known_variables:
+                name += f"_scope_{self._counter_scope_local_variables}"
+                variable.name = name
                 self._counter_scope_local_variables += 1
                 known_variables = [v.name for v in self._function.variables]
         # TODO no reference ID
         # if local_var_parser.reference_id is not None:
         #     self._variables_renamed[local_var_parser.reference_id] = local_var_parser
-        self._function.variables_as_dict[local_var_parser.underlying_variable.name] = (
-            local_var_parser.underlying_variable
-        )
+        self._function.variables_as_dict[name] = variable
         self._local_variables_parser.append(local_var_parser)
 
     # endregion
@@ -146,7 +149,7 @@ class FunctionVyper:
     ###################################################################################
 
     @property
-    def function_not_parsed(self) -> dict:
+    def function_not_parsed(self) -> FunctionDef:
         return self._functionNotParsed
 
     def _analyze_function_type(self) -> None:
@@ -168,7 +171,7 @@ class FunctionVyper:
 
         if params:
             self._parse_params(params)
-        if returns:
+        if returns is not None:
             self._parse_returns(returns)
 
     def analyze_content(self) -> None:
@@ -183,7 +186,9 @@ class FunctionVyper:
             self._function.is_implemented = True
             self._function.is_empty = False
             self._parse_cfg(body)
-            self._update_reachability(self._function.entry_point)
+            entry_point = self._function.entry_point
+            assert entry_point is not None, "_parse_cfg sets the entry point"
+            self._update_reachability(entry_point)
         else:
             self._function.is_implemented = False
             self._function.is_empty = True
@@ -197,14 +202,20 @@ class FunctionVyper:
         self._analyze_decorator()
 
     def _analyze_decorator(self) -> None:
-        if not self._decoratorNotParsed:
+        if self._decoratorNotParsed is None:
             return
 
         decorator = self._decoratorNotParsed
+        func = decorator.func
+        if not isinstance(func, Name):
+            raise ParsingError(f"Decorator not supported {decorator}")
         if decorator.args:
-            name = f"{decorator.func.id}({decorator.args[0].value})"
+            arg = decorator.args[0]
+            if not isinstance(arg, Str):
+                raise ParsingError(f"Decorator argument not supported {decorator}")
+            name = f"{func.id}({arg.value})"
         else:
-            name = decorator.func.id
+            name = func.id
 
         contract = self._contract_parser.underlying_contract
         compilation_unit = self._contract_parser.underlying_contract.compilation_unit
@@ -214,6 +225,10 @@ class FunctionVyper:
         modifier.set_contract(contract)
         modifier.set_contract_declarer(contract)
         latest_entry_point = self._function.entry_point
+        if latest_entry_point is None:
+            # Not implemented (empty body): like the Solidity parser, do not attach modifier
+            # statements, which would otherwise hold a None entry point and node.
+            return
         self._function.add_modifier(
             ModifierStatements(
                 modifier=modifier,
@@ -258,8 +273,8 @@ class FunctionVyper:
         def parse_statement(
             curr_node: NodeVyper,
             expr: ASTNode,
-            continue_destination=None,
-            break_destination=None,
+            continue_destination: NodeVyper | None = None,
+            break_destination: NodeVyper | None = None,
         ) -> NodeVyper:
             if isinstance(expr, AnnAssign):
                 local_var = LocalVariable()
@@ -295,6 +310,9 @@ class FunctionVyper:
                     curr_node = new_node
 
             elif isinstance(expr, For):
+                loop_target = expr.target
+                if not isinstance(loop_target, Name):
+                    raise ParsingError(f"For loop target not supported {loop_target}")
                 node_startLoop = self._new_node(NodeType.STARTLOOP, expr.src, scope)
                 node_endLoop = self._new_node(NodeType.ENDLOOP, expr.src, scope)
 
@@ -304,18 +322,19 @@ class FunctionVyper:
                 local_var.set_function(self._function)
                 local_var.set_offset(expr.src, self._function.compilation_unit)
 
+                counter_init = Int("-1:-1:-1", -1, 0)
                 counter_var = AnnAssign(
-                    expr.target.src,
-                    expr.target.node_id,
+                    loop_target.src,
+                    loop_target.node_id,
                     target=Name("-1:-1:-1", -1, "counter_var"),
                     annotation=Name("-1:-1:-1", -1, "uint256"),
-                    value=Int("-1:-1:-1", -1, 0),
+                    value=counter_init,
                 )
                 local_var_parser = LocalVariableVyper(local_var, counter_var)
                 self._add_local_variable(local_var_parser)
                 counter_node = self._new_node(NodeType.VARIABLE, expr.src, scope)
                 local_var.initialized = True
-                counter_node.add_unparsed_expression(counter_var.value)
+                counter_node.add_unparsed_expression(counter_init)
                 counter_node.underlying_node.add_variable_declaration(local_var)
 
                 link_underlying_nodes(node_startLoop, counter_node)
@@ -324,23 +343,21 @@ class FunctionVyper:
                 if isinstance(expr.iter, (Attribute, Name)):
                     # HACK
                     # The loop variable is not annotated so we infer its type by looking at the type of the iterator
-                    if isinstance(expr.iter, Attribute):  # state variable
-                        iter_expr = expr.iter
-                        loop_iterator = list(
-                            filter(
-                                lambda x: x._variable.name == iter_expr.attr,
-                                self._contract_parser._variables_parser,
-                            )
-                        )[0]
+                    iter_expr = expr.iter
+                    loop_iterator: StateVariableVyper | LocalVariableVyper
+                    if isinstance(iter_expr, Attribute):  # state variable
+                        iter_name = iter_expr.attr
+                        loop_iterator = [
+                            x
+                            for x in self._contract_parser._variables_parser
+                            if x._variable.name == iter_name
+                        ][0]
 
                     else:  # local variable
-                        iter_expr = expr.iter
-                        loop_iterator = list(
-                            filter(
-                                lambda x: x._variable.name == iter_expr.id,
-                                self._local_variables_parser,
-                            )
-                        )[0]
+                        iter_name = iter_expr.id
+                        loop_iterator = [
+                            x for x in self._local_variables_parser if x._variable.name == iter_name
+                        ][0]
 
                     # TODO use expr.src instead of -1:-1:1?
                     cond_expr = Compare(
@@ -360,21 +377,28 @@ class FunctionVyper:
                     node_condition = self._new_node(NodeType.IFLOOP, expr.src, scope)
                     node_condition.add_unparsed_expression(cond_expr)
 
-                    if loop_iterator._elem_to_parse.value.id == "DynArray":
-                        loop_var_annotation = loop_iterator._elem_to_parse.slice.value.elements[0]
+                    iter_annotation = loop_iterator._elem_to_parse
+                    if not isinstance(iter_annotation, Subscript) or not isinstance(
+                        iter_annotation.value, Name
+                    ):
+                        raise ParsingError(f"Loop iterator type not supported {iter_annotation}")
+                    if iter_annotation.value.id == "DynArray":
+                        assert isinstance(iter_annotation.slice, Index)
+                        assert isinstance(iter_annotation.slice.value, TupleVyper)
+                        loop_var_annotation = iter_annotation.slice.value.elements[0]
                     else:
-                        loop_var_annotation = loop_iterator._elem_to_parse.value
+                        loop_var_annotation = iter_annotation.value
 
                     value = Subscript(
                         "-1:-1:-1",
                         -1,
-                        value=Name("-1:-1:-1", -1, loop_iterator._variable.name),
+                        value=Name("-1:-1:-1", -1, iter_name),
                         slice=Index("-1:-1:-1", -1, value=Name("-1:-1:-1", -1, "counter_var")),
                     )
                     loop_var = AnnAssign(
-                        expr.target.src,
-                        expr.target.node_id,
-                        target=expr.target,
+                        loop_target.src,
+                        loop_target.node_id,
+                        target=loop_target,
                         annotation=loop_var_annotation,
                         value=value,
                     )
@@ -391,9 +415,9 @@ class FunctionVyper:
                     node_condition = self._new_node(NodeType.IFLOOP, expr.src, scope)
                     node_condition.add_unparsed_expression(cond_expr)
                     loop_var = AnnAssign(
-                        expr.target.src,
-                        expr.target.node_id,
-                        target=expr.target,
+                        loop_target.src,
+                        loop_target.node_id,
+                        target=loop_target,
                         annotation=Name("-1:-1:-1", -1, "uint256"),
                         value=Name("-1:-1:-1", -1, "counter_var"),
                     )
@@ -437,11 +461,15 @@ class FunctionVyper:
                 curr_node = node_endLoop
 
             elif isinstance(expr, Continue):
+                if continue_destination is None:
+                    raise ParsingError("continue outside of a loop")
                 new_node = self._new_node(NodeType.CONTINUE, expr.src, scope)
                 link_underlying_nodes(curr_node, new_node)
                 link_underlying_nodes(new_node, continue_destination)
 
             elif isinstance(expr, Break):
+                if break_destination is None:
+                    raise ParsingError("break outside of a loop")
                 new_node = self._new_node(NodeType.BREAK, expr.src, scope)
                 link_underlying_nodes(curr_node, new_node)
                 link_underlying_nodes(new_node, break_destination)
@@ -482,7 +510,10 @@ class FunctionVyper:
                     )
                     new_node = true_node
 
-                link_underlying_nodes(true_node, endIf_node)
+                if true_node is not None:
+                    link_underlying_nodes(true_node, endIf_node)
+                else:
+                    link_underlying_nodes(condition_node, endIf_node)
 
                 false_node = None
                 new_node = condition_node
@@ -537,7 +568,7 @@ class FunctionVyper:
         self._add_local_variable(local_var_parser)
         return local_var_parser
 
-    def _parse_params(self, params: Arguments):
+    def _parse_params(self, params: Arguments) -> None:
         self._function.parameters_src().set_offset(params.src, self._function.compilation_unit)
         if params.defaults:
             self._function._default_args_as_expressions = params.defaults
@@ -545,7 +576,7 @@ class FunctionVyper:
             local_var = self._add_param(param)
             self._function.add_parameters(local_var.underlying_variable)
 
-    def _parse_returns(self, returns: Name | TupleVyper | Subscript):
+    def _parse_returns(self, returns: ASTNode) -> None:
         self._function.returns_src().set_offset(returns.src, self._function.compilation_unit)
         # Only the type of the arg is given, not a name. We create an `Arg` with an empty name
         # so that the function has the correct return type in its signature but doesn't clash with

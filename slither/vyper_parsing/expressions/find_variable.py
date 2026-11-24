@@ -1,30 +1,27 @@
-from typing import TYPE_CHECKING, Optional
-
-from slither.core.declarations import Event, Enum, Structure
 from slither.core.declarations.contract import Contract
-from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.enum_contract import EnumContract
+from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.structure_contract import StructureContract
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_FUNCTIONS,
     SOLIDITY_VARIABLES,
     SolidityFunction,
     SolidityVariable,
 )
+from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import VariableNotFound
-
-if TYPE_CHECKING:
-    from slither.vyper_parsing.declarations.function import FunctionVyper
 
 
 def _find_variable_in_function_parser(
     var_name: str,
-    function_parser: Optional["FunctionVyper"],
-) -> Variable | None:
-    if function_parser is None:
+    function: Function | None,
+) -> LocalVariable | None:
+    if function is None:
         return None
-    func_variables = function_parser.variables_as_dict
+    func_variables = function.variables_as_dict
     if var_name in func_variables:
         return func_variables[var_name]
 
@@ -34,8 +31,8 @@ def _find_variable_in_function_parser(
 def _find_in_contract(
     var_name: str,
     contract: Contract | None,
-    contract_declarer: Contract | None,
-) -> Variable | Function | Contract | Event | Enum | Structure | CustomError | None:
+    contract_declarer: FunctionContract | Contract | None,
+) -> Variable | FunctionContract | StructureContract | EventContract | EnumContract | None:
     if contract is None or contract_declarer is None:
         return None
 
@@ -73,9 +70,16 @@ def find_variable(
     var_name: str,
     caller_context: FunctionContract | Contract,
     is_self: bool = False,
-) -> tuple[
-    Variable | Function | Contract | SolidityVariable | SolidityFunction | Event | Enum | Structure
-]:
+) -> (
+    Variable
+    | FunctionContract
+    | Contract
+    | SolidityVariable
+    | SolidityFunction
+    | EventContract
+    | EnumContract
+    | StructureContract
+):
     """
     Return the variable found and a boolean indicating if the variable was created
     If the variable was created, it has no source mapping, and it the caller must add it
@@ -90,10 +94,6 @@ def find_variable(
     :rtype:
     """
 
-    from slither.vyper_parsing.declarations.function import (
-        FunctionVyper,
-    )
-
     if isinstance(caller_context, Contract):
         current_scope = caller_context.file_scope
         next_context = caller_context
@@ -101,14 +101,14 @@ def find_variable(
         current_scope = caller_context.contract.file_scope
         next_context = caller_context.contract
 
-    function_parser: FunctionVyper | None = (
+    function: FunctionContract | None = (
         caller_context if isinstance(caller_context, FunctionContract) else None
     )
 
     # If a local shadows a state variable but the attribute is `self`, we want to
     # return the state variable and not the local.
     if not is_self:
-        ret1 = _find_variable_in_function_parser(var_name, function_parser)
+        ret1 = _find_variable_in_function_parser(var_name, function)
         if ret1:
             return ret1
 

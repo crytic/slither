@@ -1,5 +1,6 @@
 from slither.core.variables.state_variable import StateVariable
-from slither.vyper_parsing.ast.types import VariableDecl
+from slither.core.declarations.contract import Contract
+from slither.vyper_parsing.ast.types import ASTNode, VariableDecl
 from slither.vyper_parsing.type_parsing import parse_type
 from slither.vyper_parsing.expressions.expression_parsing import parse_expression
 
@@ -12,6 +13,7 @@ class StateVariableVyper:
         self._variable.is_immutable = variable_data.is_immutable
         self._variable.visibility = "public" if variable_data.is_public else "internal"
         self._elem_to_parse = variable_data.annotation
+        self._initializedNotParsed: ASTNode | None = None
 
         if variable_data.value is not None:
             self._variable.initialized = True
@@ -21,9 +23,9 @@ class StateVariableVyper:
     def underlying_variable(self) -> StateVariable:
         return self._variable
 
-    def analyze(self, contract) -> None:
+    def analyze(self, contract: Contract) -> None:
         self._variable.type = parse_type(self._elem_to_parse, contract)
 
-        if self._variable.initialized:
+        if self._initializedNotParsed is not None:
             self._variable.expression = parse_expression(self._initializedNotParsed, contract)
             self._initializedNotParsed = None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -29,13 +30,13 @@ class ImportFrom(ASTNode):
 @dataclass(slots=True)
 class EventDef(ASTNode):
     name: str
-    body: list[AnnAssign]
+    body: list[ASTNode]  # AnnAssign, or Pass for an event without fields
 
 
 @dataclass(slots=True)
 class AnnAssign(ASTNode):
     target: Name
-    annotation: Subscript | Name | Call
+    annotation: ASTNode
     value: ASTNode | None
 
 
@@ -49,7 +50,7 @@ class Call(ASTNode):
     func: ASTNode
     args: list[ASTNode]
     keyword: ASTNode | None
-    keywords: list[ASTNode]
+    keywords: list[Keyword]
 
 
 @dataclass(slots=True)
@@ -66,7 +67,7 @@ class StructDef(ASTNode):
 @dataclass(slots=True)
 class VariableDecl(ASTNode):
     annotation: ASTNode
-    target: ASTNode
+    target: Name
     value: ASTNode | None
     is_constant: bool
     is_immutable: bool
@@ -123,11 +124,11 @@ class Tuple(ASTNode):
 @dataclass(slots=True)
 class FunctionDef(Definition):
     name: str
-    args: Arguments | None
-    returns: list[ASTNode] | None
+    args: Arguments
+    returns: ASTNode | None
     body: list[ASTNode]
-    decorators: list[ASTNode] | None
-    pos: any | None  # not sure what this is
+    decorators: list[ASTNode]
+    pos: Any  # not sure what this is
 
 
 @dataclass(slots=True)
@@ -152,18 +153,18 @@ class Arguments(ASTNode):
 @dataclass(slots=True)
 class Arg(ASTNode):
     arg: str
-    annotation: ASTNode | None
+    annotation: ASTNode
 
 
 @dataclass(slots=True)
 class Assert(ASTNode):
     test: ASTNode
-    msg: Str | None
+    msg: ASTNode | None
 
 
 @dataclass(slots=True)
 class Raise(ASTNode):
-    exc: ASTNode
+    exc: ASTNode | None
 
 
 @dataclass(slots=True)
@@ -173,7 +174,7 @@ class Expr(ASTNode):
 
 @dataclass(slots=True)
 class UnaryOp(ASTNode):
-    op: ASTNode
+    op: str
     operand: ASTNode
 
 
@@ -210,7 +211,7 @@ class If(ASTNode):
 @dataclass(slots=True)
 class Compare(ASTNode):
     left: ASTNode
-    op: ASTNode
+    op: str
     right: ASTNode
 
 
@@ -251,11 +252,11 @@ class EnumDef(ASTNode):
 @dataclass(slots=True)
 class AugAssign(ASTNode):
     target: ASTNode
-    op: ASTNode
+    op: str
     value: ASTNode
 
 
 @dataclass(slots=True)
 class BoolOp(ASTNode):
-    op: ASTNode
+    op: str
     values: list[ASTNode]

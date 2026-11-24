@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Protocol
 from collections import deque
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
@@ -6,6 +7,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.declarations import SolidityFunction, FunctionContract
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
 from slither.core.expressions import (
     CallExpression,
     ElementaryTypeNameExpression,
@@ -58,13 +60,21 @@ from slither.vyper_parsing.ast.types import (
     VyList,
     Raise,
     ASTNode,
+    Index,
 )
 
 if TYPE_CHECKING:
     from slither.core.expressions.expression import Expression
 
 
-def vars_to_typestr(rets: list["Expression"] | None) -> str:
+class _Typed(Protocol):
+    """A return value description: a return variable, a builtin's return type or a member access"""
+
+    @property
+    def type(self) -> object: ...
+
+
+def vars_to_typestr(rets: Sequence[_Typed] | None) -> str:
     if rets is None:
         return "tuple()"
     if len(rets) == 1:
@@ -121,6 +131,8 @@ def parse_expression(
 
             if called.value.name == "min_value()":
                 type_to = parse_type(expression.args[0], caller_context)
+                if not isinstance(type_to, ElementaryType):
+                    raise ParsingError(f"min_value of a non elementary type {type_to}")
                 member_type = str(type_to)
                 # TODO return Literal
                 parsed_expr = MemberAccess(
@@ -137,6 +149,8 @@ def parse_expression(
 
             if called.value.name == "max_value()":
                 type_to = parse_type(expression.args[0], caller_context)
+                if not isinstance(type_to, ElementaryType):
+                    raise ParsingError(f"max_value of a non elementary type {type_to}")
                 member_type = str(type_to)
                 # TODO return Literal
                 parsed_expr = MemberAccess(
@@ -199,7 +213,7 @@ def parse_expression(
         else:
             arguments = [parse_expression(a, caller_context) for a in expression.args]
 
-        rets = None
+        rets: Sequence[_Typed] | None = None
         # Since the AST lacks the type of the return values, we recover it. https://github.com/vyperlang/vyper/issues/3581
         if isinstance(called, Identifier):
             if isinstance(called.value, FunctionContract):
@@ -245,7 +259,8 @@ def parse_expression(
                 var = find_variable(member_name, caller_context, is_self=True)
                 parsed_expr = SelfIdentifier(var)
                 parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
-                var.references.append(parsed_expr.source_mapping)
+                if parsed_expr.source_mapping is not None:
+                    var.references.append(parsed_expr.source_mapping)
                 return parsed_expr
 
             expr = parse_expression(expression.value, caller_context)
@@ -320,7 +335,9 @@ def parse_expression(
         return parsed_expr
 
     if isinstance(expression, (Tuple, VyList)):
-        tuple_vars = [parse_expression(x, caller_context) for x in expression.elements]
+        tuple_vars: list[Expression | None] = [
+            parse_expression(x, caller_context) for x in expression.elements
+        ]
         parsed_expr = TupleExpression(tuple_vars)
         parsed_expr.set_offset(expression.src, caller_context.compilation_unit)
         return parsed_expr
@@ -344,30 +361,44 @@ def parse_expression(
             # like (x == foo() || x == bar()) or (x != foo() && x != bar()) for "not in"
             # TODO consider rewriting as if-else to accurately represent the precedence of potential side-effects
 
-            conditions = deque()
+            conditions: deque[Expression] = deque()
             rhs = parse_expression(expression.right, caller_context)
-            is_tuple = isinstance(rhs, TupleExpression)
-            is_array = isinstance(rhs, Identifier) and isinstance(rhs.value.type, ArrayType)
-            if is_array:
-                assert rhs.value.type.is_fixed_array, (
+            rhs_array_type: ArrayType | None = None
+            if (
+                isinstance(rhs, Identifier)
+                and isinstance(rhs.value, Variable)
+                and isinstance(rhs.value.type, ArrayType)
+            ):
+                rhs_array_type = rhs.value.type
+                assert rhs_array_type.is_fixed_array, (
                     "Dynamic arrays are not supported in comparison operators"
                 )
-            if is_tuple or is_array:
-                length = len(rhs.expressions) if is_tuple else rhs.value.type.length_value.value
+            if isinstance(rhs, TupleExpression) or rhs_array_type is not None:
+                elems: list[Expression]
+                if isinstance(rhs, TupleExpression):
+                    elems = []
+                    for e in rhs.expressions:
+                        assert e is not None, "Vyper tuples have no empty components"
+                        elems.append(e)
+                else:
+                    assert rhs_array_type is not None
+                    length_value = rhs_array_type.length_value
+                    assert length_value is not None, "fixed arrays have a length"
+                    elems = [
+                        IndexAccess(rhs, Literal(str(i), ElementaryType("uint256")))
+                        for i in range(int(length_value.value))
+                    ]
                 inner_op = (
                     BinaryOperationType.get_type("!=")
                     if expression.op == "NotIn"
                     else BinaryOperationType.get_type("==")
                 )
-                for i in range(length):
-                    elem_expr = (
-                        rhs.expressions[i]
-                        if is_tuple
-                        else IndexAccess(rhs, Literal(str(i), ElementaryType("uint256")))
-                    )
-                    elem_expr.set_offset(rhs.source_mapping, caller_context.compilation_unit)
+                for elem_expr in elems:
+                    if rhs.source_mapping is not None:
+                        elem_expr.set_offset(rhs.source_mapping, caller_context.compilation_unit)
                     parsed_expr = BinaryOperation(lhs, elem_expr, inner_op)
-                    parsed_expr.set_offset(lhs.source_mapping, caller_context.compilation_unit)
+                    if lhs.source_mapping is not None:
+                        parsed_expr.set_offset(lhs.source_mapping, caller_context.compilation_unit)
                     conditions.append(parsed_expr)
 
                 outer_op = (
@@ -403,7 +434,8 @@ def parse_expression(
             membership_check = BinaryOperation(
                 enum_bit_mask, Literal("0", ElementaryType("uint256")), is_member_op
             )
-            membership_check.set_offset(lhs.source_mapping, caller_context.compilation_unit)
+            if lhs.source_mapping is not None:
+                membership_check.set_offset(lhs.source_mapping, caller_context.compilation_unit)
             return membership_check
 
         # a regular logical operator
@@ -442,6 +474,8 @@ def parse_expression(
         return parsed_expr
 
     if isinstance(expression, Subscript):
+        if not isinstance(expression.slice, Index):
+            raise ParsingError(f"Subscript not supported {expression}")
         left_expression = parse_expression(expression.value, caller_context)
         right_expression = parse_expression(expression.slice.value, caller_context)
         parsed_expr = IndexAccess(left_expression, right_expression)

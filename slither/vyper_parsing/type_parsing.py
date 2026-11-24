@@ -4,16 +4,17 @@ from slither.core.solidity_types.elementary_type import (
 )  # TODO rename solidity type
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.mapping_type import MappingType
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.declarations import FunctionContract, Contract
-from slither.vyper_parsing.ast.types import Name, Subscript, Call, Index, Tuple
+from slither.vyper_parsing.ast.types import ASTNode, Name, Subscript, Call, Index, Tuple
 from slither.solc_parsing.exceptions import ParsingError
 
 
 def parse_type(
-    annotation: Name | Subscript | Call | Tuple,
+    annotation: ASTNode,
     caller_context: FunctionContract | Contract,
-):
+) -> Type:
     from slither.vyper_parsing.expressions.expression_parsing import parse_expression
 
     if isinstance(caller_context, FunctionContract):
@@ -54,6 +55,7 @@ def parse_type(
                 type_to = parse_type(annotation.slice.value.elements[1], caller_context)
 
                 return MappingType(type_from, type_to)
+            raise ParsingError(f"Type not supported {annotation.value.id} context {caller_context}")
 
         elif isinstance(annotation.value, Subscript):
             type_ = parse_type(annotation.value, caller_context)
@@ -64,6 +66,8 @@ def parse_type(
             if annotation.value.id == "String":
                 # This is an elementary type
                 return type_
+        else:
+            raise ParsingError(f"Type not supported {annotation} context {caller_context}")
 
         length = parse_expression(annotation.slice.value, caller_context)
         return ArrayType(type_, length)
@@ -82,16 +86,18 @@ def parse_type(
 
         st = Structure(caller_context.compilation_unit)
         st.set_offset("-1:-1:-1", caller_context.compilation_unit)
-        st.name = "FAKE_TUPLE"
+        st_name = "FAKE_TUPLE"
         for idx, elem_info in enumerate(annotation.elements):
             elem = StructureVariable()
             elem.type = parse_type(elem_info, caller_context)
-            elem.name = f"_{idx}"
+            elem_name = f"_{idx}"
+            elem.name = elem_name
             elem.set_structure(st)
             elem.set_offset("-1:-1:-1", caller_context.compilation_unit)
-            st.elems[elem.name] = elem
-            st.add_elem_in_order(elem.name)
-            st.name += elem.name
+            st.elems[elem_name] = elem
+            st.add_elem_in_order(elem_name)
+            st_name += elem_name
+        st.name = st_name
 
         return UserDefinedType(st)
 
