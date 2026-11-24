@@ -500,7 +500,6 @@ contract Tryer {
 """
 
 
-
 def _deploy_all(slither: Slither, *names: str) -> tuple[Interpreter, dict[str, int]]:
     """Deploy each contract in one interpreter, at the address CREATE gives it."""
     interpreter = Interpreter(slither.get_contract_from_name(names[0])[0].compilation_unit)
@@ -531,7 +530,6 @@ def test_public_getters_are_not_payable(slither_from_solidity_source) -> None:
         assert not c.call("x()", value=1).success
 
 
-
 def test_only_a_payable_constructor_of_the_contract_accepts_value(
     slither_from_solidity_source,
 ) -> None:
@@ -553,3 +551,17 @@ def test_delegatecall_keeps_writing_after_a_reverted_inner_call(
         assert decode(["bool"], run.output) == (True,)
         assert interpreter.storage_of(at["Proxy"]).load(0) == 42
         assert interpreter.storage_of(at["Logic"]).load(0) == 0
+
+
+@pytest.mark.parametrize("ssa", [False, True])
+def test_try_catches_only_the_reverts_of_its_call(slither_from_solidity_source, ssa: bool) -> None:
+    """A revert while evaluating the arguments of the try call propagates."""
+    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
+        interpreter, at = _deploy_all(slither, "Reverter", "Tryer")
+        interpreter.ssa = ssa
+        reverter = [at["Reverter"].to_bytes(20, "big")]
+        for name in ("argOfCall", "argOfNew", "argOfPointer"):
+            result = _call_at(interpreter, at["Tryer"], f"{name}(address)", ["address"], reverter)
+            assert not result.success and result.output == error_string_data(b"arg"), name
+        caught = _call_at(interpreter, at["Tryer"], "pointer()")
+        assert decode(["uint256"], caught.output) == (77,)

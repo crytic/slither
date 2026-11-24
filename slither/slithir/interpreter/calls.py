@@ -56,6 +56,9 @@ if TYPE_CHECKING:
 
 Handler = Callable[["Interpreter", Frame, Operation], None]
 
+# The operations a `try` statement can guard
+TRY_CALLS = (HighLevelCall, InternalDynamicCall, NewContract)
+
 
 class CalleeReverted(Exception):
     """The external call of a `try` statement reverted with `data`."""
@@ -131,7 +134,10 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
     if not isinstance(pointer, FunctionValue):
         raise Unsupported(f"call through {pointer!r}")
     if ir.function_type.is_external:
-        results = _external_pointer_call(interp, frame, ir, pointer)
+        params = [p.type for p in ir.function_type.params if isinstance(p.type, Type)]
+        args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
+        data = (pointer.selector or bytes(4)) + abi_encode(args, params)
+        results = _message_call(interp, frame, ir, pointer.address or 0, data)
         write_results(interp, frame, ir.lvalue, results)
         return
     if pointer.function is None:
@@ -139,30 +145,6 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
     args = _arguments(interp, frame, ir)
     results = interp.call(pointer.function, args, frame.instance, frame.message)
     write_results(interp, frame, ir.lvalue, results)
-
-
-def _external_pointer_call(
-    interp: "Interpreter", frame: Frame, ir: InternalDynamicCall, pointer: FunctionValue
-) -> list[Value]:
-    """Call through an external function pointer: a message call to its address."""
-    params = [p.type for p in ir.function_type.params if isinstance(p.type, Type)]
-    returns = ir.function_type.return_type
-    args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
-    destination = pointer.address or 0
-    if interp.world.code_at(destination) is None:
-        raise Revert(b"", "call to an account without code")
-    data = (pointer.selector or bytes(4)) + abi_encode(args, params)
-    value = _value_of(interp, frame, ir.call_value)
-    message = Message(frame.instance.address, value, data, frame.message.origin)
-    success, output = interp.message_call(message, destination)
-    if not success:
-        raise Revert(output, "callee reverted")
-    try:
-        return abi_decode(output, returns)
-    except Unsupported:
-        raise
-    except Exception:
-        raise Revert(b"", "malformed return data")
 
 
 def _library_call(interp: "Interpreter", frame: Frame, ir: LibraryCall) -> None:
@@ -200,28 +182,50 @@ def _value_of(interp: "Interpreter", frame: Frame, var: object) -> int:
     return value
 
 
-def _external_call(
-    interp: "Interpreter", frame: Frame, ir: HighLevelCall, in_try: bool
-) -> list[Value]:
+def _is_try_call(frame: Frame, ir: Operation) -> bool:
+    """Whether `ir` is the call a `try` statement guards: the last call of the try node (the
+    calls before it evaluate its arguments, and their reverts are not caught)."""
+    node = ir.node
+    if node.type is not NodeType.TRY:
+        return False
+    from slither.slithir.interpreter.operations import node_irs
+
+    calls = [op for op in node_irs(frame, node) if isinstance(op, TRY_CALLS)]
+    return calls[-1] is ir
+
+
+def _external_target(ir: HighLevelCall) -> Function | StateVariable:
     target = ir.function
     if not isinstance(target, Function | StateVariable):
         raise Unsupported(f"external call to {target}")
-    destination = interp.read(frame, ir.destination)
-    if isinstance(destination, bool) or not isinstance(destination, int):
-        raise Unsupported(f"external call destination {destination!r}")
-    name, params, returns = _signature_types(target)
-    args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
-    data = selector_of(name, params) + abi_encode(args, params)
+    return target
+
+
+def _return_types(ir: HighLevelCall | InternalDynamicCall) -> list[Type]:
+    if isinstance(ir, InternalDynamicCall):
+        return ir.function_type.return_type
+    return _signature_types(_external_target(ir))[2]
+
+
+def _message_call(
+    interp: "Interpreter",
+    frame: Frame,
+    ir: HighLevelCall | InternalDynamicCall,
+    destination: int,
+    data: bytes,
+) -> list[Value]:
+    """Send `data` (and the value of `ir`) to `destination` and decode what `ir` returns."""
     if interp.world.code_at(destination) is None:
         raise Revert(b"", "call to an account without code")
-    message = Message(
-        frame.instance.address, _value_of(interp, frame, ir.call_value), data, frame.message.origin
-    )
+    value = _value_of(interp, frame, ir.call_value)
+    message = Message(frame.instance.address, value, data, frame.message.origin)
     success, output = interp.message_call(message, destination)
     if not success:
-        raise CalleeReverted(output) if in_try else Revert(output, "callee reverted")
+        if _is_try_call(frame, ir):
+            raise CalleeReverted(output)
+        raise Revert(output, "callee reverted")
     try:
-        return abi_decode(output, returns)
+        return abi_decode(output, _return_types(ir))
     except Unsupported:
         raise
     except Exception:
@@ -233,8 +237,13 @@ def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None
     if isinstance(ir, LibraryCall):
         _library_call(interp, frame, ir)
         return
-    results = _external_call(interp, frame, ir, ir.node.type is NodeType.TRY)
-    write_results(interp, frame, ir.lvalue, results)
+    destination = interp.read(frame, ir.destination)
+    if isinstance(destination, bool) or not isinstance(destination, int):
+        raise Unsupported(f"external call destination {destination!r}")
+    name, params, _ = _signature_types(_external_target(ir))
+    args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
+    data = selector_of(name, params) + abi_encode(args, params)
+    write_results(interp, frame, ir.lvalue, _message_call(interp, frame, ir, destination, data))
 
 
 def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -304,7 +313,7 @@ def _new_contract(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         contract, args, Message(creator, value, b"", frame.message.origin), address
     )
     if not success:
-        if ir.node.type is NodeType.TRY:
+        if _is_try_call(frame, ir):
             raise CalleeReverted(output)
         raise Revert(output, "contract creation failed")
     interp.write(frame, ir.lvalue, address)
