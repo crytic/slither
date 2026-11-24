@@ -231,22 +231,7 @@ class ConstantFolding(ExpressionVisitor):
         from slither.core.declarations.contract import Contract
 
         if isinstance(expression.value, Variable):
-            if expression.value.is_constant:
-                expr = expression.value.expression
-                if expr is None:
-                    raise NotConstant
-                # assumption that we won't have infinite loop
-                # Everything outside of literal
-                if not isinstance(expr, Literal):
-                    expr = ConstantFolding(expr, self._type).result()
-                value = expr.converted_value
-                # Boolean literals are kept as strings, as in _post_literal
-                if isinstance(value, str) and str(expr.type) in ("string", "bool"):
-                    set_val(expression, value)
-                else:
-                    set_val(expression, _literal_value_to_int(value))
-            else:
-                raise NotConstant
+            set_val(expression, self._constant_variable_value(expression.value))
         elif isinstance(expression.value, SolidityFunction):
             set_val(expression, expression.value)
         else:
@@ -256,6 +241,20 @@ class ConstantFolding(ExpressionVisitor):
             # Contract: Support when a constatn is use from a different contract
             if not isinstance(expression.value, (Enum, TypeAlias, Contract)):
                 raise NotConstant
+
+    def _constant_variable_value(self, variable: Variable) -> FoldedValue:
+        expr = variable.expression
+        if not variable.is_constant or expr is None:
+            raise NotConstant
+        # assumption that we won't have infinite loop
+        # Everything outside of literal
+        if not isinstance(expr, Literal):
+            expr = ConstantFolding(expr, self._type).result()
+        value = expr.converted_value
+        # Boolean literals are kept as strings, as in _post_literal
+        if isinstance(value, str) and str(expr.type) in ("string", "bool"):
+            return value
+        return _literal_value_to_int(value)
 
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
         from slither.core.declarations.solidity_variables import SolidityFunction
