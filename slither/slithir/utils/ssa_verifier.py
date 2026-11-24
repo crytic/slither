@@ -53,6 +53,7 @@ Family = tuple[str, int, str]
 VersionKey = tuple[Family, int]
 # Reaching versions per family (absent family = version 0)
 ReachState = dict[Family, frozenset[int]]
+SSAVariable = LocalIRVariable | StateIRVariable
 
 _INITIAL: frozenset[int] = frozenset({0})
 
@@ -273,7 +274,20 @@ class _FunctionVerifier:
             for param, arg in zip(params, args, strict=True):
                 if _family(param) != _family(arg) or str(param.type) != str(arg.type):
                     self._report("block-argument", node, f"{param} receives {arg} from {father}")
+                else:
+                    self._check_jump_argument(node, father, param, arg)
         return well_formed
+
+    def _check_jump_argument(
+        self, node: Node, father: Node, param: SSAVariable, arg: SSAVariable
+    ) -> None:
+        """The argument a predecessor passes is the version reaching the end of the predecessor"""
+        family = _family(arg)
+        assert family is not None
+        reaching = (self._out_on_edge(father, node) or {}).get(family, _INITIAL)
+        if reaching != {arg.index}:
+            message = f"{param} receives {arg} from {father}, where {sorted(reaching)} reach"
+            self._report("block-argument", node, message)
 
     def _check_node(self, node: Node) -> None:
         arguments_well_formed = self._check_block_arguments(node)

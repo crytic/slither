@@ -108,3 +108,17 @@ def test_missing_merge_is_reported(slither_from_solidity_source) -> None:
         header.irs_ssa = [ir for ir in header.irs_ssa if getattr(ir, "lvalue", None) is not s_param]
         _replace_returned_value(f, _initial_version(f))
         assert "missing-merge" in _kinds(f)
+
+
+def test_swapped_block_arguments_are_reported(slither_from_solidity_source) -> None:
+    """Each predecessor must pass the versions that reach its own end"""
+    with slither_from_solidity_source(SOURCE) as slither:
+        f = _function(slither)
+        header = _node(f, NodeType.IFLOOP)
+        entry_side, latch = header.fathers
+        entry_args = entry_side.ssa_jump_args(header)
+        latch_args = latch.ssa_jump_args(header)
+        assert entry_args is not None and latch_args is not None
+        entry_side.set_ssa_jump_args(header, latch_args)
+        latch.set_ssa_jump_args(header, entry_args)
+        assert _kinds(f) == {"block-argument"}
