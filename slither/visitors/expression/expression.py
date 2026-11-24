@@ -52,6 +52,19 @@ def get_visitor_mapping():
     }
 
 
+@lru_cache
+def _get_hooks_mapping() -> dict[type[Expression], tuple[str, str, str]]:
+    """The pre-visit, visit and post-visit method names of each expression type."""
+    return {
+        expression_type: (
+            visit_method.replace("_visit_", "_pre_", 1),
+            visit_method,
+            visit_method.replace("_visit_", "_post_", 1),
+        )
+        for expression_type, visit_method in get_visitor_mapping().items()
+    }
+
+
 class ExpressionVisitor:
     def __init__(self, expression: Expression) -> None:
         super().__init__()
@@ -64,19 +77,17 @@ class ExpressionVisitor:
         return self._expression
 
     # visit an expression
-    # call pre_visit, visit_expression_name, post_visit
+    # call pre_expression_name, visit_expression_name, post_expression_name
     def _visit_expression(self, expression: Expression | None) -> None:
-        self._pre_visit(expression)
-
-        if expression is not None:
-            visitor_method = get_visitor_mapping().get(expression.__class__)
-            if not visitor_method:
-                raise SlitherError(f"Expression not handled: {expression}")
-
-            visitor = getattr(self, visitor_method)
-            visitor(expression)
-
-        self._post_visit(expression)
+        if expression is None:
+            return
+        hooks = _get_hooks_mapping().get(expression.__class__)
+        if hooks is None:
+            raise SlitherError(f"Expression not handled: {expression}")
+        pre_method, visit_method, post_method = hooks
+        getattr(self, pre_method)(expression)
+        getattr(self, visit_method)(expression)
+        getattr(self, post_method)(expression)
 
     # visit_expression_name
 
@@ -147,63 +158,6 @@ class ExpressionVisitor:
     def _visit_unary_operation(self, expression: UnaryOperation) -> None:
         self._visit_expression(expression.expression)
 
-    # pre visit
-
-    def _pre_visit(self, expression: Expression | None) -> None:
-        if isinstance(expression, AssignmentOperation):
-            self._pre_assignement_operation(expression)
-
-        elif isinstance(expression, BinaryOperation):
-            self._pre_binary_operation(expression)
-
-        elif isinstance(expression, CallExpression):
-            self._pre_call_expression(expression)
-
-        elif isinstance(expression, ConditionalExpression):
-            self._pre_conditional_expression(expression)
-
-        elif isinstance(expression, ElementaryTypeNameExpression):
-            self._pre_elementary_type_name_expression(expression)
-
-        elif isinstance(expression, Identifier):
-            self._pre_identifier(expression)
-
-        elif isinstance(expression, IndexAccess):
-            self._pre_index_access(expression)
-
-        elif isinstance(expression, IndexRangeAccess):
-            self._pre_index_range_access(expression)
-
-        elif isinstance(expression, Literal):
-            self._pre_literal(expression)
-
-        elif isinstance(expression, MemberAccess):
-            self._pre_member_access(expression)
-
-        elif isinstance(expression, NewArray):
-            self._pre_new_array(expression)
-
-        elif isinstance(expression, NewContract):
-            self._pre_new_contract(expression)
-
-        elif isinstance(expression, NewElementaryType):
-            self._pre_new_elementary_type(expression)
-
-        elif isinstance(expression, TupleExpression):
-            self._pre_tuple_expression(expression)
-
-        elif isinstance(expression, TypeConversion):
-            self._pre_type_conversion(expression)
-
-        elif isinstance(expression, UnaryOperation):
-            self._pre_unary_operation(expression)
-
-        elif expression is None:
-            pass
-
-        else:
-            raise SlitherError(f"Expression not handled: {expression}")
-
     # pre_expression_name
 
     def _pre_assignement_operation(self, expression: AssignmentOperation) -> None:
@@ -255,63 +209,6 @@ class ExpressionVisitor:
 
     def _pre_unary_operation(self, expression: UnaryOperation) -> None:
         pass
-
-    # post visit
-
-    def _post_visit(self, expression: Expression | None) -> None:
-        if isinstance(expression, AssignmentOperation):
-            self._post_assignement_operation(expression)
-
-        elif isinstance(expression, BinaryOperation):
-            self._post_binary_operation(expression)
-
-        elif isinstance(expression, CallExpression):
-            self._post_call_expression(expression)
-
-        elif isinstance(expression, ConditionalExpression):
-            self._post_conditional_expression(expression)
-
-        elif isinstance(expression, ElementaryTypeNameExpression):
-            self._post_elementary_type_name_expression(expression)
-
-        elif isinstance(expression, Identifier):
-            self._post_identifier(expression)
-
-        elif isinstance(expression, IndexAccess):
-            self._post_index_access(expression)
-
-        elif isinstance(expression, IndexRangeAccess):
-            self._post_index_range_access(expression)
-
-        elif isinstance(expression, Literal):
-            self._post_literal(expression)
-
-        elif isinstance(expression, MemberAccess):
-            self._post_member_access(expression)
-
-        elif isinstance(expression, NewArray):
-            self._post_new_array(expression)
-
-        elif isinstance(expression, NewContract):
-            self._post_new_contract(expression)
-
-        elif isinstance(expression, NewElementaryType):
-            self._post_new_elementary_type(expression)
-
-        elif isinstance(expression, TupleExpression):
-            self._post_tuple_expression(expression)
-
-        elif isinstance(expression, TypeConversion):
-            self._post_type_conversion(expression)
-
-        elif isinstance(expression, UnaryOperation):
-            self._post_unary_operation(expression)
-
-        elif expression is None:
-            pass
-
-        else:
-            raise SlitherError(f"Expression not handled: {expression}")
 
     # post_expression_name
 
