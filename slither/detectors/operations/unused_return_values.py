@@ -29,6 +29,46 @@ def _reported_node(node: Node) -> Node:
     return node
 
 
+def _tuple_size(variable: Variable) -> int:
+    if isinstance(variable, TupleVariable) and isinstance(variable.type, list):
+        return len(variable.type)
+    return 0
+
+
+def _record_returned(
+    ir: OperationWithLValue,
+    values_returned: list[tuple[Variable, int | None]],
+    nodes_origin: dict[Variable, Operation],
+) -> None:
+    """Track the value returned by ir, and each element of a returned tuple"""
+    lvalue = ir.lvalue
+    # if a return value is stored in a state variable, it's ok
+    if not lvalue or isinstance(lvalue, StateVariable):
+        return
+    values_returned.append((lvalue, None))
+    nodes_origin[lvalue] = ir
+    values_returned.extend((lvalue, index) for index in range(_tuple_size(lvalue)))
+
+
+def _mark_used(
+    ir: Operation, read: Variable, values_returned: list[tuple[Variable, int | None]]
+) -> None:
+    remove = (read, ir.index) if isinstance(ir, Unpack) else (read, None)
+    if remove not in values_returned:
+        return
+    # the tuple variable itself is used once one of its elements is
+    if remove[1] is not None and (read, None) in values_returned:
+        values_returned.remove((read, None))
+    values_returned.remove(remove)
+    if remove[1] is not None:
+        return
+    # When a tuple is used as a whole (e.g., return A()), remove all
+    # individual tuple element entries to avoid false positives
+    for index in range(_tuple_size(read)):
+        if (read, index) in values_returned:
+            values_returned.remove((read, index))
+
+
 class UnusedReturnValues(AbstractDetector):
     """
     If the return value of a function is never used, it's likely to be bug
@@ -89,38 +129,11 @@ contract MyConc{
             for ir in n.irs:
                 # The operations matched by _is_instance all have an lvalue
                 if self._is_instance(ir) and isinstance(ir, OperationWithLValue):
-                    lvalue = ir.lvalue
-                    # if a return value is stored in a state variable, it's ok
-                    if lvalue and not isinstance(lvalue, StateVariable):
-                        values_returned.append((lvalue, None))
-                        nodes_origin[lvalue] = ir
-                        if isinstance(lvalue, TupleVariable) and isinstance(lvalue.type, list):
-                            # we iterate the number of elements the tuple has
-                            # and add a (variable, index) in values_returned for each of them
-                            for index in range(len(lvalue.type)):
-                                values_returned.append((lvalue, index))
+                    _record_returned(ir, values_returned, nodes_origin)
                 for read in ir.read:
                     # Only variables can be in values_returned
-                    if not isinstance(read, Variable):
-                        continue
-                    remove = (read, ir.index) if isinstance(ir, Unpack) else (read, None)
-                    if remove in values_returned:
-                        # this is needed to remove the tuple variable when the first time one of its element is used
-                        if remove[1] is not None and (remove[0], None) in values_returned:
-                            values_returned.remove((remove[0], None))
-                        values_returned.remove(remove)
-                        # When a tuple is used as a whole (e.g., return A()), remove all
-                        # individual tuple element entries to avoid false positives
-                        if (
-                            remove[1] is None
-                            and isinstance(read, TupleVariable)
-                            and isinstance(read.type, list)
-                            and len(read.type) > 0
-                        ):
-                            for index in range(len(read.type)):
-                                tuple_elem = (read, index)
-                                if tuple_elem in values_returned:
-                                    values_returned.remove(tuple_elem)
+                    if isinstance(read, Variable):
+                        _mark_used(ir, read, values_returned)
         return [_reported_node(nodes_origin[value].node) for (value, _) in values_returned]
 
     def _detect(self) -> list[Output]:
