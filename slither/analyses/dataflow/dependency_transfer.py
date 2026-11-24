@@ -456,9 +456,14 @@ class FunctionDependency:
             self.write(paths, deps, work)
         origin = lvalue.points_to_origin
         if isinstance(origin, Variable) and not isinstance(origin, ReferenceVariable):
-            work.variables[origin] = work.variables.get(origin, EMPTY) | deps
-            if self.replay is not None:
-                self.replay.table[origin] = work.variables[origin]
+            self.store_through(origin, deps, work)
+
+    def store_through(self, var: Variable, deps: Deps, work: Work) -> None:
+        """Add `deps` to `var`, which a store through a reference to it modified."""
+        work.variables[var] = work.variables.get(var, EMPTY) | deps
+        if self.replay is not None:
+            table = self.replay.table
+            table[var] = table.get(var, EMPTY) | work.variables[var]
 
     def write(
         self, paths: tuple[AccessPath, ...], deps: Deps, work: Work, weak: bool = False

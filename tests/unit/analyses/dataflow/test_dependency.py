@@ -210,3 +210,36 @@ def test_unnamed_parameters(slither_from_solidity_source) -> None:
         a, b = run.parameters
         assert is_dependent(stored, b, contract)
         assert not is_dependent(stored, a, contract)
+
+
+STORAGE_CALLS = """
+contract P {
+    struct S { uint x; uint y; }
+    S st;
+    function set(S storage p, uint v) internal { p.x = v; }
+    function branches(bool c, uint a, uint b) public {
+        if (c) { set(st, a); } else { set(st, b); }
+    }
+    function pointer(bool c, uint a, uint b) public {
+        S storage p = st;
+        if (c) { set(p, a); } else { set(p, b); }
+    }
+    function first(uint fa) public { set(st, fa); }
+    function second(uint sb) public { set(st, sb); }
+}
+"""
+
+
+def test_calls_in_branches_keep_every_stored_value(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(STORAGE_CALLS) as slither:
+        contract = slither.get_contract_from_name("P")[0]
+        st = contract.get_state_variable_from_name("st")
+        branches = contract.get_function_from_signature("branches(bool,uint256,uint256)")
+        _, a, b = branches.parameters
+        assert is_dependent(st, a, branches)
+        assert is_dependent(st, b, branches)
+        pointer = contract.get_function_from_signature("pointer(bool,uint256,uint256)")
+        _, pa, pb = pointer.parameters
+        p = next(v for v in pointer.local_variables if v.name == "p")
+        assert is_dependent(p, pa, pointer)
+        assert is_dependent(p, pb, pointer)

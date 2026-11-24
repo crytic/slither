@@ -175,9 +175,7 @@ class DependencyDriver:
         if isinstance(arg, Variable) and not isinstance(arg, Constant):
             # Like a store through a reference: the argument (a state variable passed to a
             # storage parameter, as in "s.set(v)") depends on what the callee stored in it
-            work.variables[arg] = work.variables.get(arg, EMPTY) | deps
-            if caller.replay is not None:
-                caller.replay.table[arg] = work.variables[arg]
+            caller.store_through(arg, deps, work)
 
     def _record_call(
         self,
