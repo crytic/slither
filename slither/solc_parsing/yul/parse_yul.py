@@ -81,39 +81,43 @@ class YulNode:
             if expression:
                 self._node.add_expression(expression)
 
-        if self._node.expression:
-            if self._node.type == NodeType.VARIABLE:
-                # Update the expression to be an assignement to the variable
-                variable_declaration = self._node.variable_declaration
-                if variable_declaration:
-                    variable_type = variable_declaration.type
-                    assert variable_type is None or isinstance(variable_type, Type)
-                    _expression = AssignmentOperation(
-                        Identifier(variable_declaration),
-                        self._node.expression,
-                        AssignmentOperationType.ASSIGN,
-                        variable_type,
-                    )
-                    source_mapping = self._node.expression.source_mapping
-                    if source_mapping is not None:
-                        _expression.set_offset(source_mapping, self._node.compilation_unit)
-                    self._node.add_expression(_expression, bypass_verif_empty=True)
+        expression = self._node.expression
+        if not expression:
+            return
+        variable_declaration = self._node.variable_declaration
+        if self._node.type == NodeType.VARIABLE and variable_declaration:
+            # Update the expression to be an assignement to the variable
+            expression = self._assignment_to_variable(variable_declaration, expression)
+            self._node.add_expression(expression, bypass_verif_empty=True)
+        self._analyze_expression_uses(expression)
 
-            expression = self._node.expression
-            read_var = ReadVar(expression)
-            self._node.variables_read_as_expression = read_var.result()
+    def _assignment_to_variable(
+        self, variable: LocalVariable, value: Expression
+    ) -> AssignmentOperation:
+        variable_type = variable.type
+        assert variable_type is None or isinstance(variable_type, Type)
+        assignment = AssignmentOperation(
+            Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
+        )
+        if value.source_mapping is not None:
+            assignment.set_offset(value.source_mapping, self._node.compilation_unit)
+        return assignment
 
-            write_var = WriteVar(expression)
-            self._node.variables_written_as_expression = write_var.result()
+    def _analyze_expression_uses(self, expression: Expression) -> None:
+        read_var = ReadVar(expression)
+        self._node.variables_read_as_expression = read_var.result()
 
-            find_call = FindCalls(expression)
-            self._node.calls_as_expression = find_call.result()
-            internal, external = classify_calls(
-                self._node.calls_as_expression,
-                is_external_identifier=_is_external_yul_identifier,
-            )
-            self._node.internal_calls_as_expressions = internal
-            self._node.external_calls_as_expressions = external
+        write_var = WriteVar(expression)
+        self._node.variables_written_as_expression = write_var.result()
+
+        find_call = FindCalls(expression)
+        self._node.calls_as_expression = find_call.result()
+        internal, external = classify_calls(
+            self._node.calls_as_expression,
+            is_external_identifier=_is_external_yul_identifier,
+        )
+        self._node.internal_calls_as_expressions = internal
+        self._node.external_calls_as_expressions = external
 
 
 def link_underlying_nodes(node1: YulNode, node2: YulNode) -> None:
