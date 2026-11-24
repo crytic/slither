@@ -1,8 +1,8 @@
 import logging
 import re
-from typing import Union, TYPE_CHECKING, Any
+from functools import singledispatch
+from typing import TYPE_CHECKING
 
-import slither.core.expressions.type_conversion
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
     SolidityVariableComposed,
@@ -33,23 +33,21 @@ from slither.core.expressions.binary_operation import (
     BinaryOperation,
     BinaryOperationType,
 )
+from slither.core.expressions.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
     UserDefinedType,
 )
+from slither.core.variables.variable import Variable
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.core.variables.variable import Variable
 from slither.solc_parsing.expressions.find_variable import find_variable
 from slither.solc_parsing.solidity_types.type_parsing import UnknownType, parse_type
 
-
 if TYPE_CHECKING:
-    from slither.core.expressions.expression import Expression
-    from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.declarations.function import FunctionSolc
-    from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
+    from slither.core.solidity_types.type import Type
 
 logger = logging.getLogger("ExpressionParsing")
 
@@ -104,103 +102,66 @@ def filter_name(value: str) -> str:
 ###################################################################################
 
 
+def _type_string(node: n.ExpressionNode) -> str:
+    if node.type_string is None:
+        raise ParsingError(f"solc did not report the type of the expression at {node.src}")
+    return node.type_string
+
+
+def _call_options(
+    options: n.FunctionCallOptions, caller_context: CallerContextExpression
+) -> dict[str, Expression]:
+    """Options of a call using the syntax {gas: , value: , salt: }."""
+    return {
+        name: parse_expression(option, caller_context)
+        for name, option in zip(options.names, options.options, strict=True)
+    }
+
+
+def _parse_type_conversion(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> TypeConversion:
+    type_call = parse_type(UnknownType(_type_string(expression)), caller_context)
+    if len(expression.arguments) != 1:
+        raise ParsingError(f"Type conversion with several arguments at {expression.src}")
+    converted = parse_expression(expression.arguments[0], caller_context)
+    conversion = TypeConversion(converted, type_call)
+    conversion.set_offset(expression.src, caller_context.compilation_unit)
+    if isinstance(type_call, UserDefinedType):
+        type_call.type.references.append(conversion.source_mapping)
+    return conversion
+
+
 def parse_call(
-    expression: dict, caller_context: Union["FunctionSolc", "ContractSolc", "TopLevelVariableSolc"]
-) -> (
-    slither.core.expressions.call_expression.CallExpression
-    | slither.core.expressions.type_conversion.TypeConversion
-):
-    src = expression["src"]
-    if caller_context.is_compact_ast:
-        attributes = expression
-        type_conversion = expression["kind"] == "typeConversion"
-        type_return = attributes["typeDescriptions"]["typeString"]
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> CallExpression | TypeConversion:
+    if expression.is_type_conversion:
+        return _parse_type_conversion(expression, caller_context)
 
-    else:
-        attributes = expression["attributes"]
-        type_conversion = attributes["type_conversion"]
-        type_return = attributes["type"]
-
-    if type_conversion:
-        type_call = parse_type(UnknownType(type_return), caller_context)
-        if caller_context.is_compact_ast:
-            assert len(expression["arguments"]) == 1
-            expression_to_parse = expression["arguments"][0]
-        else:
-            children = expression["children"]
-            assert len(children) == 2
-            type_info = children[0]
-            expression_to_parse = children[1]
-            assert type_info["name"] in [
-                "ElementaryTypenameExpression",
-                "ElementaryTypeNameExpression",
-                "Identifier",
-                "TupleExpression",
-                "IndexAccess",
-                "MemberAccess",
-            ]
-
-        expression = parse_expression(expression_to_parse, caller_context)
-        t = TypeConversion(expression, type_call)
-        t.set_offset(src, caller_context.compilation_unit)
-        if isinstance(type_call, UserDefinedType):
-            type_call.type.references.append(t.source_mapping)
-        return t
-
-    call_gas = None
-    call_value = None
-    call_salt = None
-    if caller_context.is_compact_ast:
-        called = parse_expression(expression["expression"], caller_context)
-        # If the next expression is a FunctionCallOptions
-        # We can here the gas/value information
-        # This is only available if the syntax is {gas: , value: }
-        # For the .gas().value(), the member are considered as function call
-        # And converted later to the correct info (convert.py)
-        if expression["expression"][caller_context.get_key()] == "FunctionCallOptions":
-            call_with_options = expression["expression"]
-            for idx, name in enumerate(call_with_options.get("names", [])):
-                option = parse_expression(call_with_options["options"][idx], caller_context)
-                if name == "value":
-                    call_value = option
-                if name == "gas":
-                    call_gas = option
-                if name == "salt":
-                    call_salt = option
-        arguments = []
-        if expression["arguments"]:
-            arguments = [parse_expression(a, caller_context) for a in expression["arguments"]]
-    else:
-        children = expression["children"]
-        called = parse_expression(children[0], caller_context)
-        arguments = [parse_expression(a, caller_context) for a in children[1::]]
+    type_return = _type_string(expression)
+    called = parse_expression(expression.expression, caller_context)
+    arguments = [parse_expression(a, caller_context) for a in expression.arguments]
 
     if isinstance(called, SuperIdentifier):
-        sp = SuperCallExpression(called, arguments, type_return)
-        sp.set_offset(expression["src"], caller_context.compilation_unit)
-        return sp
-    names = expression["names"] if "names" in expression and len(expression["names"]) > 0 else None
-    call_expression = CallExpression(called, arguments, type_return, names=names)
-    call_expression.set_offset(src, caller_context.compilation_unit)
+        super_call = SuperCallExpression(called, arguments, type_return)
+        super_call.set_offset(expression.src, caller_context.compilation_unit)
+        return super_call
 
-    # Only available if the syntax {gas:, value:} was used
-    call_expression.call_gas = call_gas
-    call_expression.call_value = call_value
-    call_expression.call_salt = call_salt
+    call_expression = CallExpression(called, arguments, type_return, names=expression.names or None)
+    call_expression.set_offset(expression.src, caller_context.compilation_unit)
+
+    # The gas/value/salt information is only available here if the syntax {gas:, value:} was used
+    # For .gas().value(), the members are function calls, converted later (see convert.py)
+    if isinstance(expression.expression, n.FunctionCallOptions):
+        options = _call_options(expression.expression, caller_context)
+        call_expression.call_gas = options.get("gas")
+        call_expression.call_value = options.get("value")
+        call_expression.call_salt = options.get("salt")
     return call_expression
 
 
-def parse_super_name(expression: dict, is_compact_ast: bool) -> str:
-    if is_compact_ast:
-        assert expression["nodeType"] == "MemberAccess"
-        base_name = expression["memberName"]
-        arguments = expression["typeDescriptions"]["typeString"]
-    else:
-        assert expression["name"] == "MemberAccess"
-        attributes = expression["attributes"]
-        base_name = attributes["member_name"]
-        arguments = attributes["type"]
-
+def parse_super_name(expression: n.MemberAccess) -> str:
+    arguments = _type_string(expression)
     assert arguments.startswith("function ")
     # remove function (...()
     arguments = arguments[len("function ") :]
@@ -209,54 +170,69 @@ def parse_super_name(expression: dict, is_compact_ast: bool) -> str:
     if " " in arguments:
         arguments = arguments[: arguments.find(" ")]
 
-    return base_name + arguments
-
-
-def _parse_elementary_type_name_expression(
-    expression: dict, is_compact_ast: bool, caller_context: CallerContextExpression
-) -> ElementaryTypeNameExpression:
-    # nop exression
-    # uint;
-    if is_compact_ast:
-        value = expression["typeName"]
-    else:
-        if "children" in expression:
-            value = expression["children"][0]["attributes"]["name"]
-        else:
-            value = expression["attributes"]["value"]
-    if isinstance(value, dict):
-        t = parse_type(value, caller_context)
-    else:
-        t = parse_type(UnknownType(value), caller_context)
-    e = ElementaryTypeNameExpression(t)
-    e.set_offset(expression["src"], caller_context.compilation_unit)
-    return e
+    return expression.member_name + arguments
 
 
 def _user_defined_op_call(
-    caller_context: CallerContextExpression, src, function_id: int, args: list[Any], type_call: str
+    caller_context: CallerContextExpression,
+    node: n.UnaryOperation | n.BinaryOperation,
+    function_id: int,
+    args: list[Expression],
 ) -> CallExpression:
     var, was_created = find_variable(None, caller_context, function_id)
 
     if was_created:
-        var.set_offset(src, caller_context.compilation_unit)
+        var.set_offset(node.src, caller_context.compilation_unit)
 
     identifier = Identifier(var)
-    identifier.set_offset(src, caller_context.compilation_unit)
+    identifier.set_offset(node.src, caller_context.compilation_unit)
 
     var.references.append(identifier.source_mapping)
 
-    call = CallExpression(identifier, args, type_call)
-    call.set_offset(src, caller_context.compilation_unit)
+    call = CallExpression(identifier, args, _type_string(node))
+    call.set_offset(node.src, caller_context.compilation_unit)
     return call
 
 
-def parse_expression(expression: dict, caller_context: CallerContextExpression) -> "Expression":
-    """
+def _identifier_from_declaration(
+    name: str | None,
+    node: n.ASTNode,
+    referenced_declaration: int | None,
+    caller_context: CallerContextExpression,
+    is_identifier_path: bool = False,
+) -> Identifier:
+    var, was_created = find_variable(
+        name, caller_context, referenced_declaration, is_identifier_path=is_identifier_path
+    )
+    if was_created:
+        var.set_offset(node.src, caller_context.compilation_unit)
 
-    Returns:
-        str: expression
-    """
+    identifier = Identifier(var)
+    identifier.set_offset(node.src, caller_context.compilation_unit)
+    var.references.append(identifier.source_mapping)
+    return identifier
+
+
+def parse_modifier_invocation(
+    invocation: n.ModifierInvocation, caller_context: CallerContextExpression
+) -> CallExpression:
+    name = invocation.modifier_name
+    if isinstance(name, n.IdentifierPath):
+        # Introduced with solc 0.8
+        called: Expression = _identifier_from_declaration(
+            name.name, name, name.referenced_declaration, caller_context, is_identifier_path=True
+        )
+    else:
+        called = parse_expression(name, caller_context)
+    arguments = [parse_expression(a, caller_context) for a in invocation.arguments or []]
+    call = CallExpression(called, arguments, "Modifier")
+    call.set_offset(invocation.src, caller_context.compilation_unit)
+    return call
+
+
+def parse_expression(
+    expression: n.Expression, caller_context: CallerContextExpression
+) -> Expression:
     #  Expression
     #    = Expression ('++' | '--')
     #    | NewExpression
@@ -279,396 +255,260 @@ def parse_expression(expression: dict, caller_context: CallerContextExpression) 
     #    | Expression '?' Expression ':' Expression
     #    | Expression ('=' | '|=' | '^=' | '&=' | '<<=' | '>>=' | '+=' | '-=' | '*=' | '/=' | '%=') Expression
     #    | PrimaryExpression
-    # The AST naming does not follow the spec
     assert isinstance(caller_context, CallerContextExpression)
-    name = expression[caller_context.get_key()]
-    is_compact_ast = caller_context.is_compact_ast
-    src = expression["src"]
+    return _parse(expression, caller_context)
 
-    if name == "UnaryOperation":
-        if is_compact_ast:
-            attributes = expression
-            expression = parse_expression(expression["subExpression"], caller_context)
+
+@singledispatch
+def _parse(expression: n.Expression, caller_context: CallerContextExpression) -> Expression:
+    raise ParsingError(f"Expression not parsed {type(expression).__name__}")
+
+
+@_parse.register
+def _parse_unary_operation(
+    expression: n.UnaryOperation, caller_context: CallerContextExpression
+) -> Expression:
+    operand = parse_expression(expression.sub_expression, caller_context)
+    if expression.function is not None:
+        return _user_defined_op_call(caller_context, expression, expression.function, [operand])
+
+    operation_type = UnaryOperationType.get_type(expression.operator, expression.prefix)
+    unary_op = UnaryOperation(operand, operation_type)
+    unary_op.set_offset(expression.src, caller_context.compilation_unit)
+    return unary_op
+
+
+@_parse.register
+def _parse_binary_operation(
+    expression: n.BinaryOperation, caller_context: CallerContextExpression
+) -> Expression:
+    left = parse_expression(expression.left_expression, caller_context)
+    right = parse_expression(expression.right_expression, caller_context)
+    if expression.function is not None:
+        return _user_defined_op_call(caller_context, expression, expression.function, [left, right])
+
+    operation_type = BinaryOperationType.get_type(expression.operator)
+    binary_op = BinaryOperation(left, right, operation_type)
+    binary_op.set_offset(expression.src, caller_context.compilation_unit)
+    return binary_op
+
+
+@_parse.register
+def _parse_function_call(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> Expression:
+    return parse_call(expression, caller_context)
+
+
+@_parse.register
+def _parse_function_call_options(
+    expression: n.FunctionCallOptions, caller_context: CallerContextExpression
+) -> Expression:
+    # call/gas info are handled in parse_call
+    called = parse_expression(expression.expression, caller_context)
+    assert isinstance(called, (MemberAccess, NewContract, Identifier, TupleExpression))
+    return called
+
+
+@_parse.register
+def _parse_tuple_expression(
+    expression: n.TupleExpression, caller_context: CallerContextExpression
+) -> Expression:
+    # Omitted components, as in "(a, , c) = (1, 2, 3)", are None
+    components = [
+        None if component is None else parse_expression(component, caller_context)
+        for component in expression.components
+    ]
+    t = TupleExpression(components)
+    t.set_offset(expression.src, caller_context.compilation_unit)
+    return t
+
+
+@_parse.register
+def _parse_conditional(
+    expression: n.Conditional, caller_context: CallerContextExpression
+) -> Expression:
+    conditional = ConditionalExpression(
+        parse_expression(expression.condition, caller_context),
+        parse_expression(expression.true_expression, caller_context),
+        parse_expression(expression.false_expression, caller_context),
+    )
+    conditional.set_offset(expression.src, caller_context.compilation_unit)
+    return conditional
+
+
+@_parse.register
+def _parse_assignment(
+    expression: n.Assignment, caller_context: CallerContextExpression
+) -> Expression:
+    assignment = AssignmentOperation(
+        parse_expression(expression.left_hand_side, caller_context),
+        parse_expression(expression.right_hand_side, caller_context),
+        AssignmentOperationType.get_type(expression.operator),
+        expression.type_string,
+    )
+    assignment.set_offset(expression.src, caller_context.compilation_unit)
+    return assignment
+
+
+def _literal_type(literal: n.Literal, value: str) -> ElementaryType:
+    type_string = literal.type_string
+    if type_string is None:
+        # solc did not report the type of some literals, such as array lengths before 0.5.5
+        if literal.kind is not None:
+            type_string = {"number": "int_const ", "bool": "bool"}.get(literal.kind, "string")
         else:
-            attributes = expression["attributes"]
-            assert len(expression["children"]) == 1
-            expression = parse_expression(expression["children"][0], caller_context)
-        assert "prefix" in attributes
+            type_string = "int_const " if value.isdecimal() else "string"
+    if type_string.startswith(("rational_const ", "int_const ")):
+        return ElementaryType("uint256")
+    if type_string.startswith("bool"):
+        return ElementaryType("bool")
+    if type_string.startswith("address"):
+        return ElementaryType("address")
+    return ElementaryType("string")
 
-        # Use of user defined operation
-        if "function" in attributes:
-            return _user_defined_op_call(
-                caller_context,
-                src,
-                attributes["function"],
-                [expression],
-                attributes["typeDescriptions"]["typeString"],
-            )
 
-        operation_type = UnaryOperationType.get_type(attributes["operator"], attributes["prefix"])
-        unary_op = UnaryOperation(expression, operation_type)
-        unary_op.set_offset(src, caller_context.compilation_unit)
-        return unary_op
+@_parse.register
+def _parse_literal(expression: n.Literal, caller_context: CallerContextExpression) -> Expression:
+    value = expression.value
+    subdenomination = None
+    if value is not None and value != "":
+        subdenomination = expression.subdenomination or None
+    elif value is None:
+        # hex literals, see https://docs.soliditylang.org/en/v0.4.25/types.html#hexadecimal-literals
+        if expression.hex_value is None:
+            raise ParsingError(f"Literal without value at {expression.src}")
+        value = "0x" + expression.hex_value
+    literal = Literal(value, _literal_type(expression, value), subdenomination)
+    literal.set_offset(expression.src, caller_context.compilation_unit)
+    return literal
 
-    if name == "BinaryOperation":
-        if is_compact_ast:
-            attributes = expression
-            left_expression = parse_expression(expression["leftExpression"], caller_context)
-            right_expression = parse_expression(expression["rightExpression"], caller_context)
-        else:
-            assert len(expression["children"]) == 2
-            attributes = expression["attributes"]
-            left_expression = parse_expression(expression["children"][0], caller_context)
-            right_expression = parse_expression(expression["children"][1], caller_context)
 
-        # Use of user defined operation
-        if "function" in attributes:
-            return _user_defined_op_call(
-                caller_context,
-                src,
-                attributes["function"],
-                [left_expression, right_expression],
-                attributes["typeDescriptions"]["typeString"],
-            )
+@_parse.register
+def _parse_identifier(
+    expression: n.Identifier, caller_context: CallerContextExpression
+) -> Expression:
+    value = expression.name
+    t = expression.type_string
+    if t is not None and t != "":
+        found = re.findall(r"(?:struct|enum|function|modifier) \(([\[\] ()a-zA-Z0-9\.,_]*)\)", t)
+        assert len(found) <= 1
+        if found:
+            value = value + "(" + found[0] + ")"
+            value = filter_name(value)
 
-        operation_type = BinaryOperationType.get_type(attributes["operator"])
-        binary_op = BinaryOperation(left_expression, right_expression, operation_type)
-        binary_op.set_offset(src, caller_context.compilation_unit)
-        return binary_op
+    return _identifier_from_declaration(
+        value, expression, expression.referenced_declaration, caller_context
+    )
 
-    if name in "FunctionCall":
-        return parse_call(expression, caller_context)
 
-    if name == "FunctionCallOptions":
-        # call/gas info are handled in parse_call
-        if is_compact_ast:
-            called = parse_expression(expression["expression"], caller_context)
-        else:
-            called = parse_expression(expression["children"][0], caller_context)
-        assert isinstance(called, (MemberAccess, NewContract, Identifier, TupleExpression))
-        return called
+@_parse.register
+def _parse_index_access(
+    expression: n.IndexAccess, caller_context: CallerContextExpression
+) -> Expression:
+    # IndexAccess is used to describe ElementaryTypeNameExpression
+    # if abi.decode is used
+    # For example, abi.decode(data, ...(uint[]) )
+    if expression.index_expression is None:
+        ret = parse_expression(expression.base_expression, caller_context)
+        # Nested array are not yet available in abi.decode
+        if isinstance(ret, ElementaryTypeNameExpression):
+            old_type = ret.type
+            ret.type = ArrayType(old_type, None)
+        return ret
 
-    if name == "TupleExpression":
-        #     For expression like
-        #     (a,,c) = (1,2,3)
-        #     the AST provides only two children in the left side
-        #     We check the type provided (tuple(uint256,,uint256))
-        #     To determine that there is an empty variable
-        #     Otherwhise we would not be able to determine that
-        #     a = 1, c = 3, and 2 is lost
-        #
-        #     Note: this is only possible with Solidity >= 0.4.12
-        if is_compact_ast:
-            expressions = [
-                parse_expression(e, caller_context) if e else None for e in expression["components"]
-            ]
-        else:
-            if "children" not in expression:
-                attributes = expression["attributes"]
-                components = attributes["components"]
-                expressions = [
-                    parse_expression(c, caller_context) if c else None for c in components
-                ]
-            else:
-                expressions = [parse_expression(e, caller_context) for e in expression["children"]]
-        # Add none for empty tuple items
-        if "attributes" in expression:
-            if "type" in expression["attributes"]:
-                t = expression["attributes"]["type"]
-                if ",," in t or "(," in t or ",)" in t:
-                    t = t[len("tuple(") : -1]
-                    elems = t.split(",")
-                    for idx, _ in enumerate(elems):
-                        if elems[idx] == "":
-                            expressions.insert(idx, None)
-        t = TupleExpression(expressions)
-        t.set_offset(src, caller_context.compilation_unit)
-        return t
+    left_expression = parse_expression(expression.base_expression, caller_context)
+    right_expression = parse_expression(expression.index_expression, caller_context)
+    index = IndexAccess(left_expression, right_expression)
+    index.set_offset(expression.src, caller_context.compilation_unit)
+    return index
 
-    if name == "Conditional":
-        if is_compact_ast:
-            if_expression = parse_expression(expression["condition"], caller_context)
-            then_expression = parse_expression(expression["trueExpression"], caller_context)
-            else_expression = parse_expression(expression["falseExpression"], caller_context)
-        else:
-            children = expression["children"]
-            assert len(children) == 3
-            if_expression = parse_expression(children[0], caller_context)
-            then_expression = parse_expression(children[1], caller_context)
-            else_expression = parse_expression(children[2], caller_context)
-        conditional = ConditionalExpression(if_expression, then_expression, else_expression)
-        conditional.set_offset(src, caller_context.compilation_unit)
-        return conditional
 
-    if name == "Assignment":
-        if is_compact_ast:
-            left_expression = parse_expression(expression["leftHandSide"], caller_context)
-            right_expression = parse_expression(expression["rightHandSide"], caller_context)
+def _parse_super_member(
+    expression: n.MemberAccess, caller_context: CallerContextExpression
+) -> SuperIdentifier:
+    super_name = parse_super_name(expression)
+    var, was_created = find_variable(super_name, caller_context, is_super=True)
+    if var is None:
+        raise VariableNotFound(f"Variable not found: {super_name}")
+    if was_created:
+        var.set_offset(expression.src, caller_context.compilation_unit)
+    sup = SuperIdentifier(var)
+    sup.set_offset(expression.src, caller_context.compilation_unit)
+    var.references.append(sup.source_mapping)
+    return sup
 
-            operation_type = AssignmentOperationType.get_type(expression["operator"])
 
-            operation_return_type = expression["typeDescriptions"]["typeString"]
-        else:
-            attributes = expression["attributes"]
-            children = expression["children"]
-            assert len(expression["children"]) == 2
-            left_expression = parse_expression(children[0], caller_context)
-            right_expression = parse_expression(children[1], caller_context)
+@_parse.register
+def _parse_member_access(
+    expression: n.MemberAccess, caller_context: CallerContextExpression
+) -> Expression:
+    member_expression = parse_expression(expression.expression, caller_context)
+    if str(member_expression) == "super":
+        return _parse_super_member(expression, caller_context)
 
-            operation_type = AssignmentOperationType.get_type(attributes["operator"])
-            operation_return_type = attributes["type"]
+    member_access = MemberAccess(
+        expression.member_name,
+        expression.type_string,
+        member_expression,
+    )
+    member_access.set_offset(expression.src, caller_context.compilation_unit)
+    # Only convert to SolidityVariableComposed if the base expression is NOT
+    # a user-defined variable. This prevents a mistake like a parameter struct
+    # named "self" in a function with a balance field being treated as Vyper's self.balance.
+    is_user_defined = isinstance(member_expression, Identifier) and isinstance(
+        member_expression.value,
+        Variable,
+    )
+    if str(member_access) in SOLIDITY_VARIABLES_COMPOSED and not is_user_defined:
+        id_idx = Identifier(SolidityVariableComposed(str(member_access)))
+        id_idx.set_offset(expression.src, caller_context.compilation_unit)
+        return id_idx
+    return member_access
 
-        assignement = AssignmentOperation(
-            left_expression, right_expression, operation_type, operation_return_type
-        )
-        assignement.set_offset(src, caller_context.compilation_unit)
-        return assignement
 
-    if name == "Literal":
-        subdenomination = None
+@_parse.register
+def _parse_elementary_type_name_expression(
+    expression: n.ElementaryTypeNameExpression, caller_context: CallerContextExpression
+) -> Expression:
+    # nop exression
+    # uint;
+    t = parse_type(UnknownType(expression.type_name.name), caller_context)
+    e = ElementaryTypeNameExpression(t)
+    e.set_offset(expression.src, caller_context.compilation_unit)
+    return e
 
-        assert "children" not in expression
 
-        if is_compact_ast:
-            value = expression.get("value", None)
-            if value:
-                if expression.get("subdenomination"):
-                    subdenomination = expression["subdenomination"]
-            elif not value and value != "":
-                value = "0x" + expression["hexValue"]
-            type_candidate = expression["typeDescriptions"]["typeString"]
-
-            # Length declaration for array was None until solc 0.5.5
-            if type_candidate is None:
-                if expression["kind"] == "number":
-                    type_candidate = "int_const"
-        else:
-            value = expression["attributes"].get("value", None)
-            if value:
-                if (
-                    "subdenomination" in expression["attributes"]
-                    and expression["attributes"]["subdenomination"]
-                ):
-                    subdenomination = expression["attributes"]["subdenomination"]
-            elif value is None:
-                # for literal declared as hex
-                # see https://solidity.readthedocs.io/en/v0.4.25/types.html?highlight=hex#hexadecimal-literals
-                assert "hexvalue" in expression["attributes"]
-                value = "0x" + expression["attributes"]["hexvalue"]
-            type_candidate = expression["attributes"]["type"]
-
-        if type_candidate is None:
-            if value.isdecimal():
-                type_candidate = ElementaryType("uint256")
-            else:
-                type_candidate = ElementaryType("string")
-        elif type_candidate.startswith("rational_const "):
-            type_candidate = ElementaryType("uint256")
-        elif type_candidate.startswith("int_const "):
-            type_candidate = ElementaryType("uint256")
-        elif type_candidate.startswith("bool"):
-            type_candidate = ElementaryType("bool")
-        elif type_candidate.startswith("address"):
-            type_candidate = ElementaryType("address")
-        else:
-            type_candidate = ElementaryType("string")
-        literal = Literal(value, type_candidate, subdenomination)
-        literal.set_offset(src, caller_context.compilation_unit)
-        return literal
-
-    if name == "Identifier":
-        assert "children" not in expression
-
-        t = None
-
-        referenced_declaration = None
-        if caller_context.is_compact_ast:
-            value = expression["name"]
-            t = expression["typeDescriptions"]["typeString"]
-            if "referencedDeclaration" in expression:
-                referenced_declaration = expression["referencedDeclaration"]
-        else:
-            value = expression["attributes"]["value"]
-            if "type" in expression["attributes"]:
-                t = expression["attributes"]["type"]
-            if "referencedDeclaration" in expression["attributes"]:
-                referenced_declaration = expression["attributes"]["referencedDeclaration"]
-
-        if t:
-            found = re.findall(
-                r"(?:struct|enum|function|modifier) \(([\[\] ()a-zA-Z0-9\.,_]*)\)", t
-            )
-            assert len(found) <= 1
-            if found:
-                value = value + "(" + found[0] + ")"
-                value = filter_name(value)
-
-        var, was_created = find_variable(value, caller_context, referenced_declaration)
-        if was_created:
-            var.set_offset(src, caller_context.compilation_unit)
-
-        identifier = Identifier(var)
-        identifier.set_offset(src, caller_context.compilation_unit)
-        var.references.append(identifier.source_mapping)
-
-        return identifier
-
-    if name == "IndexAccess":
-        if is_compact_ast:
-            # We dont use the index type here, as we recover it later
-            # We could change the paradigm with the current AST parsing
-            # And do the type parsing in advanced for most of the operation
-            # index_type = expression["typeDescriptions"]["typeString"]
-            left = expression["baseExpression"]
-            right = expression.get("indexExpression", None)
-        else:
-            # index_type = expression["attributes"]["type"]
-            children = expression["children"]
-            left = children[0]
-            right = children[1] if len(children) > 1 else None
-        # IndexAccess is used to describe ElementaryTypeNameExpression
-        # if abi.decode is used
-        # For example, abi.decode(data, ...(uint[]) )
-        if right is None:
-            ret = parse_expression(left, caller_context)
-            # Nested array are not yet available in abi.decode
-            if isinstance(ret, ElementaryTypeNameExpression):
-                old_type = ret.type
-                ret.type = ArrayType(old_type, None)
-            return ret
-
-        left_expression = parse_expression(left, caller_context)
-        right_expression = parse_expression(right, caller_context)
-        index = IndexAccess(left_expression, right_expression)
-        index.set_offset(src, caller_context.compilation_unit)
-        return index
-
-    if name == "MemberAccess":
-        if caller_context.is_compact_ast:
-            member_name = expression["memberName"]
-            member_type = expression["typeDescriptions"]["typeString"]
-            # member_type = parse_type(
-            #     UnknownType(expression["typeDescriptions"]["typeString"]), caller_context
-            # )
-            member_expression = parse_expression(expression["expression"], caller_context)
-        else:
-            member_name = expression["attributes"]["member_name"]
-            member_type = expression["attributes"]["type"]
-            # member_type = parse_type(UnknownType(expression["attributes"]["type"]), caller_context)
-            children = expression["children"]
-            assert len(children) == 1
-            member_expression = parse_expression(children[0], caller_context)
-        if str(member_expression) == "super":
-            super_name = parse_super_name(expression, is_compact_ast)
-            var, was_created = find_variable(super_name, caller_context, is_super=True)
-            if var is None:
-                raise VariableNotFound(f"Variable not found: {super_name}")
-            if was_created:
-                var.set_offset(src, caller_context.compilation_unit)
-            sup = SuperIdentifier(var)
-            sup.set_offset(src, caller_context.compilation_unit)
-
-            var.references.append(sup.source_mapping)
-
-            return sup
-        member_access = MemberAccess(member_name, member_type, member_expression)
-        member_access.set_offset(src, caller_context.compilation_unit)
-        # Only convert to SolidityVariableComposed if the base expression is NOT
-        # a user-defined variable. This prevents a mistake like a parameter struct
-        # named "self" in a function with a balance field being treated as Vyper's self.balance.
-        is_user_defined = isinstance(member_expression, Identifier) and isinstance(
-            member_expression.value,
-            Variable,
-        )
-        if str(member_access) in SOLIDITY_VARIABLES_COMPOSED and not is_user_defined:
-            id_idx = Identifier(SolidityVariableComposed(str(member_access)))
-            id_idx.set_offset(src, caller_context.compilation_unit)
-            return id_idx
-        return member_access
-
-    if name == "ElementaryTypeNameExpression":
-        return _parse_elementary_type_name_expression(expression, is_compact_ast, caller_context)
-
+@_parse.register
+def _parse_new_expression(
+    expression: n.NewExpression, caller_context: CallerContextExpression
+) -> Expression:
     # NewExpression is not a root expression, it's always the child of another expression
-    if name == "NewExpression":
-        if is_compact_ast:
-            type_name = expression["typeName"]
-        else:
-            children = expression["children"]
-            assert len(children) == 1
-            type_name = children[0]
-
-        if type_name[caller_context.get_key()] == "ArrayTypeName":
-            array_type = parse_type(type_name, caller_context)
-            assert isinstance(array_type, ArrayType)
-            array = NewArray(array_type)
-            array.set_offset(src, caller_context.compilation_unit)
-            return array
-
-        if type_name[caller_context.get_key()] == "ElementaryTypeName":
-            if is_compact_ast:
-                elem_type = ElementaryType(type_name["name"])
-            else:
-                elem_type = ElementaryType(type_name["attributes"]["name"])
-            new_elem = NewElementaryType(elem_type)
-            new_elem.set_offset(src, caller_context.compilation_unit)
-            return new_elem
-
-        assert type_name[caller_context.get_key()] == "UserDefinedTypeName"
-
+    type_name = expression.type_name
+    new: Expression
+    if isinstance(type_name, n.ArrayTypeName):
+        array_type = parse_type(type_name, caller_context)
+        assert isinstance(array_type, ArrayType)
+        new = NewArray(array_type)
+    elif isinstance(type_name, n.ElementaryTypeName):
+        new = NewElementaryType(ElementaryType(type_name.name))
+    elif isinstance(type_name, n.UserDefinedTypeName):
         contract_type = parse_type(type_name, caller_context)
         assert isinstance(contract_type, UserDefinedType)
         new = NewContract(contract_type)
-        new.set_offset(src, caller_context.compilation_unit)
-        return new
+    else:
+        raise ParsingError(f"Unexpected type in new expression at {expression.src}")
+    new.set_offset(expression.src, caller_context.compilation_unit)
+    return new
 
-    if name == "ModifierInvocation":
-        if is_compact_ast:
-            called = parse_expression(expression["modifierName"], caller_context)
-            arguments = []
-            if expression.get("arguments", None):
-                arguments = [parse_expression(a, caller_context) for a in expression["arguments"]]
-        else:
-            children = expression["children"]
-            called = parse_expression(children[0], caller_context)
-            arguments = [parse_expression(a, caller_context) for a in children[1::]]
 
-        call = CallExpression(called, arguments, "Modifier")
-        call.set_offset(src, caller_context.compilation_unit)
-        return call
-
-    if name == "IndexRangeAccess":
-        # For now, we convert array slices to a direct array access
-        # As a result the generated IR will lose the slices information
-        # As far as I understand, array slice are only used in abi.decode
-        # https://solidity.readthedocs.io/en/v0.6.12/types.html
-        # TODO: Investigate array slices usage and implication for the IR
-        base = parse_expression(expression["baseExpression"], caller_context)
-        return base
-
-    # Introduced with solc 0.8
-    if name == "IdentifierPath":
-        if caller_context.is_compact_ast:
-            value = expression["name"]
-
-            if "referencedDeclaration" in expression:
-                referenced_declaration = expression["referencedDeclaration"]
-            else:
-                referenced_declaration = None
-
-            var, was_created = find_variable(
-                value, caller_context, referenced_declaration, is_identifier_path=True
-            )
-            if was_created:
-                var.set_offset(src, caller_context.compilation_unit)
-
-            identifier = Identifier(var)
-            identifier.set_offset(src, caller_context.compilation_unit)
-
-            var.references.append(identifier.source_mapping)
-
-            return identifier
-
-        raise ParsingError("IdentifierPath not currently supported for the legacy ast")
-
-    raise ParsingError(f"Expression not parsed {name}")
+@_parse.register
+def _parse_index_range_access(
+    expression: n.IndexRangeAccess, caller_context: CallerContextExpression
+) -> Expression:
+    # For now, we convert array slices to a direct array access
+    # As a result the generated IR will lose the slices information
+    # As far as I understand, array slice are only used in abi.decode
+    # https://solidity.readthedocs.io/en/v0.6.12/types.html
+    # TODO: Investigate array slices usage and implication for the IR
+    return parse_expression(expression.base_expression, caller_context)

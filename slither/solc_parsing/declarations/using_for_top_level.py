@@ -14,7 +14,9 @@ from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import TypeAliasTopLevel
 from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
+from slither.solc_parsing.exceptions import ParsingError
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
 
 if TYPE_CHECKING:
@@ -31,17 +33,15 @@ class UsingForTopLevelSolc(CallerContextExpression):
     def __init__(
         self,
         uftl: UsingForTopLevel,
-        top_level_data: dict,
+        top_level_data: n.UsingForDirective,
         slither_parser: "SlitherCompilationUnitSolc",
     ) -> None:
-        self._type_name = top_level_data["typeName"]
-        self._global = top_level_data["global"]
-
-        if "libraryName" in top_level_data:
-            self._library_name = top_level_data["libraryName"]
-        else:
-            self._functions = top_level_data["functionList"]
-            self._library_name = None
+        if top_level_data.type_name is None:
+            raise ParsingError(f"Top level using for without type at {top_level_data.src}")
+        self._type_name = top_level_data.type_name
+        self._global = top_level_data.is_global
+        self._library_name = top_level_data.library_name
+        self._functions = top_level_data.function_list
 
         self._using_for = uftl
         self._slither_parser = slither_parser
@@ -50,35 +50,36 @@ class UsingForTopLevelSolc(CallerContextExpression):
         type_name = parse_type(self._type_name, self)
         self._using_for.using_for[type_name] = []
 
-        if self._library_name:
+        if self._library_name is not None:
             library_name = parse_type(self._library_name, self)
             self._using_for.using_for[type_name].append(library_name)
             self._propagate_global(type_name)
+            return
+
+        for f in self._functions:
+            # User defined operator
+            if f.operator is not None and f.definition is not None:
+                # Top level function
+                self._analyze_operator(f.operator, f.definition.name, type_name)
+            elif f.function is not None:
+                self._analyze_function(f.function.name, type_name)
+
+    def _analyze_function(self, name: str, type_name: TypeAliasTopLevel | UserDefinedType) -> None:
+        full_name_split = name.split(".")
+        if len(full_name_split) == 1:
+            # Top level function
+            self._analyze_top_level_function(full_name_split[0], type_name)
+        elif len(full_name_split) == 2:
+            # It can be a top level function behind an aliased import
+            # or a library function
+            first_part = full_name_split[0]
+            function_name = full_name_split[1]
+            self._check_aliased_import(first_part, function_name, type_name)
         else:
-            for f in self._functions:
-                # User defined operator
-                if "operator" in f:
-                    # Top level function
-                    function_name: str = f["definition"]["name"]
-                    operator: str = f["operator"]
-                    self._analyze_operator(operator, function_name, type_name)
-                else:
-                    full_name_split = f["function"]["name"].split(".")
-                    if len(full_name_split) == 1:
-                        # Top level function
-                        function_name: str = full_name_split[0]
-                        self._analyze_top_level_function(function_name, type_name)
-                    elif len(full_name_split) == 2:
-                        # It can be a top level function behind an aliased import
-                        # or a library function
-                        first_part = full_name_split[0]
-                        function_name = full_name_split[1]
-                        self._check_aliased_import(first_part, function_name, type_name)
-                    else:
-                        # MyImport.MyLib.a we don't care of the alias
-                        library_name_str = full_name_split[1]
-                        function_name = full_name_split[2]
-                        self._analyze_library_function(library_name_str, function_name, type_name)
+            # MyImport.MyLib.a we don't care of the alias
+            library_name_str = full_name_split[1]
+            function_name = full_name_split[2]
+            self._analyze_library_function(library_name_str, function_name, type_name)
 
     def _check_aliased_import(
         self,
@@ -181,15 +182,8 @@ class UsingForTopLevelSolc(CallerContextExpression):
             )
 
     @property
-    def is_compact_ast(self) -> bool:
-        return self._slither_parser.is_compact_ast
-
-    @property
     def compilation_unit(self) -> SlitherCompilationUnit:
         return self._slither_parser.compilation_unit
-
-    def get_key(self) -> str:
-        return self._slither_parser.get_key()
 
     @property
     def slither_parser(self) -> "SlitherCompilationUnitSolc":

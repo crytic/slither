@@ -1,12 +1,15 @@
-from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.variables.local_variable import local_variable_location
+from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 
 
 class LocalVariableInitFromTupleSolc(VariableDeclarationSolc):
     def __init__(
-        self, variable: LocalVariableInitFromTuple, variable_data: dict, index: int
+        self, variable: LocalVariableInitFromTuple, declaration: n.VariableDeclaration, index: int
     ) -> None:
-        super().__init__(variable, variable_data)
+        # The variable is initialized by an assignment of the whole tuple, created separately
+        super().__init__(variable, declaration)
         variable.tuple_index = index
 
     @property
@@ -15,20 +18,6 @@ class LocalVariableInitFromTupleSolc(VariableDeclarationSolc):
         assert isinstance(self._variable, LocalVariableInitFromTuple)
         return self._variable
 
-    def _analyze_variable_attributes(self, attributes: dict) -> None:
-        """'
-        Variable Location
-        Can be storage/memory or default
-        """
-        if "storageLocation" in attributes:
-            location = attributes["storageLocation"]
-            self.underlying_variable.set_location(location)
-        else:
-            if "memory" in attributes["type"]:
-                self.underlying_variable.set_location("memory")
-            elif "storage" in attributes["type"]:
-                self.underlying_variable.set_location("storage")
-            else:
-                self.underlying_variable.set_location("default")
-
-        super()._analyze_variable_attributes(attributes)
+    def _analyze_variable_attributes(self, declaration: n.VariableDeclaration) -> None:
+        self.underlying_variable.set_location(local_variable_location(declaration))
+        super()._analyze_variable_attributes(declaration)

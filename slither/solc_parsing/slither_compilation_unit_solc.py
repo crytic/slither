@@ -20,6 +20,8 @@ from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import ElementaryType, TypeAliasTopLevel
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.exceptions import SlitherException
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.ast.load import convert_source_unit, is_compact_ast
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.declarations.contract import ContractSolc
 from slither.solc_parsing.declarations.custom_error import CustomErrorSolc
@@ -40,13 +42,13 @@ class InheritanceResolutionError(SlitherException):
 
 
 def _handle_import_aliases(
-    symbol_aliases: dict, import_directive: Import, scope: FileScope
+    symbol_aliases: list[n.SymbolAlias], import_directive: Import, scope: FileScope
 ) -> None:
     """
     Handle the parsing of import aliases
 
     Args:
-        symbol_aliases (Dict): json dict from solc
+        symbol_aliases: imported symbols
         import_directive (Import): current import directive
         scope (FileScope): current file scape
 
@@ -54,21 +56,20 @@ def _handle_import_aliases(
 
     """
     for symbol_alias in symbol_aliases:
-        if "foreign" in symbol_alias and "local" in symbol_alias:
-            if isinstance(symbol_alias["foreign"], dict) and "name" in symbol_alias["foreign"]:
-                original_name = symbol_alias["foreign"]["name"]
-                local_name = symbol_alias["local"]
-                import_directive.renaming[local_name] = original_name
-                # Assuming that two imports cannot collide in renaming
-                scope.renaming[local_name] = original_name
-
+        if symbol_alias.local is None:
+            # The symbol is imported under its own name
+            continue
+        if symbol_alias.foreign is not None:
+            import_directive.renaming[symbol_alias.local] = symbol_alias.foreign
+            # Assuming that two imports cannot collide in renaming
+            scope.renaming[symbol_alias.local] = symbol_alias.foreign
+        else:
             # This path should only be hit for the malformed AST of solc 0.5.12 where
             # the foreign identifier cannot be found but is required to resolve the alias.
             # see https://github.com/crytic/slither/issues/1319
-            elif symbol_alias["local"]:
-                raise SlitherException(
-                    "Cannot resolve local alias for import directive due to malformed AST. Please upgrade to solc 0.6.0 or higher."
-                )
+            raise SlitherException(
+                "Cannot resolve local alias for import directive due to malformed AST. Please upgrade to solc 0.6.0 or higher."
+            )
 
 
 class SlitherCompilationUnitSolc(CallerContextExpression):
@@ -82,7 +83,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._functions_by_id: dict[int, list[Function]] = defaultdict(list)
         self.imports_by_id: dict[int, Import] = {}
         self.top_level_events_by_id: dict[int, EventTopLevel] = {}
-        self.top_level_errors_by_id: dict[int, EventTopLevel] = {}
+        self.top_level_errors_by_id: dict[int, CustomErrorTopLevel] = {}
         self.top_level_structures_by_id: dict[int, StructureTopLevel] = {}
         self.top_level_variables_by_id: dict[int, TopLevelVariable] = {}
         self.top_level_type_aliases_by_id: dict[int, TypeAliasTopLevel] = {}
@@ -137,16 +138,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def get_key(self) -> str:
-        if self._is_compact_ast:
-            return "nodeType"
-        return "name"
-
-    def get_children(self) -> str:
-        if self._is_compact_ast:
-            return "nodes"
-        return "children"
-
     @property
     def is_compact_ast(self) -> bool:
         return self._is_compact_ast
@@ -184,228 +175,181 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 return True
             return False
 
-    def _parse_enum(self, top_level_data: dict, filename: str) -> None:
-        if self.is_compact_ast:
-            name = top_level_data["name"]
-            canonicalName = top_level_data["canonicalName"]
-        else:
-            name = top_level_data["attributes"][self.get_key()]
-            if "canonicalName" in top_level_data["attributes"]:
-                canonicalName = top_level_data["attributes"]["canonicalName"]
-            else:
-                canonicalName = name
-        values = []
-        children = (
-            top_level_data["members"]
-            if "members" in top_level_data
-            else top_level_data.get("children", [])
-        )
-        for child in children:
-            assert child[self.get_key()] == "EnumValue"
-            if self.is_compact_ast:
-                values.append(child["name"])
-            else:
-                values.append(child["attributes"][self.get_key()])
+    def _parse_enum(self, top_level_data: n.EnumDefinition, scope: FileScope) -> None:
+        name = top_level_data.name
+        canonicalName = top_level_data.canonical_name or name
+        values = [value.name for value in top_level_data.members]
 
-        scope = self.compilation_unit.get_scope(filename)
         enum = EnumTopLevel(name, canonicalName, values, scope)
-        enum.set_offset(top_level_data["src"], self._compilation_unit)
+        enum.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.enums_top_level.append(enum)
         scope.enums[name] = enum
-        refId = top_level_data["id"]
-        self.top_level_enums_by_id[refId] = enum
+        if top_level_data.id is not None:
+            self.top_level_enums_by_id[top_level_data.id] = enum
 
     def parse_top_level_items(self, data_loaded: dict, filename: str) -> None:
-        if not data_loaded or data_loaded is None:
+        if not data_loaded:
             logger.error(
                 "crytic-compile returned an empty AST. "
                 "If you are trying to analyze a contract from etherscan or similar make sure it has source code available."
             )
             return
 
-        exported_symbols = {}
-        if "nodeType" in data_loaded:
-            self._is_compact_ast = True
-            exported_symbols = data_loaded.get("exportedSymbols", {})
-        else:
-            attributes = data_loaded.get("attributes", {})
-            exported_symbols = attributes.get("exportedSymbols", {})
+        self._is_compact_ast = is_compact_ast(data_loaded)
 
         if "sourcePaths" in data_loaded:
             for sourcePath in data_loaded["sourcePaths"]:
                 if os.path.isfile(sourcePath):
                     self._compilation_unit.core.add_source_code(sourcePath)
 
-        if data_loaded[self.get_key()] == "root":
+        kind = data_loaded.get("nodeType" if self._is_compact_ast else "name")
+        if kind == "root":
             logger.error("solc <0.4 is not supported")
             return
-        if data_loaded[self.get_key()] == "SourceUnit":
-            self._parse_source_unit(data_loaded, filename)
-        else:
+        if kind != "SourceUnit":
             logger.error("solc version is not supported")
             return
 
-        if self.get_children() not in data_loaded:
-            return
+        source_unit = convert_source_unit(data_loaded)
+        self._parse_source_unit(source_unit, filename)
 
         scope = self.compilation_unit.get_scope(filename)
         # Exported symbols includes a reference ID to all top-level definitions the file exports,
         # including def's brought in by imports (even transitively) and def's local to the file.
-        for refId in exported_symbols.values():
+        for refId in source_unit.exported_symbols.values():
             scope.exported_symbols |= set(refId)
 
-        for top_level_data in data_loaded[self.get_children()]:
-            if top_level_data[self.get_key()] == "ContractDefinition":
-                contract = Contract(self._compilation_unit, scope)
-                contract_parser = ContractSolc(self, contract, top_level_data)
-                scope.contracts[contract.name] = contract
-                if "src" in top_level_data:
-                    contract.set_offset(top_level_data["src"], self._compilation_unit)
+        for top_level_data in source_unit.nodes:
+            self._parse_top_level_item(top_level_data, scope)
 
-                self._underlying_contract_to_parser[contract] = contract_parser
-
-            elif top_level_data[self.get_key()] == "PragmaDirective":
-                if self._is_compact_ast:
-                    pragma = Pragma(top_level_data["literals"], scope)
-                    scope.pragmas.add(pragma)
-                else:
-                    pragma = Pragma(top_level_data["attributes"]["literals"], scope)
-                    scope.pragmas.add(pragma)
-                pragma.set_offset(top_level_data["src"], self._compilation_unit)
+    def _parse_top_level_item(self, top_level_data: n.SourceUnitPart, scope: FileScope) -> None:
+        match top_level_data:
+            case n.ContractDefinition():
+                self._parse_contract(top_level_data, scope)
+            case n.PragmaDirective():
+                pragma = Pragma(top_level_data.literals, scope)
+                scope.pragmas.add(pragma)
+                pragma.set_offset(top_level_data.src, self._compilation_unit)
                 self._compilation_unit.pragma_directives.append(pragma)
-
-            elif top_level_data[self.get_key()] == "UsingForDirective":
-                scope = self.compilation_unit.get_scope(filename)
-                usingFor = UsingForTopLevel(scope)
-                usingFor_parser = UsingForTopLevelSolc(usingFor, top_level_data, self)
-                usingFor.set_offset(top_level_data["src"], self._compilation_unit)
-                scope.using_for_directives.add(usingFor)
-
-                self._compilation_unit.using_for_top_level.append(usingFor)
-                self._using_for_top_level_parser.append(usingFor_parser)
-
-            elif top_level_data[self.get_key()] == "ImportDirective":
-                referenceId = top_level_data["id"]
-                if self.is_compact_ast:
-                    import_directive = Import(
-                        Path(
-                            top_level_data["absolutePath"],
-                        ),
-                        scope,
-                    )
-                    scope.imports.add(import_directive)
-                    # TODO investigate unitAlias in version < 0.7 and legacy ast
-                    if "unitAlias" in top_level_data:
-                        import_directive.alias = top_level_data["unitAlias"]
-                    if "symbolAliases" in top_level_data:
-                        symbol_aliases = top_level_data["symbolAliases"]
-                        _handle_import_aliases(symbol_aliases, import_directive, scope)
-                else:
-                    import_directive = Import(
-                        Path(
-                            top_level_data["attributes"].get("absolutePath", ""),
-                        ),
-                        scope,
-                    )
-                    scope.imports.add(import_directive)
-                    # TODO investigate unitAlias in version < 0.7 and legacy ast
-                    if (
-                        "attributes" in top_level_data
-                        and "unitAlias" in top_level_data["attributes"]
-                    ):
-                        import_directive.alias = top_level_data["attributes"]["unitAlias"]
-                import_directive.set_offset(top_level_data["src"], self._compilation_unit)
-                self._compilation_unit.import_directives.append(import_directive)
-                self.imports_by_id[referenceId] = import_directive
-
-                get_imported_scope = self.compilation_unit.get_scope(import_directive.filename)
-                scope.accessible_scopes.append(get_imported_scope)
-
-            elif top_level_data[self.get_key()] == "StructDefinition":
-                st = StructureTopLevel(self.compilation_unit, scope)
-                st.set_offset(top_level_data["src"], self._compilation_unit)
-                st_parser = StructureTopLevelSolc(st, top_level_data, self)
-                scope.structures[st.name] = st
-
-                self._compilation_unit.structures_top_level.append(st)
-                self._structures_top_level_parser.append(st_parser)
-                referenceId = top_level_data["id"]
-                self.top_level_structures_by_id[referenceId] = st
-
-            elif top_level_data[self.get_key()] == "EnumDefinition":
+            case n.UsingForDirective():
+                self._parse_using_for(top_level_data, scope)
+            case n.ImportDirective():
+                self._parse_import(top_level_data, scope)
+            case n.StructDefinition():
+                self._parse_struct(top_level_data, scope)
+            case n.EnumDefinition():
                 # Note enum don't need a complex parser, so everything is directly done
-                self._parse_enum(top_level_data, filename)
+                self._parse_enum(top_level_data, scope)
+            case n.VariableDeclaration():
+                self._parse_variable(top_level_data, scope)
+            case n.FunctionDefinition():
+                self._parse_function(top_level_data, scope)
+            case n.ErrorDefinition():
+                self._parse_custom_error(top_level_data, scope)
+            case n.UserDefinedValueTypeDefinition():
+                self._parse_type_alias(top_level_data, scope)
+            case n.EventDefinition():
+                self._parse_event(top_level_data, scope)
 
-            elif top_level_data[self.get_key()] == "VariableDeclaration":
-                var = TopLevelVariable(scope)
-                var_parser = TopLevelVariableSolc(var, top_level_data, self)
-                var.set_offset(top_level_data["src"], self._compilation_unit)
+    def _parse_contract(self, top_level_data: n.ContractDefinition, scope: FileScope) -> None:
+        contract = Contract(self._compilation_unit, scope)
+        contract_parser = ContractSolc(self, contract, top_level_data)
+        scope.contracts[contract.name] = contract
+        contract.set_offset(top_level_data.src, self._compilation_unit)
 
-                self._compilation_unit.variables_top_level.append(var)
-                self._variables_top_level_parser.append(var_parser)
-                scope.variables[var.name] = var
-                referenceId = top_level_data["id"]
-                self.top_level_variables_by_id[referenceId] = var
+        self._underlying_contract_to_parser[contract] = contract_parser
 
-            elif top_level_data[self.get_key()] == "FunctionDefinition":
-                func = FunctionTopLevel(self._compilation_unit, scope)
-                scope.functions.add(func)
-                func.set_offset(top_level_data["src"], self._compilation_unit)
-                func_parser = FunctionSolc(func, top_level_data, None, self)
+    def _parse_using_for(self, top_level_data: n.UsingForDirective, scope: FileScope) -> None:
+        usingFor = UsingForTopLevel(scope)
+        usingFor_parser = UsingForTopLevelSolc(usingFor, top_level_data, self)
+        usingFor.set_offset(top_level_data.src, self._compilation_unit)
+        scope.using_for_directives.add(usingFor)
 
-                self._compilation_unit.functions_top_level.append(func)
-                self._functions_top_level_parser.append(func_parser)
-                self.add_function_or_modifier_parser(func_parser)
+        self._compilation_unit.using_for_top_level.append(usingFor)
+        self._using_for_top_level_parser.append(usingFor_parser)
 
-            elif top_level_data[self.get_key()] == "ErrorDefinition":
-                custom_error = CustomErrorTopLevel(self._compilation_unit, scope)
-                custom_error.set_offset(top_level_data["src"], self._compilation_unit)
+    def _parse_import(self, top_level_data: n.ImportDirective, scope: FileScope) -> None:
+        import_directive = Import(Path(top_level_data.absolute_path), scope)
+        scope.imports.add(import_directive)
+        # TODO investigate unitAlias in version < 0.7 and legacy ast
+        import_directive.alias = top_level_data.unit_alias
+        _handle_import_aliases(top_level_data.symbol_aliases, import_directive, scope)
+        import_directive.set_offset(top_level_data.src, self._compilation_unit)
+        self._compilation_unit.import_directives.append(import_directive)
+        if top_level_data.id is not None:
+            self.imports_by_id[top_level_data.id] = import_directive
 
-                custom_error_parser = CustomErrorSolc(custom_error, top_level_data, None, self)
-                scope.custom_errors.add(custom_error)
-                self._compilation_unit.custom_errors.append(custom_error)
-                self._custom_error_parser.append(custom_error_parser)
-                referenceId = top_level_data["id"]
-                self.top_level_errors_by_id[referenceId] = custom_error
+        get_imported_scope = self.compilation_unit.get_scope(import_directive.filename)
+        scope.accessible_scopes.append(get_imported_scope)
 
-            elif top_level_data[self.get_key()] == "UserDefinedValueTypeDefinition":
-                assert "name" in top_level_data
-                alias = top_level_data["name"]
-                assert "underlyingType" in top_level_data
-                underlying_type = top_level_data["underlyingType"]
-                assert (
-                    "nodeType" in underlying_type
-                    and underlying_type["nodeType"] == "ElementaryTypeName"
-                )
-                assert "name" in underlying_type
+    def _parse_struct(self, top_level_data: n.StructDefinition, scope: FileScope) -> None:
+        st = StructureTopLevel(self.compilation_unit, scope)
+        st.set_offset(top_level_data.src, self._compilation_unit)
+        st_parser = StructureTopLevelSolc(st, top_level_data, self)
+        scope.structures[st.name] = st
 
-                original_type = ElementaryType(underlying_type["name"])
+        self._compilation_unit.structures_top_level.append(st)
+        self._structures_top_level_parser.append(st_parser)
+        if top_level_data.id is not None:
+            self.top_level_structures_by_id[top_level_data.id] = st
 
-                type_alias = TypeAliasTopLevel(original_type, alias, scope)
-                type_alias.set_offset(top_level_data["src"], self._compilation_unit)
-                self._compilation_unit.type_aliases[alias] = type_alias
-                scope.type_aliases[alias] = type_alias
-                referenceId = top_level_data["id"]
-                self.top_level_type_aliases_by_id[referenceId] = type_alias
+    def _parse_variable(self, top_level_data: n.VariableDeclaration, scope: FileScope) -> None:
+        var = TopLevelVariable(scope)
+        var_parser = TopLevelVariableSolc(var, top_level_data, self)
+        var.set_offset(top_level_data.src, self._compilation_unit)
 
-            elif top_level_data[self.get_key()] == "EventDefinition":
-                event = EventTopLevel(scope)
-                event.set_offset(top_level_data["src"], self._compilation_unit)
+        self._compilation_unit.variables_top_level.append(var)
+        self._variables_top_level_parser.append(var_parser)
+        scope.variables[var.name] = var
+        if top_level_data.id is not None:
+            self.top_level_variables_by_id[top_level_data.id] = var
 
-                event_parser = EventTopLevelSolc(event, top_level_data, self)  # type: ignore
-                self._events_top_level_parser.append(event_parser)
-                scope.events.add(event)
-                self._compilation_unit.events_top_level.append(event)
-                referenceId = top_level_data["id"]
-                self.top_level_events_by_id[referenceId] = event
+    def _parse_function(self, top_level_data: n.FunctionDefinition, scope: FileScope) -> None:
+        func = FunctionTopLevel(self._compilation_unit, scope)
+        scope.functions.add(func)
+        func.set_offset(top_level_data.src, self._compilation_unit)
+        func_parser = FunctionSolc(func, top_level_data, None, self)
 
-            else:
-                raise SlitherException(f"Top level {top_level_data[self.get_key()]} not supported")
+        self._compilation_unit.functions_top_level.append(func)
+        self._functions_top_level_parser.append(func_parser)
+        self.add_function_or_modifier_parser(func_parser)
 
-    def _parse_source_unit(self, data: dict, filename: str) -> None:
-        if data[self.get_key()] != "SourceUnit":
-            return  # handle solc prior 0.3.6
+    def _parse_custom_error(self, top_level_data: n.ErrorDefinition, scope: FileScope) -> None:
+        custom_error = CustomErrorTopLevel(self._compilation_unit, scope)
+        custom_error.set_offset(top_level_data.src, self._compilation_unit)
 
+        custom_error_parser = CustomErrorSolc(custom_error, top_level_data, None, self)
+        scope.custom_errors.add(custom_error)
+        self._compilation_unit.custom_errors.append(custom_error)
+        self._custom_error_parser.append(custom_error_parser)
+        if top_level_data.id is not None:
+            self.top_level_errors_by_id[top_level_data.id] = custom_error
+
+    def _parse_type_alias(
+        self, top_level_data: n.UserDefinedValueTypeDefinition, scope: FileScope
+    ) -> None:
+        alias = top_level_data.name
+        original_type = ElementaryType(top_level_data.underlying_type.name)
+
+        type_alias = TypeAliasTopLevel(original_type, alias, scope)
+        type_alias.set_offset(top_level_data.src, self._compilation_unit)
+        self._compilation_unit.type_aliases[alias] = type_alias
+        scope.type_aliases[alias] = type_alias
+        if top_level_data.id is not None:
+            self.top_level_type_aliases_by_id[top_level_data.id] = type_alias
+
+    def _parse_event(self, top_level_data: n.EventDefinition, scope: FileScope) -> None:
+        event = EventTopLevel(scope)
+        event.set_offset(top_level_data.src, self._compilation_unit)
+
+        event_parser = EventTopLevelSolc(event, top_level_data, self)
+        self._events_top_level_parser.append(event_parser)
+        scope.events.add(event)
+        self._compilation_unit.events_top_level.append(event)
+        if top_level_data.id is not None:
+            self.top_level_events_by_id[top_level_data.id] = event
+
+    def _parse_source_unit(self, data: n.SourceUnit, filename: str) -> None:
         # match any char for filename
         # filename can contain space, /, -, ..
         name_candidates = re.findall("=+ (.+) =+", filename)
@@ -416,8 +360,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
             name = filename
 
         sourceUnit = -1  # handle old solc, or error
-        if "src" in data:
-            sourceUnit_candidates = re.findall("[0-9]*:[0-9]*:([0-9]*)", data["src"])
+        if data.src is not None:
+            sourceUnit_candidates = re.findall("[0-9]*:[0-9]*:([0-9]*)", data.src)
             if len(sourceUnit_candidates) == 1:
                 sourceUnit = int(sourceUnit_candidates[0])
         if sourceUnit == -1:
@@ -460,7 +404,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         if self._parsed:
             raise Exception("Contract analysis can be run only once!")
 
-        def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: str) -> Contract:
+        def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: int) -> Contract:
             contract_name = contract_parser.remapping[want]
             target = None
             # For contracts that are imported and aliased e.g. 'import {A as B} from "./C.sol"',

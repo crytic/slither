@@ -7,7 +7,11 @@ from slither.core.expressions.assignment_operation import (
     AssignmentOperationType,
 )
 from slither.core.expressions.identifier import Identifier
-from slither.solc_parsing.expressions.expression_parsing import parse_expression
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.expressions.expression_parsing import (
+    parse_expression,
+    parse_modifier_invocation,
+)
 from slither.visitors.expression.call_classification import classify_calls
 from slither.visitors.expression.find_calls import FindCalls
 from slither.visitors.expression.read_var import ReadVar
@@ -20,21 +24,24 @@ if TYPE_CHECKING:
 
 class NodeSolc:
     def __init__(self, node: Node) -> None:
-        self._unparsed_expression: dict | None = None
+        self._unparsed_expression: n.Expression | n.ModifierInvocation | None = None
         self._node = node
 
     @property
     def underlying_node(self) -> Node:
         return self._node
 
-    def add_unparsed_expression(self, expression: dict) -> None:
+    def add_unparsed_expression(self, expression: n.Expression | n.ModifierInvocation) -> None:
         assert self._unparsed_expression is None
         self._unparsed_expression = expression
 
     def analyze_expressions(self, caller_context: Union["FunctionSolc", "ModifierSolc"]) -> None:
         if self._node.type == NodeType.VARIABLE and not self._node.expression:
             self._node.add_expression(self._node.variable_declaration.expression)
-        if self._unparsed_expression:
+        if isinstance(self._unparsed_expression, n.ModifierInvocation):
+            invocation = parse_modifier_invocation(self._unparsed_expression, caller_context)
+            self._node.add_expression(invocation)
+        elif self._unparsed_expression is not None:
             expression = parse_expression(self._unparsed_expression, caller_context)
             self._node.add_expression(expression)
             # self._unparsed_expression = None
