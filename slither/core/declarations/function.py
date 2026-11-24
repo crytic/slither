@@ -1866,6 +1866,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def generate_slithir_and_analyze(self) -> None:
         for node in self.nodes:
             node.slithir_generation()
+        # The clauses of a try/catch read the result of the TRY node's call
+        for node in self.nodes:
+            if node.try_catch_clause is not None:
+                node.try_clause_slithir_generation()
 
         self._analyze_read_write()
         self._analyze_calls()

@@ -1,0 +1,2 @@
+TryCatchUnusedReturn.ignoresOne(ITarget) (tests/e2e/detectors/test_data/unused-return/0.8.15/unused_return_try_catch.sol#11-16) ignores return value by target.f() (tests/e2e/detectors/test_data/unused-return/0.8.15/unused_return_try_catch.sol#12-15)
+

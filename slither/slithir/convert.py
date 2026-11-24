@@ -80,6 +80,7 @@ from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
 from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
+from slither.slithir.utils.implicit_conversion import insert_implicit_conversions
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
 from slither.utils.function import get_function_id, get_event_id
@@ -149,6 +150,8 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
                 r.set_node(node)
                 result.append(r)
 
+    if is_solidity:
+        result = insert_implicit_conversions(result, node)
     return result
 
 

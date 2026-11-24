@@ -4,9 +4,11 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 
 from slither import Slither
+from slither.core.cfg.node import NodeType
 from slither.core.declarations import Contract, Function
-from slither.core.expressions import AssignmentOperation, CallExpression, TupleExpression
-from slither.slithir.operations import HighLevelCall, Unpack
+from slither.core.expressions import CallExpression
+from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
+from slither.slithir.operations import HighLevelCall
 
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
@@ -51,16 +53,15 @@ def test_try_returns_with_unnamed_value(slither_from_solidity_source: SlitherFro
     """
     with slither_from_solidity_source(source) as slither:
         f = _function(slither, "f()")
-        unpacks = [ir for node in f.nodes for ir in node.irs if isinstance(ir, Unpack)]
-        assert [(str(ir.lvalue), ir.index) for ir in unpacks] == [("b", 1)]
-        # The unnamed value keeps its position in the assigned tuple
-        assignments = [
-            n.expression for n in f.nodes if isinstance(n.expression, AssignmentOperation)
-        ]
-        assert len(assignments) == 1
-        left = assignments[0].expression_left
-        assert isinstance(left, TupleExpression)
-        assert [str(e) if e else None for e in left.expressions] == [None, "b"]
+        success = [node for node in f.nodes if node.type == NodeType.CATCH_NORMAL]
+        assert len(success) == 1
+        clause = success[0].try_catch_clause
+        assert clause is not None
+        # The unnamed value keeps its position among the returned values
+        assert [None if p is None else p.name for p in clause.parameters] == [None, "b"]
+        b = clause.parameters[1]
+        assert isinstance(b, LocalVariableInitFromTuple)
+        assert b.tuple_index == 1
 
 
 def _calls(function: Function) -> list[CallExpression]:

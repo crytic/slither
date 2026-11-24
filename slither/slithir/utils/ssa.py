@@ -25,6 +25,7 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Binary,
+    Catch,
     Condition,
     Delete,
     EventCall,
@@ -56,6 +57,7 @@ from slither.slithir.operations import (
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -220,7 +222,12 @@ def generate_ssa_irs(
     all_state_variables_instances: dict[str, StateIRVariable],
     init_local_variables_instances: dict[str, LocalIRVariable],
     visited: list[Node],
+    try_results: tuple[dict[int, TemporaryVariableSSA], dict[int, TupleVariableSSA]] | None = None,
 ) -> None:
+    """
+    try_results: for the success clause of a try/catch, the SSA temporaries and tuples of the
+    TRY node, as the clause reads the result of the try call
+    """
     if node in visited:
         return
 
@@ -245,11 +252,21 @@ def generate_ssa_irs(
 
     # these variables are lived only during the liveness of the block
     # They dont need phi function
-    temporary_variables_instances = {}
-    reference_variables_instances = {}
-    tuple_variables_instances = {}
+    temporary_variables_instances: dict[int, TemporaryVariableSSA] = {}
+    reference_variables_instances: dict[int, ReferenceVariableSSA] = {}
+    tuple_variables_instances: dict[int, TupleVariableSSA] = {}
+    if try_results is not None:
+        temporary_variables_instances = dict(try_results[0])
+        tuple_variables_instances = dict(try_results[1])
+
+    # On the exceptional edges of a try/catch, the effects of the try call are reverted:
+    # the catch clauses see the state variables as they were before the call
+    try_call_ir = try_call(node) if node.type is NodeType.TRY else None
+    state_before_try_call = state_variables_instances
 
     for ir in node.irs:
+        if ir is try_call_ir:
+            state_before_try_call = dict(state_variables_instances)
         new_ir = copy_ir(
             ir,
             local_variables_instances,
@@ -305,17 +322,28 @@ def generate_ssa_irs(
                             new_ir.lvalue.add_refers_to(new_ir.rvalue)
 
     for succ in node.dominator_successors:
+        succ_try_results = None
+        succ_state_variables_instances = state_variables_instances
+        if succ in node.sons_try_catch:
+            succ_state_variables_instances = state_before_try_call
+        elif succ is node.son_try_success:
+            succ_try_results = (temporary_variables_instances, tuple_variables_instances)
         generate_ssa_irs(
             succ,
             dict(local_variables_instances),
             all_local_variables_instances,
-            dict(state_variables_instances),
+            dict(succ_state_variables_instances),
             all_state_variables_instances,
             init_local_variables_instances,
             visited,
+            succ_try_results,
         )
 
     for dominated in node.dominance_frontier:
+        # The join of a try/catch is reached from the TRY node in the dominator tree, which
+        # gives it the state after the try call rather than the state of one of the clauses
+        if dominated.type is NodeType.ENDTRY:
+            continue
         generate_ssa_irs(
             dominated,
             dict(local_variables_instances),
@@ -460,13 +488,21 @@ def initiate_all_local_variables_instances(
     local_variables_instances: dict[str, LocalIRVariable],
     all_local_variables_instances: dict[str, LocalIRVariable],
 ) -> None:
+    declared: list[LocalVariable] = []
     for node in nodes:
         if node.variable_declaration:
-            new_var = LocalIRVariable(node.variable_declaration)
-            if new_var.name in all_local_variables_instances:
-                new_var.index = all_local_variables_instances[new_var.name].index + 1
-            local_variables_instances[node.variable_declaration.name] = new_var
-            all_local_variables_instances[node.variable_declaration.name] = new_var
+            declared.append(node.variable_declaration)
+        # The variables of a try/catch clause are declared by the clause node
+        if node.try_catch_clause:
+            declared += [p for p in node.try_catch_clause.parameters if p and p not in declared]
+    for variable in declared:
+        name = variable.name
+        assert name is not None
+        new_var = LocalIRVariable(variable)
+        if name in all_local_variables_instances:
+            new_var.index = all_local_variables_instances[name].index + 1
+        local_variables_instances[name] = new_var
+        all_local_variables_instances[name] = new_var
 
 
 # endregion
@@ -697,6 +733,9 @@ def copy_ir(ir: Operation, *instances) -> Operation:
         rvalue = get_variable(ir, lambda x: x.rvalue, *instances)
         variable_return_type = ir.variable_return_type
         return Assignment(lvalue, rvalue, variable_return_type)
+    if isinstance(ir, Catch):
+        lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
+        return Catch(lvalue, ir.kind)
     if isinstance(ir, Binary):
         lvalue = get_variable(ir, lambda x: x.lvalue, *instances)
         variable_left = get_variable(ir, lambda x: x.variable_left, *instances)

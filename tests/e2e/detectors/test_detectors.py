@@ -123,6 +123,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
+        "reentrancy_try_catch.sol",
+        "0.8.15",
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
         "no-reentrancy-staticcall.sol",
         "0.5.16",
     ),
@@ -723,6 +728,11 @@ ALL_TESTS = [
         all_detectors.UnusedReturnValues,
         "unused_return.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.UnusedReturnValues,
+        "unused_return_try_catch.sol",
+        "0.8.15",
     ),
     Test(
         all_detectors.UncheckedTransfer,

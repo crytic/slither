@@ -7,6 +7,7 @@ from typing import Optional, Union, TYPE_CHECKING
 
 from slither.all_exceptions import SlitherException
 from slither.core.declarations import Contract, Function, FunctionContract
+from slither.core.cfg.try_catch import TryCatchClause
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityFunction,
@@ -33,6 +34,7 @@ from slither.slithir.operations import (
     Return,
     Operation,
 )
+from slither.slithir.utils.try_catch import try_clause_irs
 from slither.slithir.utils.utils import RVALUE
 from slither.slithir.variables import (
     Constant,
@@ -88,8 +90,15 @@ class NodeType(Enum):
     # Only modifier node
     PLACEHOLDER = "_"
 
+    # try/catch: the TRY node holds the external call (or contract creation).
+    # Its sons are the clause nodes, which all flow into an ENDTRY node:
+    # - CATCH_NORMAL: the success clause, entered only when the call returns
+    # - CATCH_ERROR: a catch clause, entered only when the call reverts (exceptional edge)
     TRY = "TRY"
-    CATCH = "CATCH"
+    CATCH_NORMAL = "CATCH_NORMAL"
+    CATCH_ERROR = "CATCH_ERROR"
+    CATCH = "CATCH_ERROR"  # Deprecated alias of CATCH_ERROR
+    ENDTRY = "END_TRY"
 
     # Node not related to the CFG
     # Use for state variable declaration
@@ -188,6 +197,8 @@ class Node(SourceMapping):
 
         self._is_reachable: bool = False
 
+        self._try_catch_clause: TryCatchClause | None = None
+
     ###################################################################################
     ###################################################################################
     # region General's properties
@@ -236,6 +247,14 @@ class Node(SourceMapping):
 
     def set_is_reachable(self, new_is_reachable: bool) -> None:
         self._is_reachable = new_is_reachable
+
+    @property
+    def try_catch_clause(self) -> TryCatchClause | None:
+        """The clause handled by a CATCH_NORMAL or CATCH_ERROR node, None for other nodes"""
+        return self._try_catch_clause
+
+    def set_try_catch_clause(self, clause: TryCatchClause | None) -> None:
+        self._try_catch_clause = clause
 
     # endregion
     ###################################################################################
@@ -662,6 +681,20 @@ class Node(SourceMapping):
             return self._sons[1]
         return None
 
+    @property
+    def son_try_success(self) -> Optional["Node"]:
+        """For a TRY node, the clause entered when the call returns"""
+        if self.type is not NodeType.TRY:
+            return None
+        return next((son for son in self._sons if son.type is NodeType.CATCH_NORMAL), None)
+
+    @property
+    def sons_try_catch(self) -> list["Node"]:
+        """For a TRY node, the clauses entered when the call reverts (exceptional edges)"""
+        if self.type is not NodeType.TRY:
+            return []
+        return [son for son in self._sons if son.type is NodeType.CATCH_ERROR]
+
     # endregion
     ###################################################################################
     ###################################################################################
@@ -703,6 +736,14 @@ class Node(SourceMapping):
             expression = self.expression
             self._irs = convert_expression(expression, self)  # type:ignore
 
+        self._find_read_write_call()
+
+    def try_clause_slithir_generation(self) -> None:
+        """
+        Generate the IR defining the variables of a try/catch clause.
+        It reads the result of the try call, so the TRY node's IR must be generated first.
+        """
+        self._irs = try_clause_irs(self)
         self._find_read_write_call()
 
     def all_slithir_operations(self) -> list[Operation]:

@@ -13,6 +13,7 @@ from slither.core.expressions import UnaryOperation, UnaryOperationType
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
 from slither.slithir.operations import Call, EventCall, Operation, HighLevelCall, InternalCall
+from slither.slithir.utils.try_catch import try_call
 from slither.utils.output import Output
 
 
@@ -292,6 +293,33 @@ class Reentrancy(AbstractDetector):
         """
         return False
 
+    def _only_try_call_has_effects(self, try_node: Node) -> bool:
+        """
+        Return true if the try call is the only operation of the TRY node that can reenter or
+        send ether (the arguments of the call may contain other calls)
+        """
+        call = try_call(try_node)
+        operations = list(try_node.irs)
+        for internal_call in try_node.internal_calls:
+            if isinstance(internal_call.function, Function):
+                operations += internal_call.function.all_slithir_operations()
+        return all(
+            ir is call or not (self.can_callback(ir) or self.can_send_eth(ir)) for ir in operations
+        )
+
+    def _explore_try_catch_clauses(self, node: Node) -> list[Node]:
+        """
+        A catch clause is entered only when the try call reverted, which also reverted every
+        reentrant call made during it: explore the catch clauses without the calls of the TRY node.
+        Return the sons left to explore.
+        """
+        catch_clauses = node.sons_try_catch
+        if not catch_clauses or not self._only_try_call_has_effects(node):
+            return node.sons
+        for son in catch_clauses:
+            self._explore(son, skip_father=node)
+        return [son for son in node.sons if son not in catch_clauses]
+
     def _explore(self, node: Node | None, skip_father: Node | None = None) -> None:
         """
         Explore the CFG and look for re-entrancy
@@ -323,7 +351,7 @@ class Reentrancy(AbstractDetector):
         contains_call = fathers_context.analyze_node(node, self)
         node.context[self.KEY] = fathers_context
 
-        sons = node.sons
+        sons = self._explore_try_catch_clauses(node)
         if contains_call and node.type in [NodeType.IF, NodeType.IFLOOP]:
             if _filter_if(node):
                 son = sons[0]
