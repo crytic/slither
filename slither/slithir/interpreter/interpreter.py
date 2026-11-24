@@ -38,6 +38,7 @@ from slither.slithir.interpreter.machine import (
 from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.types import (
     bytes_n,
+    int_info,
     is_dynamic_bytes,
     is_value_type,
     name_of,
@@ -430,7 +431,11 @@ class Interpreter:
         if isinstance(value, bool):
             return value
         if isinstance(value, int):
-            return coerce(value, constant.type if isinstance(constant.type, Type) else None)
+            constant_type = constant.type if isinstance(constant.type, Type) else None
+            if constant_type is not None and int_info(constant_type) is not None:
+                # Literals are exact: the operation using them gives the result its type
+                return value
+            return coerce(value, constant_type)
         if not isinstance(value, str):
             raise Unsupported(f"constant {constant}")
         constant_type = constant.type if isinstance(constant.type, Type) else None
