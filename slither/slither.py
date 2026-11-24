@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 from crytic_compile import CryticCompile, InvalidCompilation
+from crytic_compile.compilation_unit import CompilationUnit
 
 
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -190,33 +191,41 @@ class Slither(SlitherCore):
         for compilation_unit in crytic_compile.compilation_units.values():
             compilation_unit_slither = SlitherCompilationUnit(self, compilation_unit)
             self._compilation_units.append(compilation_unit_slither)
-
             if compilation_unit_slither.is_vyper:
-                vyper_parser = VyperCompilationUnit(compilation_unit_slither)
-                for path, ast in compilation_unit.asts.items():
-                    vyper_parser.parse_module(ast["ast"], path, ast.get("layout"))
-                self._parsers.append(vyper_parser)
+                self._parse_vyper_unit(compilation_unit_slither, compilation_unit)
             else:
-                # Solidity specific
-                assert compilation_unit_slither.is_solidity
-                sol_parser = SlitherCompilationUnitSolc(compilation_unit_slither)
-                self._parsers.append(sol_parser)
-                for path, ast in compilation_unit.asts.items():
-                    sol_parser.parse_top_level_items(ast, path)
-                    self.add_source_code(path)
+                self._parse_solidity_unit(compilation_unit_slither, compilation_unit)
 
-                for contract in sol_parser._underlying_contract_to_parser:
-                    if contract.name.startswith("SlitherInternalTopLevelContract"):
-                        raise SlitherError(
-                            # region multi-line-string
-                            """Your codebase has a contract named 'SlitherInternalTopLevelContract'.
+    def _parse_vyper_unit(
+        self, compilation_unit_slither: SlitherCompilationUnit, compilation_unit: CompilationUnit
+    ) -> None:
+        vyper_parser = VyperCompilationUnit(compilation_unit_slither)
+        for path, ast in compilation_unit.asts.items():
+            vyper_parser.parse_module(ast["ast"], path, ast.get("layout"))
+        self._parsers.append(vyper_parser)
+
+    def _parse_solidity_unit(
+        self, compilation_unit_slither: SlitherCompilationUnit, compilation_unit: CompilationUnit
+    ) -> None:
+        assert compilation_unit_slither.is_solidity
+        sol_parser = SlitherCompilationUnitSolc(compilation_unit_slither)
+        self._parsers.append(sol_parser)
+        for path, ast in compilation_unit.asts.items():
+            sol_parser.parse_top_level_items(ast, path)
+            self.add_source_code(path)
+
+        for contract in sol_parser._underlying_contract_to_parser:
+            if contract.name.startswith("SlitherInternalTopLevelContract"):
+                raise SlitherError(
+                    # region multi-line-string
+                    """Your codebase has a contract named 'SlitherInternalTopLevelContract'.
         Please rename it, this name is reserved for Slither's internals"""
-                            # endregion multi-line
-                        )
-                    sol_parser._contracts_by_id[contract.id] = contract
-                    sol_parser._compilation_unit.contracts.append(contract)
+                    # endregion multi-line
+                )
+            sol_parser._contracts_by_id[contract.id] = contract
+            sol_parser._compilation_unit.contracts.append(contract)
 
-                _update_file_scopes(sol_parser)
+        _update_file_scopes(sol_parser)
 
     def _init_parsing_and_analyses(self, skip_analyze: bool) -> None:
         from slither.utils.timing import PhaseTimer
