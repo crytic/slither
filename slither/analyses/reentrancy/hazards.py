@@ -253,11 +253,12 @@ class ContractReentrancy:
 
     def analyze(self, function: FunctionContract) -> list[CallSiteHazards]:
         state = self.entry_state(function)
+        afters = state.after
         results = []
         for call_id, info in state.calls.items():
             if not info.flags.callback and not info.flags.limited_gas:
                 continue
-            after = state.after.get(call_id, AfterInfo())
+            after = afters.get(call_id, AfterInfo())
             verified = state.verified.get(call_id, frozenset())
             held, reentries = self.closure(self._facts_at(state, info), verified)
             hazards = CallSiteHazards(function, call_id, info)
@@ -285,12 +286,13 @@ class ContractReentrancy:
             for f in self.entries
             if (s := self._summaries.entry_summary(f, {}, _FRONT_RUNNER)).reachable and s.writes
         ]
+        afters = state.after
         results = []
         for call_id, info in state.calls.items():
             if not info.flags.sends_eth:
                 continue
             dependence = OrderDependence(function, call_id)
-            locks = _locks(info, state.after.get(call_id, AfterInfo()))
+            locks = _locks(info, afters.get(call_id, AfterInfo()))
             for path in info.depends - locks:
                 changed_by = {w.function for w in writers if _changes(w, path)}
                 if changed_by:
@@ -407,12 +409,8 @@ def _eth_calls_before(
     result: dict[Access | EventAccess, set[CallSiteId]] = {}
     eth_calls = [c for c, info in state.calls.items() if info.flags.sends_eth]
     for item in (*after.writes, *after.events):
-        calls = state.after.get
-        result[item] = {
-            c
-            for c in eth_calls
-            if item in calls(c, AfterInfo()).writes or item in calls(c, AfterInfo()).events
-        }
+        before = state.after_calls.get(item, frozenset())
+        result[item] = {c for c in eth_calls if c in before}
     return result
 
 
