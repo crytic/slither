@@ -1558,7 +1558,7 @@ class Contract(SourceMapping):
     def _create_node(
         self, func: Function, counter: int, variable: "Variable", scope: Scope | Function
     ) -> "Node":
-        from slither.core.cfg.node import Node, NodeType
+        from slither.core.cfg.node import NodeType
         from slither.core.expressions import (
             AssignmentOperationType,
             AssignmentOperation,
@@ -1570,10 +1570,11 @@ class Contract(SourceMapping):
 
         source_mapping = variable.source_mapping
         assert source_mapping is not None, f"Variable {variable} has no source mapping"
-        node = Node(NodeType.OTHER_ENTRYPOINT, counter, scope, func.file_scope)
-        node.set_offset(source_mapping, self.compilation_unit)
-        node.set_function(func)
-        func.add_node(node)
+        # Numbered by the function, like the nodes lowering its expression adds later
+        node = func.new_node(NodeType.OTHER_ENTRYPOINT, source_mapping, scope)
+        assert node.node_id == counter
+        if func.entry_point is None:
+            func.entry_point = node
         assert variable.expression
         variable_type = variable.type
         # A state variable's type is always a solidity Type
