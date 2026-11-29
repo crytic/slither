@@ -1088,8 +1088,10 @@ def _selector_member(
         # selector which returns a bytes4
         selector = get_event_id(left.full_name)
         return _constant_member(ir, Constant(str(selector), ElementaryType("bytes32")), "bytes32")
-    if isinstance(left_type, Function):
-        selector = get_function_id(left_type.full_name)
+    # A function, as in `f.selector`, or a function value, as in `this.f.selector`
+    function = left if isinstance(left, Function) else left_type
+    if isinstance(function, Function):
+        selector = get_function_id(function.solidity_signature)
         return _constant_member(ir, Constant(str(selector), ElementaryType("bytes4")), "bytes4")
     return None
 
