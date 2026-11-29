@@ -541,11 +541,24 @@ def _deleted(ir: Delete) -> object:
     return ir.variable
 
 
+def _define_version_after_delete(
+    interp: "Interpreter", frame: Frame, ir: Delete, reference: ReferenceVariable
+) -> None:
+    """In SSA form, `x_2 = delete REF` (REF pointing into x_1) defines the version x_2 of the
+    local variable deleted into; it holds the same (memory) value as x_1, now modified."""
+    origin = reference.points_to_origin
+    lvalue = ir.lvalue
+    if frame.ssa and isinstance(lvalue, LocalIRVariable) and isinstance(origin, LocalIRVariable):
+        if lvalue is not origin:
+            interp.write(frame, lvalue, interp.read(frame, origin))
+
+
 def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Delete)
     var = _deleted(ir)
     if isinstance(var, ReferenceVariable):
         frame.location(var).delete()
+        _define_version_after_delete(interp, frame, ir, var)
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
