@@ -43,6 +43,10 @@ class GeneratorOptions:
     # declared without value in loops, storage pointers assigned on some paths, storage pointer
     # parameters, named returns and early returns
     ssa_stress: bool = False
+    # Storage pointers to struct fields and array elements, re-pointed in branches and loops,
+    # passed to and returned by internal and library functions and `.push()` references
+    # (the storage pointer analysis' soundness oracle)
+    storage_pointers: bool = False
 
 
 @dataclass
@@ -560,6 +564,111 @@ class ProgramGenerator:
             (self.pointer_call, 1),
         ]
 
+    # Storage pointers ---------------------------------------------------------------------
+
+    def rec_value(self, scope: Scope) -> tuple[str, str]:
+        name, t = self.rng.choice(self.struct_members)
+        return name, self.typed(self.expr(t, scope, 1), t)
+
+    def rec_location(self, scope: Scope) -> str:
+        roll = self.rng.random()
+        if roll < 0.3:
+            return "rec"
+        if roll < 0.7:
+            return f"recs[{self.typed(self.expr('uint8', scope, 1), 'uint8')}]"
+        return "recArr[recArr.length - 1]"
+
+    def field_pointer(self, scope: Scope, depth: int) -> list[str]:
+        """A pointer to an array member of a struct element, written through."""
+        items = self.fresh("it")
+        return [
+            f"uint16[] storage {items} = {self.rec_location(scope)}.items;",
+            f"{items}.push({self.rng.randint(0, 99)});",
+            f"{items}[{items}.length - 1] += 1;",
+            f"trace = trace * 5 + {items}.length;",
+        ]
+
+    def pointer_chain(self, scope: Scope, depth: int) -> list[str]:
+        """An alias of a pointer, re-pointed on one path, written through both."""
+        first, second = self.fresh("pa"), self.fresh("pb")
+        name, value = self.rec_value(scope)
+        other, other_value = self.rec_value(scope)
+        condition = self.paren(self.bool_expr(scope, 1))
+        return [
+            f"Rec storage {first} = {self.rec_location(scope)};",
+            f"Rec storage {second} = {first};",
+            f"if {condition} {{ {second} = {self.rec_location(scope)}; }}",
+            f"{second}.{name} = {value};",
+            f"{first}.{other} = {other_value};",
+        ]
+
+    def pointer_loop(self, scope: Scope, depth: int) -> list[str]:
+        """A pointer re-pointed at every iteration."""
+        pointer, index = self.fresh("pl"), self.fresh("j")
+        name, value = self.rec_value(scope)
+        return [
+            f"Rec storage {pointer} = rec;",
+            f"for (uint8 {index} = 0; {index} < {self.rng.randint(1, 3)}; {index}++) {{",
+            f"    {pointer}.{name} = {value};",
+            f"    {pointer} = recs[{index}];",
+            "}",
+        ]
+
+    def pointer_helpers_call(self, scope: Scope, depth: int) -> list[str]:
+        """Storage parameters and returns of internal and internal library functions."""
+        name, value = self.rec_value(scope)
+        condition = self.paren(self.bool_expr(scope, 1))
+        picked = f"pickRec({self.rec_location(scope)}, {self.rec_location(scope)}, {condition})"
+        roll = self.rng.random()
+        if roll < 0.4:
+            return [f"{picked}.{name} = {value};"]
+        if roll < 0.7:
+            return [f"RecLib.append({self.rec_location(scope)}.items, {self.rng.randint(0, 9)});"]
+        target = self.fresh("pr")
+        return [f"Rec storage {target} = {picked};", f"{target}.items.push(1);"]
+
+    def pushed_pointer(self, scope: Scope, depth: int) -> list[str]:
+        """The reference returned by `.push()` (0.6+)."""
+        name, value = self.rec_value(scope)
+        pointer = self.fresh("pp")
+        return [f"Rec storage {pointer} = recArr.push();", f"{pointer}.{name} = {value};"]
+
+    def pointer_statements(self) -> list[tuple[Callable[[Scope, int], list[str]], int]]:
+        if not self.options.storage_pointers or self.version < (0, 6, 0):
+            return []
+        return [
+            (self.field_pointer, 2),
+            (self.pointer_chain, 2),
+            (self.pointer_loop, 1),
+            (self.pointer_helpers_call, 2),
+            (self.pushed_pointer, 2),
+        ]
+
+    def pointer_declarations(self) -> list[str]:
+        if not self.pointer_statements():
+            return []
+        name = self.struct_members[0][0]
+        return [
+            "Rec[] recArr;",
+            "function pickRec(Rec storage a, Rec storage b, bool c) internal returns (Rec storage) {",
+            f"    a.{name} = a.{name};",
+            "    if (c) { return a; }",
+            "    return b;",
+            "}",
+        ]
+
+    def pointer_library(self) -> list[str]:
+        if not self.pointer_statements():
+            return []
+        return [
+            "library RecLib {",
+            "    function append(uint16[] storage a, uint16 v) internal returns (uint16[] storage) {",
+            "        a.push(v);",
+            "        return a;",
+            "    }",
+            "}",
+        ]
+
     def statement(self, scope: Scope, depth: int) -> list[str]:
         if depth <= 0:
             return self.assignment(scope, 1)
@@ -579,6 +688,7 @@ class ProgramGenerator:
             (self.hashing, 1),
             (self.external_call, 1),
             *self.ssa_statements(),
+            *self.pointer_statements(),
         ]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
@@ -731,9 +841,12 @@ class ProgramGenerator:
         ]
         self.helpers.append(("hb", "uint8", "bool"))
         members += self.pointer_helper()
+        members += self.pointer_declarations()
         constructor_scope = Scope()
         visibility = " public" if self.version < (0, 7, 0) else ""
         members.append(f"constructor(){visibility} {{")
+        if self.pointer_statements():
+            members.append("    recArr.push();")
         for _ in range(self.rng.randint(0, 3)):
             members += ["    " + line for line in self.statement(constructor_scope, 2)]
         members.append("}")
@@ -743,6 +856,7 @@ class ProgramGenerator:
             "// SPDX-License-Identifier: UNLICENSED",
             f"pragma solidity {major}.{minor}.{patch};",
             *base,
+            *self.pointer_library(),
             header,
             *["    " + line for line in members],
             "}",

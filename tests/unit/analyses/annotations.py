@@ -71,7 +71,7 @@ from slither.analyses.data_dependency.data_dependency import (
 from slither.analyses.dataflow.value_analysis import value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.analyses.reentrancy.hazards import CallSiteHazards, reentrancy_hazards
-from slither.analyses.storage_pointer.storage_pointer import points_to
+from slither.analyses.storage_pointer import points_to
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Contract, Function, FunctionContract
 from slither.core.declarations.solidity_variables import (
