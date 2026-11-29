@@ -45,6 +45,10 @@ class HighLevelCall(Call, OperationWithLValue):
 
         self._call_value: Variable | SolidityVariable | None = None
         self._call_gas: Variable | SolidityVariable | None = None
+        # Vyper: the value of the call when the callee returns no data (default_return_value)
+        self.call_default: Variable | None = None
+        # Vyper: the call does not revert when the callee has no code (skip_contract_check)
+        self.skip_contract_check = False
 
     # Development function, to be removed once the code is stable
     # It is overridden by LibraryCall
@@ -74,6 +78,7 @@ class HighLevelCall(Call, OperationWithLValue):
             self.call_gas,
             self.call_value,
             *self._unroll(self.arguments),
+            self.call_default,
         ]
         # remove None
         return [x for x in all_read if x is not None]

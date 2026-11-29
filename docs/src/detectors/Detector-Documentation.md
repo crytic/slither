@@ -1117,7 +1117,12 @@ Don't use strict equality to determine if an account has enough Ether or tokens.
 
 ### Description
 
-Contract with a `payable` function, but without a withdrawal capacity.
+Contract with a `payable` function callable after deployment, but without
+a withdrawal capacity.
+
+A payable constructor alone does not lock ether: it receives ether only from the deployer, in the
+deployment transaction (it is often a gas optimization). Ether forced into a contract
+(`selfdestruct`, block rewards) is not considered.
 
 ### Exploit Scenario
 

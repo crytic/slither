@@ -210,6 +210,7 @@ class OperationSyntax:
     number: int | None = None
     nodes: list[int] | None = None
     call_id: str | None = None
+    flags: set[str] = field(default_factory=set)
     # PHI_CALLBACK of a modifier's placeholder: "callee none"
     no_callee: bool = False
     # Types of the IR variables among PHI operands, by position

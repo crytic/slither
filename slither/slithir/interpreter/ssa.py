@@ -19,6 +19,7 @@ Any use of a version without a reaching definition raises `SSAError`.
 from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node
+from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.interpreter.errors import SSAError
 from slither.slithir.interpreter.frame import Frame
@@ -136,9 +137,15 @@ def storage_changed(interp: "Interpreter", frame: Frame) -> None:
             frame.versions[key] = interp.read_state(frame, variables[name])
 
 
-def write_version(interp: "Interpreter", frame: Frame, var: SSAVariable, value: Value) -> None:
+def write_version(
+    interp: "Interpreter",
+    frame: Frame,
+    var: SSAVariable,
+    value: Value,
+    source: Type | None = None,
+) -> None:
     if isinstance(var, StateIRVariable):
-        interp.write_state(frame, var.non_ssa_version, value)
+        interp.write_state(frame, var.non_ssa_version, value, source)
         record_state(interp, frame, var)
         return
     _set_local(frame, var, interp.local_value(frame, var.non_ssa_version, value))

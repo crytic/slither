@@ -302,6 +302,41 @@ def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     return isinstance(value, ReferenceVariable) or any(t is value for t in earlier_targets)
 
 
+def may_change_state(expression: Expression | None) -> bool:
+    """True if evaluating `expression` may write a variable: it makes a call or an assignment."""
+    if expression is None:
+        return False
+    if isinstance(expression, AssignmentOperation):
+        return True
+    if isinstance(expression, CallExpression):
+        called = expression.called
+        is_builtin = isinstance(called, Identifier) and isinstance(called.value, SolidityFunction)
+        if not is_builtin or called.value.name.startswith(_WRITING_BUILTINS):
+            return True
+        return any(may_change_state(argument) for argument in expression.arguments)
+    return any(may_change_state(child) for child in _children(expression))
+
+
+# Builtins that may write state (directly, or through the code they call or create)
+_WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_", "call(")
+
+
+def _children(expression: Expression) -> list[Expression | None]:
+    if isinstance(expression, TupleExpression):
+        return list(expression.expressions)
+    if isinstance(expression, BinaryOperation):
+        return list(expression.expressions)
+    if isinstance(expression, UnaryOperation | TypeConversion):
+        return [expression.expression]
+    if isinstance(expression, MemberAccess):
+        return [expression.expression]
+    if isinstance(expression, IndexAccess):
+        return [expression.expression_left, expression.expression_right]
+    if isinstance(expression, ConditionalExpression):
+        return list(expression.expressions)
+    return []
+
+
 class ExpressionToSlithIR(ExpressionVisitor):
     def __init__(self, expression: Expression, node: "Node") -> None:
         from slither.core.cfg.node import NodeType
@@ -318,6 +353,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._target_tuples: set[int] = set()
         # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
+        self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
             r = Return(get(self.expression))
@@ -328,6 +364,46 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
     def result(self) -> list[Operation]:
         return self._result
+
+    def _visit_tuple_expression(self, expression: TupleExpression) -> None:
+        self._visit_operands(expression.expressions)
+
+    def _visit_vyper_call(self, expression: CallExpression) -> None:
+        called = expression.called
+        if isinstance(called, MemberAccess):
+            if called.member_name == "append":
+                # Vyper evaluates the appended value before the array when they may overlap
+                # (`rows[1].append(rows.pop()[0])` checks the index after the pop); the order
+                # is not observable otherwise
+                self._visit_operands(expression.arguments)
+                self._visit_expression(called)
+                return
+        self._visit_expression(called)
+        self._visit_operands(expression.arguments)
+        for option in (expression.call_value, expression.call_gas, expression.call_salt):
+            self._visit_expression(option)
+        self._visit_expression(expression.default_return_value)
+
+    def _visit_operands(self, operands: list[Expression | None] | list[Expression]) -> None:
+        """Visit operands left to right. Vyper reads a variable operand when it evaluates it:
+        `return self.a, self.a.pop()` returns `self.a` as it was before the pop, so an operand
+        that a later operand may change (through a call) is copied once evaluated."""
+        for index, operand in enumerate(operands):
+            if operand is None:
+                continue
+            self._visit_expression(operand)
+            if self._copies_operands and any(may_change_state(o) for o in operands[index + 1 :]):
+                self._copy_operand(operand)
+
+    def _copy_operand(self, operand: Expression) -> None:
+        value = operand.context.get(key)
+        if isinstance(value, TemporaryVariable) or not isinstance(value, Variable):
+            return
+        copy = TemporaryVariable(self._node)
+        operation = Assignment(copy, value, value.type)
+        operation.set_expression(operand)
+        self._result.append(operation)
+        set_val(operand, copy)
 
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
         # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
@@ -377,6 +453,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             super()._visit_binary_operation(expression)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
+        if self._copies_operands:
+            self._visit_vyper_call(expression)
+            return
         operands = call_operands(expression, self._legacy)
         if not self._visit_in_order(operands, expression.called):
             super()._visit_call_expression(expression)
@@ -480,11 +559,15 @@ class ExpressionToSlithIR(ExpressionVisitor):
             left, right = left[::-1], right[::-1]
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
-        if not expression.type or return_type is None or return_type == "":
+        # Vyper's tuple assignments are untyped: each component has the type of its target
+        untyped = return_type is None or return_type == ""
+        typed_by_target = self._copies_operands and untyped
+        if not expression.type or (untyped and not typed_by_target):
             return
         for target, value in zip(left, right, strict=True):
             if target is not None:
-                operation = convert_assignment(target, value, expression.type, return_type)
+                component_type = target.type if typed_by_target else return_type
+                operation = convert_assignment(target, value, expression.type, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
 
@@ -748,6 +831,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if expression.call_salt:
                 call_salt = get(expression.call_salt)
                 message_call.call_salt = call_salt
+            if expression.default_return_value is not None:
+                message_call.call_default = get(expression.default_return_value)
+            message_call.skip_contract_check = expression.skip_contract_check
             self._result.append(message_call)
             set_val(expression, val)
 
@@ -777,6 +863,14 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 left = UserDefinedType(left)
             t = ArrayType(left, int(right.value))
             set_val(expression, t)
+            return
+        if isinstance(left, TupleVariable) and isinstance(right, Constant):
+            # Vyper indexes the tuple a call returns: `self.f()[0]`
+            component = TemporaryVariable(self._node)
+            unpack = Unpack(component, left, int(str(right.value)))
+            unpack.set_expression(expression)
+            self._result.append(unpack)
+            set_val(expression, component)
             return
         val = ReferenceVariable(self._node)
 

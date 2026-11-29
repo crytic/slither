@@ -367,7 +367,7 @@ class VyperProgramGenerator:
 
     def declarations(self) -> list[str]:
         lines = [
-            "# pragma version ^0.4.0",
+            "# pragma version >=0.4.0",
             "",
             "flag Role:",
             f"{INDENT}A",

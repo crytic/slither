@@ -244,8 +244,9 @@ class Storage:
             return StructValue(t, fields)
         raise Unsupported(f"cannot copy storage {t} to memory")
 
-    def assign(self, ref: StorageRef, value: Value) -> None:
-        """`ref = value` with Solidity copy semantics."""
+    def assign(self, ref: StorageRef, value: Value, source: Type | None = None) -> None:
+        """`ref = value` with Solidity copy semantics; `source` is the type of the assigned
+        expression, when known (Vyper copies Bytes and String according to its bound)."""
         if isinstance(value, StorageRef):
             if value == ref:
                 return

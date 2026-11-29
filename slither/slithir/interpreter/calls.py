@@ -10,6 +10,7 @@ from slither.core.cfg.try_catch import TryCatchClauseKind
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -31,6 +32,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
 )
 from slither.slithir.interpreter.frame import Frame
+from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.machine import Log, Message
 from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value, copy_memory
 from slither.slithir.operations import (
@@ -49,7 +51,8 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.variables.tuple import TupleVariable
-from slither.slithir.interpreter.types import name_of, type_of
+from slither.slithir.interpreter.types import is_bool, name_of, type_of
+from slither.slithir.interpreter.vyper.entry import validate_argument
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
@@ -218,8 +221,22 @@ def _message_call(
     data: bytes,
 ) -> list[Value]:
     """Send `data` (and the value of `ir`) to `destination` and decode what `ir` returns."""
+    if interp.vyper and isinstance(ir, HighLevelCall):
+        return _vyper_message_call(interp, frame, ir, destination, data)
     if interp.world.code_at(destination) is None:
         raise Revert(b"", "call to an account without code")
+    output = _returned_data(interp, frame, ir, destination, data)
+    return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
+
+
+def _returned_data(
+    interp: "Interpreter",
+    frame: Frame,
+    ir: HighLevelCall | InternalDynamicCall,
+    destination: int,
+    data: bytes,
+) -> bytes:
+    """The data the call returns; a failed call reverts (or is caught by try)."""
     value = _value_of(interp, frame, ir.call_value)
     message = Message(frame.instance.address, value, data, frame.message.origin)
     success, output = interp.message_call(message, destination)
@@ -227,7 +244,29 @@ def _message_call(
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
         raise Revert(output, "callee reverted")
-    return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
+    return output
+
+
+def _vyper_message_call(
+    interp: "Interpreter", frame: Frame, ir: HighLevelCall, destination: int, data: bytes
+) -> list[Value]:
+    """Vyper checks that the callee has code before a call that returns nothing (unless
+    `skip_contract_check`); a call that returns a value checks the size of the returned data
+    instead. With `default_return_value`, a call that returns no data has that value (after the
+    code check, unless skipped). Returned values are checked like calldata."""
+    types = _return_types(ir)
+    has_code = interp.world.code_at(destination) is not None
+    if not types and not has_code and not ir.skip_contract_check:
+        raise Revert(b"", "call to an account without code")
+    output = _returned_data(interp, frame, ir, destination, data)
+    if ir.call_default is not None and not output:
+        if not has_code and not ir.skip_contract_check:
+            raise Revert(b"", "call to an account without code")
+        return [coerce(interp.read(frame, ir.call_default), types[0])]
+    results = abi_decode(output, types)
+    for result, t in zip(results, types, strict=False):
+        validate_argument(result, t)
+    return results
 
 
 def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -269,10 +308,37 @@ def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             frame.message.origin,
         )
         success, output = interp.message_call(message, destination)
-    if isinstance(ir.lvalue, TupleVariable):
+    if interp.vyper:
+        _vyper_raw_call_results(interp, frame, ir, success, output)
+    elif isinstance(ir.lvalue, TupleVariable):
         interp.write(frame, ir.lvalue, (success, BytesValue(output)))
     elif ir.lvalue is not None:
         interp.write(frame, ir.lvalue, success)
+
+
+def _vyper_raw_call_results(
+    interp: "Interpreter", frame: Frame, ir: LowLevelCall, success: bool, output: bytes
+) -> None:
+    """The value of Vyper's raw_call: (success, data), success alone, or the data alone (the
+    call then reverts on failure, with the returned data). The data is at most max_outsize
+    bytes, the bound of its type."""
+    lvalue = ir.lvalue
+    if isinstance(lvalue, TupleVariable):
+        types = lvalue.type
+        bound = _bytes_bound(types[1]) if isinstance(types, list) and len(types) == 2 else None
+        interp.write(frame, lvalue, (success, BytesValue(output[:bound])))
+        return
+    if lvalue is not None and isinstance(lvalue.type, Type) and is_bool(lvalue.type):
+        interp.write(frame, lvalue, success)
+        return
+    if not success:
+        raise Revert(output, "raw_call failed")
+    if lvalue is not None:
+        interp.write(frame, lvalue, BytesValue(output[: _bytes_bound(lvalue.type)]))
+
+
+def _bytes_bound(t: object) -> int | None:
+    return t.max_length if isinstance(t, ElementaryType) else None
 
 
 def _send(interp: "Interpreter", frame: Frame, ir: Operation) -> None:

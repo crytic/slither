@@ -1,7 +1,9 @@
 """Explicit and implicit Solidity type conversions on interpreter values."""
 
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
-from slither.slithir.interpreter.errors import Panic, PanicCodes, Unsupported
+from slither.slithir.interpreter.errors import Panic, PanicCodes, Revert, Unsupported
 from slither.slithir.interpreter.integers import wrap
 from slither.slithir.interpreter.types import (
     bytes_n,
@@ -15,7 +17,7 @@ from slither.slithir.interpreter.types import (
     is_string,
     unalias,
 )
-from slither.slithir.interpreter.values import BytesValue, StorageRef, Value
+from slither.slithir.interpreter.values import ArrayValue, BytesValue, StorageRef, Value
 
 ADDRESS_MASK = (1 << 160) - 1
 
@@ -92,5 +94,17 @@ def coerce(value: Value, target: Type | None) -> Value:
     if bytes_n(target) is not None and (is_number or isinstance(value, bytes | BytesValue)):
         return convert(value, target)
     if is_dynamic_bytes(target) and isinstance(value, bytes):
-        return BytesValue(value, is_string(target))
+        value = BytesValue(value, is_string(target))
+    _check_bound(value, target)
     return value
+
+
+def _check_bound(value: Value, target: Type) -> None:
+    """Vyper checks at runtime that a value of an unbounded type (`DynArray[T, ...]` and
+    `Bytes[...]` of interfaces) fits the bound of the variable that receives it."""
+    if isinstance(target, BoundedArrayType) and isinstance(value, ArrayValue):
+        if len(value.items) > target.max_length:
+            raise Revert(b"", f"{len(value.items)} elements exceed the bound of {target}")
+    elif isinstance(target, ElementaryType) and isinstance(value, BytesValue):
+        if target.max_length is not None and len(value.data) > target.max_length:
+            raise Revert(b"", f"{len(value.data)} bytes exceed the bound of {target}")

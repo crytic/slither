@@ -26,11 +26,13 @@ from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,
     Call,
+    EllipsisNode,
     Int,
     Name,
     Subscript,
     Tuple,
     VyType,
+    vy_type_from_json,
 )
 
 if TYPE_CHECKING:
@@ -42,10 +44,11 @@ DECIMAL_TYPE = "fixed168x10"
 _RENAMED_ELEMENTARY = {"decimal": DECIMAL_TYPE, "String": "string", "Bytes": "bytes"}
 
 
-def elementary_type(name: str) -> ElementaryType | None:
+def elementary_type(name: str, max_length: int | None = None) -> ElementaryType | None:
+    """The type named `name`; `max_length` is the bound N of Bytes[N] and String[N]."""
     name = _RENAMED_ELEMENTARY.get(name, name)
     if name in ElementaryTypeName:
-        return ElementaryType(name)
+        return ElementaryType(name, max_length)
     return None
 
 
@@ -82,10 +85,19 @@ def _length_expression(node: ASTNode, module: ContractVyper) -> Expression:
     return parse_expression(node, module.declaration_context())
 
 
+def constant_int(node: ASTNode, module: ContractVyper) -> int:
+    """The value of an integer literal or constant expression, such as a bound."""
+    return _constant_length(_length_expression(node, module), node.src)
+
+
 def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
     base = annotation.value
     if isinstance(base, Name) and base.id in ("String", "Bytes"):
-        return _named_type(base.id, module)
+        name = _RENAMED_ELEMENTARY[base.id]
+        if isinstance(annotation.slice, EllipsisNode):
+            return ElementaryType(name)
+        expression = _length_expression(annotation.slice, module)
+        return ElementaryType(name, _constant_length(expression, annotation.slice.src))
     if isinstance(base, Name) and base.id in ("HashMap", "DynArray"):
         if not isinstance(annotation.slice, Tuple) or len(annotation.slice.elements) != 2:
             raise ParsingError(f"Malformed {base.id} annotation at {annotation.src}")
@@ -98,6 +110,9 @@ def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
 
 
 def _dynamic_array(element_type: Type, bound: ASTNode, module: ContractVyper) -> Type:
+    if isinstance(bound, EllipsisNode):
+        # Interfaces leave the bound of their arguments and results open (Vyper >= 0.5)
+        return ArrayType(element_type, None)
     if isinstance(bound, Int):
         return BoundedArrayType(element_type, bound.value)
     # The bound is lowered once: lowering adds a reference to the constants it reads
@@ -157,6 +172,29 @@ def _tuple_type(elements: list[Type], module: ContractVyper) -> UserDefinedType:
     return UserDefinedType(structure)
 
 
+def tuple_member_types(vy_type: VyType, module: ContractVyper) -> list[Type] | None:
+    """The types of the components of a tuple type inferred by the compiler."""
+    members = vy_type.data.get("member_types")
+    if vy_type.typeclass != "tuple" or not isinstance(members, list):
+        return None
+    types: list[Type] = []
+    for member in members:
+        member_type = vy_type_from_json(member)
+        nested = tuple_member_types(member_type, module)
+        converted = (
+            _tuple_type(nested, module) if nested is not None else type_from_vy(member_type, module)
+        )
+        if converted is None:
+            return None
+        types.append(converted)
+    return types
+
+
+def tuple_value_type(member_types: list[Type], module: ContractVyper) -> UserDefinedType:
+    """The type of a variable holding a tuple (see _tuple_type)."""
+    return _tuple_type(member_types, module)
+
+
 def is_tuple_structure(declaration: object) -> TypeGuard[Structure]:
     return isinstance(declaration, Structure) and declaration.name.startswith("FAKE_TUPLE")
 
@@ -205,7 +243,12 @@ def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     node is not a value (a module, a builtin function, a tuple, ...).
     """
     typeclass = vy_type.typeclass
-    if typeclass in ("integer", "bytes_m", "bytes", "string", "decimal", ""):
+    if typeclass == "" and vy_type.name == "self":
+        # The type of `self` (the contract itself) in an expression, such as `[self]`
+        return ElementaryType("address")
+    if typeclass in ("bytes", "string"):
+        return elementary_type(vy_type.name, vy_type.length)
+    if typeclass in ("integer", "bytes_m", "decimal", ""):
         return elementary_type(vy_type.name)
     if typeclass in ("hashmap", "static_array", "dynamic_array"):
         return _container_type(vy_type, module)

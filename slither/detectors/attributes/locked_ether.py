@@ -70,7 +70,12 @@ class LockedEther(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#contracts-that-lock-ether"
 
     WIKI_TITLE = "Contracts that lock Ether"
-    WIKI_DESCRIPTION = "Contract with a `payable` function, but without a withdrawal capacity."
+    WIKI_DESCRIPTION = """Contract with a `payable` function callable after deployment, but without
+a withdrawal capacity.
+
+A payable constructor alone does not lock ether: it receives ether only from the deployer, in the
+deployment transaction (it is often a gas optimization). Ether forced into a contract
+(`selfdestruct`, block rewards) is not considered."""
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -108,7 +113,11 @@ Every Ether sent to `Locked` will be lost."""
         for contract in self.compilation_unit.contracts_derived:
             if contract.is_signature_only():
                 continue
-            funcs_payable = [function for function in contract.functions if function.payable]
+            funcs_payable = [
+                function
+                for function in contract.functions
+                if function.payable and not function.is_constructor
+            ]
             if funcs_payable:
                 if self.do_no_send_ether(contract):
                     info: DETECTOR_INFO = ["Contract locking ether found:\n"]

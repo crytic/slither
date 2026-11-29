@@ -29,7 +29,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     panic_data,
 )
-from slither.slithir.interpreter.frame import Frame, to_memory_value
+from slither.slithir.interpreter.frame import Frame, StorageLocation, to_memory_value
 from slither.slithir.interpreter.machine import (
     BlockEnv,
     ContractInstance,
@@ -45,6 +45,7 @@ from slither.slithir.interpreter.vyper.entry import (
     entry_points as vyper_entry_points,
     has_lock,
     reentrancy_lock,
+    validate_argument,
 )
 from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
@@ -193,8 +194,12 @@ class Interpreter:
         # A contract without a constructor of its own is deployed without arguments
         own = contract.constructors_declared
         params = own.parameters if own is not None else []
+        types = [type_of(p) for p in params]
         try:
-            args = abi_decode(args_data, [type_of(p) for p in params], self.coder_v1(contract))
+            args = abi_decode(args_data, types, self.coder_v1(contract))
+            if self.vyper:
+                for arg, t in zip(args, types, strict=True):
+                    validate_argument(arg, t)
         except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
@@ -209,7 +214,11 @@ class Interpreter:
         self.steps = 0
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
-        success, output = self.message_call(Message(sender, value, data, sender), to)
+        try:
+            success, output = self.message_call(Message(sender, value, data, sender), to)
+        except RecursionError as error:
+            # Only gas bounds the depth of calls in the EVM, which the interpreter does not model
+            raise Unsupported("calls nested deeper than the interpreter can run") from error
         self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:]))
 
@@ -738,31 +747,39 @@ class Interpreter:
         if var.is_constant:
             return self.constant_of(frame.instance, frame.message, var)
         if var.is_immutable:
-            return frame.instance.immutables.get(var, default_value(type_of(var)))
+            # An immutable read before its assignment holds the zero value, the same one each time
+            return frame.instance.immutables.setdefault(var, default_value(type_of(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))
 
-    def write_state(self, frame: Frame, var: StateVariable, value: Value) -> None:
+    def write_state(
+        self, frame: Frame, var: StateVariable, value: Value, source: Type | None = None
+    ) -> None:
         if var.is_constant:
             self.constants[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
         elif var.is_immutable:
             frame.instance.immutables[var] = coerce(value, type_of(var))
         else:
-            frame.storage.assign(self.state_ref(frame.instance, var), value)
+            frame.storage.assign(self.state_ref(frame.instance, var), value, source)
 
     def read(self, frame: Frame, var: object) -> Value:
         from slither.slithir.interpreter.operations import read_variable
 
         return read_variable(self, frame, var)
 
-    def write(self, frame: Frame, var: object, value: Value) -> None:
+    def write(self, frame: Frame, var: object, value: Value, source: Type | None = None) -> None:
+        """`var = value`; `source` is the type of the assigned expression, when known."""
         if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
             from slither.slithir.interpreter.ssa import write_version
 
-            write_version(self, frame, var, value)
+            write_version(self, frame, var, value, source)
         elif isinstance(var, ReferenceVariable):
-            frame.location(var).store(value)
+            location = frame.location(var)
+            if isinstance(location, StorageLocation):
+                location.storage.assign(location.ref, value, source)
+            else:
+                location.store(value)
         elif isinstance(var, StateVariable):
-            self.write_state(frame, var, value)
+            self.write_state(frame, var, value, source)
         elif isinstance(var, Variable):
             self.write_local(frame, var, value)
         else:

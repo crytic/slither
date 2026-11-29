@@ -198,8 +198,8 @@ slithir.contract @vyper_lowering {
     @vyper_lowering.xs#3 = slithir.phi(@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
-    %ref.9 = slithir.length @vyper_lowering.xs {points_to = @vyper_lowering.xs} : uint256
-    %17 = slithir.assign %ref.9 : uint256
+    %ref.8 = slithir.length @vyper_lowering.xs {points_to = @vyper_lowering.xs} : uint256
+    %17 = slithir.assign %ref.8 : uint256
     %ref.10 = slithir.length @vyper_lowering.xs {points_to = @vyper_lowering.xs} : uint256
     %18 = slithir.assign %ref.10 : uint256
     %19 = slithir.add %18, 1:uint256 : uint256
@@ -207,8 +207,8 @@ slithir.contract @vyper_lowering {
     %ref.11 = slithir.index @vyper_lowering.xs[%18] {points_to = @vyper_lowering.xs} : uint256
     %ref.11 = slithir.assign %17 {points_to = @vyper_lowering.xs} : uint256
   ssa:
-    %ref.9 = slithir.length @vyper_lowering.xs#3 {points_to = @vyper_lowering.xs#3} : uint256
-    %17 = slithir.assign %ref.9 : uint256
+    %ref.8 = slithir.length @vyper_lowering.xs#3 {points_to = @vyper_lowering.xs#3} : uint256
+    %17 = slithir.assign %ref.8 : uint256
     %ref.10 = slithir.length @vyper_lowering.xs#3 {points_to = @vyper_lowering.xs#4} : uint256
     %18 = slithir.assign %ref.10 : uint256
     %19 = slithir.add %18, 1:uint256 : uint256
