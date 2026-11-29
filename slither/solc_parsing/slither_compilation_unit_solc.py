@@ -478,8 +478,10 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._analyze_content_top_level_function()
 
         self._analyze_top_level_using_for()
+
         self._in_inheritance_order(libraries + others, ContractSolc.analyze_using_for)
 
+        self._lower_control_flow()
         self._parsed = True
 
     def _resolve_inheritance(self, contract_parser: ContractSolc) -> None:
@@ -546,6 +548,17 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                     f"inheritance?): {', '.join(_describe_contracts(waiting))}"
                 )
             pending = waiting
+
+    def _lower_control_flow(self) -> None:
+        """Every declaration is analyzed: the control flow inside expressions (conditionals,
+        short-circuiting operators) becomes branches of the CFGs."""
+        from slither.utils.control_flow_lowering import lower_control_flow
+
+        for contract in self._compilation_unit.contracts:
+            for function in [*contract.functions, *contract.modifiers]:
+                lower_control_flow(function)
+        for function in self._compilation_unit.functions_top_level:
+            lower_control_flow(function)
 
     def analyze_contracts(self) -> None:
         from slither.utils.timing import PhaseTimer

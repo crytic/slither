@@ -272,6 +272,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._nodes_ordered_dominators: list[Node] | None = None
 
         self._counter_nodes = 0
+        # See slither/utils/control_flow_lowering.py
+        self.control_flow_lowered = False
 
         # Memoize parameters:
         # TODO: identify all the memoize parameters and add a way to undo the memoization
@@ -1976,6 +1978,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         propagate_storage_references(self.nodes)
 
     def generate_slithir_and_analyze(self) -> None:
+        from slither.utils.control_flow_lowering import lower_control_flow
+
+        # Conditionals and short-circuiting operators become branches of the CFG first
+        lower_control_flow(self)
         for node in self.nodes:
             node.slithir_generation()
         # The clauses of a try/catch read the result of the TRY node's call

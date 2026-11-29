@@ -152,6 +152,17 @@ Reentrancy in DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/
 	- DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1112-1121)
 	- DAO.transferWithoutReward(address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1091-1095)
 
+Reentrancy in DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#853-937):
+	External calls:
+	- ! isRecipientAllowed(p.recipient) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#881)
+		- totalRewardToken > extraBalance.accumulatedInput() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1159-1163)
+	State variables written after the call(s):
+	- closeProposal(_proposalID) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#882)
+		- p.open = false (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#944)
+	DAOInterface.proposals (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#394) can be used in cross function reentrancies:
+	- DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#853-937)
+	- DAOInterface.proposals (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#394)
+
 Reentrancy in DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#947-1020):
 	External calls:
 	- p.splitData[0].newDAO = createNewDAO(_newCurator) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#974)
@@ -179,15 +190,4 @@ Reentrancy in DAO.getMyReward() (tests/e2e/detectors/test_data/reentrancy-no-eth
 	- DAO.transferFrom(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1098-1109)
 	- DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1112-1121)
 	- DAO.transferWithoutReward(address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1091-1095)
-
-Reentrancy in DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#853-937):
-	External calls:
-	- ! isRecipientAllowed(p.recipient) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#881)
-		- (totalRewardToken > extraBalance.accumulatedInput()) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#1159-1163)
-	State variables written after the call(s):
-	- closeProposal(_proposalID) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#882)
-		- p.open = false (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#944)
-	DAOInterface.proposals (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#394) can be used in cross function reentrancies:
-	- DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#853-937)
-	- DAOInterface.proposals (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/DAO.sol#394)
 

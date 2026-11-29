@@ -20,6 +20,7 @@ slithir.contract @T {
     slithir.var %reason: string memory
     slithir.var %code: uint256 memory
     slithir.var %data: bytes memory
+    slithir.var %ternary_0: uint256
     slithir.ssa_signature(%i#0) -> (%r#0)
   ^bb0 entry_point:
     slithir.br ^bb1
@@ -39,7 +40,12 @@ slithir.contract @T {
   ssa:
     %a#1 = slithir.unpack %tuple.0[0]
     %b#1 = slithir.unpack %tuple.0[1]
-    slithir.br ^bb13
+    slithir.br ^bb14
+  ^bb4 expression:
+    %r = slithir.assign %ternary_0 {rtype = "uint256"}
+  ssa:
+    %r#2 = slithir.assign %ternary_0#1 {rtype = "uint256"}
+    slithir.br ^bb11(%r#2)
   ^bb5 catch_error {clause = error(%reason)}:
     %reason = slithir.catch Error
   ssa:
@@ -52,8 +58,8 @@ slithir.contract @T {
   ssa:
     %0 = slithir.convert %reason#1 to bytes : bytes
     %ref.1 = slithir.length %0 {points_to = %0} : uint256
-    %r#5 = slithir.assign %ref.1 {rtype = "uint256"}
-    slithir.br ^bb11(%r#5)
+    %r#3 = slithir.assign %ref.1 {rtype = "uint256"}
+    slithir.br ^bb11(%r#3)
   ^bb7 catch_error {clause = panic(%code)}:
     %code = slithir.catch Panic
   ssa:
@@ -62,8 +68,8 @@ slithir.contract @T {
   ^bb8 expression:
     %r = slithir.assign %code {rtype = "uint256"}
   ssa:
-    %r#6 = slithir.assign %code#1 {rtype = "uint256"}
-    slithir.br ^bb11(%r#6)
+    %r#4 = slithir.assign %code#1 {rtype = "uint256"}
+    slithir.br ^bb11(%r#4)
   ^bb9 catch_error {clause = any(%data)}:
     %data = slithir.catch any
   ssa:
@@ -74,37 +80,37 @@ slithir.contract @T {
     %r = slithir.assign %ref.2 {rtype = "uint256"}
   ssa:
     %ref.2 = slithir.length %data#1 {points_to = %data#1} : uint256
-    %r#7 = slithir.assign %ref.2 {rtype = "uint256"}
-    slithir.br ^bb11(%r#7)
-  ^bb11(%r#8) end_try:
+    %r#5 = slithir.assign %ref.2 {rtype = "uint256"}
+    slithir.br ^bb11(%r#5)
+  ^bb11(%r#6) end_try:
   ssa:
     slithir.br ^bb12
   ^bb12 expression:
     %r = slithir.add %r, 1:uint256
   ssa:
-    %r#9 = slithir.add %r#8, 1:uint256
-    slithir.br ^bb17
-  ^bb13 if:
-    slithir.condition %b
-  ssa:
-    slithir.cond_br %b#1, ^bb14, ^bb15
-  ^bb14 expression:
-    %r = slithir.assign %a {rtype = "uint256"}
-  ssa:
-    %r#2 = slithir.assign %a#1 {rtype = "uint256"}
-    slithir.br ^bb16(%r#2)
-  ^bb15 expression:
-    %r = slithir.assign 0:uint256 {rtype = "uint256"}
-  ssa:
-    %r#3 = slithir.assign 0:uint256 {rtype = "uint256"}
-    slithir.br ^bb16(%r#3)
-  ^bb16(%r#4) end_if:
-  ssa:
-    slithir.br ^bb11(%r#4)
-  ^bb17 return:
+    %r#7 = slithir.add %r#6, 1:uint256
+    slithir.br ^bb13
+  ^bb13 return:
     slithir.return %r
   ssa:
-    slithir.return %r#9
+    slithir.return %r#7
+  ^bb14 if:
+    slithir.condition %b
+  ssa:
+    slithir.cond_br %b#1, ^bb16, ^bb17
+  ^bb15(%ternary_0#1) end_if:
+  ssa:
+    slithir.br ^bb4
+  ^bb16 expression:
+    %ternary_0 = slithir.assign %a {rtype = "uint256"}
+  ssa:
+    %ternary_0#2 = slithir.assign %a#1 {rtype = "uint256"}
+    slithir.br ^bb15(%ternary_0#2)
+  ^bb17 expression:
+    %ternary_0 = slithir.assign 0:uint256 {rtype = "uint256"}
+  ssa:
+    %ternary_0#3 = slithir.assign 0:uint256 {rtype = "uint256"}
+    slithir.br ^bb15(%ternary_0#3)
   }
   slithir.func external @bare(%i: I) -> (%v: uint256) {
     slithir.var %x: uint256 memory
@@ -277,11 +283,19 @@ slithir.contract @T {
   }
   slithir.func external @ternary(%i: I, %c: bool) -> (%v: uint256) {
     slithir.var %x: uint256 memory
+    slithir.var %ternary_0: uint8
     slithir.ssa_signature(%i#0, %c#0) -> (%v#0)
   ^bb0 entry_point:
-    slithir.br ^bb7
-  ^bb2(%x#1) end_if:
+    slithir.br ^bb8
+  ^bb1 try:
+    %11 = slithir.call.external %i, "g"() {target = func @I.g(), value = %ternary_0} : uint256
   ssa:
+    %11 = slithir.call.external %i#0, "g"() {target = func @I.g(), value = %ternary_0#1} : uint256
+    slithir.br ^bb2, ^bb4
+  ^bb2 catch_normal {clause = success(%x)}:
+    %x = slithir.assign %11
+  ssa:
+    %x#1 = slithir.assign %11
     slithir.br ^bb3
   ^bb3 expression:
     %v = slithir.assign %x {rtype = "uint256"}
@@ -300,35 +314,28 @@ slithir.contract @T {
     slithir.br ^bb6(%v#2)
   ^bb6(%v#3) end_try:
   ssa:
-    slithir.br ^bb12
-  ^bb7 if:
-    slithir.condition %c
-  ssa:
-    slithir.cond_br %c#0, ^bb8, ^bb10
-  ^bb8 try:
-    %11 = slithir.call.external %i, "g"() {target = func @I.g(), value = 1:uint256} : uint256
-  ssa:
-    %11 = slithir.call.external %i#0, "g"() {target = func @I.g(), value = 1:uint256} : uint256
-    slithir.br ^bb9, ^bb4
-  ^bb9 catch_normal {clause = success(%x)}:
-    %x = slithir.assign %11
-  ssa:
-    %x#2 = slithir.assign %11
-    slithir.br ^bb2(%x#2)
-  ^bb10 try:
-    %12 = slithir.call.external %i, "g"() {target = func @I.g(), value = 2:uint256} : uint256
-  ssa:
-    %12 = slithir.call.external %i#0, "g"() {target = func @I.g(), value = 2:uint256} : uint256
-    slithir.br ^bb11, ^bb4
-  ^bb11 catch_normal {clause = success(%x)}:
-    %x = slithir.assign %12
-  ssa:
-    %x#3 = slithir.assign %12
-    slithir.br ^bb2(%x#3)
-  ^bb12 return:
+    slithir.br ^bb7
+  ^bb7 return:
     slithir.return %v
   ssa:
     slithir.return %v#3
+  ^bb8 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb10, ^bb11
+  ^bb9(%ternary_0#1) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb10 expression:
+    %ternary_0 = slithir.assign 1:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_0#2 = slithir.assign 1:uint8 {rtype = "uint8"}
+    slithir.br ^bb9(%ternary_0#2)
+  ^bb11 expression:
+    %ternary_0 = slithir.assign 2:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_0#3 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb9(%ternary_0#3)
   }
   slithir.func external @stateRead(%i: I) -> (%v: uint256) {
     slithir.var %x: uint256 memory
@@ -341,15 +348,15 @@ slithir.contract @T {
     @T.s#3 = slithir.assign 1:uint256 {rtype = "uint256"}
     slithir.br ^bb2
   ^bb2 try:
-    %13 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
+    %12 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
   ssa:
-    %13 = slithir.call.external %i#0, "g"() {target = func @I.g()} : uint256
+    %12 = slithir.call.external %i#0, "g"() {target = func @I.g()} : uint256
     @T.s#4 = slithir.phi_callback(@T.s#1, @T.s#2, @T.s#3, @T.s#5) {nodes = [^bb2], callee = 0, base = @T.s#3}
     slithir.br ^bb3, ^bb5
   ^bb3 catch_normal {clause = success(%x)}:
-    %x = slithir.assign %13
+    %x = slithir.assign %12
   ssa:
-    %x#1 = slithir.assign %13
+    %x#1 = slithir.assign %12
     slithir.br ^bb4
   ^bb4 expression:
     %v = slithir.assign %x {rtype = "uint256"}

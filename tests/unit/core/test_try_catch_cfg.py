@@ -139,17 +139,21 @@ def test_all_clauses_return(contract) -> None:
 
 
 def test_conditional_in_try_call(contract) -> None:
+    """A conditional in the try call is computed before the one TRY node, which keeps its
+    success and catch clauses"""
     function = _function(contract, "ternary")
-    try_nodes = _nodes(function, NodeType.TRY)
-    assert len(try_nodes) == 2
+    [try_node] = _nodes(function, NodeType.TRY)
     [condition] = _nodes(function, NodeType.IF)
-    assert set(condition.sons) == set(try_nodes)
+    branches = condition.sons
+    assert len(branches) == 2
+    [merge] = _nodes(function, NodeType.ENDIF)
+    for branch in branches:
+        assert [v.name for v in branch.local_variables_written] == ["ternary_0"]
+        assert branch.sons == [merge]
+    assert merge.sons == [try_node]
+    assert "ternary_0" in [v.name for v in try_node.local_variables_read]
     [catch] = _nodes(function, NodeType.CATCH_ERROR)
-    successes = _nodes(function, NodeType.CATCH_NORMAL)
-    assert len(successes) == 2
-    for try_node in try_nodes:
-        assert try_node.sons_try_catch == [catch]
-        assert try_node.son_try_success in successes
-    # Both success entries define x before joining
-    for success in successes:
-        assert [v.name for v in success.local_variables_written] == ["x"]
+    [success] = _nodes(function, NodeType.CATCH_NORMAL)
+    assert try_node.sons_try_catch == [catch]
+    assert try_node.son_try_success is success
+    assert [v.name for v in success.local_variables_written] == ["x"]

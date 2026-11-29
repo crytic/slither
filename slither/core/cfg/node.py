@@ -122,31 +122,33 @@ def node_order_key(node: "Node") -> tuple[str, int]:
     return (node.function.canonical_name, node.node_id)
 
 
-class ShortCircuitGroup:
-    """The nodes that lowering short-circuit operators made out of one source node, so that
-    metrics on the source-level control flow (cyclomatic complexity) count them as that node.
+class ExpressionControlFlow:
+    """The nodes that lowering the control flow inside one statement's expression made: its
+    conditionals (`c ? a : b`) and short-circuiting `&&` and `||` become branches, and the
+    operands evaluated before them nodes of their own. The statement's node, when it remains,
+    belongs to it too. Metrics on the source-level control flow (cyclomatic complexity) count
+    these nodes as the statement.
 
-    The group's edges to other nodes stand for the source node's edges, except that a split
-    can add or merge some: `offset` corrects their number.
+    The edges from these nodes to other nodes stand for the statement's edges, except that the
+    lowering can add or merge some: `offset` corrects their number.
     """
 
     def __init__(self) -> None:
         self.offset = 0
 
-    @staticmethod
-    def exits(group: "ShortCircuitGroup", nodes: Iterable["Node"]) -> int:
-        """The number of edges from the group's nodes to other nodes"""
+    def exits(self, nodes: Iterable["Node"]) -> int:
+        """The number of edges from the lowered nodes to other nodes"""
         return sum(
             1
             for node in nodes
-            if node.short_circuit_group is group
+            if node.expression_control_flow is self
             for son in node.sons
-            if son.short_circuit_group is not group
+            if son.expression_control_flow is not self
         )
 
     def sons(self, nodes: Iterable["Node"]) -> int:
-        """The number of successors of the source node"""
-        return ShortCircuitGroup.exits(self, nodes) + self.offset
+        """The number of successors of the statement"""
+        return self.exits(nodes) + self.offset
 
 
 class Node(SourceMapping):
@@ -164,7 +166,7 @@ class Node(SourceMapping):
     ) -> None:
         super().__init__()
         self._node_type = node_type
-        self._short_circuit_group: ShortCircuitGroup | None = None
+        self._expression_control_flow: ExpressionControlFlow | None = None
 
         # TODO: rename to explicit CFG
         self._sons: list[Node] = []
@@ -264,13 +266,14 @@ class Node(SourceMapping):
         self._node_type = new_type
 
     @property
-    def short_circuit_group(self) -> ShortCircuitGroup | None:
-        """The source node this node was lowered from with short-circuit operators, if any"""
-        return self._short_circuit_group
+    def expression_control_flow(self) -> ExpressionControlFlow | None:
+        """The statement whose expression's control flow this node was lowered from, if any
+        (see slither/utils/control_flow_lowering.py)"""
+        return self._expression_control_flow
 
-    @short_circuit_group.setter
-    def short_circuit_group(self, group: ShortCircuitGroup | None) -> None:
-        self._short_circuit_group = group
+    @expression_control_flow.setter
+    def expression_control_flow(self, origin: ExpressionControlFlow | None) -> None:
+        self._expression_control_flow = origin
 
     @property
     def will_return(self) -> bool:

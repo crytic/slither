@@ -193,6 +193,14 @@ IRs:
 TMP_54(bytes32) = SOLIDITY_CALL codehash(address)(msg.sender)
 hsh(bytes32) := TMP_54(bytes32)"];
 18->21;
+19[label="Node Type: NEW VARIABLE 19
+
+EXPRESSION:
+z = ternary_0
+
+IRs:
+z(int128) := ternary_0(int128)"];
+19->20;
 20[label="Node Type: RETURN 20
 
 EXPRESSION:
@@ -217,26 +225,26 @@ a > 2
 IRs:
 TMP_64(bool) = a > 2
 CONDITION TMP_64"];
-21->22[label="True"];
-21->23[label="False"];
-22[label="Node Type: EXPRESSION 22
-
-EXPRESSION:
-z = s
-
-IRs:
-z(int128) := s(int128)"];
-22->24;
+21->23[label="True"];
+21->24[label="False"];
+22[label="Node Type: END_IF 22
+"];
+22->19;
 23[label="Node Type: EXPRESSION 23
 
 EXPRESSION:
-z = - s
+ternary_0 = s
+
+IRs:
+ternary_0(int128) := s(int128)"];
+23->22;
+24[label="Node Type: EXPRESSION 24
+
+EXPRESSION:
+ternary_0 = - s
 
 IRs:
 TMP_65(int128) = 0 (c)- s
-z(int128) := TMP_65(int128)"];
-23->24;
-24[label="Node Type: END_IF 24
-"];
-24->20;
+ternary_0(int128) := TMP_65(int128)"];
+24->22;
 }
