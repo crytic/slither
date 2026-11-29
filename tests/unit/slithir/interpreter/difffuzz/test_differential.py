@@ -20,8 +20,8 @@ SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
 TEST_DATA = Path(__file__).resolve().parent.parent / "test_data"
 
 
-# The legacy code generator evaluates binary operands right to left, SlithIR and via-IR left to
-# right; via-IR exists from 0.8.13, so older versions are compared against legacy bytecode.
+# SlithIR follows the pipeline of the unit; via-IR exists from 0.8.13, so older versions are
+# compared against legacy bytecode.
 @pytest.mark.parametrize("version", ["0.8.28", "0.7.6", "0.6.12"])
 @pytest.mark.parametrize("seed", range(SEEDS))
 def test_generated_program_matches_evm(seed: int, version: str, solc_binary_path) -> None:
@@ -130,25 +130,73 @@ def test_ssa_control_flow_is_well_formed(name: str, solc_binary_path) -> None:
 _XFAIL = re.compile(r"^(?://|#) xfail: (.+)$", re.MULTILINE)
 
 
-def _divergence(path: Path) -> object:
-    xfail = _XFAIL.search(path.read_text())
-    if xfail is None:
-        return pytest.param(path, id=path.name)
-    mark = pytest.mark.xfail(strict=True, reason=xfail.group(1))
-    return pytest.param(path, id=path.name, marks=mark)
+def _divergences() -> list[object]:
+    """Each Solidity program in both solc pipelines, each Vyper program once."""
+    params: list[object] = []
+    for path in sorted((TEST_DATA / "divergences").glob("*.[sv][oy]*")):
+        xfail = _XFAIL.search(path.read_text())
+        marks = [pytest.mark.xfail(strict=True, reason=xfail.group(1))] if xfail else []
+        pipelines = [True] if path.suffix == ".vy" else [True, False]
+        for via_ir in pipelines:
+            name = path.name if path.suffix == ".vy" else f"{path.name}-{_pipeline(via_ir)}"
+            params.append(pytest.param(path, via_ir, id=name, marks=marks))
+    return params
+
+
+def _pipeline(via_ir: bool) -> str:
+    return "via-ir" if via_ir else "legacy"
 
 
 # Programs on which the interpreter once disagreed with the EVM, one per root cause
-@pytest.mark.parametrize(
-    "path",
-    [_divergence(p) for p in sorted((TEST_DATA / "divergences").glob("*.[sv][oy]*"))],
-)
+@pytest.mark.parametrize(("path", "via_ir"), _divergences())
 @pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
-def test_divergence_matches_evm(path: Path, ssa: bool, solc_binary_path) -> None:
+def test_divergence_matches_evm(path: Path, via_ir: bool, ssa: bool, solc_binary_path) -> None:
     version = "vyper" if path.suffix == ".vy" else "0.8.28"
     if path.suffix == ".sol":
         solc_binary_path(version)
-    reports = run_file(path, version, seed=3, transactions=40, via_ir=True, ssa=ssa)
+    reports = run_file(path, version, seed=3, transactions=40, via_ir=via_ir, ssa=ssa)
+    assert reports, path
+    for report in reports:
+        assert report.status == "ok", report
+
+
+EVALUATION_ORDER = TEST_DATA / "evaluation_order"
+_LEGACY_ONLY = [("0.8.28", False), ("0.6.12", False), ("0.4.26", False)]
+# Probes of what solc's pipelines do differently (see slither/visitors/slithir/evaluation_order.py
+# and Interpreter.construct, restart_body): each public function runs once, against the bytecode
+# of each pipeline. codegen_internals.sol (inline assembly) and libraries.sol (linked libraries)
+# are probes of the EVM only.
+_EVALUATION_ORDER_CASES = [
+    *[
+        (name, version, via_ir)
+        for name in ("expressions.sol", "modifiers.sol", "state_initialization.sol", "deletes.sol")
+        for version, via_ir in [("0.8.28", True), *_LEGACY_ONLY]
+    ],
+    *[
+        (name, "0.8.28", via_ir)
+        for name in ("expressions_0_8.sol", "user_operators.sol")
+        for via_ir in (True, False)
+    ],
+    ("allocation.sol", "0.8.28", True),
+    # solc 0.8.37 fixed `delete` of a bytes element in legacy code
+    ("deletes.sol", "0.8.39", False),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "via_ir"),
+    [
+        pytest.param(*case, id=f"{case[0]}-{case[1]}-{_pipeline(case[2])}")
+        for case in _EVALUATION_ORDER_CASES
+    ],
+)
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_evaluation_order_matches_evm(
+    name: str, version: str, via_ir: bool, ssa: bool, solc_binary_path
+) -> None:
+    solc_binary_path(version)
+    path = EVALUATION_ORDER / name
+    reports = run_file(path, version, 1, 3, via_ir=via_ir, ssa=ssa, every=True)
     assert reports, path
     for report in reports:
         assert report.status == "ok", report
