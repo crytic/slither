@@ -8,6 +8,7 @@ solc's referencedDeclaration, through their source locations.
 """
 
 import shutil
+from typing import Any
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,7 @@ def _solc_references(crytic_compile: CryticCompile) -> dict[Location, Location]:
     for unit in crytic_compile.compilation_units.values():
         for source_unit in unit.source_units.values():
             files[int(source_unit.ast["src"].split(":")[2])] = source_unit.filename.absolute
-            stack = [source_unit.ast]
+            stack: list[Any] = [source_unit.ast]
             while stack:
                 node = stack.pop()
                 if isinstance(node, list):
@@ -79,7 +80,9 @@ def _contains(outer: Location, inner: Location) -> bool:
 
 def _slither_bindings(slither: Slither) -> dict[Location, Location]:
     bindings = {}
-    functions = [f for c in slither.contracts for f in c.functions_and_modifiers_declared]
+    functions: list[Function] = [
+        f for c in slither.contracts for f in c.functions_and_modifiers_declared
+    ]
     functions += [f for unit in slither.compilation_units for f in unit.functions_top_level]
     for function in functions:
         for node in function.nodes:
@@ -126,6 +129,7 @@ def test_identifiers_bind_to_solc_declarations(
             paths.append(Path(name))
     version = "0.8.24" if case.name == "pr3166" else "0.8.33"
     slither = _slither(paths, solc_binary_path(version))
+    assert slither.crytic_compile is not None
     expected = _solc_references(slither.crytic_compile)
     bound = _slither_bindings(slither)
     assert bound
