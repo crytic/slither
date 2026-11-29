@@ -14,6 +14,7 @@ revert.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import (
     ANY_PATH,
@@ -99,6 +100,9 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.variables.constant import Constant
+
+if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
 
 _GAS_STIPEND = 2300
 # Summaries computed at once (calls and modifier bodies nested in each other); deeper
@@ -196,7 +200,6 @@ class EffectSummaries:
 
     def __init__(self) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
-        self._slot_constants: dict[StateVariable, bool] = {}
         self._relative: dict[Node, RelativeUpdates] = {}
 
     # region InterproceduralAnalysis
@@ -262,14 +265,7 @@ class EffectSummaries:
             return False
         if not variable.is_constant:
             return True
-        if variable not in self._slot_constants:
-            unit = variable.contract.compilation_unit
-            self._slot_constants[variable] = any(
-                variable in node.state_variables_written
-                for function in unit.functions_and_modifiers
-                for node in function.nodes
-            )
-        return self._slot_constants[variable]
+        return variable in _written_constants(variable.contract.compilation_unit)
 
     def _compute(self, function: Function, entry: EffectEntry) -> EffectState:
         facts = dict(entry.facts)
@@ -353,9 +349,66 @@ def compiler_locks(function: Function) -> list[AccessPath]:
     ]
 
 
+def _self_call_target(ir: Operation) -> Function | None:
+    """The function of a call to this contract's own code (`this.f()`), which runs no other
+    contract's code; None for other operations."""
+    if not isinstance(ir, HighLevelCall):
+        return None
+    destination, target = ir.destination, ir.function
+    if not (isinstance(destination, SolidityVariable) and destination.name == "this"):
+        return None
+    if isinstance(target, Function) and target.entry_point is not None:
+        return target
+    return None
+
+
+def _is_self_call(ir: Operation) -> bool:
+    return _self_call_target(ir) is not None
+
+
+def _self_call_closure(function: Function) -> list[Function]:
+    """function and the functions it runs through calls to this, transitively."""
+    functions: list[Function] = [function]
+    for current in functions:
+        for ir in current.all_slithir_operations():
+            target = _self_call_target(ir)
+            if target is not None and target not in functions:
+                functions.append(target)
+    return functions
+
+
+_WRITTEN_CONSTANTS_KEY = "ReentrancyWrittenConstants"
+
+
+@dataclass(frozen=True)
+class _WrittenConstants:
+    variables: frozenset[StateVariable]
+
+
+def _written_constants(unit: "SlitherCompilationUnit") -> frozenset[StateVariable]:
+    """Constants that inline assembly stores to (slot names), computed once per unit."""
+    cached = unit.context.get(_WRITTEN_CONSTANTS_KEY)
+    if isinstance(cached, _WrittenConstants):
+        return cached.variables
+    written = frozenset(
+        variable
+        for function in unit.functions_and_modifiers
+        for node in function.nodes
+        for variable in node.state_variables_written
+        if variable.is_constant
+    )
+    unit.context[_WRITTEN_CONSTANTS_KEY] = _WrittenConstants(written)
+    return written
+
+
 def conservative_summary(function: Function, facts: Facts) -> EffectState:
-    """Summary of a recursive callee: every access may happen before and after every call."""
-    nodes = function.all_nodes()
+    """Summary of a recursive callee: every access may happen before and after every call.
+
+    The code run through calls to this is part of the callee: those calls are not external.
+    """
+    functions = _self_call_closure(function)
+    nodes = [n for f in functions for n in f.all_nodes()]
+    operations = [ir for f in functions for ir in f.all_slithir_operations()]
     reads = frozenset(
         Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in n.state_variables_read
     )
@@ -368,12 +421,12 @@ def conservative_summary(function: Function, facts: Facts) -> EffectState:
     for access in writes:
         state.facts = kill_facts(state.facts, access.path)
     events = frozenset(
-        EventAccess(ir, (ir.node,))
-        for ir in function.all_slithir_operations()
-        if isinstance(ir, EventCall)
+        EventAccess(ir, (ir.node,)) for ir in operations if isinstance(ir, EventCall)
     )
     state.add_accesses(reads, frozenset())
-    for ir in function.all_slithir_operations():
+    for ir in operations:
+        if _is_self_call(ir):
+            continue
         flags = classify_call(ir)
         if flags is not None:
             state.add_call((ir,), flags, frozenset())
@@ -473,7 +526,7 @@ class NodeTransfer:
         dependencies: frozenset[AccessPath] = frozenset()
         for variable in ir.read:
             dependencies |= storage_dependencies(self.value(variable))
-            dependencies |= self.paths(variable)
+            dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
 
     def _missed_writes(self) -> None:
@@ -518,7 +571,11 @@ class NodeTransfer:
         path = next(iter(paths))
         if path.steps and path.steps[-1] is LENGTH:
             return self.state.facts.get(path, STORED_LENGTH)
-        return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
+        if path in self.state.facts:
+            return self.state.facts[path]
+        if path in self.state.stores:
+            return self.state.stores[path]
+        return Stored(path, frozenset(self.state.active))
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -561,11 +618,14 @@ class NodeTransfer:
             return
         for path in paths:
             self.state.facts = kill_facts(self.state.facts, path)
+            self.state.kill_store(path)
             self.written_roots.add(path.root)
         if len(paths) == 1:
             path = next(iter(paths))
             if path.is_precise and isinstance(value, (Const, Sym)):
                 self.state.facts[path] = value
+            elif path.is_precise and not _reads_storage(value):
+                self.state.stores[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
         self.state.add_accesses(accesses, frozenset())
 
@@ -588,7 +648,7 @@ class NodeTransfer:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
             self.internal_call(ir, ir.function, self.frame)
-        elif isinstance(ir, HighLevelCall) and self._is_self_call(ir):
+        elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
             self.internal_call(ir, ir.function, replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
@@ -597,16 +657,6 @@ class NodeTransfer:
             self.state.add_accesses(frozenset(), frozenset({EventAccess(ir, (self.node,))}))
         else:
             self.simple(ir)
-
-    @staticmethod
-    def _is_self_call(ir: HighLevelCall) -> bool:
-        destination = ir.destination
-        return (
-            isinstance(destination, SolidityVariable)
-            and destination.name == "this"
-            and isinstance(ir.function, Function)
-            and ir.function.entry_point is not None
-        )
 
     def reference(self, ir: Index | Member | Length) -> None:
         if isinstance(ir, Index):
@@ -698,14 +748,19 @@ class NodeTransfer:
 
     def remote_accesses(self, ir: HighLevelCall) -> None:
         """Storage of another contract of the codebase read or written by the call, when the
-        destination runs that contract's code: a getter, or a function analyzed from scratch."""
+        destination runs that contract's code: a getter, or a function analyzed from scratch.
+
+        Only the reads of getters and views are the caller's: they return the stored value."""
         instance = self.value(ir.destination)
         target = ir.function
         if isinstance(target, StateVariable):
             accesses = [Access(state_path(target), (self.node,), AccessKind.READ)]
         elif isinstance(target, Function) and target.entry_point is not None:
             summary = self.summaries.remote_summary(target)
-            accesses = [a.prefixed(self.node) for a in summary.reads | summary.writes]
+            # A state-changing function's reads are checks of its own consistency; the caller
+            # observes the storage it reads through views and getters
+            observed = summary.reads if target.view or target.pure else frozenset()
+            accesses = [a.prefixed(self.node) for a in observed | summary.writes]
         else:
             return
         remote = frozenset(
@@ -792,3 +847,9 @@ def _compound_kind(ir: Binary) -> AccessKind:
 
 def _raw_slot(name: str, slot: SymValue) -> AccessPath:
     return AccessPath(SlotRoot(key_of(slot), transient=name.startswith("t")))
+
+
+def _reads_storage(value: SymValue) -> bool:
+    """Whether value was computed from storage: a later load of a slot it is written to keeps
+    the stored value, so that a copy of the slot is still recognized (`x = s; ...; x == s`)"""
+    return bool(storage_dependencies(value)) or isinstance(value, Unchanged)

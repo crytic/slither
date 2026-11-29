@@ -2,8 +2,8 @@
 
 Both report the state inconsistencies found by slither.analyses.reentrancy:
 a storage slot read before an external call and written after it, while a
-reentrant call can access it, and a slot read before and after the call to
-compute a payment while a reentrant call can write it.
+reentrant call can access it. reentrancy-eth also reports a slot read before and
+after the call to compute a payment while a reentrant call can write it.
 """
 
 from slither.analyses.reentrancy.effects import classify_call
@@ -49,7 +49,8 @@ class StaleStateFindings:
                 self.calls.add(hazard.call_id)
                 self.eth_calls |= eth
         for read, writers in hazard.destructive_reads.items():
-            if _feeds_eth(read) is sends_eth:
+            # A destructive read is a hazard when it computes a payment: an ether transfer
+            if sends_eth and _feeds_eth(read):
                 self.reads.setdefault(read, set()).update(writers)
                 self.calls.add(hazard.call_id)
                 if hazard.info.flags.sends_eth:
