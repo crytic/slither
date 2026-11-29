@@ -28,6 +28,7 @@ the state variables keep the versions they had before the try call, so a catch
 clause counts as a definition of the state variables the try call defines.
 """
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 
 from slither.core.cfg.node import Node, NodeType
@@ -87,6 +88,13 @@ def _flatten(values: Iterable[object]) -> Iterator[object]:
             yield from _flatten(value)
         else:
             yield value
+
+
+def _enqueue(worklist: deque[Node], queued: set[Node], nodes: Iterable[Node]) -> None:
+    for node in nodes:
+        if node not in queued:
+            queued.add(node)
+            worklist.append(node)
 
 
 def _dedup(nodes: Iterable[Node]) -> list[Node]:
@@ -428,9 +436,11 @@ class SSABuilder:
         graph = self._graph
         alias_in: dict[Node, AliasState] = {}
         alias_out: dict[Node, AliasState] = {}
-        worklist = list(graph.order)
+        worklist = deque(graph.order)
+        queued = set(worklist)
         while worklist:
-            node = worklist.pop(0)
+            node = worklist.popleft()
+            queued.discard(node)
             preds = [alias_out[p] for p in graph.preds[node] if p in alias_out]
             state = self._merge_aliases([self._initial_aliases(node), *preds])
             alias_in[node] = state
@@ -439,7 +449,7 @@ class SSABuilder:
                 self._alias_transfer(ir, out)
             if alias_out.get(node) != out:
                 alias_out[node] = out
-                worklist += [s for s in graph.succs[node] if s not in worklist]
+                _enqueue(worklist, queued, graph.succs[node])
         for node in graph.order:
             self._events[node] = self._node_events(node, dict(alias_in[node]))
 
@@ -463,19 +473,21 @@ class SSABuilder:
         killed: dict[Node, set[Family]] = {}
         for node in graph.order:
             upward[node], killed[node] = self._local_liveness(node)
-        live_out: dict[Node, set[Family]] = {node: set() for node in graph.order}
+        live_out: dict[Node, set[Family]] = {}
         self._live_in = {node: set(upward[node]) for node in graph.order}
-        changed = True
-        while changed:
-            changed = False
-            for node in reversed(graph.order):
-                out: set[Family] = set()
-                for son in graph.succs[node]:
-                    out |= self._live_in[son]
-                live = upward[node] | (out - killed[node])
-                if out != live_out[node] or live != self._live_in[node]:
-                    live_out[node], self._live_in[node] = out, live
-                    changed = True
+        worklist = deque(reversed(graph.order))
+        queued = set(worklist)
+        while worklist:
+            node = worklist.popleft()
+            queued.discard(node)
+            out: set[Family] = set()
+            for son in graph.succs[node]:
+                out |= self._live_in[son]
+            live_out[node] = out
+            live = upward[node] | (out - killed[node])
+            if live != self._live_in[node]:
+                self._live_in[node] = live
+                _enqueue(worklist, queued, graph.preds[node])
         for node in graph.order:
             self._record_live_after_calls(node, set(live_out[node]))
 
