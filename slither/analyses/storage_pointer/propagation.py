@@ -6,7 +6,7 @@ may refer to is flow-sensitive: `p = a; p.x = 1; p = b;` gives the two versions 
 different targets. The solver propagates sparsely along def-use chains (a worklist of
 the operations reading a changed variable).
 
-Sources of storage references:
+Sources of references:
 - a state variable: its own path (constants and immutables are not storage);
 - `x[k]`, `x.f`, `x.length` of a reference: the paths of x extended by the step;
 - a storage parameter at entry: `ParamRoot`, which callers substitute;
@@ -15,6 +15,10 @@ Sources of storage references:
 - a constant slot (see below) is also each state variable the layout stores there;
 - an internal or library call: the callee's summary, its parameters bound to the
   arguments (`domain.substitute`);
+- memory: a parameter's argument (`ParamRoot`), else an allocation site (`AllocRoot`):
+  a declaration without value, `new`, a literal, a copy of storage or calldata into a
+  memory variable, decoded or encoded data, the memory a DELEGATECALL returns; assigning
+  memory to a memory variable aliases it (Vyper always copies);
 - a conversion between reference types (`string(b)` of a storage `bytes b`): the same
   storage;
 - inline assembly `x.slot := v`, which SlithIR lowers to `x = v`: slot `v` when v is a
@@ -33,6 +37,9 @@ from collections import deque
 from collections.abc import Mapping
 
 from slither.analyses.access_path import (
+    ANY_ROOT,
+    AllocRoot,
+    ParamRoot,
     CALLER,
     LENGTH,
     AccessPath,
@@ -90,7 +97,6 @@ from slither.slithir.operations import (
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
-    ReferenceVariable,
     StateIRVariable,
     TemporaryVariable,
     TupleVariable,
@@ -114,11 +120,38 @@ def is_storage_pointer(variable: object) -> bool:
     return isinstance(variable, LocalVariable) and variable.is_storage
 
 
+def is_memory_reference(variable: object) -> bool:
+    """A local variable or parameter of a reference type in memory or calldata."""
+    if not isinstance(variable, LocalVariable) or variable.is_storage:
+        return False
+    return variable.location != "reference_to_storage" and is_reference_type(variable.type)
+
+
 def holds_pointer(variable: object) -> bool:
-    """Assigning to these variables changes what they refer to rather than writing storage."""
-    if is_storage_pointer(variable):
+    """Assigning to these variables changes what they refer to rather than writing through."""
+    if is_storage_pointer(variable) or is_memory_reference(variable):
         return True
     return isinstance(variable, TemporaryVariable) and is_reference_type(variable.type)
+
+
+def is_memory_path(path: AccessPath, function: Function) -> bool:
+    """The path denotes memory (an allocation, or a memory parameter of function)."""
+    root = path.root
+    if isinstance(root, AllocRoot):
+        return True
+    if isinstance(root, ParamRoot) and root.function is function:
+        parameter = function.parameters[root.index]
+        return is_memory_reference(parameter) and parameter.location != "calldata"
+    return False
+
+
+def _copies_arguments(callee: Function) -> bool:
+    """A public library function, called by DELEGATECALL: memory crosses it ABI-encoded."""
+    return callee.visibility in ("public", "external")
+
+
+def allocation(site: object, label: str) -> PathSet:
+    return frozenset({AccessPath(AllocRoot(site, label))})
 
 
 def folded_constant(variable: StateVariable) -> int | None:
@@ -191,7 +224,7 @@ class PointsToSolver:
             if index is None:
                 continue
             self._seeded.add(version)
-            if version.is_storage:
+            if version.is_storage or is_memory_reference(version):
                 self.points_to[version] = frozenset({param_path(self.function, index)})
             else:
                 self._keys[version] = argument_key(self.function, index)
@@ -213,7 +246,19 @@ class PointsToSolver:
             if index is not None:
                 return frozenset({param_path(self.function, index)})
             return self.slot_paths(UNINITIALIZED_SLOT)
+        if isinstance(variable, LocalIRVariable) and variable.index == 0:
+            return self._initial_memory(variable)
         return EMPTY
+
+    def _initial_memory(self, variable: LocalIRVariable) -> PathSet:
+        """A memory reference before any assignment: its argument, or a zeroed object."""
+        if not is_memory_reference(variable):
+            return EMPTY
+        base = variable.non_ssa_version
+        index = self._parameters.get(base)
+        if index is not None:
+            return frozenset({param_path(self.function, index)})
+        return allocation(base, str(base.name))
 
     def key(self, variable: object) -> Key:
         """Symbolic value of an index."""
@@ -250,6 +295,12 @@ class PointsToSolver:
         ):
             if parameter.is_storage:
                 pointers[index] = self.paths(argument)
+            elif is_memory_reference(parameter):
+                pointers[index] = (
+                    allocation((ir, index), f"{callee.name}:{parameter.name}")
+                    if _copies_arguments(callee)
+                    else self.paths(argument)
+                )
             else:
                 keys[index] = self.key(argument)
         return CallBinding(callee, pointers, keys)
@@ -257,10 +308,26 @@ class PointsToSolver:
     def call_returns(self, ir: StorageCall, callee: Function) -> tuple[PathSet, ...]:
         """Paths each return value of the call may refer to, in this function's terms."""
         if not callee.is_implemented or not callee.nodes:
-            return tuple(ANY if r.is_storage else EMPTY for r in callee.returns)
+            return tuple(ANY if is_reference_type(r.type) else EMPTY for r in callee.returns)
+        if _copies_arguments(callee):
+            return self._decoded_returns(ir, callee)
         summary = self._summaries.get(callee, EMPTY_SUMMARY)
         binding = self.binding(ir, callee)
         return tuple(substitute(paths, binding) for paths in summary.returns)
+
+    def _decoded_returns(self, ir: StorageCall, callee: Function) -> tuple[PathSet, ...]:
+        """The memory a DELEGATECALL returns is decoded into fresh objects."""
+        summary = self._summaries.get(callee, EMPTY_SUMMARY)
+        binding = self.binding(ir, callee)
+        returns: list[PathSet] = []
+        for index, (variable, paths) in enumerate(
+            zip(callee.returns, summary.returns, strict=False)
+        ):
+            if is_memory_reference(variable):
+                returns.append(allocation((ir, index), f"{callee.name}:return{index}"))
+            else:
+                returns.append(substitute(paths, binding))
+        return tuple(returns)
 
     def origin(self, reference: object) -> object:
         """The variable a chain of references was taken from."""
@@ -351,6 +418,8 @@ class PointsToSolver:
             return []
         if isinstance(ir, StorageCall):
             return self._apply_call(ir)
+        if isinstance(lvalue, TupleVariable):
+            return self._allocate_tuple(ir, lvalue)
         if isinstance(ir, Unpack):
             if not holds_pointer(lvalue):
                 return []
@@ -374,6 +443,17 @@ class PointsToSolver:
             slots[index] = joined
         return [lvalue] if changed else []
 
+    def _allocate_tuple(self, ir: OperationWithLValue, lvalue: TupleVariable) -> list[object]:
+        """The values of a tuple decoded or received from outside are fresh memory."""
+        if lvalue in self.tuples or not isinstance(lvalue.type, list):
+            return []
+        self.tuples[lvalue] = {
+            i: allocation((ir, i), f"{ir.node.function.name}:{lvalue}[{i}]")
+            for i, t in enumerate(lvalue.type)
+            if is_reference_type(t)
+        }
+        return [lvalue]
+
     def _transfer(self, ir: OperationWithLValue) -> PathSet | None:
         lvalue = ir.lvalue
         if isinstance(ir, (Index, Member, Length)):
@@ -384,9 +464,11 @@ class PointsToSolver:
         if isinstance(ir, Assignment):
             if is_storage_pointer(lvalue):
                 return self._pointer_source(ir.rvalue)
+            if is_memory_reference(lvalue):
+                return self._memory_source(ir)
             return self.paths(ir.rvalue) if holds_pointer(lvalue) else None
         if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
-            return self._merge(ir) if is_storage_pointer(lvalue) else None
+            return self._merge(ir) if holds_pointer(lvalue) else None
         if isinstance(ir, Delete) and is_storage_pointer(lvalue):
             # delete p.f defines a new version of p, pointing where p did
             return self.paths(self.origin(ir.variable))
@@ -395,7 +477,30 @@ class PointsToSolver:
             return self.paths(ir.variable)
         if isinstance(ir, InternalDynamicCall):
             return self._dynamic_call_returns(ir)
-        return None
+        return self._allocate(ir)
+
+    def _allocate(self, ir: OperationWithLValue) -> PathSet | None:
+        """Any other operation producing a reference creates it: `new`, a literal, an encoded
+        or decoded value, the return data of an external call."""
+        lvalue = ir.lvalue
+        if not is_reference_type(getattr(lvalue, "type", None)) or is_storage_pointer(lvalue):
+            return None
+        if isinstance(ir, (Phi, PhiCallback, Unpack, Delete)):
+            return None
+        return allocation(ir, f"{ir.node.function.name}:{lvalue}")
+
+    def _memory_source(self, ir: Assignment) -> PathSet:
+        """`m = v` for a memory variable m: an alias of memory, a copy of storage or calldata.
+
+        Vyper has no references: its assignments always copy."""
+        source = self.paths(ir.rvalue)
+        copy = allocation(ir, f"{self.function.name}:{ir.lvalue}")
+        if self.function.compilation_unit.is_vyper:
+            return copy
+        aliased = {p for p in source if p.root is ANY_ROOT or is_memory_path(p, self.function)}
+        if aliased == set(source) and source:
+            return source
+        return normalize(aliased | copy)
 
     def _merge(self, ir: Phi) -> PathSet:
         if entry_parameter_index(self.function, ir.node, ir) is not None:
@@ -434,7 +539,7 @@ class PointsToSolver:
     def _dynamic_call_returns(self, ir: InternalDynamicCall) -> PathSet | None:
         """Storage returned through an internal function pointer: unknown."""
         returns = ir.function_type.return_values
-        if len(returns) == 1 and is_storage_pointer(returns[0]):
+        if len(returns) == 1 and is_reference_type(returns[0].type):
             return ANY
         return None
 

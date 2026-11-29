@@ -11,7 +11,7 @@ parameter, and SSA merges.
 
 from collections.abc import Iterable, Mapping
 
-from slither.analyses.access_path import AccessPath, ParamRoot
+from slither.analyses.access_path import AccessPath, AllocRoot, ParamRoot
 from slither.analyses.storage_pointer.domain import (
     ANY,
     EMPTY,
@@ -62,6 +62,11 @@ from slither.slithir.variables import (
 _DEFINITIONS = (Index, Member, Length, Phi, PhiCallback)
 
 
+def _shared(paths: Iterable[AccessPath]) -> PathSet:
+    """Accesses a caller can see: not those to memory the function allocated itself."""
+    return export(p for p in paths if not isinstance(p.root, AllocRoot))
+
+
 class EffectCollector:
     """Reads, writes, calls and summary of a function whose points-to sets are solved."""
 
@@ -84,11 +89,23 @@ class EffectCollector:
                 self._collect_read(node, ir)
                 self._collect_call(info, node, ir)
         info.ssa_calls = self._pair_calls()
-        info.points_to = dict(self._solver.points_to)
+        info.points_to = self._all_points_to()
         info.node_reads = {node: normalize(paths) for node, paths in self._reads.items()}
         info.node_writes = {node: normalize(paths) for node, paths in self._writes.items()}
         info.summary = self._summarize(info)
         return info
+
+    def _all_points_to(self) -> dict[object, PathSet]:
+        """The solved sets, and those of the operands defined by no operation (state
+        variables, parameters and locals at entry)."""
+        points_to = dict(self._solver.points_to)
+        for ir in self._solver.operations:
+            for variable in ir.read:
+                if variable not in points_to and isinstance(variable, Variable):
+                    paths = self._solver.paths(variable)
+                    if paths:
+                        points_to[variable] = paths
+        return points_to
 
     # region Value dependencies
 
@@ -304,11 +321,11 @@ class EffectCollector:
             root: frozenset(indexes) for root, indexes in self._write_dependencies.items()
         }
         return FunctionSummary(
-            self._return_paths(), export(writes), export(reads), write_dependencies
+            self._return_paths(), _shared(writes), _shared(reads), write_dependencies
         )
 
     def _return_paths(self) -> tuple[PathSet, ...]:
-        storage = [is_storage_pointer(variable) for variable in self._function.returns]
+        storage = [is_reference_type(variable.type) for variable in self._function.returns]
         if not any(storage):
             return ()
         result: list[set[AccessPath]] = [set() for _ in storage]

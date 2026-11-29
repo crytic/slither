@@ -9,6 +9,8 @@ Roots:
 - `ParamRoot`: what a reference parameter of a function points to, a placeholder that
   callers replace by the location of their argument (`AccessPath.rebase`);
 - `LocalRoot`: a memory variable of the analysed function (a local, a tuple);
+- `AllocRoot`: the memory objects an allocation site creates (`new`, a struct or array
+  literal, a memory declaration, a copy from storage or calldata, decoded return data);
 - `RemoteRoot`: a state variable of another contract instance, keyed by that instance;
 - `SlotRoot`: a raw `sstore`/`tstore` slot;
 - `GhostRoot`: storage that the compiler manages, such as Vyper's reentrancy lock;
@@ -168,6 +170,19 @@ class LocalRoot:
 
 
 @dataclass(frozen=True)
+class AllocRoot:
+    """Every memory object created at `site`, an operation or a declared variable.
+
+    One site may create several objects (in a loop), so writes through it are weak."""
+
+    site: Hashable
+    label: str = field(compare=False, default="")
+
+    def __str__(self) -> str:
+        return f"alloc({self.label or self.site})"
+
+
+@dataclass(frozen=True)
 class RemoteRoot:
     """`variable` in the storage of the contract instance at address `instance`."""
 
@@ -208,11 +223,11 @@ class AnyRoot(Enum):
 
 ANY_ROOT = AnyRoot.ANY
 
-Root = StateRoot | ParamRoot | LocalRoot | RemoteRoot | SlotRoot | GhostRoot | AnyRoot
+Root = StateRoot | ParamRoot | LocalRoot | AllocRoot | RemoteRoot | SlotRoot | GhostRoot | AnyRoot
 
 
 def _is_precise_root(root: Root) -> bool:
-    if isinstance(root, AnyRoot):
+    if isinstance(root, (AnyRoot, AllocRoot)):
         return False
     if isinstance(root, SlotRoot):
         return isinstance(root.slot, (Const, Sym))
