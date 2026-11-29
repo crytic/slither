@@ -22,15 +22,18 @@ considered, so mutexes, OpenZeppelin's ReentrancyGuard, transient locks and
 state-based guards are proven by analysis rather than recognized by name.
 """
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from slither.analyses.access_path import (
     CALLER,
     OTHER_CALLER,
+    ANY_ROOT,
     AccessPath,
     RemoteRoot,
+    Root,
+    SlotRoot,
     StateRoot,
 )
 from slither.analyses.reentrancy.effects import OUTER, EffectSummaries, Frame
@@ -109,6 +112,103 @@ class Reentry:
             self._writes_cache[path] = any(p.may_alias(path) for p in self._written_paths)
         return self._writes_cache[path]
 
+    def commutes_at(self, path: AccessPath) -> bool:
+        return all(a.kind in _COMMUTING_REENTRANT for a in self.accesses(path))
+
+
+class ReentrySet:
+    """The entry points reentrant at a call, with what the hazards ask of them per path.
+
+    Call sites with the same facts share one set (see ContractReentrancy.closure), so each
+    question is answered once per path instead of once per call site."""
+
+    def __init__(self, reentries: list[Reentry]) -> None:
+        self.reentries = reentries
+        self.changes_state = any(r.changes_state for r in reentries)
+        self._relevant: dict[AccessPath, list[Reentry]] = {}
+        self._noncommuting: dict[AccessPath, bool] = {}
+        self._targets: dict[AccessPath, frozenset[FunctionContract]] = {}
+        self._observers: dict[AccessPath, frozenset[FunctionContract]] = {}
+        self._writers: dict[AccessPath, frozenset[FunctionContract]] = {}
+
+    def __iter__(self) -> Iterator[Reentry]:
+        return iter(self.reentries)
+
+    def __len__(self) -> int:
+        return len(self.reentries)
+
+    def relevant(self, path: AccessPath) -> list[Reentry]:
+        """State-changing reentries accessing the path."""
+        if path not in self._relevant:
+            self._relevant[path] = [
+                r for r in self.reentries if r.changes_state and r.accesses(path)
+            ]
+        return self._relevant[path]
+
+    def noncommuting(self, path: AccessPath) -> bool:
+        """Some state-changing reentry does more at the path than add to a balance."""
+        if path not in self._noncommuting:
+            self._noncommuting[path] = any(not r.commutes_at(path) for r in self.relevant(path))
+        return self._noncommuting[path]
+
+    def targets(self, path: AccessPath) -> frozenset[FunctionContract]:
+        """Reentries changing state, or views, that access the path."""
+        if path not in self._targets:
+            self._targets[path] = frozenset(
+                r.function
+                for r in self.reentries
+                if (r.changes_state or _is_view(r.function)) and r.accesses(path)
+            )
+        return self._targets[path]
+
+    def observers(self, path: AccessPath) -> frozenset[FunctionContract]:
+        """Reentries observing the path without changing state (views, in effect)."""
+        if path not in self._observers:
+            self._observers[path] = frozenset(
+                r.function
+                for r in self.reentries
+                if _observes(r) and (r.changes_state or _is_view(r.function)) and r.accesses(path)
+            )
+        return self._observers[path]
+
+    def writers(self, path: AccessPath) -> frozenset[FunctionContract]:
+        if path not in self._writers:
+            self._writers[path] = frozenset(r.function for r in self.reentries if r.writes(path))
+        return self._writers[path]
+
+    def write(self, path: AccessPath) -> bool:
+        return bool(self.writers(path))
+
+
+class _PathIndex:
+    """Accesses grouped by path, and paths grouped by the roots they may alias: a query
+    compares a path only with the paths whose root may alias its root."""
+
+    def __init__(self, accesses: Iterable[Access]) -> None:
+        self.groups = _by_path(accesses)
+        self._buckets: dict[Hashable, list[AccessPath]] = {}
+        for path in self.groups:
+            self._buckets.setdefault(_root_bucket(path.root), []).append(path)
+
+    def aliasing(self, path: AccessPath) -> list[Access]:
+        if path.root is ANY_ROOT:
+            candidates: Iterable[AccessPath] = self.groups
+        else:
+            candidates = (
+                *self._buckets.get(_root_bucket(path.root), ()),
+                *self._buckets.get(ANY_ROOT, ()),
+            )
+        return [a for p in candidates if p.may_alias(path) for a in self.groups[p]]
+
+
+def _root_bucket(root: Root) -> Hashable:
+    """Roots that may alias share a bucket (see roots_may_alias), the any-root has its own."""
+    if isinstance(root, SlotRoot):
+        return (SlotRoot, root.transient)
+    if isinstance(root, RemoteRoot):
+        return (RemoteRoot, root.variable)
+    return root
+
 
 @dataclass
 class CallSiteHazards:
@@ -142,7 +242,11 @@ class CallSiteHazards:
 
 def state_variable_of(access: Access, contract: Contract) -> StateVariable | None:
     """The state variable of contract that the access is to, if it is to one."""
-    root = access.path.root
+    return state_variable_of_root(access.path.root, contract)
+
+
+def state_variable_of_root(root: Root, contract: Contract) -> StateVariable | None:
+    """The state variable of contract that root is, if it is one."""
     if not isinstance(root, StateRoot):
         return None
     for variable in contract.state_variables:
@@ -151,12 +255,12 @@ def state_variable_of(access: Access, contract: Contract) -> StateVariable | Non
     return None
 
 
-def _commutes(pre: Iterable[Access], post: Iterable[Access], reentrant: list[Access]) -> bool:
-    """A reentrant call only adding to x cannot break a check that x is large enough."""
-    return (
-        all(a.kind in _COMMUTING_PRE for a in pre)
-        and all(a.kind in _COMMUTING_POST for a in post)
-        and all(a.kind in _COMMUTING_REENTRANT for a in reentrant)
+def _pre_post_commute(pre: Iterable[Access], post: Iterable[Access]) -> bool:
+    """x is only checked to be large enough before the call and only added to or subtracted
+    from after it: a reentrant call only adding to x (Reentry.commutes_at) cannot break the
+    check."""
+    return all(a.kind in _COMMUTING_PRE for a in pre) and all(
+        a.kind in _COMMUTING_POST for a in post
     )
 
 
@@ -195,7 +299,19 @@ class ContractReentrancy:
             if f.entry_point is not None and not f.is_constructor
         ]
         self._summaries = summaries if summaries is not None else EffectSummaries()
-        self._closures: dict[ClosureKey, tuple[Facts, list[Reentry]]] = {}
+        self._closures: dict[ClosureKey, tuple[Facts, ReentrySet]] = {}
+        # One Reentry per function and summary, so its per-path answers are shared
+        self._reentry_objects: dict[tuple[Function, int], Reentry] = {}
+        self._indexes: dict[frozenset[Access], _PathIndex] = {}
+
+    @cached_property
+    def _front_runners(self) -> list[Reentry]:
+        """Entry points another user may call first, and that write storage."""
+        return [
+            Reentry(f, s)
+            for f in self.entries
+            if (s := self._summaries.entry_summary(f, {}, _FRONT_RUNNER)).reachable and s.writes
+        ]
 
     def entry_state(self, function: Function) -> EffectState:
         return self._summaries.entry_summary(function, {}, OUTER)
@@ -207,14 +323,22 @@ class ContractReentrancy:
         for frame in _REENTRANT:
             for function in self.entries:
                 state = self._summaries.entry_summary(function, facts, frame)
-                reentry = Reentry(function, state)
+                reentry = self._reentry(function, state)
                 if state.reachable and not any(reentry.writes(path) for path in verified):
                     result.append(reentry)
         return result
 
+    def _reentry(self, function: FunctionContract, state: EffectState) -> Reentry:
+        key = (function, id(state))
+        reentry = self._reentry_objects.get(key)
+        if reentry is None or reentry.state is not state:
+            reentry = Reentry(function, state)
+            self._reentry_objects[key] = reentry
+        return reentry
+
     def closure(
         self, facts: Facts, verified: frozenset[AccessPath] = frozenset()
-    ) -> tuple[Facts, list[Reentry]]:
+    ) -> tuple[Facts, ReentrySet]:
         """Facts that survive any sequence of reentrant calls, and the entries that complete."""
         key = (frozenset(facts.items()), verified)
         if key in self._closures:
@@ -232,8 +356,8 @@ class ContractReentrancy:
                 break
             kept: Facts = {p: v for p, v in current.items() if p not in killed}
             current = kept
-        self._closures[key] = (current, reentries)
-        return current, reentries
+        self._closures[key] = (current, ReentrySet(reentries))
+        return self._closures[key]
 
     def _facts_at(self, state: EffectState, info: CallInfo) -> Facts:
         """Facts at a call, minus what reentrancy at an earlier call may have changed."""
@@ -244,9 +368,7 @@ class ContractReentrancy:
                 continue
             _, reentries = self.closure(earlier_info.facts_at)
             kept: Facts = {
-                path: value
-                for path, value in facts.items()
-                if not any(r.writes(path) for r in reentries)
+                path: value for path, value in facts.items() if not reentries.write(path)
             }
             facts = kept
         return facts
@@ -263,7 +385,7 @@ class ContractReentrancy:
             held, reentries = self.closure(self._facts_at(state, info), verified)
             hazards = CallSiteHazards(function, call_id, info)
             hazards.eth_calls = _eth_calls_before(state, after)
-            reentrant = any(r.changes_state for r in reentries)
+            reentrant = reentries.changes_state
             if info.flags.limited_gas:
                 if reentrant:
                     hazards.limited_gas_writes = {
@@ -281,11 +403,7 @@ class ContractReentrancy:
     def order_dependencies(self, function: FunctionContract) -> list["OrderDependence"]:
         """Ether transfers whose target, amount or condition another user can change first."""
         state = self.entry_state(function)
-        writers = [
-            Reentry(f, s)
-            for f in self.entries
-            if (s := self._summaries.entry_summary(f, {}, _FRONT_RUNNER)).reachable and s.writes
-        ]
+        writers = self._front_runners
         afters = state.after
         results = []
         for call_id, info in state.calls.items():
@@ -301,14 +419,11 @@ class ContractReentrancy:
                 results.append(dependence)
         return results
 
-    def _targets(self, access: Access, reentries: list[Reentry]) -> set[Target]:
-        """Reentrant entry points changing state or views that access the slot, and its getter."""
-        targets: set[Target] = {
-            r.function
-            for r in reentries
-            if (r.changes_state or _is_view(r.function)) and r.accesses(access.path)
-        }
-        variable = state_variable_of(access, self.contract)
+    def _with_getter(self, path: AccessPath, functions: frozenset[FunctionContract]) -> set[Target]:
+        """The functions, and the public getter of the slot's variable."""
+        targets: set[Target] = set(functions)
+        root = path.root
+        variable = state_variable_of_root(root, self.contract)
         if variable is not None and variable.visibility == "public":
             targets.add(variable)
         return targets
@@ -317,7 +432,7 @@ class ContractReentrancy:
         self,
         hazards: CallSiteHazards,
         after: AfterInfo,
-        reentries: list[Reentry],
+        reentries: ReentrySet,
         held: Facts,
     ) -> None:
         """held: the facts holding during the call, whatever the reentrant calls do. A slot
@@ -325,48 +440,56 @@ class ContractReentrancy:
         intends (a lock released after the call): writing it after the call is not stale.
 
         The hazard of a write depends on its path only: writes are classified per path."""
-        writes_by_path = _by_path(after.writes)
-        reads_before = _by_path(hazards.info.reads_before)
-        for path, writes in writes_by_path.items():
+        writes_after = _PathIndex(after.writes)
+        reads_before = self._index(hazards.info.reads_before)
+        for path, writes in writes_after.groups.items():
             if path in held:
                 continue
-            pre = _aliasing(reads_before, path)
+            pre = reads_before.aliasing(path)
             if not pre:
                 # Another contract's write the analyzed code never read is that contract's own
                 if not isinstance(path.root, RemoteRoot):
                     hazards.benign_writes.update(writes)
                 continue
-            post = _aliasing(writes_by_path, path)
-            exploiting = [
-                r
-                for r in reentries
-                if r.changes_state
-                and r.accesses(path)
-                and not _commutes(pre, post, r.accesses(path))
+            post = writes_after.aliasing(path)
+            # Some state-changing reentry accessing the path does not commute with the
+            # write (see _pre_post_commute), and the write does not revalidate the check
+            exploited = (
+                bool(reentries.relevant(path))
                 and not _revalidates(pre, post)
-            ]
-            if exploiting:
-                targets = self._targets(writes[0], reentries)
+                and (not _pre_post_commute(pre, post) or reentries.noncommuting(path))
+            )
+            if exploited:
+                targets = self._with_getter(path, reentries.targets(path))
                 for write in writes:
                     hazards.stale_writes[write] = set(targets)
                 continue
-            viewers = self._targets(writes[0], [r for r in reentries if _observes(r)])
+            viewers = self._with_getter(path, reentries.observers(path))
             for write in writes if viewers else []:
                 hazards.read_only[write] = set(viewers)
 
     def _reads_after(
-        self, hazards: CallSiteHazards, after: AfterInfo, reentries: list[Reentry]
+        self, hazards: CallSiteHazards, after: AfterInfo, reentries: ReentrySet
     ) -> None:
         """Destructive reads, classified per path like the writes."""
-        stale = _by_path(hazards.stale_writes)
-        reads_before = _by_path(hazards.info.reads_before)
+        stale = _PathIndex(hazards.stale_writes)
+        reads_before = self._index(hazards.info.reads_before)
         feeding = _by_path(read for read in after.reads if read.feeds_call)
         for path, reads in feeding.items():
-            if _aliasing(stale, path) or not _aliasing(reads_before, path):
+            if stale.aliasing(path) or not reads_before.aliasing(path):
                 continue
-            writers: set[Target] = {r.function for r in reentries if r.writes(path)}
+            writers: set[Target] = set(reentries.writers(path))
             for read in reads if writers else []:
                 hazards.destructive_reads[read] = set(writers)
+
+    def _index(self, accesses: frozenset[Access]) -> "_PathIndex":
+        """The index of a set of reads before calls, shared by the calls of a function that
+        have the same reads before them."""
+        index = self._indexes.get(accesses)
+        if index is None:
+            index = _PathIndex(accesses)
+            self._indexes[accesses] = index
+        return index
 
 
 def _by_path(accesses: Iterable[Access]) -> dict[AccessPath, list[Access]]:
@@ -407,10 +530,9 @@ def _eth_calls_before(
     state: EffectState, after: AfterInfo
 ) -> dict[Access | EventAccess, set[CallSiteId]]:
     result: dict[Access | EventAccess, set[CallSiteId]] = {}
-    eth_calls = [c for c, info in state.calls.items() if info.flags.sends_eth]
+    eth_calls = frozenset(c for c, info in state.calls.items() if info.flags.sends_eth)
     for item in (*after.writes, *after.events):
-        before = state.after_calls.get(item, frozenset())
-        result[item] = {c for c in eth_calls if c in before}
+        result[item] = set(state.after_calls.get(item, frozenset()) & eth_calls)
     return result
 
 
