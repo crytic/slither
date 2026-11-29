@@ -464,6 +464,11 @@ def find_variable(
 
     contracts = current_scope.contracts
     if var_name in contracts:
+        # Files may declare same-named contracts and the scope keeps only one of them, while a
+        # contract, which cannot be overridden, is exactly the declaration solc references
+        contracts_by_id = caller_context.slither_parser.contracts_by_id
+        if referenced_declaration is not None and referenced_declaration in contracts_by_id:
+            return contracts_by_id[referenced_declaration], False
         return contracts[var_name], False
 
     builtin = _find_solidity_builtin(var_name)
