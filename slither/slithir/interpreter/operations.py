@@ -562,7 +562,8 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
-        interp.write(frame, var, interp.initial_local(var))
+        # In SSA form, `v_2 = delete v_1` defines the version v_2
+        interp.write(frame, ir.lvalue or var, interp.initial_local(var))
     else:
         raise Unsupported(f"delete {var!r}")
 
