@@ -299,7 +299,7 @@ def _builtin_empty(node: Call, ctx: ExpressionContext) -> Expression:
             return Literal("false", target)
         if target.name == "address":
             return Literal("0x0000000000000000000000000000000000000000", target)
-        if target.name in MinValues:
+        if target.name.startswith(("int", "uint")):
             return Literal("0", target)
     return CallExpression(builtin("empty()", [target]), [], str(target))
 
