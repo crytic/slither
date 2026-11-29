@@ -1,4 +1,7 @@
-"""Lowering of Vyper 0.4 constructs to SlithIR."""
+"""Vyper 0.4 modules, reentrancy locks and custom errors.
+
+The lowering of Vyper constructs is in the IR snapshot of test_data/ir/vyper_lowering.vy.
+"""
 
 import os
 from collections.abc import Callable, Iterator
@@ -8,27 +11,14 @@ from pathlib import Path
 import pytest
 
 from slither import Slither
-from slither.core.cfg.node import NodeType
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.solidity_types.bounded_array_type import BoundedArrayType
-from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.slithir.operations import (
-    Assignment,
-    Binary,
-    BinaryType,
-    Condition,
-    Delete,
-    HighLevelCall,
     InternalCall,
-    LowLevelCall,
     Operation,
     SolidityCall,
-    Transfer,
-    TypeConversion,
 )
-from slither.slithir.variables import Constant
 
 
 VyperSource = Callable[[str], AbstractContextManager[Slither]]
@@ -45,139 +35,6 @@ def _function(sl: Slither, signature: str, contract_name: str | None = None) -> 
 def _irs(function: Function) -> Iterator[Operation]:
     for node in function.nodes:
         yield from node.irs
-
-
-def test_flag_members_are_powers_of_two(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-flag Role:
-    A
-    B
-    C
-
-@external
-@view
-def f() -> Role:
-    return Role.C
-"""
-    with slither_from_vyper_source(source) as sl:
-        conversions = [ir for ir in _irs(_function(sl, "f()")) if isinstance(ir, TypeConversion)]
-        assert [ir.variable for ir in conversions] == [Constant("4", ElementaryType("uint256"))]
-
-
-def test_range_loop(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-@pure
-def f(n: uint256) -> uint256:
-    total: uint256 = 0
-    for i: uint256 in range(2, n, bound=5):
-        total += i
-    return total
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(uint256)")
-        (if_loop,) = [n for n in function.nodes if n.type == NodeType.IFLOOP]
-        (condition,) = [ir for ir in if_loop.irs if isinstance(ir, Binary)]
-        # Half-open range, the end evaluated once before the loop
-        assert condition.type == BinaryType.LESS
-        assert str(condition.variable_left) == "i"
-        assert str(condition.variable_right) == "i_range_end"
-        # The body is the true branch
-        assert if_loop.son_true is not None and if_loop.son_true.type == NodeType.EXPRESSION
-        assert if_loop.son_false is not None and if_loop.son_false.type == NodeType.ENDLOOP
-        init = [n for n in function.nodes if n.variable_declaration is not None]
-        assert [str(n.expression) for n in init[1:3]] == ["i = 2", "i_range_end = n"]
-        checks = [ir for ir in _irs(function) if isinstance(ir, SolidityCall)]
-        assert len(checks) == 2  # start <= end and end - start <= bound
-
-
-def test_terminators_have_no_successor(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-def f(a: uint256) -> uint256:
-    if a == 0:
-        raise "zero"
-    if a == 1:
-        return 1
-    return 2
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(uint256)")
-        for node in function.nodes:
-            if node.type == NodeType.RETURN or "revert" in str(node.expression):
-                assert not node.sons
-
-
-def test_raw_call_reverting_on_failure(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-def f(target: address) -> Bytes[32]:
-    raw_call(target, b"")
-    ok: bool = raw_call(target, b"", revert_on_failure=False)
-    return raw_call(target, b"", max_outsize=32, value=1) if ok else b""
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(address)")
-        calls = [ir for ir in _irs(function) if isinstance(ir, LowLevelCall)]
-        assert len(calls) == 3
-        # The first call is followed by the check of its success
-        first_node = calls[0].node
-        (check_node,) = first_node.sons
-        assert "require(bool)(raw_call_success" in str(check_node.expression)
-        # Its value is the success flag when it does not revert on failure
-        assert calls[1].lvalue is not None
-        assert calls[1].lvalue.type == ElementaryType("bool")
-
-
-def test_send_reverts_on_failure(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-def f(to: address):
-    send(to, 1)
-"""
-    with slither_from_vyper_source(source) as sl:
-        assert any(isinstance(ir, Transfer) for ir in _irs(_function(sl, "f(address)")))
-
-
-def test_pop_returns_the_element(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-xs: DynArray[uint256, 4]
-
-@external
-def f() -> uint256:
-    return self.xs.pop()
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f()")
-        state = function.contract.get_state_variable_from_name("xs")
-        assert state is not None and isinstance(state.type, BoundedArrayType)
-        assert state.type.max_length == 4
-        assert str(state.type) == "uint256[]"
-        returned = [ir for ir in _irs(function) if isinstance(ir, Assignment)]
-        assert any(str(ir.rvalue).startswith("REF_") for ir in returned)
-
-
-def test_short_circuit(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-xs: DynArray[uint256, 4]
-
-@external
-@view
-def f(i: uint256) -> bool:
-    return i < len(self.xs) and self.xs[i] == 1
-
-@external
-@view
-def g(a: bool, b: bool) -> bool:
-    return a and b
-"""
-    with slither_from_vyper_source(source) as sl:
-        # The index access is only evaluated when the bound check passed
-        guarded = _function(sl, "f(uint256)")
-        assert any(n.type == NodeType.IF for n in guarded.nodes)
-        # Operands that cannot revert are kept as a binary operation
-        plain = _function(sl, "g(bool,bool)")
-        assert not any(n.type == NodeType.IF for n in plain.nodes)
 
 
 def test_nonreentrant_pragma(slither_from_vyper_source: VyperSource) -> None:
@@ -227,42 +84,6 @@ def unlocked():
         assert [m.name for m in locked.modifiers] == ["nonreentrant"]
         assert not locked.is_reentrant
         assert _function(sl, "unlocked()").is_reentrant
-
-
-def test_interface_default_arguments(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-interface Pool:
-    def price(i: uint256 = 0) -> uint256: view
-
-@external
-@view
-def f(pool: Pool) -> uint256:
-    return staticcall pool.price() + staticcall pool.price(1)
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(address)")
-        # One function per ABI signature: the selector depends on the arguments given
-        called = [ir.function for ir in _irs(function) if isinstance(ir, HighLevelCall)]
-        assert [f.full_name for f in called if isinstance(f, Function)] == [
-            "price()",
-            "price(uint256)",
-        ]
-
-
-def test_typed_literals(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-@view
-def f(a: int8) -> (int8, bytes32):
-    return a - 100, block.prevrandao
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(int8)")
-        (binary,) = [ir for ir in _irs(function) if isinstance(ir, Binary)]
-        assert binary.variable_right == Constant("100", ElementaryType("int8"))
-        # block.prevrandao is a bytes32 in Vyper, a uint256 in Solidity
-        conversions = [ir for ir in _irs(function) if isinstance(ir, TypeConversion)]
-        assert [str(ir.type) for ir in conversions] == ["bytes32"]
 
 
 MODULE = """
@@ -388,117 +209,3 @@ def f(x: uint256):
     (revert,) = [ir for ir in _irs(function) if isinstance(ir, SolidityCall)]
     assert revert.function.name == "revert Insufficient(uint256,uint256)"
     assert not revert.node.sons
-
-
-def test_conditions(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-@external
-@pure
-def f(a: uint256, b: uint256) -> uint256:
-    if a > 2 and b // a > 1:
-        return 1
-    return 0
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(uint256,uint256)")
-        conditions = [ir for ir in _irs(function) if isinstance(ir, Condition)]
-        # The short-circuit condition is evaluated into a variable, then tested
-        assert any(str(c.value).startswith("condition_") for c in conditions)
-
-
-def test_pop_leaves_the_element_in_storage(slither_from_vyper_source: VyperSource) -> None:
-    # Vyper only decreases the length: the popped element stays in its slot
-    source = """
-xs: DynArray[uint256, 4]
-
-@external
-def f() -> uint256:
-    return self.xs.pop()
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f()")
-        assert not any(isinstance(ir, Delete) for ir in _irs(function))
-
-
-def test_membership_in_a_list_short_circuits(slither_from_vyper_source: VyperSource) -> None:
-    # Like x != a and x != b, the elements after the deciding one are not evaluated
-    source = """
-@internal
-def fa() -> uint256:
-    return 1
-
-@internal
-def fb() -> uint256:
-    raise
-
-@external
-def f(x: uint256) -> bool:
-    return x not in [self.fa(), self.fb()]
-
-@external
-def g(x: uint256) -> bool:
-    return x in [1, 2, 3]
-"""
-    with slither_from_vyper_source(source) as sl:
-        guarded = _function(sl, "f(uint256)")
-        assert any(n.type == NodeType.IF for n in guarded.nodes)
-        calls = [n for n in guarded.nodes if any(isinstance(ir, InternalCall) for ir in n.irs)]
-        assert len(calls) == 2 and calls[0] is not calls[1]
-        plain = _function(sl, "g(uint256)")
-        assert not any(n.type == NodeType.IF for n in plain.nodes)
-
-
-def test_append_reads_the_length_before_growing(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-xs: DynArray[uint256, 4]
-
-@external
-def f():
-    self.xs.append(len(self.xs))
-"""
-    with slither_from_vyper_source(source) as sl:
-        irs = list(_irs(_function(sl, "f()")))
-        stored = irs[-1]
-        assert isinstance(stored, Assignment)
-        # The appended value is a copy of the length read before the length is increased
-        read = next(ir for ir in irs if isinstance(ir, Assignment) and ir.lvalue == stored.rvalue)
-        assert irs.index(read) < next(i for i, ir in enumerate(irs) if isinstance(ir, Binary))
-
-
-def test_ternary_on_a_short_circuit_condition(slither_from_vyper_source: VyperSource) -> None:
-    # The condition is itself split (its right operand can revert): the value of the whole
-    # condition still decides between the two branches of the ternary
-    source = """
-items: DynArray[uint256, 3]
-s: int128
-
-@external
-def f(c: bool, x: uint256) -> int128:
-    v: int128 = (self.s // self.s) if (c and (x in self.items)) else self.s
-    return v
-"""
-    with slither_from_vyper_source(source) as sl:
-        function = _function(sl, "f(bool,uint256)")
-        branching = [n for n in function.nodes if n.type == NodeType.IF]
-        assert len(branching) == 3
-        inner = [n for n in branching if n.fathers and n.fathers[0].type == NodeType.IF]
-        assert len(inner) == 2
-        assert inner[0].sons == inner[1].sons and len(inner[0].sons) == 2
-
-
-def test_membership_evaluates_the_value_once(slither_from_vyper_source: VyperSource) -> None:
-    source = """
-n: uint256
-
-@internal
-def h() -> uint256:
-    self.n += 1
-    return self.n
-
-@external
-def f() -> bool:
-    return self.h() in [1, 2, 3]
-"""
-    with slither_from_vyper_source(source) as sl:
-        calls = [ir for ir in _irs(_function(sl, "f()")) if isinstance(ir, InternalCall)]
-        assert len(calls) == 1

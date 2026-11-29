@@ -272,8 +272,11 @@ def implied_location(variable_type: object, role: str, language: str) -> str | N
     """The location a declaration has when the text does not write one.
 
     In Solidity functions, value type parameters and return values are in memory and value
-    type locals in the default location; reference types always write their location.
+    type locals in the default location; reference types always write their location. The
+    variables of Vyper functions are in memory.
     """
+    if language == "vyper":
+        return "memory"
     if language != "solidity" or is_reference_type(variable_type):
         return None
     return "memory" if role in ("parameter", "return") else "default"

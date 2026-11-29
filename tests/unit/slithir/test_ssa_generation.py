@@ -169,7 +169,7 @@ def dominance_properties(f: Function) -> None:
                     worklist.append(successor)
         return False
 
-    for node in f.nodes:
+    for node in (n for n in f.nodes if n.is_reachable):
         if node is f.entry_point:
             assert node.immediate_dominator is None
         else:
