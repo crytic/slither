@@ -12,6 +12,7 @@ Sources of storage references:
 - a storage parameter at entry: `ParamRoot`, which callers substitute;
 - a storage local before any assignment (version 0): slot 0, where solc < 0.5 makes
   uninitialized storage pointers point;
+- a constant slot (see below) is also each state variable the layout stores there;
 - an internal or library call: the callee's summary, its parameters bound to the
   arguments (`domain.substitute`);
 - a conversion between reference types (`string(b)` of a storage `bytes b`): the same
@@ -63,10 +64,12 @@ from slither.analyses.storage_pointer.results import (
     StorageCall,
     storage_callee,
 )
+from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.core.declarations.structure import Structure
 from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
+from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
@@ -95,7 +98,7 @@ from slither.slithir.variables import (
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 # Where a storage pointer declared without value points (solc < 0.5)
-UNINITIALIZED: PathSet = frozenset({AccessPath(SlotRoot(Const(0)))})
+UNINITIALIZED_SLOT = 0
 
 
 def is_reference_type(variable_type: object) -> bool:
@@ -128,6 +131,24 @@ def folded_constant(variable: StateVariable) -> int | None:
     except (NotConstant, ValueError, TypeError, AttributeError):
         return None
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def variables_at_slot(contract: Contract, slot: int) -> list[StateVariable]:
+    """State variables of contract whose storage starts at, or spans, slot."""
+    unit = contract.compilation_unit
+    found: list[StateVariable] = []
+    for variable in contract.storage_variables_ordered:
+        try:
+            start, _ = unit.storage_layout_of(contract, variable)
+        except KeyError:
+            return []
+        size, new_slot = (
+            variable.type.storage_size if isinstance(variable.type, Type) else (32, True)
+        )
+        end = start + max(1, -(-size // 32)) if new_slot else start + 1
+        if start <= slot < end:
+            found.append(variable)
+    return found
 
 
 def _step(ir: Index | Member | Length, key: Key) -> Step:
@@ -191,7 +212,7 @@ class PointsToSolver:
             index = self._parameters.get(variable.non_ssa_version)
             if index is not None:
                 return frozenset({param_path(self.function, index)})
-            return UNINITIALIZED
+            return self.slot_paths(UNINITIALIZED_SLOT)
         return EMPTY
 
     def key(self, variable: object) -> Key:
@@ -212,6 +233,14 @@ class PointsToSolver:
             if index is not None:
                 return argument_key(self.function, index)
         return Opaque(variable)
+
+    def slot_paths(self, slot: int) -> PathSet:
+        """Slot `slot`, and the state variables of the function's contract stored there."""
+        paths = {AccessPath(SlotRoot(Const(slot)))}
+        contract = getattr(self.function, "contract", None)
+        if isinstance(contract, Contract):
+            paths |= {state_path(v) for v in variables_at_slot(contract, slot)}
+        return frozenset(paths)
 
     def binding(self, ir: StorageCall, callee: Function) -> CallBinding:
         pointers: dict[int, PathSet] = {}
@@ -390,7 +419,7 @@ class PointsToSolver:
         if isinstance(rvalue, Constant):
             value = rvalue.value
             if isinstance(value, int) and not isinstance(value, bool):
-                return frozenset({AccessPath(SlotRoot(Const(value)))})
+                return self.slot_paths(value)
             return ANY
         if is_reference_type(getattr(rvalue, "type", None)):
             return self.paths(rvalue)
@@ -399,7 +428,7 @@ class PointsToSolver:
             base = rvalue.non_ssa_version if isinstance(rvalue, StateIRVariable) else rvalue
             value = folded_constant(base)
             if value is not None:
-                return frozenset({AccessPath(SlotRoot(Const(value)))})
+                return self.slot_paths(value)
         return ANY
 
     def _dynamic_call_returns(self, ir: InternalDynamicCall) -> PathSet | None:

@@ -260,6 +260,9 @@ def _external_bindings(function: Function) -> dict[int, PathSet]:
 
 def compute_storage_pointers(compilation_unit: "SlitherCompilationUnit") -> None:
     """Run the analysis on every function and merge its results into the read/write sets."""
+    if compilation_unit.is_solidity:
+        # Constant slots (uninitialized and assembly pointers) are mapped to the variables there
+        compilation_unit.compute_storage_layout()
     functions = _functions(compilation_unit)
     infos = solve_summaries(functions)
     bindings = solve_bindings(infos)
