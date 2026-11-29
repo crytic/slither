@@ -1,3 +1,6 @@
+//@ revisions: solc4 solc5 solc8
+//@[solc4] solc: 0.4.24
+//@[solc5] solc: 0.5.17
 // Context-sensitive data dependency through internal calls (crytic/slither#1742).
 
 contract SharedCallee {
