@@ -176,3 +176,14 @@ contract BlockArgumentsMatchPhiView {
         }
     }
 }
+
+// test_state_variable_merged_only_where_it_is_read: s is written in the branch but not read
+// after the join, so only t gets a block parameter
+contract StateMergedWhereRead {
+    uint s;
+    uint t;
+    function f(bool c) public returns (uint) {
+        if (c) { s = 1; t = 1; }
+        return t;
+    }
+}

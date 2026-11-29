@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from slither.slithir.interpreter.difffuzz.fuzz import run_file, run_generated
+from slither.slithir.interpreter.difffuzz.fuzz import compile_file, run_file, run_generated
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
+from slither.slithir.utils.ssa_verifier import verify_function_ssa
 
 
 pytest.importorskip("pyrevm")
@@ -94,6 +95,33 @@ def test_constructors_match_evm(version: str, via_ir: bool, ssa: bool, solc_bina
     assert {r.contract for r in reports} == {"Plain", "Small", "Guarded", "Outer"}
     for report in reports:
         assert report.status == "ok", report
+
+
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_ssa_control_flow_matches_evm(ssa: bool, solc_binary_path) -> None:
+    """Placeholders in loops, nested try/catch, break/continue/return in nested loops and
+    critical edges (from solc's semanticTests)."""
+    solc_binary_path("0.8.28")
+    path = TEST_DATA / "ssa_control_flow.sol"
+    reports = run_file(path, "0.8.28", seed=11, transactions=60, via_ir=True, ssa=ssa)
+    assert {r.contract for r in reports} == {"Modifiers", "Tries", "Loops"}
+    for report in reports:
+        assert report.status == "ok", report
+
+
+@pytest.mark.parametrize("name", ["ssa_control_flow.sol", "ssa_yul_control_flow.sol"])
+def test_ssa_control_flow_is_well_formed(name: str, solc_binary_path) -> None:
+    """Yul for/break/continue/leave/switch included"""
+    solc_binary_path("0.8.28")
+    slither = compile_file(TEST_DATA / name, "0.8.28", via_ir=True)
+    assert not isinstance(slither, str), slither
+    violations = [
+        violation
+        for unit in slither.compilation_units
+        for function in unit.functions_and_modifiers
+        for violation in verify_function_ssa(function)
+    ]
+    assert violations == []
 
 
 # Programs on which the interpreter once disagreed with the EVM, one per root cause

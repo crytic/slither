@@ -288,14 +288,13 @@ slithir.contract @EmptyTrueBranch {
     slithir.condition %19
   ssa:
     %19 = slithir.gt %a#0, %b#0 : bool
-    slithir.cond_br %19, ^bb3(@EmptyTrueBranch.w#0), ^bb2
+    slithir.cond_br %19, ^bb3, ^bb2
   ^bb2 expression:
     @EmptyTrueBranch.w = slithir.assign %a {rtype = "uint256"}
   ssa:
     @EmptyTrueBranch.w#1 = slithir.assign %a#0 {rtype = "uint256"}
-    slithir.br ^bb3(@EmptyTrueBranch.w#1)
-  ^bb3(@EmptyTrueBranch.w#2) end_if:
-  ssa:
+    slithir.br ^bb3
+  ^bb3 end_if:
     slithir.exit
   }
 }
