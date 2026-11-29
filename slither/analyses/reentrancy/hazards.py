@@ -24,6 +24,7 @@ state-based guards are proven by analysis rather than recognized by name.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from slither.analyses.access_path import (
     CALLER,
@@ -81,11 +82,25 @@ class Reentry:
     def changes_state(self) -> bool:
         return bool(self.state.writes or self.state.calls or self.state.events)
 
+    @cached_property
+    def _accesses_by_path(self) -> dict[AccessPath, list[Access]]:
+        return _by_path(self.state.reads | self.state.writes)
+
+    @cached_property
+    def _written_paths(self) -> frozenset[AccessPath]:
+        return frozenset(a.path for a in self.state.writes)
+
+    @cached_property
+    def _aliasing_cache(self) -> dict[AccessPath, list[Access]]:
+        return {}
+
     def accesses(self, path: AccessPath) -> list[Access]:
-        return [a for a in self.state.reads | self.state.writes if a.path.may_alias(path)]
+        if path not in self._aliasing_cache:
+            self._aliasing_cache[path] = _aliasing(self._accesses_by_path, path)
+        return self._aliasing_cache[path]
 
     def writes(self, path: AccessPath) -> bool:
-        return any(a.path.may_alias(path) for a in self.state.writes)
+        return any(p.may_alias(path) for p in self._written_paths)
 
 
 @dataclass
@@ -296,31 +311,37 @@ class ContractReentrancy:
     ) -> None:
         """held: the facts holding during the call, whatever the reentrant calls do. A slot
         among them holds the value A stored before the call, which reentrant calls read as A
-        intends (a lock released after the call): writing it after the call is not stale."""
-        for write in after.writes:
-            if write.path in held:
+        intends (a lock released after the call): writing it after the call is not stale.
+
+        The hazard of a write depends on its path only: writes are classified per path."""
+        writes_by_path = _by_path(after.writes)
+        reads_before = _by_path(hazards.info.reads_before)
+        for path, writes in writes_by_path.items():
+            if path in held:
                 continue
-            pre = [r for r in hazards.info.reads_before if r.path.may_alias(write.path)]
+            pre = _aliasing(reads_before, path)
             if not pre:
                 # Another contract's write the analyzed code never read is that contract's own
-                if not isinstance(write.path.root, RemoteRoot):
-                    hazards.benign_writes.add(write)
+                if not isinstance(path.root, RemoteRoot):
+                    hazards.benign_writes.update(writes)
                 continue
-            post = [w for w in after.writes if w.path.may_alias(write.path)]
+            post = _aliasing(writes_by_path, path)
             exploiting = [
                 r
                 for r in reentries
                 if r.changes_state
-                and r.accesses(write.path)
-                and not _commutes(pre, post, r.accesses(write.path))
+                and r.accesses(path)
+                and not _commutes(pre, post, r.accesses(path))
                 and not _revalidates(pre, post)
             ]
             if exploiting:
-                hazards.stale_writes[write] = self._targets(write, reentries)
+                targets = self._targets(writes[0], reentries)
+                for write in writes:
+                    hazards.stale_writes[write] = set(targets)
                 continue
-            viewers = self._targets(write, [r for r in reentries if _observes(r)])
-            if viewers:
-                hazards.read_only[write] = viewers
+            viewers = self._targets(writes[0], [r for r in reentries if _observes(r)])
+            for write in writes if viewers else []:
+                hazards.read_only[write] = set(viewers)
 
     def _reads_after(
         self, hazards: CallSiteHazards, after: AfterInfo, reentries: list[Reentry]
@@ -334,6 +355,18 @@ class ContractReentrancy:
             writers: set[Target] = {r.function for r in reentries if r.writes(read.path)}
             if writers:
                 hazards.destructive_reads[read] = writers
+
+
+def _by_path(accesses: Iterable[Access]) -> dict[AccessPath, list[Access]]:
+    """Accesses grouped by path: many accesses (chains) share one path."""
+    grouped: dict[AccessPath, list[Access]] = {}
+    for access in accesses:
+        grouped.setdefault(access.path, []).append(access)
+    return grouped
+
+
+def _aliasing(grouped: dict[AccessPath, list[Access]], path: AccessPath) -> list[Access]:
+    return [a for p, group in grouped.items() if p.may_alias(path) for a in group]
 
 
 def _locks(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:
