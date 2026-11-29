@@ -398,9 +398,7 @@ def _short_circuit(
     unconditionally.
     """
     is_and = operation_type is BinaryOperationType.ANDAND
-    constant = Literal(
-        "false" if is_and else "true", ElementaryType("bool"), short_circuit=True
-    )
+    constant = Literal("false" if is_and else "true", ElementaryType("bool"), short_circuit=True)
     constant.set_offset(src, caller_context.compilation_unit)
     if is_and:
         conditional = ConditionalExpression(left, right, constant)
