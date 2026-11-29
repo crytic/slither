@@ -99,8 +99,14 @@ class Reentry:
             self._aliasing_cache[path] = _aliasing(self._accesses_by_path, path)
         return self._aliasing_cache[path]
 
+    @cached_property
+    def _writes_cache(self) -> dict[AccessPath, bool]:
+        return {}
+
     def writes(self, path: AccessPath) -> bool:
-        return any(p.may_alias(path) for p in self._written_paths)
+        if path not in self._writes_cache:
+            self._writes_cache[path] = any(p.may_alias(path) for p in self._written_paths)
+        return self._writes_cache[path]
 
 
 @dataclass
@@ -346,15 +352,16 @@ class ContractReentrancy:
     def _reads_after(
         self, hazards: CallSiteHazards, after: AfterInfo, reentries: list[Reentry]
     ) -> None:
-        stale = list(hazards.stale_writes)
-        for read in after.reads:
-            if not read.feeds_call or any(read.path.may_alias(w.path) for w in stale):
+        """Destructive reads, classified per path like the writes."""
+        stale = _by_path(hazards.stale_writes)
+        reads_before = _by_path(hazards.info.reads_before)
+        feeding = _by_path(read for read in after.reads if read.feeds_call)
+        for path, reads in feeding.items():
+            if _aliasing(stale, path) or not _aliasing(reads_before, path):
                 continue
-            if not any(r.path.may_alias(read.path) for r in hazards.info.reads_before):
-                continue
-            writers: set[Target] = {r.function for r in reentries if r.writes(read.path)}
-            if writers:
-                hazards.destructive_reads[read] = writers
+            writers: set[Target] = {r.function for r in reentries if r.writes(path)}
+            for read in reads if writers else []:
+                hazards.destructive_reads[read] = set(writers)
 
 
 def _by_path(accesses: Iterable[Access]) -> dict[AccessPath, list[Access]]:
