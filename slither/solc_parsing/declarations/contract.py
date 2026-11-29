@@ -654,10 +654,25 @@ class ContractSolc(CallerContextExpression):
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing state variable {e}")
 
+    def _inherits_using_for(self) -> bool:
+        """`using A for B` applies to derived contracts only before Solidity 0.7.0"""
+        version = self.compilation_unit.solc_version
+        if not version:
+            return False
+        major, minor = (int(part) for part in version.split(".")[:2])
+        return (major, minor) < (0, 7)
+
+    def _inherit_using_for(self) -> None:
+        using_for = self._contract.using_for
+        for father in self._contract.inheritance:
+            for type_name, targets in father.using_for.items():
+                current = using_for.setdefault(type_name, [])
+                current.extend(t for t in targets if t not in current)
+
     def analyze_using_for(self) -> None:
         try:
-            for father in self._contract.inheritance:
-                self._contract.using_for.update(father.using_for)
+            if self._inherits_using_for():
+                self._inherit_using_for()
             for using_for in self._usingForNotParsed:
                 type_name: USING_FOR_KEY = "*"
                 if using_for.type_name is not None:

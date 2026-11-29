@@ -909,7 +909,8 @@ def _using_for_of(node: "Node") -> USING_FOR:
     if isinstance(node_function, FunctionTopLevel):
         return node_function.using_for_complete
     assert isinstance(node_function, FunctionContract)
-    return node_function.contract.using_for_complete
+    # A body resolves `using for` where it is written, not in the contracts inheriting it
+    return node_function.contract_declarer.using_for_complete
 
 
 def _is_address(t: object) -> bool:
@@ -1329,7 +1330,9 @@ def _function_library_candidates(ins: TmpCall, name: Constant) -> list[Function]
     """The functions named name attached by `using for` to function types"""
     node_func = ins.node.function
     using_for: USING_FOR = (
-        node_func.contract.using_for_complete if isinstance(node_func, FunctionContract) else {}
+        node_func.contract_declarer.using_for_complete
+        if isinstance(node_func, FunctionContract)
+        else {}
     )
     targeted_libraries = [] + using_for.get("*", []) + using_for.get(FunctionType([], []), [])
     candidates: list[Function] = []
