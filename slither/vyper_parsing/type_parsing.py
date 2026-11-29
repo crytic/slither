@@ -214,6 +214,9 @@ def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     node is not a value (a module, a builtin function, a tuple, ...).
     """
     typeclass = vy_type.typeclass
+    if typeclass == "" and vy_type.name == "self":
+        # The type of `self` (the contract itself) in an expression, such as `[self]`
+        return ElementaryType("address")
     if typeclass in ("bytes", "string"):
         return elementary_type(vy_type.name, vy_type.length)
     if typeclass in ("integer", "bytes_m", "decimal", ""):
