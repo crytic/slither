@@ -46,7 +46,7 @@ WRONG = """\
 contract C {
     uint s;
     function f(uint a, uint b) public {
-        uint t = a;
+        uint t = a; //~ !stale: C.s
         s = t; //~ depends: s <- b
         //~^ !depends: s <- a
         //~| depends: s <- t
@@ -74,7 +74,8 @@ def test_failures_name_the_line_the_facts_and_the_ir(
     assert re.search(r"value: c == 3` does not hold\n.*\n.*\n  actual:   c: constants \?", report)
     assert "`missing` is not declared at line 11" in report
     assert "missing:    {b}" in report and "unexpected: {a}" in report
-    assert len(failures) == 5
+    assert "`!stale: C.s`: no call at line 5" in report
+    assert len(failures) == 6
 
 
 def test_unknown_directives_are_rejected(tmp_path: Path) -> None:

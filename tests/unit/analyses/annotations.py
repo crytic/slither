@@ -34,7 +34,8 @@ hold. A line belongs to the innermost function or modifier around it.
     unreachable              value analysis proves the line unreachable
     stale: PATH by f, g      reentrancy hazards of the calls on the line, by access path
     destructive: PATH by f   (`by` lists entry points that must be among the reentered
-    read-only: PATH by f      ones); benign takes a path only
+    read-only: PATH by f      ones; `!stale: PATH by f` only rules out f); benign takes a
+                             path only
     benign: PATH
 
 Names are a local variable or parameter of the line's function, `f.x` for one of function
@@ -78,7 +79,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import Operation
+from slither.slithir.operations import Call, Operation
 
 DEFAULT_SOLC = "0.8.28"
 COMMENT = {".sol": "//", ".vy": "#"}
@@ -481,15 +482,27 @@ def check_unreachable(checker: Checker, site: Site, annotation: Annotation) -> V
     return Verdict(dead != annotation.negated, "unreachable" if dead else "reachable")
 
 
-def hazards_at(slither: Slither, line: int, kind: str) -> dict[str, set[str]]:
-    """Access paths of one hazard kind at the calls on line, with the reentered targets."""
+def hazards_at(slither: Slither, site: Site, kind: str) -> dict[str, set[str]]:
+    """Access paths of one hazard kind at the calls on the line, with the reentered targets.
+
+    A call no entry point can be reentered through, such as a STATICCALL, has none.
+    """
+    line = site.line
     found: dict[str, set[str]] = {}
+    calls = 0
     for unit in slither.compilation_units:
         for by_call in reentrancy_hazards(unit).values():
             for call_id, hazards in by_call.items():
                 if any(line in op.node.source_mapping.lines for op in call_id):
+                    calls += 1
                     _add_hazards(found, hazards, kind)
+    if not calls and not _has_call(site):
+        raise AnnotationError(f"no call at line {line}")
     return found
+
+
+def _has_call(site: Site) -> bool:
+    return any(isinstance(ir, Call) for node in site.nodes() for ir in node.irs)
 
 
 def _add_hazards(found: dict[str, set[str]], hazards: CallSiteHazards, kind: str) -> None:
@@ -501,9 +514,10 @@ def _add_hazards(found: dict[str, set[str]], hazards: CallSiteHazards, kind: str
 
 def check_hazard(checker: Checker, site: Site, annotation: Annotation) -> Verdict:
     path, _, by = annotation.body.partition(" by ")
-    found = hazards_at(checker.slither, site.line, annotation.kind)
+    found = hazards_at(checker.slither, site, annotation.kind)
     if annotation.negated:
-        holds = path.strip() not in found
+        reentered = found.get(path.strip())
+        holds = reentered is None or (bool(by) and not set(_names(by)) & reentered)
     else:
         holds = path.strip() in found and set(_names(by)) <= found[path.strip()]
     shown = [f"{p} by {_show(t)}" if t else p for p, t in found.items()]
@@ -556,7 +570,7 @@ def _exhaustive(
     if kind == "depends":
         return _exhaustive_depends(checker, site, annotations)
     expected = {a.body.partition(" by ")[0].strip() for a in annotations}
-    return expected, set(hazards_at(checker.slither, site.line, kind))
+    return expected, set(hazards_at(checker.slither, site, kind))
 
 
 # endregion
