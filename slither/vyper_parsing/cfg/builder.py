@@ -88,6 +88,13 @@ def _link(father: Node | None, son: Node) -> None:
         link_nodes(father, son)
 
 
+def _is_custom_error(node: ASTNode | None) -> bool:
+    """True for ``E(...)`` where E is a custom error (Vyper >= 0.5)."""
+    if not isinstance(node, Call) or node.func.vy_type is None:
+        return False
+    return node.func.vy_type.typeclass == "error"
+
+
 def _call_name(node: ASTNode) -> str | None:
     if isinstance(node, Call) and isinstance(node.func, Name):
         return node.func.id
@@ -206,6 +213,8 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             value = self._parse(statement.value) if statement.value is not None else None
             _link(current, self._new_node(NodeType.RETURN, statement.src, value))
             return None
+        if isinstance(statement, Assert) and _is_custom_error(statement.msg):
+            return self._assert_custom_error(current, statement)
         if isinstance(statement, Assert):
             node = self._new_node(NodeType.EXPRESSION, statement.src, self._assert(statement))
             _link(current, node)
@@ -352,6 +361,22 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             return self._builtin_call("require(bool)", [test], statement.src)
         message = self._parse(statement.msg)
         return self._builtin_call("require(bool,string)", [test, message], statement.src)
+
+    def _assert_custom_error(self, current: Node | None, statement: Assert) -> Node:
+        """
+        ``assert test, E(...)`` builds the error only when the test fails:
+        ``if test: pass else: raise E(...)``.
+        """
+        assert statement.msg is not None
+        test, current = self._condition(current, statement.test)
+        condition = self._new_node(NodeType.IF, statement.test.src, test)
+        _link(current, condition)
+        end_if = self._new_node(NodeType.ENDIF, statement.src)
+        # The first son of IF is its true branch
+        link_nodes(condition, end_if)
+        error = self._new_node(NodeType.EXPRESSION, statement.msg.src, self._parse(statement.msg))
+        link_nodes(condition, error)
+        return end_if
 
     def _raise(self, statement: Raise) -> Expression:
         if _is_unreachable(statement.exc):
