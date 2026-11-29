@@ -74,7 +74,14 @@ def sorted_accesses(accesses: Iterable[Access]) -> list[Access]:
 
 
 def sorted_targets(targets: Iterable[Target]) -> list[Target]:
-    return sorted(set(targets), key=str)
+    """Ordered by name; overloads and same-named functions of other contracts by canonical
+    name and position, so the order does not depend on set iteration."""
+    return sorted(set(targets), key=_target_order)
+
+
+def _target_order(target: Target) -> tuple[str, str, int]:
+    start = target.source_mapping.start if target.source_mapping else 0
+    return (str(target), target.canonical_name, start)
 
 
 def add_calls(info: DETECTOR_INFO, calls: CallGroups, eth_calls: CallGroups) -> None:
