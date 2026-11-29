@@ -116,3 +116,20 @@ contract Slots {
         slots[i] = amount;
     }
 }
+
+// A value read after the call to compute another call is stale if a reentry changes it
+contract Destructive {
+    mapping(address => uint256) owed;
+    IPay token;
+
+    function claim() external {
+        require(owed[msg.sender] > 0);
+        (bool ok, ) = msg.sender.call(""); //~ destructive: Destructive.owed[msg.sender] by setOwed
+        require(ok);
+        token.pay(msg.sender, owed[msg.sender]);
+    }
+
+    function setOwed(uint256 v) external { owed[msg.sender] = v; }
+}
+
+interface IPay { function pay(address to, uint256 amount) external; }
