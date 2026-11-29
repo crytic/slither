@@ -45,9 +45,9 @@ A failure is reported as rustc and ui_test do, `error: MESSAGE` then ` --> FILE:
 the expected and actual facts and the SSA IR of the line.
 
 Unannotated facts are unchecked, as in FileCheck, except for kinds listed in `exhaustive`.
-For depends, each annotated x must depend on exactly the annotated parameters, state and
-Solidity variables; for the hazard kinds, the calls on an annotated line must have exactly
-the annotated paths.
+For depends, each annotated x must depend on exactly the annotated state and Solidity
+variables and parameters of the line's function or of public and external functions; for
+the hazard kinds, the calls on an annotated line must have exactly the annotated paths.
 """
 
 import re
@@ -316,9 +316,12 @@ def render(variable: object, site: Site) -> str | None:
     return None
 
 
-def _is_root(variable: object) -> bool:
+def _is_root(variable: object, site: Site) -> bool:
+    """A source exhaustive depends lists: an input of a transaction or of the site's function."""
     if isinstance(variable, LocalVariable):
-        return variable in variable.function.parameters
+        owner = variable.function
+        entry = owner is site.function or owner.visibility in ("public", "external")
+        return entry and variable in owner.parameters
     return isinstance(variable, (StateVariable, SolidityVariable))
 
 
@@ -532,10 +535,10 @@ def _exhaustive_depends(
         render(resolve(name, site), site) or ""
         for annotation in annotations
         for name in _split(annotation.body, "<-", annotation)[1]
-        if _is_root(resolve(name, site))
+        if _is_root(resolve(name, site), site)
     }
     dependencies = get_dependencies(subject, context) - {subject}
-    actual = {render(v, site) or "" for v in dependencies if _is_root(v)}
+    actual = {render(v, site) or "" for v in dependencies if _is_root(v, site)}
     return expected, actual
 
 
