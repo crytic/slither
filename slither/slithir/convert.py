@@ -717,13 +717,20 @@ def _forward_push_value(call: Operation, lowered: list[Operation], later: list[O
         _replace_in_operation(ir, result, value)
 
 
-def _bytecode_constant(bytecode: str | None) -> Constant:
-    """The bytes of a contract's code, given in hex by the compiler."""
-    bytecode = bytecode or ""
-    return Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
+def _code_member(ir: Member, bytecode: str | None) -> Assignment | None:
+    """Replace type(C).creationCode/runtimeCode by the code the compiler gave, in hex.
+
+    Without bytecode (an AST-only compilation), the value is unknown: the member access stays,
+    typed bytes.
+    """
+    if bytecode is None:
+        _member_lvalue(ir).set_type(ElementaryType("bytes"))
+        return None
+    value = Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
+    return _constant_member(ir, value, "bytes")
 
 
-def _convert_type_contract(ir: Member) -> Assignment:
+def _convert_type_contract(ir: Member) -> Assignment | None:
     """Replace a member of type(C) (creationCode, runtimeCode, interfaceId, name) by its value"""
     variable_left = ir.variable_left
     assert isinstance(variable_left, TemporaryVariable)
@@ -733,11 +740,9 @@ def _convert_type_contract(ir: Member) -> Assignment:
     crytic_unit = ir.node.compilation_unit.crytic_compile_compilation_unit
 
     if ir.variable_right == "creationCode":
-        bytecode = scope.bytecode_init(crytic_unit, contract.name)
-        return _constant_member(ir, _bytecode_constant(bytecode), "bytes")
+        return _code_member(ir, scope.bytecode_init(crytic_unit, contract.name))
     if ir.variable_right == "runtimeCode":
-        bytecode = scope.bytecode_runtime(crytic_unit, contract.name)
-        return _constant_member(ir, _bytecode_constant(bytecode), "bytes")
+        return _code_member(ir, scope.bytecode_runtime(crytic_unit, contract.name))
     if ir.variable_right == "interfaceId":
         if not isinstance(contract, Contract):
             raise SlithIRError(f"type({contract.name}).interfaceId requires a contract")
