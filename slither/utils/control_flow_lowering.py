@@ -164,6 +164,7 @@ class _Lowering:
             if node.type in _CONDITIONS and len(node.sons) == 2:
                 self._lower_condition(node, expression)
             else:
+                self.origin.statement = node
                 self._lower_statement(node, expression)
             self.origin.offset = sons - self.origin.exits(self.function.nodes)
 
@@ -373,15 +374,15 @@ class _Lowering:
         self, path: list[tuple[Expression, Expression, bool]], control: Expression, cursor: _Cursor
     ) -> None:
         """Compute into variables the operands evaluated before `control`, when it matters:
-        it, or one of them, has side effects."""
+        it, or one of them, has side effects, or both it and one of them can revert (the first
+        to revert gives the revert data)."""
         before: list[tuple[Expression, Expression]] = []
         for parent, child, location in path:
             for operand, operand_location in ordered_operands(parent, self.legacy, location):
                 if operand is child:
                     break
                 before += _values_in(parent, operand, operand_location)
-        effects = has_side_effects(control, self.effects)
-        if not (effects or any(has_side_effects(op, self.effects) for _, op in before)):
+        if not self._order_matters(control, [operand for _, operand in before]):
             return
         assignments = assigns_variables(control)
         for parent, operand in before:
@@ -390,6 +391,16 @@ class _Lowering:
             variable = self._variable("operand", operand, None)
             self._assign(cursor, variable, operand, operand)
             _replace_operand(parent, operand, self._reference(variable, operand))
+
+    def _order_matters(self, control: Expression, before: list[Expression]) -> bool:
+        if has_side_effects(control, self.effects):
+            return True
+        if any(has_side_effects(operand, self.effects) for operand in before):
+            return True
+        checked = self._checked()
+        return may_revert_or_have_effects(control, checked) and any(
+            may_revert_or_have_effects(operand, checked) for operand in before
+        )
 
     def _lower_control(self, control: Expression, cursor: _Cursor) -> Expression:
         if isinstance(control, ConditionalExpression):

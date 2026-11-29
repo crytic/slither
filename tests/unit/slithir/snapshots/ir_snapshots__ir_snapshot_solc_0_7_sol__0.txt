@@ -51,16 +51,16 @@ slithir.contract @VariableArgumentsKeepTheirType {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %4 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
-    %5 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
-    %ref.1 = slithir.member %5, "v":string {points_to = %5} : int16
-    %6 = slithir.add %4, %ref.1 : int16
+    %4 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
+    %ref.1 = slithir.member %4, "v":string {points_to = %4} : int16
+    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %6 = slithir.add %5, %ref.1 : int16
     slithir.return %6
   ssa:
-    %4 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
-    %5 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
-    %ref.1 = slithir.member %5, "v":string {points_to = %5} : int16
-    %6 = slithir.add %4, %ref.1 : int16
+    %4 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
+    %ref.1 = slithir.member %4, "v":string {points_to = %4} : int16
+    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %6 = slithir.add %5, %ref.1 : int16
     slithir.return %6
   }
 }

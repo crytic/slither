@@ -135,6 +135,8 @@ class ExpressionControlFlow:
 
     def __init__(self) -> None:
         self.offset = 0
+        # The statement's node when it remains (its expression reads what the others compute)
+        self.statement: Node | None = None
 
     def exits(self, nodes: Iterable["Node"]) -> int:
         """The number of edges from the lowered nodes to other nodes"""

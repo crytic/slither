@@ -84,14 +84,14 @@ slithir.contract @Derived {bases = [@BaseA, @BaseB], linearized = [@BaseB, @Base
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %6 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    %7 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    %8 = slithir.add %6, %7 : uint256
+    %6 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %7 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %8 = slithir.add %7, %6 : uint256
     slithir.return %8
   ssa:
-    %6 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    %7 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    %8 = slithir.add %6, %7 : uint256
+    %6 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %7 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %8 = slithir.add %7, %6 : uint256
     slithir.return %8
   }
 }

@@ -70,6 +70,8 @@ from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
 from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
+from slither.core.cfg.scope import Scope
+from slither.utils.expression_effects import may_revert_or_have_effects
 from slither.visitors.slithir.evaluation_order import (
     binary_operands,
     assigns_variables,
@@ -86,6 +88,7 @@ from slither.visitors.expression.expression import ExpressionVisitor
 from slither.slithir.utils.utils import RVALUE, is_valid_rvalue
 
 if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.node import Node
 
 logger = logging.getLogger("VISTIOR:ExpressionToSlithIR")
@@ -283,6 +286,11 @@ def _may_change(value: Any, assignments: bool) -> bool:
     return _is_value_type(value.type)
 
 
+def _solc_version(compilation_unit: "SlitherCompilationUnit") -> tuple[int, ...]:
+    version = compilation_unit.solc_version
+    return tuple(int(part) for part in version.split("+")[0].split(".")[:3])
+
+
 def _location(target: Any) -> Any:
     return target.points_to_origin if isinstance(target, ReferenceVariable) else target
 
@@ -348,6 +356,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
         compilation_unit = node.function.compilation_unit
         self._ordered = compilation_unit.is_solidity and not node.is_yul
         self._legacy = compilation_unit.legacy_codegen
+        # Whether arithmetic reverts on overflow here (which operand reverts first shows)
+        scope = node.scope
+        self._checked = (
+            compilation_unit.is_solidity
+            and _solc_version(compilation_unit) >= (0, 8, 0)
+            and (not isinstance(scope, Scope) or scope.is_checked)
+        )
         self._effects: dict[int, bool] = {}
         # Tuples of assignment targets, whose components are locations, not values
         self._target_tuples: set[int] = set()
@@ -461,7 +476,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             super()._visit_call_expression(expression)
 
     def _visit_in_order(self, operands: list[Expression], callee: Expression | None) -> bool:
-        """Visit the operands in evaluation order when one has side effects (and return True).
+        """Visit the operands in evaluation order when one has side effects, or (legacy code
+        generator) when several can revert, the first one deciding the revert data (and return
+        True).
 
         A value read before a side effect is copied, as in `x + f()` where f writes x; for the
         callee, the base of a member access is, as in `c.g(f())` where f writes c.
@@ -469,7 +486,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if not self._ordered:
             return False
         effects = [has_side_effects(operand, self._effects) for operand in operands]
-        if not any(effects):
+        if not any(effects) and not self._reverts_in_order(operands):
             return False
         for index, operand in enumerate(operands):
             later = operands[index + 1 :]
@@ -485,6 +502,14 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if later_effects and operand is not callee:
                 self._snapshot(operand, assignments)
         return True
+
+    def _reverts_in_order(self, operands: list[Expression]) -> bool:
+        """The legacy code generator evaluates operands out of source order: two that can
+        revert show the order through the revert data."""
+        if not self._legacy:
+            return False
+        reverting = [e for e in operands if may_revert_or_have_effects(e, self._checked)]
+        return len(reverting) > 1
 
     def _snapshot(self, expression: Expression, assignments: bool) -> None:
         value = get(expression)

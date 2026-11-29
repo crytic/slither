@@ -222,31 +222,31 @@ slithir.contract @Issue1846TernaryInTernary {
   ^bb0 entry_point:
     slithir.br ^bb3
   ^bb1 expression:
-    %17 = slithir.convert %ternary_0 to uint256 : uint256
-    %y = slithir.assign %17 {rtype = "uint256"}
+    %19 = slithir.convert %ternary_0 to uint256 : uint256
+    %y = slithir.assign %19 {rtype = "uint256"}
   ssa:
-    %17 = slithir.convert %ternary_0#1 to uint256 : uint256
-    %y#1 = slithir.assign %17 {rtype = "uint256"}
+    %19 = slithir.convert %ternary_0#1 to uint256 : uint256
+    %y#1 = slithir.assign %19 {rtype = "uint256"}
     slithir.br ^bb2
   ^bb2 return:
     slithir.return %y
   ssa:
     slithir.return %y#1
   ^bb3 if:
-    %18 = slithir.gt %x, 0:uint256 : bool
-    slithir.condition %18
+    %17 = slithir.gt %x, 0:uint256 : bool
+    slithir.condition %17
   ssa:
-    %18 = slithir.gt %x#0, 0:uint256 : bool
-    slithir.cond_br %18, ^bb5, ^bb10
+    %17 = slithir.gt %x#0, 0:uint256 : bool
+    slithir.cond_br %17, ^bb5, ^bb10
   ^bb4(%ternary_0#1) end_if:
   ssa:
     slithir.br ^bb1
   ^bb5 if:
-    %19 = slithir.gt %x, 1:uint256 : bool
-    slithir.condition %19
+    %18 = slithir.gt %x, 1:uint256 : bool
+    slithir.condition %18
   ssa:
-    %19 = slithir.gt %x#0, 1:uint256 : bool
-    slithir.cond_br %19, ^bb7, ^bb8
+    %18 = slithir.gt %x#0, 1:uint256 : bool
+    slithir.cond_br %18, ^bb7, ^bb8
   ^bb6(%ternary_1#1) end_if:
   ssa:
     slithir.br ^bb9

@@ -207,24 +207,24 @@ EXPRESSION:
 m + w + y + mx + u + am + bits + inv + uint256(small)
 
 IRs:
-TMP_55(uint256) = m (c)+ w
-TMP_56(uint256) = TMP_55 (c)+ y
-TMP_57(uint256) = TMP_56 (c)+ mx
-TMP_58(uint256) = TMP_57 (c)+ u
-TMP_59(uint256) = TMP_58 (c)+ am
-TMP_60(uint256) = TMP_59 (c)+ bits
-TMP_61(uint256) = TMP_60 (c)+ inv
-TMP_62 = CONVERT small to uint256
-TMP_63(uint256) = TMP_61 (c)+ TMP_62
-RETURN TMP_63"];
+TMP_57(uint256) = m (c)+ w
+TMP_58(uint256) = TMP_57 (c)+ y
+TMP_59(uint256) = TMP_58 (c)+ mx
+TMP_60(uint256) = TMP_59 (c)+ u
+TMP_61(uint256) = TMP_60 (c)+ am
+TMP_62(uint256) = TMP_61 (c)+ bits
+TMP_63(uint256) = TMP_62 (c)+ inv
+TMP_64 = CONVERT small to uint256
+TMP_65(uint256) = TMP_63 (c)+ TMP_64
+RETURN TMP_65"];
 21[label="Node Type: IF 21
 
 EXPRESSION:
 a > 2
 
 IRs:
-TMP_64(bool) = a > 2
-CONDITION TMP_64"];
+TMP_55(bool) = a > 2
+CONDITION TMP_55"];
 21->23[label="True"];
 21->24[label="False"];
 22[label="Node Type: END_IF 22
@@ -244,7 +244,7 @@ EXPRESSION:
 ternary_0 = - s
 
 IRs:
-TMP_65(int128) = 0 (c)- s
-ternary_0(int128) := TMP_65(int128)"];
+TMP_56(int128) = 0 (c)- s
+ternary_0(int128) := TMP_56(int128)"];
 24->22;
 }

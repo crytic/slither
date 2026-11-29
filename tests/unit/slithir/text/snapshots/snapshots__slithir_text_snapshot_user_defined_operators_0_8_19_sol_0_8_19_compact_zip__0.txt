@@ -66,9 +66,9 @@ slithir.func internal @add(%a: Int, %b: Int) -> (Int) attributes {view, pure} {
 ^bb0 entry_point:
   slithir.br ^bb1
 ^bb1 return:
-  %6 = slithir.convert %a to int256 : int256
-  %7 = slithir.convert %b to int256 : int256
-  %8 = slithir.add %6, %7 : int256
+  %6 = slithir.convert %b to int256 : int256
+  %7 = slithir.convert %a to int256 : int256
+  %8 = slithir.add %7, %6 : int256
   %9 = slithir.convert %8 to Int : Int
   slithir.return %9
 }
