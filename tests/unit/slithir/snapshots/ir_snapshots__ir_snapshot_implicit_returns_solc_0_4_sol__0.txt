@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.4.1", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.4.1", via_ir = false, ssa}
 
 slithir.contract @NestedIfsWithLoopLegacy {
   slithir.func public @foo(%a: uint256) -> (%x: uint256) {

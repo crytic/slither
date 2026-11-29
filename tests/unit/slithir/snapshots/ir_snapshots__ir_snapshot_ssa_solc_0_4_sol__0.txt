@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.4.0", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.4.0", via_ir = false, ssa}
 
 slithir.contract @InitialVersionExistsForLocals {
   slithir.func private @func() {
