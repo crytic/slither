@@ -91,6 +91,24 @@ For each new detector, at least one regression tests must be present.
 
 > **Tip:** Filter with `-k user_defined_value_type` (filename), `-k 0.8.12` (version), or `-k legacy` (format). Add `--cov=slither/solc_parsing --cov-report=html` for coverage.
 
+#### Adding analysis tests
+
+Facts the analyses compute (data dependency, taint, storage pointers, value ranges, reentrancy hazards) are tested with annotated sources under `tests/unit/analyses/ui/<analysis>/`, in the style of rustc's and Solar's UI tests. The expectation sits on the line it applies to:
+
+```solidity
+//@ solc: 0.8.28
+//@ exhaustive: depends
+contract C {
+    uint total;
+    function add(uint amount, uint unused) public {
+        total = total + amount; //~ depends: total <- amount
+        //~| !depends: total <- unused
+    }
+}
+```
+
+`//@` lines are directives for the whole file, `//~` annotations state a fact (`//~^` for the line above, `//~|` for the line of the previous annotation), and `!` negates it. Vyper files use `#@` and `#~`. The kinds and directives are documented in `tests/unit/analyses/annotations.py`. Prefer adding cases to an existing file of the analysis; each case should pin down one rule or past bug. A failure names the file and line, the expected and actual facts and the SlithIR of the line. Run them with `pytest tests/unit/analyses/test_ui.py -n auto`, and select files with `-k`.
+
 ### Coordinating Changes with crytic-compile
 
 Slither depends on [crytic-compile](https://github.com/crytic/crytic-compile) for compilation. When making changes that require updates to both repos:
