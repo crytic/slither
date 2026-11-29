@@ -406,9 +406,9 @@ def _short_circuit(
     constant = Literal("false" if is_and else "true", ElementaryType("bool"), short_circuit=True)
     constant.set_offset(src, caller_context.compilation_unit)
     if is_and:
-        conditional = ConditionalExpression(left, right, constant)
+        conditional = ConditionalExpression(left, right, constant, short_circuit=True)
     else:
-        conditional = ConditionalExpression(left, constant, right)
+        conditional = ConditionalExpression(left, constant, right, short_circuit=True)
     conditional.set_offset(src, caller_context.compilation_unit)
     return conditional
 
