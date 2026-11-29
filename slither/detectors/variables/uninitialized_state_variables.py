@@ -9,7 +9,7 @@ The heuristic checks:
 Only analyze "leaf" contracts (contracts that are not inherited by another contract)
 """
 
-from slither.analyses.storage_pointer.storage_pointer import (
+from slither.analyses.storage_pointer import (
     call_site_state_writes,
     context_free_state_variables_written,
 )

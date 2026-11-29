@@ -2038,6 +2038,8 @@ ALL_TESTS = [
     #     "C.sol",
     #     "0.8.16",
     # ),
+    Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.4.25"),
+    Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.8.0"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

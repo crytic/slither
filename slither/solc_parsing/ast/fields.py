@@ -7,6 +7,7 @@ node and the field when the AST does not have the expected shape.
 
 from typing import TypeGuard
 
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.ast.nodes import JsonDict
 from slither.solc_parsing.exceptions import ParsingError
 
@@ -196,3 +197,31 @@ def function_visibility(raw: JsonDict) -> str:
     if public is None:
         return "public"
     return "public" if public else "private"
+
+
+def get_external_references(raw: JsonDict) -> dict[str, n.ExternalReference]:
+    """
+    The Solidity declarations the identifiers of an InlineAssembly refer to, by location of the
+    identifier. solc < 0.6 lists them as {name: reference}, later versions as references.
+    """
+    references: dict[str, n.ExternalReference] = {}
+    items = raw.get("externalReferences")
+    # The legacy AST of solc >= 0.6 reports [null]
+    for item in items if isinstance(items, list) else []:
+        if item is None:
+            continue
+        if not is_json_dict(item):
+            raise ParsingError(f"Unexpected solc AST: external reference {item!r}")
+        reference = item if "declaration" in item else next(iter(item.values()))
+        if not is_json_dict(reference):
+            raise ParsingError(f"Unexpected solc AST: external reference {describe(item)}")
+        suffix = opt_str(reference, "suffix")
+        if suffix is None and opt_bool(reference, "isSlot") is True:
+            suffix = "slot"
+        if suffix is None and opt_bool(reference, "isOffset") is True:
+            suffix = "offset"
+        declaration = get_int(reference, "declaration")
+        references[get_str(reference, "src")] = n.ExternalReference(
+            declaration=declaration, suffix=suffix
+        )
+    return references

@@ -208,11 +208,20 @@ def _worst(reports: list[ProgramReport]) -> tuple[str, str]:
     return status, f"{report.contract}: {reason}" if reason else ""
 
 
-def run_semantic_case(corpus: str, path: Path, root: Path, ssa: bool, txs: int) -> CaseResult:
-    report = run_semantic_test(path, ssa=ssa, fuzz_transactions=txs)
+def run_semantic_case(
+    corpus: str, path: Path, root: Path, ssa: bool, txs: int, via_ir: bool | None = None
+) -> CaseResult:
+    report = run_semantic_test(path, ssa=ssa, fuzz_transactions=txs, via_ir=via_ir)
     fuzz = _FUZZ_STATUS.get(report.fuzz, report.fuzz)
-    case = path.relative_to(root).as_posix()
+    case = path.relative_to(root).as_posix() + _pipeline_suffix(via_ir)
     return CaseResult(corpus, case, report.status, report.reason, fuzz, report.fuzz_reason)
+
+
+def _pipeline_suffix(via_ir: bool | None) -> str:
+    """Cases replayed in a chosen pipeline are named with it, as in `a.sol@legacy`."""
+    if via_ir is None:
+        return ""
+    return "@via-ir" if via_ir else "@legacy"
 
 
 def run_vyper_case(corpus: str, case: str, source: str, ssa: bool, txs: int) -> CaseResult:
@@ -246,9 +255,13 @@ class RunOptions:
     vyper_bin: str = ""
     # Seconds after which a case is stopped (some programs loop or allocate without bound)
     timeout: float = 300
+    # The solc pipelines semantic tests are replayed in: None is the test's own (see
+    # compile_settings), True via-IR, False legacy
+    pipelines: tuple[bool | None, ...] = (None,)
 
 
-Case = tuple[str, str | Path]
+# A semantic test and its pipeline, or the source of a Vyper snippet
+Case = tuple[str, str | tuple[Path, bool | None]]
 
 
 def _select(cases: list[Case], options: RunOptions) -> list[Case]:
@@ -261,18 +274,25 @@ def _cases(corpus: Corpus, root: Path, options: RunOptions) -> list[Case]:
     if corpus.kind == "vyper":
         cases += vyper_snippets(root)
     else:
-        cases += [(path.relative_to(root).as_posix(), path) for path in semantic_files(root)]
+        cases += [
+            (path.relative_to(root).as_posix() + _pipeline_suffix(via_ir), (path, via_ir))
+            for path in semantic_files(root)
+            for via_ir in options.pipelines
+        ]
     return _select(cases, options)
 
 
-_Task = tuple[str, Path, str, str | Path, "RunOptions"]
+_Task = tuple[str, Path, str, str | tuple[Path, bool | None], "RunOptions"]
 
 
 def _run_case(task: _Task) -> CaseResult:
     name, root, case, payload, options = task
     try:
-        if isinstance(payload, Path):
-            return run_semantic_case(name, payload, root, options.ssa, options.transactions)
+        if isinstance(payload, tuple):
+            path, via_ir = payload
+            return run_semantic_case(
+                name, path, root, options.ssa, options.transactions, via_ir=via_ir
+            )
         return run_vyper_case(name, case, payload, options.ssa, options.transactions)
     except Exception as error:  # a fault of the harness itself, kept so the run goes on
         return CaseResult(name, case, CRASH, f"harness: {type(error).__name__}: {error}")

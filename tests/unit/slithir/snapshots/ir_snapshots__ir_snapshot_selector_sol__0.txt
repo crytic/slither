@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
 
 slithir.interface @I {
   slithir.func external @testFunction(%a: uint256) attributes {unimplemented}
@@ -69,10 +69,10 @@ slithir.contract @Test {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %4 = slithir.assign "0x5548ce9d":bytes4 : bytes4
+    %4 = slithir.assign "0x1fad6de8":bytes4 : bytes4
     slithir.return %4
   ssa:
-    %4 = slithir.assign "0x5548ce9d":bytes4 : bytes4
+    %4 = slithir.assign "0x1fad6de8":bytes4 : bytes4
     slithir.return %4
   }
   slithir.func public @returnFunctionThroughLocaLVar() -> (bytes4) {

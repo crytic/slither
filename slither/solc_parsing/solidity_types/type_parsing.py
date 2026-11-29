@@ -10,7 +10,6 @@ from slither.core.declarations.enum import Enum
 from slither.core.declarations.structure import Structure
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.expressions.literal import Literal
 from slither.core.solidity_types import TypeAlias, TypeAliasTopLevel, TypeAliasContract
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import (
@@ -51,6 +50,28 @@ class UnknownType:
         return self._name
 
 
+_ARRAY_SUFFIX = re.compile(r"\[(\d*)\]$")
+
+
+def split_array_suffixes(name: str) -> tuple[str, list[int | None]]:
+    """The base of a type string and its array lengths, innermost first: "uint8[2][]" is
+    ("uint8", [2, None])"""
+    lengths: list[int | None] = []
+    match = _ARRAY_SUFFIX.search(name)
+    while match is not None:
+        lengths.insert(0, int(match[1]) if match[1] else None)
+        name = name[: match.start()]
+        match = _ARRAY_SUFFIX.search(name)
+    return name, lengths
+
+
+def array_of(base: Type, lengths: list[int | None]) -> Type:
+    """base wrapped in arrays of lengths, innermost first (None for a dynamic array)"""
+    for length in lengths:
+        base = ArrayType(base, length)
+    return base
+
+
 def _find_from_type_name(
     name: str,
     functions_direct_access: Collection["Function"],
@@ -60,14 +81,9 @@ def _find_from_type_name(
     enums_direct_access: Collection["Enum"],
     all_enums: Collection["Enum"],
 ) -> Type:
-    name_elementary = name.split(" ")[0]
-    if "[" in name_elementary:
-        name_elementary = name_elementary[0 : name_elementary.find("[")]
+    name_elementary, lengths = split_array_suffixes(name.split(" ")[0])
     if name_elementary in ElementaryTypeName:
-        depth = name.count("[")
-        if depth:
-            return ArrayType(ElementaryType(name_elementary), Literal(depth, "uint256"))
-        return ElementaryType(name_elementary)
+        return array_of(ElementaryType(name_elementary), lengths)
     # We first look for contract
     # To avoid collision
     # Ex: a structure with the name of a contract
@@ -109,13 +125,10 @@ def _find_from_type_name(
             var_type = next((st for st in all_structures if st.name == name_struct), None)
         # case where struct xxx.xx[] where not well formed in the AST
         if not var_type:
-            depth = 0
-            while name_struct.endswith("[]"):
-                name_struct = name_struct[0:-2]
-                depth += 1
+            name_struct, lengths = split_array_suffixes(name_struct)
             var_type = next((st for st in all_structures if st.canonical_name == name_struct), None)
             if var_type:
-                return ArrayType(UserDefinedType(var_type), Literal(depth, "uint256"))
+                return array_of(UserDefinedType(var_type), lengths)
 
     if not var_type:
         var_type = next((f for f in functions_direct_access if f.name == name), None)

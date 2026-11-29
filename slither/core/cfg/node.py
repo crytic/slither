@@ -116,6 +116,33 @@ class NodeType(Enum):
 # endregion
 
 
+class ShortCircuitGroup:
+    """The nodes that lowering short-circuit operators made out of one source node, so that
+    metrics on the source-level control flow (cyclomatic complexity) count them as that node.
+
+    The group's edges to other nodes stand for the source node's edges, except that a split
+    can add or merge some: `offset` corrects their number.
+    """
+
+    def __init__(self) -> None:
+        self.offset = 0
+
+    @staticmethod
+    def exits(group: "ShortCircuitGroup", nodes: Iterable["Node"]) -> int:
+        """The number of edges from the group's nodes to other nodes"""
+        return sum(
+            1
+            for node in nodes
+            if node.short_circuit_group is group
+            for son in node.sons
+            if son.short_circuit_group is not group
+        )
+
+    def sons(self, nodes: Iterable["Node"]) -> int:
+        """The number of successors of the source node"""
+        return ShortCircuitGroup.exits(self, nodes) + self.offset
+
+
 class Node(SourceMapping):
     """
     Node class
@@ -131,6 +158,7 @@ class Node(SourceMapping):
     ) -> None:
         super().__init__()
         self._node_type = node_type
+        self._short_circuit_group: ShortCircuitGroup | None = None
 
         # TODO: rename to explicit CFG
         self._sons: list[Node] = []
@@ -193,6 +221,8 @@ class Node(SourceMapping):
         self._can_send_eth: bool | None = None
 
         self._asm_source_code: str | dict[str, Any] | None = None
+        # The node comes from Yul (inline assembly), whose evaluation order is Yul's own
+        self.is_yul = False
 
         self.scope: Scope | Function = scope
         self.file_scope: FileScope = file_scope
@@ -226,6 +256,15 @@ class Node(SourceMapping):
     @type.setter
     def type(self, new_type: NodeType) -> None:
         self._node_type = new_type
+
+    @property
+    def short_circuit_group(self) -> ShortCircuitGroup | None:
+        """The source node this node was lowered from with short-circuit operators, if any"""
+        return self._short_circuit_group
+
+    @short_circuit_group.setter
+    def short_circuit_group(self, group: ShortCircuitGroup | None) -> None:
+        self._short_circuit_group = group
 
     @property
     def will_return(self) -> bool:

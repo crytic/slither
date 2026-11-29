@@ -169,6 +169,17 @@ def test_minimal_text_round_trips() -> None:
     assert print_compilation_unit(build_compilation_unit(MINIMAL)) == MINIMAL
 
 
+@pytest.mark.parametrize("via_ir", [True, False, None])
+def test_pipeline_round_trips(via_ir: bool | None) -> None:
+    """The header keeps the solc pipeline the IR follows, and omits it when unknown"""
+    attribute = "" if via_ir is None else f", via_ir = {str(via_ir).lower()}"
+    text = MINIMAL.replace('"0.8.28"}', f'"0.8.28"{attribute}}}')
+    unit = build_compilation_unit(text)
+    assert unit.via_ir is via_ir
+    assert unit.legacy_codegen is (via_ir is not True)
+    assert print_compilation_unit(unit) == text
+
+
 @pytest.mark.parametrize(
     "broken, message",
     [

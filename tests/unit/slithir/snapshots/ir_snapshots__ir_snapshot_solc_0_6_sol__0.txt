@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.6.12", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.6.12", via_ir = false, ssa}
 
 slithir.library @LibA {
   slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {

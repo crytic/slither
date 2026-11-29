@@ -77,10 +77,13 @@ class SplitTernaryExpression:
         self.true_expression: Expression
         self.false_expression: Expression
         self.condition: Expression | None
+        # Whether the conditional split is the lowering of a short-circuit operator
+        self.short_circuit = False
         if isinstance(expression, ConditionalExpression):
             self.true_expression = copy.copy(expression.then_expression)
             self.false_expression = copy.copy(expression.else_expression)
             self.condition = copy.copy(expression.if_expression)
+            self.short_circuit = expression.short_circuit
         else:
             self.true_expression = copy.copy(expression)
             self.false_expression = copy.copy(expression)
@@ -110,6 +113,7 @@ class SplitTernaryExpression:
             f(true_expression, copy.copy(next_expr.then_expression))
             f(false_expression, copy.copy(next_expr.else_expression))
             self.condition = copy.copy(next_expr.if_expression)
+            self.short_circuit = next_expr.short_circuit
             return False
 
         f(true_expression, copy.copy(next_expr))

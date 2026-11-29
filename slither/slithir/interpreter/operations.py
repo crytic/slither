@@ -560,7 +560,11 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Delete)
     var = _deleted(ir)
     if isinstance(var, ReferenceVariable):
-        frame.location(var).delete()
+        location = frame.location(var)
+        if isinstance(location, ByteLocation) and interp.legacy and interp.version < (0, 8, 37):
+            location.delete_word()
+        else:
+            location.delete()
         _define_version_after_delete(interp, frame, ir, var)
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
@@ -577,26 +581,37 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 MAX_ALLOCATION = 1 << 20
 
 
-def _allocation_size(value: Value) -> int:
+# The free memory pointer starts at 0x80; via-IR reverts when it would exceed 2**64 - 1
+FREE_MEMORY_START = 0x80
+MEMORY_POINTER_LIMIT = (1 << 64) - 1
+
+
+def _allocation_size(interp: "Interpreter", value: Value, element_size: int) -> int:
+    """The length of a new memory array (`element_size` bytes per element, 1 for bytes)."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise Unsupported(f"allocation size {value!r}")
     if value >= 1 << 64:
         raise Panic(PanicCodes.ALLOCATION)
     if value > MAX_ALLOCATION:
+        # The legacy code generator has no limit: it runs out of gas
+        data = (value * element_size + 31) // 32 * 32
+        via_ir = not (interp.legacy or interp.vyper)
+        if via_ir and FREE_MEMORY_START + 32 + data > MEMORY_POINTER_LIMIT:
+            raise Panic(PanicCodes.ALLOCATION)
         raise Unsupported(f"allocation of {value} elements")
     return value
 
 
 def _new_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, NewArray)
-    length = _allocation_size(interp.read(frame, ir.arguments[0]))
+    length = _allocation_size(interp, interp.read(frame, ir.arguments[0]), 32)
     elem = ir.array_type.type
     interp.write(frame, ir.lvalue, ArrayValue(elem, [default_value(elem) for _ in range(length)]))
 
 
 def _new_elementary_type(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, NewElementaryType)
-    length = _allocation_size(interp.read(frame, ir.arguments[0]))
+    length = _allocation_size(interp, interp.read(frame, ir.arguments[0]), 1)
     interp.write(frame, ir.lvalue, BytesValue(bytes(length), ir.type.name == "string"))
 
 
