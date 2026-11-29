@@ -2,6 +2,9 @@ import logging
 import re
 from functools import singledispatch
 
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.structure import Structure
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
     SolidityVariableComposed,
@@ -45,6 +48,7 @@ from slither.solc_parsing.ast import nodes as n
 
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.type_alias import TypeAlias
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.expressions.find_variable import find_variable
@@ -570,13 +574,42 @@ def _parse_identifier(
     )
 
 
+def _denoted_type(expression: Expression) -> Type | None:
+    """The type that a type expression (`uint`, `C`, `S`, `E`, `T[2]`) denotes."""
+    if isinstance(expression, ElementaryTypeNameExpression):
+        return expression.type
+    value = expression.value if isinstance(expression, Identifier) else None
+    if isinstance(value, Contract | Structure | Enum):
+        return UserDefinedType(value)
+    if isinstance(value, TypeAlias):
+        return value
+    return None
+
+
+def _denoted_array_type(
+    expression: n.IndexAccess, caller_context: CallerContextExpression
+) -> ArrayType | None:
+    if not (expression.type_string or "").startswith("type("):
+        return None
+    element = _denoted_type(parse_expression(expression.base_expression, caller_context))
+    if element is None:
+        return None
+    index = expression.index_expression
+    length = None if index is None else parse_expression(index, caller_context)
+    return ArrayType(element, length)
+
+
 @_parse.register
 def _parse_index_access(
     expression: n.IndexAccess, caller_context: CallerContextExpression
 ) -> Expression:
-    # IndexAccess is used to describe ElementaryTypeNameExpression
-    # if abi.decode is used
-    # For example, abi.decode(data, ...(uint[]) )
+    # An index access denotes an array type in the type arguments of abi.decode, as in
+    # abi.decode(data, (C[], uint[2][]))
+    array_type = _denoted_array_type(expression, caller_context)
+    if array_type is not None:
+        type_expression = ElementaryTypeNameExpression(array_type)
+        type_expression.set_offset(expression.src, caller_context.compilation_unit)
+        return type_expression
     if expression.index_expression is None:
         ret = parse_expression(expression.base_expression, caller_context)
         # Nested array are not yet available in abi.decode
