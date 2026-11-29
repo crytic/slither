@@ -40,7 +40,7 @@ from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 
-_WRITING_UNARY = (
+WRITING_UNARY = (
     UnaryOperationType.DELETE,
     UnaryOperationType.PLUSPLUS_PRE,
     UnaryOperationType.MINUSMINUS_PRE,
@@ -74,7 +74,8 @@ def _callee_has_effects(called: Expression) -> bool:
     return not isinstance(value, Structure)
 
 
-def _children(expression: Expression) -> list[Expression]:
+def children(expression: Expression) -> list[Expression]:
+    """The operands of an expression (a call's callee, arguments and options)."""
     if isinstance(expression, CallExpression):
         options = [expression.call_value, expression.call_gas, expression.call_salt]
         parts = [expression.called, *expression.arguments, *options]
@@ -98,11 +99,11 @@ def has_side_effects(expression: Expression | None) -> bool:
         return False
     if isinstance(expression, AssignmentOperation | NewContract):
         return True
-    if isinstance(expression, UnaryOperation) and expression.type in _WRITING_UNARY:
+    if isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
         return True
     if isinstance(expression, CallExpression) and _callee_has_effects(expression.called):
         return True
-    return any(has_side_effects(child) for child in _children(expression))
+    return any(has_side_effects(child) for child in children(expression))
 
 
 def binary_operands(expression: BinaryOperation, legacy: bool) -> list[Expression]:

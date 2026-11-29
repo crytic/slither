@@ -16,6 +16,42 @@ Solidity is a quirky language with a number of edge cases, both in terms of synt
 
 Additionally, Slither can include non-trivial variable tracking by default by translating to an IR. This can build richer representations of contracts and allow for deeper analysis of potential vulnerabilities. For example, answering the question “can a user control a variable” is central to uncovering more complex vulnerabilities from a static position. Slither will propagate information from function parameters to program state in an iterative fashion, which captures the control flow of information across potentially multiple transactions. In this way, Slither can enrich information and statically provide a large amount of assurance to contracts that standard vulnerabilities exist and are reachable under certain conditions.
 
+## Compiler pipeline
+
+solc compiles Solidity with one of two pipelines, the legacy code generator or the IR-based one
+(`--via-ir`, `settings.viaIR`), whose semantics differ in a few places
+([IR-based codegen changes](https://docs.soliditylang.org/en/latest/ir-breaking-changes.html)).
+`compilation_unit.via_ir` gives the pipeline of a unit: `True` or `False` as crytic-compile read it
+from the solc arguments, the standard JSON input or the Hardhat/Foundry build-info, and `None`
+when it is unknown (for instance after crytic-compile's standard export) or for Vyper. SlithIR
+follows the unit's pipeline (`compilation_unit.legacy_codegen`); **an unknown pipeline is solc's
+default, the legacy code generator**. The `evaluation-order` detector reports the code whose result
+depends on it.
+
+Operands are evaluated in the order of the pipeline when one of them has side effects
+(assignments, `++`/`--`, `delete`, `new` contracts, events and calls of functions that are not
+`pure` or `view`); code without side effects keeps the source order. Measured with the EVM as the
+oracle (solc 0.4.24 to 0.8.39, `tests/unit/slithir/interpreter/test_data/evaluation_order`):
+
+| Construct | legacy | via-IR |
+|---|---|---|
+| binary operators (arithmetic, bitwise, comparisons, shifts, `**`, checked or not) | right to left | left to right |
+| `addmod`, `mulmod` arguments | right to left | left to right |
+| event arguments | indexed ones right to left, then the others left to right | left to right |
+| named arguments `f({b: .., a: ..})` | parameter order | source order |
+| internal call through a function value (`g()(x)`) or of a function attached with `using for` (`r().f(x)`) | arguments, then the callee | callee, then arguments |
+| assignments, compound assignments (including `push() =`) | right-hand side, then the target's bases and indices | same |
+| external calls, `new`, call options | target, options (source order), arguments | same |
+| other calls, tuples, array literals, `abi.encode*`, custom errors, `return (a, b)`, index bases | left to right | same |
+
+A value read before a later side effect is copied to a temporary, as in `t + f()` when `f`
+writes `t`. Which of two operands reverts first is not modelled. A ternary inside a larger
+expression is split into an `if` whose condition runs before the other operands (a known
+limitation). The interpreter follows the pipeline for what is not in the IR: the order of state
+variable initializers and base constructors, the parameters and return variables of a body run
+several times by a modifier, `delete` of a `bytes` element and the limit of the free memory
+pointer (see [Interpreter](Interpreter.md)).
+
 ## Example
 
 `$ slither file.sol --print slithir` will output the IR for every function.

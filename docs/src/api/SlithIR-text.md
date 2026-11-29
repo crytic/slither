@@ -60,7 +60,8 @@ slithir.contract @Vault {
 ## Structure
 
 - A file is a `slithir.module` header followed by top level declarations, contracts and top
-  level functions.
+  level functions. The header gives the language, the compiler version, `via_ir = true|false`
+  when the solc pipeline is known (see [SlithIR](SlithIR.md#compiler-pipeline)) and `ssa`.
 - A function is a list of blocks. Block `^bbN` is CFG node `N`; its label names the node kind
   (`if`, `if_loop`, `expression`, `return`, `try`, `catch_error`, ...). The first block is the
   entry, unless the function's attributes say otherwise (`entry = ^bb3`, `entry = none`).
