@@ -404,7 +404,9 @@ def _short_circuit(
         if right_is_safe:
             result = BinaryOperation(left, result, operator)
         else:
-            constant = Literal("false" if is_and else "true", ElementaryType("bool"))
+            constant = Literal(
+                "false" if is_and else "true", ElementaryType("bool"), short_circuit=True
+            )
             constant.set_offset(left_src, ctx.compilation_unit)
             then, otherwise = (result, constant) if is_and else (constant, result)
             result = ConditionalExpression(left, then, otherwise)
