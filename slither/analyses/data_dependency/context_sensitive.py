@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import AccessPath, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
-from slither.analyses.dataflow.dependency import DependencyDriver
-from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Source
+from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
+from slither.analyses.dataflow.dependency_transfer import Dep, Source
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
 from slither.core.variables.variable import Variable
@@ -35,7 +35,11 @@ Table = dict[Variable, set[Dep]]
 def compute_context_sensitive(
     compilation_unit: "SlitherCompilationUnit", keys: tuple[str, str]
 ) -> None:
-    """Store the SSA dependency tables under `keys` (all functions, unprotected functions)."""
+    """Store the SSA dependency tables under `keys` (all functions, unprotected functions).
+
+    When a function or contract has the same table from unprotected roots as from every
+    root, both keys hold the same table object: the tables are read-only.
+    """
     key_ssa, key_unprotected = keys
     driver = DependencyDriver()
     compilation_unit.context[KEY_DRIVER] = driver
@@ -43,15 +47,23 @@ def compute_context_sensitive(
     formals = _Formals()
     raw, raw_unprotected = _function_tables(driver, functions, formals)
     for function in functions:
-        function.context[key_ssa] = _finish(raw[function], None)
-        function.context[key_unprotected] = _finish(raw_unprotected[function], None)
+        table = _finish(raw[function], None)
+        function.context[key_ssa] = table
+        if raw_unprotected[function] is not raw[function]:
+            table = _finish(raw_unprotected[function], None)
+        function.context[key_unprotected] = table
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
         unprotected = [f for f in members if not f.is_protected()]
-        contract.context[key_ssa] = _contract_table(driver, raw, members, formals)
-        contract.context[key_unprotected] = _contract_table(
-            driver, raw_unprotected, unprotected, formals
+        table = _contract_table(driver, raw, members, formals)
+        contract.context[key_ssa] = table
+        same = len(unprotected) == len(members) and all(
+            raw_unprotected[f] is raw[f] for f in members
         )
+        if not same:
+            table = _contract_table(driver, raw_unprotected, unprotected, formals)
+        contract.context[key_unprotected] = table
+    driver.release_summaries()
 
 
 def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
@@ -67,25 +79,41 @@ def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]
 def _function_tables(
     driver: DependencyDriver, functions: list[Function], formals: "_Formals"
 ) -> tuple[dict[Function, Table], dict[Function, Table]]:
-    raw: dict[Function, Table] = {f: {} for f in functions}
-    raw_unprotected: dict[Function, Table] = {f: {} for f in functions}
-    protected = {f: f.is_protected() for f in functions}
-    for root in functions:
-        for view in driver.views(root):
-            target = view.function
-            _merge(raw.setdefault(target, {}), view.table, formals)
-            if not protected[root] and not protected.get(target, target.is_protected()):
-                _merge(raw_unprotected.setdefault(target, {}), view.table, formals)
+    """Each function's table in all its contexts: from every root, and from unprotected roots.
+
+    A table from unprotected roots is kept only for unprotected functions. It is the table
+    from every root, as the same object, when the function's contexts bind it the same way.
+    """
+    unprotected = [f for f in functions if not f.is_protected()]
+    bindings = driver.context_bindings(functions)
+    unprotected_bindings = driver.context_bindings(unprotected)
+    raw = _instantiate(driver, bindings, functions, formals)
+    differing = [f for f in unprotected if unprotected_bindings.get(f) != bindings.get(f)]
+    raw_unprotected = _instantiate(driver, unprotected_bindings, differing, formals)
+    for function in unprotected:
+        raw_unprotected.setdefault(function, raw[function])
+    for function in functions:
+        raw_unprotected.setdefault(function, {})
     return raw, raw_unprotected
 
 
-def _merge(table: Table, view: dict[Variable, Deps], formals: "_Formals") -> None:
-    for var, deps in view.items():
-        canonical = formals.canonical(deps)
-        if var in table:
-            table[var] |= canonical
-        else:
-            table[var] = set(canonical)
+def _instantiate(
+    driver: DependencyDriver,
+    bindings: dict[Function, Binding],
+    functions: list[Function],
+    formals: "_Formals",
+) -> dict[Function, Table]:
+    tables: dict[Function, Table] = {}
+    for function in functions:
+        binding = bindings.get(function)
+        if binding is None:
+            tables[function] = {}
+            continue
+        table = driver.analyze(function).table
+        tables[function] = {
+            var: formals.canonical(substitute(deps, binding)) for var, deps in table.items()
+        }
+    return tables
 
 
 class _Formals:

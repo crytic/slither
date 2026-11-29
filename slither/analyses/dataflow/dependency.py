@@ -4,8 +4,8 @@ Context-sensitive, field-sensitive data dependency built on the dataflow framewo
 Each function is summarized once, parametrically in its formals (`Formal` markers):
 dependencies are a substitution domain, so instantiating a summary at a call site is
 exact and callers of a shared internal function never mix (crytic/slither#1742).
-Context-specific views of a callee's own variables are obtained by instantiating
-its table along call strings of bounded length `k` from every root function.
+The dependencies of a callee's own variables in its callers' contexts are obtained by
+instantiating its table along call strings of bounded length `k` from every root function.
 
 Storage is tracked with access paths; reads of storage at transaction start are
 `StorageRead` markers resolved over all functions of a contract, which gives the
@@ -13,7 +13,7 @@ inter-transactional dependencies (a variable read in one function depends on wha
 other functions wrote to the same location).
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from slither.analyses.access_path import AccessPath, Const, Element, LocalRoot, ParamRoot, StateRoot
@@ -39,6 +39,8 @@ from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable
 
 DEFAULT_CALL_STRING_DEPTH = 3
 
+Binding = dict[Formal, Deps]
+
 
 @dataclass(eq=True)
 class DepSummary:
@@ -46,16 +48,6 @@ class DepSummary:
 
     returns: tuple[Deps, ...] = ()
     writes: dict[AccessPath, Deps] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class View:
-    """A function's dependency table seen from a root function through a call string."""
-
-    root: Function
-    function: Function
-    call_string: tuple[Operation, ...]
-    table: dict[Variable, Deps]
 
 
 class DependencyDriver:
@@ -70,6 +62,7 @@ class DependencyDriver:
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
+        self._released = False
 
     # region InterproceduralAnalysis
 
@@ -104,6 +97,11 @@ class DependencyDriver:
 
     def analyze(self, function: Function) -> Replay:
         """The final pass over `function`'s fixpoint, computing its summary if needed."""
+        if self._released:
+            raise RuntimeError(
+                f"{function.canonical_name}: the dependency summaries were released; "
+                "analyze functions before calling release_summaries"
+            )
         if function not in self.results:
             self.engine.summary(function)
         return self.results[function]
@@ -214,25 +212,45 @@ class DependencyDriver:
             self._returned[function] = cached
         return cached
 
-    # endregion
-    # region views
+    def release_summaries(self) -> None:
+        """Free the summaries and tables once the dependency tables are built.
 
-    def views(self, root: Function) -> Iterator[View]:
-        """The root's own table, then each callee's table along call strings of length <= k."""
-        replay = self.analyze(root)
-        yield View(root, root, (), replay.table)
-        pending: list[tuple[Function, tuple[Operation, ...], dict[Formal, Deps]]] = [(root, (), {})]
-        while pending:
-            function, call_string, subst = pending.pop()
-            if len(call_string) >= self.k:
-                continue
-            for site in self.analyze(function).call_sites:
-                binding = {f: substitute(deps, subst) for f, deps in site.binding.items()}
-                callee_table = self.analyze(site.callee).table
-                table = {v: substitute(deps, binding) for v, deps in callee_table.items()}
-                string = (*call_string, site.ir)
-                yield View(root, site.callee, string, table)
-                pending.append((site.callee, string, binding))
+        The flow edges and definitions of each function are kept for the data flow graph.
+        """
+        self._released = True
+        self.engine = SummaryEngine(self, k=0)
+        self._formals.clear()
+        self._returned.clear()
+        for replay in self.results.values():
+            replay.table = {}
+            replay.returns = []
+            replay.exit_paths = {}
+            replay.call_sites = []
+
+    # endregion
+    # region contexts
+
+    def context_bindings(self, roots: Iterable[Function]) -> dict[Function, Binding]:
+        """For each function, a binding that substitutes its table into every context at once.
+
+        A context is a call string of length <= k from a root (length 0: the root itself).
+        Substituting a table with the returned binding gives the union of the table's
+        instances in all the function's contexts. Substitution distributes over unions, so
+        the bindings of all the call strings reaching a function are joined level by level
+        over the call graph instead of instantiating the table once per call string.
+        """
+        frontier: dict[Function, Binding] = {root: {} for root in roots}
+        result: dict[Function, Binding] = {root: {} for root in frontier}
+        for _ in range(self.k):
+            following: dict[Function, Binding] = {}
+            for function, binding in frontier.items():
+                for site in self.analyze(function).call_sites:
+                    instance = {f: substitute(deps, binding) for f, deps in site.binding.items()}
+                    _join_binding(following, site.callee, instance)
+            for function, binding in following.items():
+                _join_binding(result, function, binding)
+            frontier = following
+        return result
 
     # endregion
 
@@ -269,6 +287,21 @@ class _Instance:
         paths = tuple(base.extend_all(formal.steps) for base in bases)
         extra: Deps = frozenset({arg}) if isinstance(arg, Variable) else EMPTY
         return self.caller.read_paths(paths, self.work) | extra
+
+
+def _join_binding(bindings: dict[Function, Binding], function: Function, binding: Binding) -> None:
+    """Join `binding` into `function`'s: substituting with the join gives the union of both.
+
+    A formal that one of the two leaves unbound keeps itself in that substitution.
+    """
+    current = bindings.get(function)
+    if current is None:
+        bindings[function] = dict(binding)
+        return
+    for formal in current.keys() - binding.keys():
+        current[formal] = current[formal] | {formal}
+    for formal, deps in binding.items():
+        current[formal] = current.get(formal, frozenset({formal})) | deps
 
 
 def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:

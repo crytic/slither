@@ -37,6 +37,7 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
+from slither.analyses.reentrancy.copies import call_graph_components, representatives, targets
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
@@ -68,6 +69,7 @@ from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
 )
 from slither.core.cfg.node import Node, NodeType
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.local_variable import LocalVariable
@@ -167,7 +169,10 @@ class EffectEntry:
 
     stage is the number of modifiers of the function already entered; values and refs
     give, per parameter, its symbolic value or, for a storage pointer, the paths it may
-    refer to; facts are the constant storage facts that hold at entry.
+    refer to; facts are the constant storage facts that hold at entry. cut are the
+    functions of the function's recursive cycle whose summaries are being computed when it
+    is called: its calls to them get the conservative summary, so the summary is a function
+    of the entry alone, whichever caller asked for it first.
     """
 
     frame: Frame
@@ -175,6 +180,7 @@ class EffectEntry:
     refs: tuple[frozenset[AccessPath] | None, ...]
     facts: frozenset[tuple[AccessPath, Fact]]
     stage: int = 0
+    cut: frozenset[Function] = frozenset()
 
     def context(self) -> CallContext:
         return CallContext(entry=self)
@@ -202,6 +208,8 @@ class EffectSummaries:
     def __init__(self) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
         self._relative: dict[Node, RelativeUpdates] = {}
+        self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
+        self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
 
     # region InterproceduralAnalysis
 
@@ -235,23 +243,66 @@ class EffectSummaries:
             symbol = Sym(f"{frame.prefix}{function.name}.{parameter.name}")
             values.append(None if storage else symbol)
             refs.append(frozenset({ANY_PATH}) if storage else None)
-        entry = EffectEntry(frame, tuple(values), tuple(refs), frozenset(facts.items()))
+        function = self.representative(function)
+        entry = EffectEntry(
+            frame,
+            tuple(values),
+            tuple(refs),
+            frozenset(facts.items()),
+            cut=self._active_in_cycle(function),
+        )
         return self.engine.summary(function, entry.context())
 
     def call_summary(self, function: Function, entry: EffectEntry) -> EffectState:
+        function = self.representative(function)
         if self._cut(function):
             return conservative_summary(function, dict(entry.facts))
+        entry = replace(entry, cut=self._active_in_cycle(function))
         return self.engine.summary(function, entry.context())
 
     def remote_summary(self, function: Function) -> EffectState:
         """Effects of a function of another contract, called by this one."""
+        function = self.representative(function)
         if self._cut(function):
             return conservative_summary(function, {})
         return self.entry_summary(function, {}, REMOTE)
 
+    def representative(self, function: Function) -> Function:
+        """The copy of function summarized for every copy behaving like it (see copies)."""
+        unit = function.compilation_unit
+        mapping = self._representatives.get(unit)
+        if mapping is None:
+            mapping = representatives(unit)
+            self._representatives[unit] = mapping
+        return mapping.get(function, function)
+
     def _cut(self, function: Function) -> bool:
+        """Whether a call to function gets the conservative summary: a recursive call (the
+        entry's cut set keys the caller's summary on it), or one past the depth limit. A
+        depth-limited summary depends on the root of the computation, and is not published
+        beyond it (see SummaryEngine.depend_on)."""
         engine = self.engine
-        return engine.is_active(function) or engine.depth >= _MAX_SUMMARY_DEPTH
+        if engine.active_depth(function) is not None:
+            return True
+        if engine.depth >= _MAX_SUMMARY_DEPTH:
+            engine.depend_on(0)
+            return True
+        return False
+
+    def _active_in_cycle(self, function: Function) -> frozenset[Function]:
+        """The functions of function's recursive cycle whose summaries are being computed."""
+        component = self._component(function)
+        if len(component) < 2 and function not in targets(function):
+            return frozenset()
+        return frozenset(f for f in self.engine.active_functions() if f in component)
+
+    def _component(self, function: Function) -> frozenset[Function]:
+        unit = function.compilation_unit
+        components = self._components.get(unit)
+        if components is None:
+            components = call_graph_components(unit)
+            self._components[unit] = components
+        return components.get(function, frozenset({function}))
 
     # endregion
 
@@ -767,7 +818,7 @@ class NodeTransfer:
         else:
             return
         remote = frozenset(
-            replace(a, path=_remote_path(a.path, instance), feeds_call=self.feeds_call)
+            Access(_remote_path(a.path, instance), a.chain, a.kind, self.feeds_call)
             for a in accesses
             if isinstance(a.path.root, StateRoot)
         )

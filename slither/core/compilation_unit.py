@@ -210,9 +210,8 @@ class SlitherCompilationUnit(Context):
     @property
     def contracts_derived(self) -> list[Contract]:
         """list(Contract): List of contracts that are derived and not inherited."""
-        inheritances = [x.inheritance for x in self.contracts]
-        inheritance = [item for sublist in inheritances for item in sublist]
-        return [c for c in self.contracts if c not in inheritance]
+        inherited = {id(base) for contract in self.contracts for base in contract.inheritance}
+        return [c for c in self.contracts if id(c) not in inherited]
 
     def get_contract_from_name(self, contract_name: str | Constant) -> list[Contract]:
         """
