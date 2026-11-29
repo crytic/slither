@@ -94,7 +94,12 @@ from slither.slithir.operations.binary import binary_type_operand
 from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
 from slither.utils.type import export_nested_types_from_variable
-from slither.utils.using_for import USING_FOR, USING_FOR_KEY
+from slither.utils.using_for import (
+    USING_FOR,
+    USING_FOR_KEY,
+    global_using_for,
+    merge_using_for,
+)
 from slither.visitors.slithir.expression_to_slithir import ExpressionToSlithIR
 
 if TYPE_CHECKING:
@@ -907,13 +912,17 @@ def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
     return True
 
 
-def _using_for_of(node: "Node") -> USING_FOR:
+def _using_for_of(node: "Node", t: object) -> USING_FOR:
+    """The `using for` directives a call on a value of type t in node can use"""
     node_function = node.function
     if isinstance(node_function, FunctionTopLevel):
-        return node_function.using_for_complete
-    assert isinstance(node_function, FunctionContract)
-    # A body resolves `using for` where it is written, not in the contracts inheriting it
-    return node_function.contract_declarer.using_for_complete
+        using_for = node_function.using_for_complete
+    else:
+        assert isinstance(node_function, FunctionContract)
+        # A body resolves `using for` where it is written, not in the contracts inheriting it
+        using_for = node_function.contract_declarer.using_for_complete
+    global_directives = global_using_for(t)
+    return merge_using_for(using_for, global_directives) if global_directives else using_for
 
 
 def _is_address(t: object) -> bool:
@@ -948,7 +957,7 @@ def _convert_using_for_call(
     ir: HighLevelCall, node: "Node", t: Type | list[Type] | Function
 ) -> LibraryCall | InternalCall | None:
     """Convert a call to a function attached by `using for` (to the type, or to `this`)"""
-    using_for = _using_for_of(node)
+    using_for = _using_for_of(node, t)
     if _type_in_using_for(t, using_for) or "*" in using_for:
         new_ir = convert_to_library_or_top_level(ir, node, using_for)
         if new_ir is not None:

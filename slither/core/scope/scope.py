@@ -19,19 +19,11 @@ from slither.core.declarations.structure_contract import StructureContract
 from slither.slithir.variables import Constant
 
 
-def _dict_contain(d1: dict[Any, Any], d2: dict[Any, Any]) -> bool:
-    """
-    Return true if d1 is included in d2
-    """
-    d2_keys = d2.keys()
-    return all(item in d2_keys for item in d1)
-
-
 class FileScope:
     def __init__(self, filename: Filename) -> None:
         self.filename = filename
+        # Scopes of the files imported by this file
         self.accessible_scopes: list[FileScope] = []
-        self.exported_symbols: set[int] = set()
 
         self.contracts: dict[str, Contract] = {}
         # Custom error are a list instead of a dict
@@ -51,50 +43,9 @@ class FileScope:
         self.structures: dict[str, StructureTopLevel | StructureContract] = {}
         self.variables: dict[str, TopLevelVariable | StateVariable] = {}
 
-        # Renamed created by import
-        # import A as B
-        # local name -> original name (A -> B)
-        self.renaming: dict[str, str] = {}
-
         # User defined types
         # Name -> type alias
         self.type_aliases: dict[str, TypeAlias] = {}
-
-    def add_accessible_scopes(self) -> bool:
-        """
-        Add information from accessible scopes. Return true if new information was obtained
-        :return:
-        :rtype:
-        """
-
-        learn_something = False
-        for new_scope in self.accessible_scopes:
-            # To support using for directives on user defined types and user defined functions,
-            # we need to propagate the using for directives from the imported file to the importing file
-            # since it is not reflected in the "exportedSymbols" field of the AST.
-            if not new_scope.using_for_directives.issubset(self.using_for_directives):
-                self.using_for_directives |= new_scope.using_for_directives
-                learn_something = True
-            if not _dict_contain(new_scope.type_aliases, self.type_aliases):
-                self.type_aliases.update(new_scope.type_aliases)
-                learn_something = True
-            if not new_scope.functions.issubset(self.functions):
-                self.functions |= new_scope.functions
-                learn_something = True
-
-            # To get around this bug for aliases https://github.com/ethereum/solidity/pull/11881,
-            # we propagate the exported_symbols from the imported file to the importing file
-            # See tests/e2e/solc_parsing/test_data/top-level-nested-import-0.7.1.sol
-            if not new_scope.exported_symbols.issubset(self.exported_symbols):
-                self.exported_symbols |= new_scope.exported_symbols
-                learn_something = True
-
-            # This is need to support aliasing when we do a late lookup using SolidityImportPlaceholder
-            if not _dict_contain(new_scope.renaming, self.renaming):
-                self.renaming.update(new_scope.renaming)
-                learn_something = True
-
-        return learn_something
 
     def get_contract_from_name(self, name: str | Constant) -> Contract | None:
         if isinstance(name, Constant):

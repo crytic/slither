@@ -211,7 +211,6 @@ class _TypeScope:
     compilation_unit: "SlitherCompilationUnit"
     # Context used to parse the nested type names (array base, mapping key and value)
     next_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"]
-    renaming: dict[str, str]
     type_aliases: Mapping[str, TypeAlias]
     functions: Collection["Function"]
     contracts: Collection["Contract"]
@@ -233,10 +232,9 @@ class _TypeScope:
 
     def resolve(self, name: str, reference_src: str | None, alias_reference: bool) -> Type:
         """
-        Find the type named name, following the import renamings and the type aliases.
+        Find the type a type string, as solc prints it, denotes.
         reference_src is the location of a reference to the type, if any.
         """
-        name = self.renaming.get(name, name)
         if name in self.type_aliases:
             type_alias = self.type_aliases[name]
             if reference_src is not None and alias_reference:
@@ -257,13 +255,11 @@ def _compilation_unit_scope(
     if isinstance(caller_context, SlitherCompilationUnitSolc):
         sl = caller_context.compilation_unit
         next_context: CallerContextExpression | SlitherCompilationUnitSolc = caller_context
-        renaming: dict[str, str] = {}
         type_aliases: Mapping[str, TypeAlias] = sl.type_aliases
     else:
         sl = caller_context.underlying_function.compilation_unit
         # The function's own context: a nested array length can refer to its file's constants
         next_context = caller_context
-        renaming = caller_context.underlying_function.file_scope.renaming
         type_aliases = caller_context.underlying_function.file_scope.type_aliases
     structures_direct_access: list[Structure] = list(sl.structures_top_level)
     all_structures: list[Structure] = [st for c in sl.contracts for st in c.structures]
@@ -274,7 +270,6 @@ def _compilation_unit_scope(
     return _TypeScope(
         compilation_unit=sl,
         next_context=next_context,
-        renaming=renaming,
         type_aliases=type_aliases,
         functions=[],
         contracts=sl.contracts,
@@ -332,7 +327,6 @@ def _top_level_scope(caller_context: _TopLevelParser) -> _TypeScope:
     return _TypeScope(
         compilation_unit=caller_context.compilation_unit,
         next_context=caller_context,
-        renaming=scope.renaming,
         type_aliases=scope.type_aliases,
         functions=list(scope.functions),
         contracts=scope.contracts.values(),
@@ -371,7 +365,6 @@ def _contract_scope(caller_context: Union["ContractSolc", "FunctionSolc"]) -> _T
     return _TypeScope(
         compilation_unit=caller_context.compilation_unit,
         next_context=next_context,
-        renaming=scope.renaming,
         type_aliases=scope.type_aliases,
         functions=contract.functions + contract.modifiers,
         contracts=scope.contracts.values(),
@@ -437,6 +430,19 @@ def _parse_function_type_name(
     )
 
 
+def type_of_declaration(
+    reference: int | None,
+    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+) -> Type | None:
+    """The type a contract, structure, enum or user defined value type declaration defines"""
+    declaration = caller_context.slither_parser.declarations.get(reference)
+    if isinstance(declaration, (Contract, Structure, Enum)):
+        return UserDefinedType(declaration)
+    if isinstance(declaration, TypeAlias):
+        return declaration
+    return None
+
+
 def parse_type(
     t: n.TypeName | n.IdentifierPath | UnknownType,
     caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
@@ -459,12 +465,14 @@ def parse_type(
     if isinstance(t, UnknownType):
         return scope.resolve(t.name, None, alias_reference=False)
 
-    if isinstance(t, n.UserDefinedTypeName):
-        return scope.resolve(t.type_string, t.src, alias_reference=True)
-
-    # Introduced with Solidity 0.8
-    if isinstance(t, n.IdentifierPath):
-        return scope.resolve(t.name, t.src, alias_reference=False)
+    if isinstance(t, (n.UserDefinedTypeName, n.IdentifierPath)):
+        type_found = type_of_declaration(t.referenced_declaration, caller_context)
+        if type_found is None:
+            raise ParsingError(
+                f"{t.name} at {t.src} does not name a type (declaration {t.referenced_declaration})"
+            )
+        _add_type_references(type_found, t.src, scope.compilation_unit)
+        return type_found
 
     if isinstance(t, n.ArrayTypeName):
         length = None

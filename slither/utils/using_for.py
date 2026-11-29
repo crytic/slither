@@ -16,3 +16,18 @@ def merge_using_for(uf1: USING_FOR, uf2: USING_FOR) -> USING_FOR:
         if key in uf1 and key in uf2:
             result[key] = value + uf1[key]
     return result
+
+
+def global_using_for(t: object) -> USING_FOR:
+    """The "using L for T global" directives of the declaration of type t"""
+    from slither.core.declarations.enum_top_level import EnumTopLevel
+    from slither.core.declarations.structure_top_level import StructureTopLevel
+    from slither.core.solidity_types.type_alias import TypeAliasTopLevel
+
+    declaration = t.type if isinstance(t, UserDefinedType) else t
+    if not isinstance(declaration, (StructureTopLevel, EnumTopLevel, TypeAliasTopLevel)):
+        return {}
+    result: USING_FOR = {}
+    for directive in declaration.global_using_for:
+        result = merge_using_for(result, directive.using_for)
+    return result

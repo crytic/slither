@@ -6,7 +6,6 @@ from crytic_compile.compilation_unit import CompilationUnit
 
 
 from slither.core.compilation_unit import SlitherCompilationUnit
-from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.slither_core import SlitherCore
 from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
@@ -37,63 +36,6 @@ def _check_common_things(
 
     if any(type(obj) is cls for obj in instances_list):
         raise SlitherError(f"You can't register {cls!r} twice.")
-
-
-def _update_file_scopes(
-    sol_parser: SlitherCompilationUnitSolc,
-):
-    """
-    Since all definitions in a file are exported by default, including definitions from its (transitive) dependencies,
-    we can identify all top level items that could possibly be referenced within the file from its exportedSymbols.
-    It is not as straightforward for user defined types and functions as well as aliasing. See add_accessible_scopes for more details.
-    """
-    candidates = sol_parser.compilation_unit.scopes.values()
-    learned_something = False
-    # Because solc's import allows cycle in the import graph, iterate until we aren't adding new information to the scope.
-    while True:
-        for candidate in candidates:
-            learned_something |= candidate.add_accessible_scopes()
-        if not learned_something:
-            break
-        learned_something = False
-
-    for scope in candidates:
-        for refId in scope.exported_symbols:
-            if refId in sol_parser.contracts_by_id:
-                contract = sol_parser.contracts_by_id[refId]
-                scope.contracts[contract.name] = contract
-            elif refId in sol_parser.functions_by_id:
-                functions = sol_parser.functions_by_id[refId]
-                assert len(functions) == 1
-                # Only top level functions are exported at the file level
-                assert isinstance(functions[0], FunctionTopLevel)
-                scope.functions.add(functions[0])
-            elif refId in sol_parser.imports_by_id:
-                import_directive = sol_parser.imports_by_id[refId]
-                scope.imports.add(import_directive)
-            elif refId in sol_parser.top_level_variables_by_id:
-                top_level_variable = sol_parser.top_level_variables_by_id[refId]
-                assert top_level_variable.name is not None
-                scope.variables[top_level_variable.name] = top_level_variable
-            elif refId in sol_parser.top_level_events_by_id:
-                top_level_event = sol_parser.top_level_events_by_id[refId]
-                scope.events.add(top_level_event)
-            elif refId in sol_parser.top_level_structures_by_id:
-                top_level_struct = sol_parser.top_level_structures_by_id[refId]
-                scope.structures[top_level_struct.name] = top_level_struct
-            elif refId in sol_parser.top_level_type_aliases_by_id:
-                top_level_type_alias = sol_parser.top_level_type_aliases_by_id[refId]
-                scope.type_aliases[top_level_type_alias.name] = top_level_type_alias
-            elif refId in sol_parser.top_level_enums_by_id:
-                top_level_enum = sol_parser.top_level_enums_by_id[refId]
-                scope.enums[top_level_enum.name] = top_level_enum
-            elif refId in sol_parser.top_level_errors_by_id:
-                top_level_custom_error = sol_parser.top_level_errors_by_id[refId]
-                scope.custom_errors.add(top_level_custom_error)
-            else:
-                logger.error(
-                    f"Failed to resolved name for reference id {refId} in {scope.filename.absolute}."
-                )
 
 
 class Slither(SlitherCore):
@@ -225,7 +167,7 @@ class Slither(SlitherCore):
             sol_parser._contracts_by_id[contract.id] = contract
             sol_parser._compilation_unit.contracts.append(contract)
 
-        _update_file_scopes(sol_parser)
+        sol_parser.resolve_names()
 
     def _init_parsing_and_analyses(self, skip_analyze: bool) -> None:
         from slither.utils.timing import PhaseTimer
