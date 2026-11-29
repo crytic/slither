@@ -295,6 +295,8 @@ def __include_detectors(
     detectors_to_include: str,
     detectors: dict[str, type[AbstractDetector]],
 ) -> list[type[AbstractDetector]]:
+    """The detectors to run and the included ones, in the order of `detectors` (a set of
+    classes would order them by object hash, which changes between runs)."""
     include_detectors = detectors_to_include.split(",")
 
     for detector in include_detectors:
@@ -303,7 +305,7 @@ def __include_detectors(
         else:
             raise ValueError(f"Error: {detector} is not a detector")
 
-    return list(detectors_to_run)
+    return [d for d in detectors.values() if d in detectors_to_run]
 
 
 def choose_printers(
