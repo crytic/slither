@@ -11,6 +11,8 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.core.expressions import MemberAccess
+from slither.slithir.operations import Assignment, Operation
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
@@ -65,11 +67,22 @@ Use:
     # endregion wiki_recommendation
 
     @staticmethod
+    def _is_contract_code(ir: Operation) -> bool:
+        """type(C).creationCode/runtimeCode, which Slither replaces by the compiler's bytecode"""
+        return (
+            isinstance(ir, Assignment)
+            and isinstance(ir.expression, MemberAccess)
+            and ir.expression.member_name in ("creationCode", "runtimeCode")
+        )
+
+    @staticmethod
     def _detect_too_many_digits(f: FunctionContract) -> list[Node]:
         ret = []
         for node in f.nodes:
             # each node contains a list of IR instruction
             for ir in node.irs:
+                if TooManyDigits._is_contract_code(ir):
+                    continue
                 # iterate over all the variables read by the IR
                 for read in ir.read:
                     # if the variable is a constant
