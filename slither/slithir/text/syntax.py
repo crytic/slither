@@ -369,6 +369,8 @@ class FileSyntax:
     language: str
     compiler_version: str
     ssa: bool = False
+    # None: the solc pipeline is unknown (and for Vyper)
+    via_ir: bool | None = None
     declarations: Declarations = field(default_factory=Declarations)
     constants: list[VariableDeclaration] = field(default_factory=list)
     contracts: list[ContractSyntax] = field(default_factory=list)

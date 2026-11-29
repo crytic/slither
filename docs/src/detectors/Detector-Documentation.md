@@ -2356,6 +2356,41 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
 
 Favor [pull over push](https://github.com/ethereum/wiki/wiki/Safety#favor-pull-over-push-for-external-calls) strategy for external calls.
 
+## Evaluation order dependence
+
+### Configuration
+
+* Check: `evaluation-order`
+* Severity: `Low`
+* Confidence: `Medium`
+
+### Description
+
+Solidity does not specify the order in which the operands of an expression are evaluated, and solc's two code generators disagree: the legacy code generator evaluates the operands of binary operators, the arguments of `addmod` and `mulmod` and the indexed arguments of events right to left, named arguments in the order of the parameters, and the arguments of an internal call before a callee that is a function value or the base of a function attached with `using for`; via-IR (`--via-ir`, `viaIR: true`) evaluates them left to right. This detector reports expressions in which one of these operands writes a variable another reads or writes, or two of them emit events or call other contracts: the code computes a different result, or produces effects in a different order, depending on how it is compiled. Slither follows the pipeline of the compilation (legacy when crytic-compile does not record it).
+
+### Exploit Scenario
+
+```solidity
+contract Counter {
+    uint256 public total;
+
+    function bump() internal returns (uint256) {
+        total += 1;
+        return 1;
+    }
+
+    function f() external returns (uint256) {
+        return bump() + total;
+    }
+}
+```
+
+With `total == 0`, `f()` returns 1 when compiled with the legacy code generator (`total` is read before `bump()` runs) and 2 when compiled via-IR. Switching the project to via-IR silently changes the result.
+
+### Recommendation
+
+Evaluate operands with side effects in separate statements, storing their results in local variables, so the order is explicit.
+
 ## Missing events access control
 
 ### Configuration

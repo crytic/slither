@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.24", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.24", via_ir = false, ssa}
 
 slithir.library @Lib {
   slithir.func public @a(%q: uint256) {

@@ -436,11 +436,6 @@ contract M {
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="access_path: a keccak256 slot is an unknown key, which may alias the constant "
-    "lock slot, so the lock is not held during the callback (Uniswap v4 PoolManager.unlock)",
-)
 def test_reentrancy_transient_lock_with_hashed_slots(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(TRANSIENT_LOCK_HASHED_SLOT, "0.8.30") as slither:
         slither.register_detector(ReentrancyReadBeforeWritten)

@@ -1,4 +1,3 @@
-//@ known-bug: data_dependency: a write through one name of a memory struct is not seen through another
 // Memory structs and arrays are references: after t = u both names refer to the same
 // memory, so a write through one is read through the other. Passing u to a memory
 // parameter is handled (fields.sol).

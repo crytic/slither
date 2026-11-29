@@ -344,14 +344,16 @@ def _deploy_args(rng: random.Random, contract: Contract, addresses: list[int]) -
 
 
 def _run_transactions(
-    run: DifferentialRun, rng: random.Random, report: ProgramReport, count: int
+    run: DifferentialRun, rng: random.Random, report: ProgramReport, count: int, every: bool
 ) -> None:
+    """`count` transactions to random entries, after one to each entry when `every`."""
     entries = callable_entries(run.contract)
     if not entries or run.address is None:
         return
     addresses = [*SENDERS, run.address, 0]
-    for index in range(count):
-        name, types, payable = rng.choice(entries)
+    planned = entries if every else []
+    for index in range(len(planned) + count):
+        name, types, payable = planned[index] if index < len(planned) else rng.choice(entries)
         data = random_calldata(rng, name, types, addresses)
         value = rng.choice([0, 0, 0, 1000]) if payable else 0
         label = f"{name}#{index}"
@@ -367,7 +369,12 @@ def _run_transactions(
 
 
 def _deploy_and_run(
-    run: DifferentialRun, code: bytes, rng: random.Random, report: ProgramReport, count: int
+    run: DifferentialRun,
+    code: bytes,
+    rng: random.Random,
+    report: ProgramReport,
+    count: int,
+    every: bool,
 ) -> None:
     mismatch = run.deploy(code, _deploy_args(rng, run.contract, list(SENDERS)))
     if mismatch is not None:
@@ -375,7 +382,7 @@ def _deploy_and_run(
         return
     report.mismatches += run.compare_storage("constructor")
     if not report.mismatches:
-        _run_transactions(run, rng, report, count)
+        _run_transactions(run, rng, report, count, every)
 
 
 def run_contract(
@@ -384,10 +391,13 @@ def run_contract(
     transactions: int = 20,
     trace: bool = False,
     ssa: bool = False,
+    *,
+    every: bool = False,
 ) -> ProgramReport:
     """Deploy `contract` in both engines, send random transactions and compare everything.
 
-    With `ssa`, the interpreter also runs the SSA form, which must agree too.
+    With `ssa`, the interpreter also runs the SSA form, which must agree too. With `every`, each
+    public function is called once before the random transactions.
     """
     report = ProgramReport(contract.name)
     code = contract_bytecode(contract)
@@ -396,7 +406,7 @@ def run_contract(
         return report
     try:
         run = DifferentialRun(contract, trace, (IR_MODE, SSA_MODE) if ssa else (IR_MODE,))
-        _deploy_and_run(run, code, rng, report, transactions)
+        _deploy_and_run(run, code, rng, report, transactions, every)
     except Unsupported as error:
         report.status, report.reason = "unsupported", str(error)
     except (StepLimitExceeded, EvmOutOfGas) as error:

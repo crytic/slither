@@ -25,6 +25,7 @@ from slither.slithir.interpreter.difffuzz.semantic import (
     CRASH,
     DIVERGENCE,
     PASS,
+    SKIPPED,
     SOLC_VERSION,
     run_semantic_test,
 )
@@ -53,16 +54,24 @@ def test_corpus_cases(tmp_path: Path) -> None:
 _XFAIL = re.compile(r"^// xfail: (.+)$", re.MULTILINE)
 
 
-def _semantic_test(path: Path) -> object:
-    xfail = _XFAIL.search(path.read_text())
-    marks = [pytest.mark.xfail(strict=True, reason=xfail.group(1))] if xfail else []
-    return pytest.param(path, id=path.stem, marks=marks)
+def _semantic_tests() -> list[object]:
+    """Each test in both solc pipelines."""
+    params: list[object] = []
+    for path in sorted(SEMANTIC.glob("*.sol")):
+        xfail = _XFAIL.search(path.read_text())
+        marks = [pytest.mark.xfail(strict=True, reason=xfail.group(1))] if xfail else []
+        for via_ir in (True, False):
+            name = f"{path.stem}-{'via-ir' if via_ir else 'legacy'}"
+            params.append(pytest.param(path, via_ir, id=name, marks=marks))
+    return params
 
 
-@pytest.mark.parametrize("path", [_semantic_test(p) for p in sorted(SEMANTIC.glob("*.sol"))])
-def test_semantic_test_passes(path: Path, solc_binary_path) -> None:
+@pytest.mark.parametrize(("path", "via_ir"), _semantic_tests())
+def test_semantic_test_passes(path: Path, via_ir: bool, solc_binary_path) -> None:
     solc_binary_path(SOLC_VERSION)
-    report = run_semantic_test(path, ssa=True, fuzz_transactions=10)
+    report = run_semantic_test(path, ssa=True, fuzz_transactions=10, via_ir=via_ir)
+    if report.status == SKIPPED and report.reason.startswith("the test runs only"):
+        pytest.skip(report.reason)
     assert report.status == PASS, report
     assert report.fuzz in ("ok", "skipped"), report
 

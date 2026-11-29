@@ -9,6 +9,8 @@ Roots:
 - `ParamRoot`: what a reference parameter of a function points to, a placeholder that
   callers replace by the location of their argument (`AccessPath.rebase`);
 - `LocalRoot`: a memory variable of the analysed function (a local, a tuple);
+- `AllocRoot`: the memory objects an allocation site creates (`new`, a struct or array
+  literal, a memory declaration, a copy from storage or calldata, decoded return data);
 - `RemoteRoot`: a state variable of another contract instance, keyed by that instance;
 - `SlotRoot`: a raw `sstore`/`tstore` slot;
 - `GhostRoot`: storage that the compiler manages, such as Vyper's reentrancy lock;
@@ -17,9 +19,10 @@ Roots:
 Steps: a struct `Field`, the `Element` of an array or mapping at a key, or an array's
 `LENGTH`. Keys are symbolic: a constant (`Const`), a symbol fixed during a call frame
 (`Sym`: msg.sender, this, a parameter at entry), the index at the array's current
-length where `push` writes (`FRESH`), an unknown key (`TOP`), or an `Opaque` value a
+length where `push` writes (`FRESH`), an unknown key (`TOP`), an `Opaque` value a
 client computed but cannot compare (it may be anything; it keeps the client's value
-only to tell paths apart).
+only to tell paths apart), or a `Hashed` keccak256 result, which may be any key but a
+constant.
 
 Paths are bounded to `MAX_DEPTH` steps: extending a path past it widens the path to
 its prefix, marked `truncated`, which then stands for every location below it.
@@ -97,7 +100,20 @@ class Opaque:
         return str(self.value)
 
 
-Key = Const | Sym | Fresh | Top | Opaque
+@dataclass(frozen=True)
+class Hashed:
+    """The result of keccak256 at `site`: a hashed storage slot (mapping and dynamic array
+    elements, ERC-7201 namespaces, transient maps). It is not a small constant or a constant
+    the code names: a keccak256 collision with one is cryptographically negligible, which is
+    how solc lays out storage. Arithmetic on it is an unknown key again."""
+
+    site: Hashable
+
+    def __str__(self) -> str:
+        return "keccak256(..)"
+
+
+Key = Const | Sym | Fresh | Top | Opaque | Hashed
 
 CALLER = Sym("msg.sender")
 # The caller of another frame, known to be a different address than CALLER (an attacker
@@ -118,9 +134,15 @@ def is_precise_key(key: Key) -> bool:
     return isinstance(key, (Const, Sym, Fresh))
 
 
+def _hashed_and_constant(left: Key, right: Key) -> bool:
+    return isinstance(left, Hashed) and isinstance(right, Const)
+
+
 def keys_may_alias(left: Key, right: Key) -> bool:
     if left == right:
         return True
+    if _hashed_and_constant(left, right) or _hashed_and_constant(right, left):
+        return False
     if not is_precise_key(left) or not is_precise_key(right):
         return True
     if isinstance(left, Fresh) or isinstance(right, Fresh):
@@ -168,6 +190,19 @@ class LocalRoot:
 
 
 @dataclass(frozen=True)
+class AllocRoot:
+    """Every memory object created at `site`, an operation or a declared variable.
+
+    One site may create several objects (in a loop), so writes through it are weak."""
+
+    site: Hashable
+    label: str = field(compare=False, default="")
+
+    def __str__(self) -> str:
+        return f"alloc({self.label or self.site})"
+
+
+@dataclass(frozen=True)
 class RemoteRoot:
     """`variable` in the storage of the contract instance at address `instance`."""
 
@@ -208,11 +243,11 @@ class AnyRoot(Enum):
 
 ANY_ROOT = AnyRoot.ANY
 
-Root = StateRoot | ParamRoot | LocalRoot | RemoteRoot | SlotRoot | GhostRoot | AnyRoot
+Root = StateRoot | ParamRoot | LocalRoot | AllocRoot | RemoteRoot | SlotRoot | GhostRoot | AnyRoot
 
 
 def _is_precise_root(root: Root) -> bool:
-    if isinstance(root, AnyRoot):
+    if isinstance(root, (AnyRoot, AllocRoot)):
         return False
     if isinstance(root, SlotRoot):
         return isinstance(root.slot, (Const, Sym))

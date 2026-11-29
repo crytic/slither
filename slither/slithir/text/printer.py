@@ -932,6 +932,8 @@ class IRPrinter:
             f"language = {compilation_unit.language.value}",
             f"compiler = {json.dumps(compilation_unit.solc_version)}",
         ]
+        if compilation_unit.via_ir is not None:
+            attributes.append(f"via_ir = {str(compilation_unit.via_ir).lower()}")
         if self.ssa:
             attributes.append("ssa")
         lines = [f"{DIALECT}module" + attribute_dict(attributes)]
