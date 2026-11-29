@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager
 
 from slither import Slither
 from slither.analyses.reentrancy.effects import OUTER, EffectSummaries
+from slither.core.declarations import Function
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
@@ -45,8 +46,8 @@ contract C {
 """
 
 
-def _observable(summaries: EffectSummaries, function: object) -> tuple[object, ...]:
-    state = summaries.entry_summary(function, {}, OUTER)  # type: ignore[arg-type]
+def _observable(summaries: EffectSummaries, function: Function) -> tuple[object, ...]:
+    state = summaries.entry_summary(function, {}, OUTER)
     return (state.reads, state.writes, state.events, frozenset(state.calls), state.after)
 
 
