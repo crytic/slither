@@ -6,13 +6,13 @@ slithir.contract @C {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
+    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
     %ref.1 = slithir.length @C.arr {points_to = @C.arr} : uint256
-    %1 = slithir.assign %ref.1 : uint256
-    %2 = slithir.add %1, 1:uint256 : uint256
-    %ref.1 = slithir.assign %2 {points_to = @C.arr} : uint256
-    %ref.2 = slithir.index @C.arr[%1] {points_to = @C.arr} : uint256[]
-    %3 = slithir.init_array [1:uint256, 2:uint256] : uint256[]
-    %ref.2 = slithir.assign %3 {points_to = @C.arr} : uint256[]
+    %2 = slithir.assign %ref.1 : uint256
+    %3 = slithir.add %2, 1:uint256 : uint256
+    %ref.1 = slithir.assign %3 {points_to = @C.arr} : uint256
+    %ref.2 = slithir.index @C.arr[%2] {points_to = @C.arr} : uint256[]
+    %ref.2 = slithir.assign %0 {rtype = uint8[2], points_to = @C.arr} : uint256[]
     slithir.exit
   }
 }

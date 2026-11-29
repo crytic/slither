@@ -282,6 +282,9 @@ def _compare(op: str, a: Value, b: Value) -> bool:
         a = int.from_bytes(a, "big")
     if isinstance(b, bytes) and isinstance(a, int) and not isinstance(a, bool):
         b = int.from_bytes(b, "big")
+    if isinstance(a, BytesValue) and isinstance(b, BytesValue):
+        # Vyper compares Bytes and String values by content (solc has no such comparison)
+        a, b = bytes(a.data), bytes(b.data)
     if op == "==":
         return a == b
     if op == "!=":
@@ -541,16 +544,16 @@ def _deleted(ir: Delete) -> object:
     return ir.variable
 
 
-def _keep_pointer_version(
+def _define_version_after_delete(
     interp: "Interpreter", frame: Frame, ir: Delete, reference: ReferenceVariable
 ) -> None:
-    """`delete p.f` defines a new SSA version of the storage pointer p: it points where p did."""
-    lvalue = ir.lvalue
-    if not frame.ssa or not isinstance(lvalue, LocalIRVariable) or not lvalue.is_storage:
-        return
+    """In SSA form, `x_2 = delete REF` (REF pointing into x_1) defines the version x_2 of the
+    local variable deleted into; it holds the same (memory) value as x_1, now modified."""
     origin = reference.points_to_origin
-    if origin is not None and origin is not lvalue:
-        interp.write(frame, lvalue, interp.read(frame, origin))
+    lvalue = ir.lvalue
+    if frame.ssa and isinstance(lvalue, LocalIRVariable) and isinstance(origin, LocalIRVariable):
+        if lvalue is not origin:
+            interp.write(frame, lvalue, interp.read(frame, origin))
 
 
 def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -558,11 +561,12 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     var = _deleted(ir)
     if isinstance(var, ReferenceVariable):
         frame.location(var).delete()
-        _keep_pointer_version(interp, frame, ir, var)
+        _define_version_after_delete(interp, frame, ir, var)
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
-        interp.write(frame, var, interp.initial_local(var))
+        # In SSA form, `v_2 = delete v_1` defines the version v_2
+        interp.write(frame, ir.lvalue or var, interp.initial_local(var))
     else:
         raise Unsupported(f"delete {var!r}")
 
@@ -617,10 +621,6 @@ def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if not isinstance(target, ArrayType):
         raise Unsupported(f"array literal of type {target}")
     values = [interp.read(frame, v) for v in ir.init_values]
-    single = ir.init_values[0] if len(ir.init_values) == 1 else None
-    if single is not None and str(_var_type(single)) == str(target):
-        interp.write(frame, ir.lvalue, values[0])
-        return
     length = fixed_length(target)
     if length is not None and length != len(values):
         raise Unsupported(f"array literal of {len(values)} elements for {target}")

@@ -298,11 +298,13 @@ def solidity_call(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> None
         assert ir.lvalue is not None
         interp.write(frame, ir.lvalue, BytesValue(bytearray(_custom_error_data(ir.function, args))))
         return
-    builtin = BUILTINS.get(ir.function.name)
-    if builtin is None and interp.vyper:
+    builtin = None
+    if interp.vyper:
         from slither.slithir.interpreter.vyper.builtins import VYPER_BUILTINS
 
+        # Vyper's own builtins, and Solidity ones whose Vyper semantics differ
         builtin = VYPER_BUILTINS.get(ir.function.name)
+    builtin = builtin or BUILTINS.get(ir.function.name)
     if builtin is None:
         raise Unsupported(f"built-in {ir.function.name}")
     result = builtin(interp, frame, ir, args)
