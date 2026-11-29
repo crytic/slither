@@ -16,7 +16,7 @@ Inline assembly keeps solc's Yul JSON (InlineAssembly.yul), which slither.solc_p
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeAlias
 
 # A JSON object as produced by json.loads
@@ -298,11 +298,22 @@ class TryStatement(ASTNode):
 
 
 @dataclass(slots=True, kw_only=True)
+class ExternalReference:
+    """A Solidity declaration an assembly identifier refers to, as in "x" or "x.slot"."""
+
+    declaration: int
+    # "slot", "offset", "length", "address" or "selector"; None for the value itself
+    suffix: str | None = None
+
+
+@dataclass(slots=True, kw_only=True)
 class InlineAssembly(ASTNode):
     # Yul AST in solc's JSON format (solc >= 0.6.0)
     yul: JsonDict | None
     # Assembly source text (solc < 0.6.0)
     operations: str | None
+    # The Solidity declarations the Yul identifiers refer to, by location of the identifier
+    external_references: dict[str, ExternalReference] = field(default_factory=dict)
 
 
 # endregion

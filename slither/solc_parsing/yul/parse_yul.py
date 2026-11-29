@@ -1,6 +1,7 @@
 import abc
 import json
 from collections.abc import Sequence
+from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
 from slither.core.cfg.node import NodeType, Node, link_nodes
@@ -22,6 +23,7 @@ from slither.core.expressions import (
     CallExpression,
     TupleExpression,
     BinaryOperation,
+    MemberAccess,
     UnaryOperation,
 )
 from slither.core.expressions.expression import Expression
@@ -30,6 +32,7 @@ from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.exceptions import SlitherException
+from slither.solc_parsing.ast.nodes import ExternalReference
 from slither.solc_parsing.yul.evm_functions import (
     format_function_descriptor,
     builtins,
@@ -183,6 +186,11 @@ class YulScope(metaclass=abc.ABCMeta):
         pass
 
     @property
+    @abc.abstractmethod
+    def block(self) -> "YulBlock":
+        """The inline assembly block this scope is in"""
+
+    @property
     def file_scope(self) -> FileScope:
         return self._parent_func.file_scope
 
@@ -286,6 +294,10 @@ class YulFunction(YulScope):
     def root(self) -> YulScope:
         return self._root
 
+    @property
+    def block(self) -> "YulBlock":
+        return self._root.block
+
     def convert_body(self) -> None:
         node = self.new_node(NodeType.ENTRYPOINT, self._ast["src"])
         link_underlying_nodes(self._entrypoint, node)
@@ -327,7 +339,14 @@ class YulBlock(YulScope):
 
     """
 
-    __slots__ = ["_entrypoint", "_nodes", "_parent_func", "node_scope"]
+    __slots__ = [
+        "_bind_reference",
+        "_entrypoint",
+        "_external_references",
+        "_nodes",
+        "_parent_func",
+        "node_scope",
+    ]
 
     def __init__(
         self,
@@ -335,12 +354,30 @@ class YulBlock(YulScope):
         entrypoint: Node,
         yul_id: list[str],
         node_scope: Scope | Function,
+        references: tuple[dict[str, ExternalReference], Callable[[int], Expression]],
     ) -> None:
+        """
+        references holds solc's external references of the block, by location of the Yul
+        identifier, and the function giving the Identifier of a Solidity declaration id.
+        """
         super().__init__(contract, yul_id, entrypoint.function)
 
         self._entrypoint: YulNode = YulNode(entrypoint, self)
         self._nodes: list[YulNode] = []
         self.node_scope = node_scope
+        self._external_references, self._bind_reference = references
+
+    @property
+    def block(self) -> "YulBlock":
+        return self
+
+    def external_identifier(self, src: str) -> Expression | None:
+        """The Solidity declaration the Yul identifier at src refers to, if any"""
+        reference = self._external_references.get(src)
+        if reference is None:
+            return None
+        identifier = self._bind_reference(reference.declaration)
+        return _with_suffix(identifier, reference.suffix)
 
     @property
     def entrypoint(self) -> YulNode:
@@ -793,105 +830,51 @@ def parse_yul_function_call(
     raise SlitherException(f"unexpected function call target type {type(ident.value)!s}")
 
 
-def _check_for_state_variable_name(root: YulScope, potential_name: str) -> Identifier | None:
-    root_function = root.function
-    if isinstance(root_function, FunctionContract):
-        var = root_function.contract_declarer.get_state_variable_from_name(potential_name)
-        if var:
-            return Identifier(var)
-    return None
+def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
+    """
+    "x.length", "fp.address" and "fp.selector" are the members of the same names. "x.slot" and
+    "x.offset" are the variable itself: SlithIR has no raw access to storage locations, except
+    that a storage pointer is always at the start of its slot.
+    """
+    if suffix in ("length", "address", "selector"):
+        member_type = {"length": "uint256", "address": "address", "selector": "bytes4"}[suffix]
+        return MemberAccess(suffix, member_type, identifier)
+    if suffix == "offset" and isinstance(identifier, Identifier):
+        variable = identifier.value
+        if isinstance(variable, LocalVariable) and variable.is_storage:
+            return Literal("0", ElementaryType("uint256"))
+    return identifier
 
 
-def _parse_yul_magic_suffixes(name: str, root: YulScope) -> Expression | None:
-    # check for magic suffixes
-    # TODO: the following leads to wrong IR
-    # Currently SlithIR doesnt support raw access to memory
-    # So things like .offset/.slot will return the variable
-    # Instead of the actual offset/slot
-    if name.endswith(("_slot", ".slot")):
-        potential_name = name[:-5]
-        variable_found = _check_for_state_variable_name(root, potential_name)
-        if variable_found:
-            return variable_found
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.is_storage:
-            return Identifier(var)
-    if name.endswith(("_offset", ".offset")):
-        potential_name = name[:-7]
-        variable_found = _check_for_state_variable_name(root, potential_name)
-        if variable_found:
-            return variable_found
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.location == "calldata":
-            return Identifier(var)
-    if name.endswith(".length"):
-        # TODO: length should create a new IP operation LENGTH var
-        # The code below is an hotfix to allow slither to process length in yul
-        # Until we have a better support
-        potential_name = name[:-7]
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.location == "calldata":
-            return Identifier(var)
+def _yul_declaration(root: YulScope, name: str) -> Expression | None:
+    """The Yul variable or function named name, in root or the scopes enclosing it"""
+    variable = root.get_yul_local_variable_from_name(name)
+    if variable:
+        return Identifier(variable.underlying)
+    scope: YulScope | None = root
+    while scope is not None:
+        func = scope.get_yul_local_function_from_name(name)
+        if func:
+            return Identifier(func.underlying)
+        scope = scope.root if isinstance(scope, YulFunction) else None
     return None
 
 
 def parse_yul_identifier(root: YulScope, _node: YulNode, ast: dict[str, Any]) -> Expression | None:
     name = ast["name"]
-
+    # A Yul declaration can be named like a builtin of a later EVM version
+    declaration = _yul_declaration(root, name)
+    if declaration is not None:
+        return declaration
+    external = root.block.external_identifier(ast["src"])
+    if external is not None:
+        return external
     if name in builtins:
         return Identifier(YulBuiltin(name))
-
-    # check yul-scoped variable
-    variable = root.get_yul_local_variable_from_name(name)
-    if variable:
-        return Identifier(variable.underlying)
-
-    # check yul-scoped function
-    func = root.get_yul_local_function_from_name(name)
-    if func:
-        return Identifier(func.underlying)
-
-    # check yul-block scoped function
-    if isinstance(root, YulFunction):
-        yul_block = root.root
-
-        # Iterate until we searched in all the scopes until the YulBlock scope
-        while not isinstance(yul_block, YulBlock):
-            func = yul_block.get_yul_local_function_from_name(name)
-            if func:
-                return Identifier(func.underlying)
-
-            if isinstance(yul_block, YulFunction):
-                yul_block = yul_block.root
-
-        func = yul_block.get_yul_local_function_from_name(name)
-        if func:
-            return Identifier(func.underlying)
-
-    # check function-scoped variables
-    parent_func = root.parent_func
-    if parent_func:
-        local_variable = parent_func.get_local_variable_from_name(name)
-        if local_variable:
-            return Identifier(local_variable)
-
-        if isinstance(parent_func, FunctionContract):
-            # Variables must be looked from the contract declarer
-            assert parent_func.contract_declarer
-            state_variable = parent_func.contract_declarer.get_state_variable_from_name(name)
-            if state_variable:
-                return Identifier(state_variable)
-
-    magic_suffix = _parse_yul_magic_suffixes(name, root)
-    if magic_suffix:
-        return magic_suffix
-
-    # Assembly can read the top level constants visible in the file
-    constant = root.file_scope.variables.get(name)
-    if constant is not None:
-        return Identifier(constant)
-
-    raise SlitherException(f"unresolved reference to identifier {name}")
+    raise SlitherException(
+        f"unresolved reference to identifier {name} at {ast['src']} in {root.parent_func}: "
+        "solc reports no Solidity declaration for it"
+    )
 
 
 def parse_yul_literal(_root: YulScope, _node: YulNode, ast: dict[str, Any]) -> Expression | None:
