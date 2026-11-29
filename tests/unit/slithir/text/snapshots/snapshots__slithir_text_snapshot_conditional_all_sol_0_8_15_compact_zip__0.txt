@@ -2,57 +2,90 @@ slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
 slithir.contract @C {
   slithir.func public @f() {
+    slithir.var %ternary_0: uint8
+    slithir.var %ternary_1: uint8
+    slithir.var %ternary_2: int8
+    slithir.var %ternary_3: int8
+    slithir.var %ternary_4: string memory
+    slithir.var %ternary_5: uint8
+    slithir.var %ternary_6: uint8
   ^bb0 entry_point:
     slithir.br ^bb6
-  ^bb6 if:
-    slithir.cond_br false:bool, ^bb7, ^bb8
-  ^bb7 expression:
-    slithir.br ^bb9
-  ^bb8 expression:
-    slithir.br ^bb9
-  ^bb9 end_if:
+  ^bb1 expression:
     slithir.br ^bb10
+  ^bb2 expression:
+    slithir.br ^bb14
+  ^bb3 expression:
+    slithir.br ^bb22
+  ^bb4 expression:
+    slithir.br ^bb26
+  ^bb5 expression:
+    slithir.exit
+  ^bb6 if:
+    slithir.cond_br false:bool, ^bb8, ^bb9
+  ^bb7 end_if:
+    slithir.br ^bb1
+  ^bb8 expression:
+    %ternary_0 = slithir.assign 1:uint8 {rtype = "uint8"}
+    slithir.br ^bb7
+  ^bb9 expression:
+    %ternary_0 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb7
   ^bb10 if:
     %0 = slithir.eq 5:uint8, 6:uint8 : bool
-    slithir.cond_br %0, ^bb11, ^bb12
-  ^bb11 expression:
-    slithir.br ^bb13
+    slithir.cond_br %0, ^bb12, ^bb13
+  ^bb11 end_if:
+    slithir.br ^bb2
   ^bb12 expression:
-    slithir.br ^bb13
-  ^bb13 end_if:
-    slithir.br ^bb14
+    %ternary_1 = slithir.assign 1:uint8 {rtype = "uint8"}
+    slithir.br ^bb11
+  ^bb13 expression:
+    %ternary_1 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb11
   ^bb14 if:
     %1 = slithir.eq 3:uint8 orig("1 + 2"), 3:uint8 : bool
-    slithir.cond_br %1, ^bb26, ^bb16
-  ^bb16 expression:
-    slithir.br ^bb17
-  ^bb17 end_if:
-    slithir.br ^bb18
-  ^bb18 if:
-    slithir.cond_br true:bool, ^bb19, ^bb20
-  ^bb19 expression:
-    slithir.br ^bb21
-  ^bb20 expression:
-    slithir.br ^bb21
-  ^bb21 end_if:
-    slithir.br ^bb22
-  ^bb22 if:
-    slithir.cond_br false:bool, ^bb23, ^bb24
-  ^bb23 expression:
-    slithir.br ^bb25
-  ^bb24 expression:
-    slithir.br ^bb25
-  ^bb25 end_if:
-    slithir.exit
-  ^bb26 if:
+    slithir.cond_br %1, ^bb16, ^bb21
+  ^bb15 end_if:
+    slithir.br ^bb3
+  ^bb16 if:
     %2 = slithir.eq 9:uint8 orig("4 + 5"), 6:uint8 : bool
-    slithir.cond_br %2, ^bb27, ^bb28
-  ^bb27 expression:
+    slithir.cond_br %2, ^bb18, ^bb19
+  ^bb17 end_if:
+    slithir.br ^bb20
+  ^bb18 expression:
     %3 = slithir.convert 0:uint256 to int8 : int8
-    slithir.br ^bb29
-  ^bb28 expression:
-    slithir.br ^bb29
-  ^bb29 end_if:
+    %ternary_3 = slithir.assign %3 {rtype = "int8"}
     slithir.br ^bb17
+  ^bb19 expression:
+    %ternary_3 = slithir.assign -1:int8 {rtype = "int8"}
+    slithir.br ^bb17
+  ^bb20 expression:
+    %ternary_2 = slithir.assign %ternary_3 {rtype = "int8"}
+    slithir.br ^bb15
+  ^bb21 expression:
+    %ternary_2 = slithir.assign -2:int8 {rtype = "int8"}
+    slithir.br ^bb15
+  ^bb22 if:
+    slithir.cond_br true:bool, ^bb24, ^bb25
+  ^bb23 end_if:
+    slithir.br ^bb4
+  ^bb24 expression:
+    %ternary_4 = slithir.assign "a":string {rtype = "string memory"}
+    slithir.br ^bb23
+  ^bb25 expression:
+    %ternary_4 = slithir.assign "b":string {rtype = "string memory"}
+    slithir.br ^bb23
+  ^bb26 if:
+    slithir.cond_br false:bool, ^bb28, ^bb29
+  ^bb27 end_if:
+    slithir.br ^bb5
+  ^bb28 expression:
+    %ternary_5 = slithir.assign 1:uint8 {rtype = "tuple(uint8,uint8)"}
+    %ternary_6 = slithir.assign 2:uint8 {rtype = "tuple(uint8,uint8)"}
+    slithir.br ^bb27
+  ^bb29 expression:
+    %ternary_5 = slithir.assign 3:uint8 {rtype = "tuple(uint8,uint8)"}
+    %ternary_6 = slithir.assign 4:uint8 {rtype = "tuple(uint8,uint8)"}
+    slithir.br ^bb27
   }
 }

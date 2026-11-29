@@ -140,16 +140,16 @@ slithir.contract @CallsSsaCalls {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %11 = slithir.call @CallsSsaCalls._helper(uint256)(%x) : uint256
-    %12 = slithir.mul %x, 2:uint256 : uint256
-    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%12) : uint256
-    %14 = slithir.add %11, %13 : uint256
+    %11 = slithir.mul %x, 2:uint256 : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x) : uint256
+    %14 = slithir.add %13, %12 : uint256
     slithir.return %14
   ssa:
-    %11 = slithir.call @CallsSsaCalls._helper(uint256)(%x#0) : uint256
-    %12 = slithir.mul %x#0, 2:uint256 : uint256
-    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%12) : uint256
-    %14 = slithir.add %11, %13 : uint256
+    %11 = slithir.mul %x#0, 2:uint256 : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x#0) : uint256
+    %14 = slithir.add %13, %12 : uint256
     slithir.return %14
   }
   slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
@@ -157,7 +157,7 @@ slithir.contract @CallsSsaCalls {
     slithir.ssa_signature(%val#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %val#1 = slithir.phi(%12: uint256, %x#0) {nodes = []}
+    %val#1 = slithir.phi(%11: uint256, %x#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %15 = slithir.mul %val, 3:uint256 : uint256

@@ -649,3 +649,35 @@ def test_write_after_write_vyper_augmented_assignment_reads(tmp_path: Path) -> N
     target = tmp_path / "aug.vy"
     target.write_text(AUGMENTED_WITH_BUILTIN)
     assert _descriptions(Slither(str(target)), WriteAfterWrite) == []
+
+
+TIMESTAMP_FIELDS = """
+pragma solidity 0.8.30;
+contract T {
+    struct Reserve { uint16 id; uint40 updated; }
+    mapping(address => Reserve) reserves;
+    mapping(uint256 => address) list;
+    uint256 deadline;
+    function touch(address a) external { reserves[a].updated = uint40(block.timestamp); }
+    function listed(address a) external view {
+        require(reserves[a].id != 0 || list[0] == a, "not listed");
+    }
+    function expired() external view {
+        require(block.timestamp > deadline, "early");
+    }
+    function stale(address a) external view {
+        require(reserves[a].updated < 100 || list[0] == a, "stale");
+    }
+}
+"""
+
+
+def test_timestamp_judges_compared_values(slither_from_solidity_source) -> None:
+    """A require reading a field of a mapping a timestamp is stored in elsewhere does not use
+    the timestamp: the comparisons and the condition decide, not every variable read (the
+    stored timestamp itself is compared in `stale`)"""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_FIELDS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert sorted(d.split("(")[0] for d in descriptions) == ["T.expired", "T.stale"]

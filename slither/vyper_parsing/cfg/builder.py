@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType, link_nodes
 from slither.core.cfg.scope import Scope
-from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.expressions.assignment_operation import (
     AssignmentOperation,
@@ -32,12 +31,9 @@ from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
-from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import ParsingError
-from slither.utils.expression_manipulations import SplitTernaryExpression
-from slither.visitors.expression.has_conditional import HasConditional
 from slither.vyper_parsing.ast.types import (
     AnnAssign,
     Assert,
@@ -130,7 +126,6 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         entry = self._new_node(NodeType.ENTRYPOINT, "-1:-1:-1")
         self._function.entry_point = entry
         self._block(entry, body, None)
-        self._rewrite_ternaries()
         _update_reachability(entry)
 
     # region Helpers
@@ -421,17 +416,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         return None if _call_name(value) in _TERMINATING_BUILTINS else node
 
     def _condition(self, current: Node | None, test: ASTNode) -> tuple[Expression, Node | None]:
-        """
-        A condition that evaluates branches (a short-circuiting ``and``/``or``, ``x if c else y``)
-        is first evaluated into a variable, whose node is split into the branches.
-        """
-        expression = self._parse(test)
-        if not HasConditional(expression).result():
-            return expression, current
-        variable = self._declare(f"condition_{test.node_id}", ElementaryType("bool"), test.src)
-        node = self._variable_node(variable, expression, test.src)
-        _link(current, node)
-        return Identifier(variable), node
+        return self._parse(test), current
 
     def _if(self, current: Node | None, statement: If, loop: _Loop | None) -> Node | None:
         test, current = self._condition(current, statement.test)
@@ -663,97 +648,6 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         return self._loop(
             init, statement, condition, self._increment(index, statement.src), [element_node]
         )
-
-    # endregion
-    # region Ternary
-
-    def _rewrite_ternaries(self) -> None:
-        found = True
-        while found:
-            found = False
-            for node in list(self._function.nodes):
-                if node.expression is not None and HasConditional(node.expression).result():
-                    self._split_ternary(node)
-                    found = True
-                    break
-
-    def _split_ternary(self, node: Node) -> None:
-        """Replace a node evaluating ``c ? a : b`` by IF(c) -> {a, b} -> END_IF."""
-        expression = node.expression
-        if expression is None:
-            raise ParsingError(f"No expression to split at {node.source_mapping}")
-        split = SplitTernaryExpression(expression)
-        src = node.source_mapping
-        if split.condition is None or src is None:
-            raise ParsingError(f"Incorrect ternary conversion {expression} {src}")
-        condition = self._function.new_node(NodeType.IF, src, node.scope)
-        condition.add_expression(split.condition)
-        finalize_node(condition)
-        if node.type in (NodeType.IF, NodeType.IFLOOP):
-            self._split_branching_node(node, condition, split, src)
-        else:
-            self._split_statement(node, condition, split, src)
-
-    def _split_statement(
-        self, node: Node, condition: Node, split: SplitTernaryExpression, src: Source
-    ) -> None:
-        """``x = c ? a : b`` becomes IF(c) -> {x = a, x = b} -> END_IF."""
-        declaration = node.variable_declaration
-        if node.type is NodeType.VARIABLE and declaration is not None:
-            condition.add_variable_declaration(declaration)
-        branch_type = NodeType.RETURN if node.type is NodeType.RETURN else NodeType.EXPRESSION
-        branches = [
-            self._ternary_branch(branch_type, src, node.scope, e)
-            for e in (split.true_expression, split.false_expression)
-        ]
-        self._replace_node(node, condition, branches, src)
-
-    def _split_branching_node(
-        self, node: Node, condition: Node, split: SplitTernaryExpression, src: Source
-    ) -> None:
-        """``if (c ? a : b)`` becomes ``if c: (if a) else: (if b)``.
-
-        Both inner branching nodes keep the successors of the original node, so the branch taken
-        still depends on the value of the whole condition.
-        """
-        branches = [
-            self._ternary_branch(node.type, src, node.scope, e)
-            for e in (split.true_expression, split.false_expression)
-        ]
-        for branch in branches:
-            link_nodes(condition, branch)
-        for father in node.fathers:
-            father.replace_son(node, condition)
-            condition.add_father(father)
-        for son in node.sons:
-            son.remove_father(node)
-            for branch in branches:
-                son.add_father(branch)
-                branch.add_son(son)
-        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
-
-    def _ternary_branch(
-        self, node_type: NodeType, src: Source, scope: Scope | Function, expression: Expression
-    ) -> Node:
-        branch = self._function.new_node(node_type, src, scope)
-        branch.add_expression(expression)
-        finalize_node(branch)
-        return branch
-
-    def _replace_node(self, node: Node, condition: Node, branches: list[Node], src: Source) -> None:
-        end_if = self._function.new_node(NodeType.ENDIF, src, node.scope)
-        for father in node.fathers:
-            father.replace_son(node, condition)
-            condition.add_father(father)
-        for son in node.sons:
-            son.remove_father(node)
-            son.add_father(end_if)
-            end_if.add_son(son)
-        for branch in branches:
-            link_nodes(condition, branch)
-            if branch.type is not NodeType.RETURN:
-                link_nodes(branch, end_if)
-        self._function.nodes = [n for n in self._function.nodes if n.node_id != node.node_id]
 
     # endregion
 

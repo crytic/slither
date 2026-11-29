@@ -35,8 +35,12 @@ class Scope:
 
 
 class VyperProgramGenerator:
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, control_flow: bool = True) -> None:
+        """`control_flow`: the right operands of `and` and `or`, and the branches of
+        conditionals, call helpers with side effects (which only count calls in `hits`, read by
+        no expression, so that the order of operands does not show)."""
         self.rng = random.Random(seed)
+        self.control_flow = control_flow
         self.counter = 0
         self.helpers: list[tuple[str, list[str], int, str]] = []
         self.calls_allowed = True
@@ -181,7 +185,13 @@ class VyperProgramGenerator:
     def ternary(self, t: str, scope: Scope, depth: int) -> str:
         condition = self.bool_expr(scope, depth - 1)
         when_true, when_false = self.expr(t, scope, depth - 1), self.expr(t, scope, depth - 1)
+        if t == "uint256" and self.counting(scope):
+            when_true = f"self.count({when_true})"
         return f"({when_true} if {condition} else {when_false})"
+
+    def counting(self, scope: Scope) -> bool:
+        """Whether an operand may call a counting helper here."""
+        return self.control_flow and not scope.iterating and self.rng.random() < 0.4
 
     def call(self, t: str, scope: Scope, depth: int) -> str:
         helpers = [h for h in self.helpers if h[3] == t]
@@ -215,7 +225,10 @@ class VyperProgramGenerator:
         if kind == "not":
             return f"(not {self.bool_expr(scope, depth - 1)})"
         if kind in ("and", "or"):
-            return f"({self.bool_expr(scope, depth - 1)} {kind} {self.bool_expr(scope, depth - 1)})"
+            left, right = self.bool_expr(scope, depth - 1), self.bool_expr(scope, depth - 1)
+            if self.counting(scope):
+                right = f"self.hit({self.operand('uint256', scope, depth)})"
+            return f"({left} {kind} {right})"
         if kind == "in":
             value = self.expr("uint256", scope, depth - 1)
             container = self.rng.choice(["self.items", f"[1, 2, {self.literal('uint256')}]"])
@@ -462,8 +475,26 @@ class VyperProgramGenerator:
             "",
         ]
 
+    def counting_helpers(self) -> list[str]:
+        if not self.control_flow:
+            return []
+        return [
+            "hits: public(uint256)",
+            "",
+            "@internal",
+            "def hit(x: uint256) -> bool:",
+            f"{INDENT}self.hits += 1",
+            f"{INDENT}return x % 2 == 0",
+            "",
+            "@internal",
+            "def count(x: uint256) -> uint256:",
+            f"{INDENT}self.hits += 1",
+            f"{INDENT}return x",
+            "",
+        ]
+
     def program(self) -> str:
-        lines = self.declarations() + self.fixed_functions()
+        lines = self.declarations() + self.counting_helpers() + self.fixed_functions()
         for index in range(self.rng.randint(1, 3)):
             lines += self.helper(index)
         for index in range(self.rng.randint(2, 5)):

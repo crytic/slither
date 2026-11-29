@@ -379,39 +379,25 @@ def cannot_revert(node: ASTNode) -> bool:
 
 
 def _parse_bool_op(node: BoolOp, ctx: ExpressionContext) -> Expression:
-    """
-    ``and`` and ``or`` short-circuit: when the right operand can revert or has side effects,
-    it is lowered to a conditional (split into branches), ``b if a else False`` for ``a and b``.
-    """
-    operands = [(parse_expression(v, ctx), cannot_revert(v), v.src) for v in node.values]
+    """``and`` and ``or`` short-circuit; operators whose right operand can revert or has side
+    effects become branches of the CFG (see slither/utils/control_flow_lowering.py)."""
+    operands = [(parse_expression(v, ctx), v.src) for v in node.values]
     return _short_circuit(operands, node.op == "&&", node.src, ctx)
 
 
 def _short_circuit(
-    operands: Sequence[tuple[Expression, bool, str]],
+    operands: Sequence[tuple[Expression, str]],
     is_and: bool,
     src: str,
     ctx: ExpressionContext,
 ) -> Expression:
-    """Chain (expression, cannot revert, source) operands with && or ||, short-circuiting.
-
-    Folded from the right (``a or (b or c)``): once an operand needs branches, the operands
-    after it are only evaluated in the branch that needs them.
-    """
+    """Chain operands with && or || from the right (``a or (b or c)``): the operands after one
+    that decides the result are not evaluated."""
     operator = BinaryOperationType.ANDAND if is_and else BinaryOperationType.OROR
-    result, right_is_safe, _ = operands[-1]
-    for left, left_is_safe, left_src in reversed(operands[:-1]):
-        if right_is_safe:
-            result = BinaryOperation(left, result, operator)
-        else:
-            constant = Literal(
-                "false" if is_and else "true", ElementaryType("bool"), short_circuit=True
-            )
-            constant.set_offset(left_src, ctx.compilation_unit)
-            then, otherwise = (result, constant) if is_and else (constant, result)
-            result = ConditionalExpression(left, then, otherwise, short_circuit=True)
+    result = operands[-1][0]
+    for left, _ in reversed(operands[:-1]):
+        result = BinaryOperation(left, result, operator)
         result.set_offset(src, ctx.compilation_unit)
-        right_is_safe = right_is_safe and left_is_safe
     return result
 
 
@@ -455,7 +441,7 @@ def _literal_membership(
     negated = node.op == "not in"
     element_op = BinaryOperationType.NOT_EQUAL if negated else BinaryOperationType.EQUAL
     operands = [
-        (BinaryOperation(lhs, parse_expression(x, ctx), element_op), cannot_revert(x), x.src)
+        (BinaryOperation(lhs, parse_expression(x, ctx), element_op), x.src)
         for x in elements.elements
     ]
     return _short_circuit(operands, negated, node.src, ctx)

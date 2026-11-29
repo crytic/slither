@@ -152,16 +152,16 @@ slithir.contract @C {
     %p#1 = slithir.assign %15 {rtype = "uint8"}
     slithir.br ^bb4
   ^bb4 expression:
-    %16 = slithir.shl %a, %x : uint256
-    %17 = slithir.add %r, %16 : uint256
-    %18 = slithir.pow %a, %x : uint256
-    %19 = slithir.add %17, %18 : uint256
+    %16 = slithir.pow %a, %x : uint256
+    %17 = slithir.shl %a, %x : uint256
+    %18 = slithir.add %r, %17 : uint256
+    %19 = slithir.add %18, %16 : uint256
     %r = slithir.assign %19 {rtype = "uint256"}
   ssa:
-    %16 = slithir.shl %a#0, %x#0 : uint256
-    %17 = slithir.add %r#1, %16 : uint256
-    %18 = slithir.pow %a#0, %x#0 : uint256
-    %19 = slithir.add %17, %18 : uint256
+    %16 = slithir.pow %a#0, %x#0 : uint256
+    %17 = slithir.shl %a#0, %x#0 : uint256
+    %18 = slithir.add %r#1, %17 : uint256
+    %19 = slithir.add %18, %16 : uint256
     %r#2 = slithir.assign %19 {rtype = "uint256"}
     slithir.br ^bb5
   ^bb5 return:

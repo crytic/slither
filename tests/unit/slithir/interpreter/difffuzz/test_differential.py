@@ -220,3 +220,26 @@ def test_evaluation_order_matches_evm(
     assert reports, path
     for report in reports:
         assert report.status == "ok", report
+
+
+CONTROL_FLOW = TEST_DATA / "control_flow"
+
+
+# Conditionals and short-circuiting operators in every statement context, with operands that
+# have side effects or revert: the right operand of && and ||, and the branch not taken, must not
+# run (see slither/utils/control_flow_lowering.py)
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+@pytest.mark.parametrize("via_ir", [True, False], ids=["via-ir", "legacy"])
+def test_control_flow_matches_evm(via_ir: bool, ssa: bool, solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = CONTROL_FLOW / "short_circuits.sol"
+    reports = run_file(path, "0.8.28", 4, 150, via_ir=via_ir, ssa=ssa, every=True)
+    assert [r.contract for r in reports] == ["ShortCircuits"], reports
+    assert reports[0].status == "ok", reports[0]
+
+
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_vyper_control_flow_matches_evm(ssa: bool) -> None:
+    path = CONTROL_FLOW / "short_circuits.vy"
+    reports = run_file(path, "vyper", 4, 150, ssa=ssa, every=True)
+    assert [r.status for r in reports] == ["ok"], reports

@@ -50,6 +50,9 @@ class GeneratorOptions:
     # passed to and returned by internal and library functions and `.push()` references
     # (the storage pointer analysis' soundness oracle)
     storage_pointers: bool = False
+    # Conditionals and && / || (with operands that have side effects or revert) also in loop
+    # conditions, modifier and base constructor arguments and state variable initializers
+    expression_control_flow: bool = True
 
 
 @dataclass
@@ -258,6 +261,19 @@ class ProgramGenerator:
         when_false = self.typed(self.expr(t, scope, depth - 1), t)
         return f"({condition} ? {when_true} : {when_false})"
 
+    def controlled(self, t: str, scope: Scope) -> str:
+        """A conditional on a condition with && or ||, whose operands may call helpers (side
+        effects) or revert: an argument or initializer that branches."""
+        when_true = self.typed(self.expr(t, scope, 1), t)
+        when_false = self.typed(self.expr(t, scope, 1), t)
+        return f"({self.bool_expr(scope, 2)} ? {when_true} : {when_false})"
+
+    def loop_condition(self, bound_check: str, scope: Scope) -> str:
+        """`i < n`, or `i < n && c` (the bound first, so that the loop ends)."""
+        if self.options.expression_control_flow and self.rng.random() < 0.5:
+            return f"{bound_check} && {self.paren(self.bool_expr(scope, 1))}"
+        return bound_check
+
     def call_expr(self, t: str, scope: Scope, depth: int) -> str:
         helpers = [h for h in self.helpers if h[2] == t]
         if not helpers or not self.allow_calls:
@@ -390,8 +406,9 @@ class ProgramGenerator:
     def loop(self, scope: Scope, depth: int) -> list[str]:
         index = self.fresh("i")
         bound = self.rng.randint(0, 4)
-        lines = [f"for (uint256 {index} = 0; {index} < {bound}; {index}++) {{"]
         body_scope = Scope([*scope.locals, (index, "uint256")], scope.in_unchecked, True)
+        condition = self.loop_condition(f"{index} < {bound}", body_scope)
+        lines = [f"for (uint256 {index} = 0; {condition}; {index}++) {{"]
         body = self.nested(body_scope, depth, self.body_size(3))
         if self.rng.random() < 0.3:
             keyword = self.rng.choice(["break", "continue"])
@@ -522,7 +539,7 @@ class ProgramGenerator:
         if self.rng.random() < 0.5:
             return [
                 f"uint256 {counter} = {bound};",
-                f"while ({counter} > 0) {{",
+                f"while ({self.loop_condition(f'{counter} > 0', inner)}) {{",
                 f"    {counter}--;",
                 *body,
                 "}",
@@ -532,7 +549,7 @@ class ProgramGenerator:
             "do {",
             f"    {counter}++;",
             *body,
-            f"}} while ({counter} < {bound});",
+            f"}} while ({self.loop_condition(f'{counter} < {bound}', inner)});",
         ]
 
     def fresh_in_loop(self, scope: Scope, depth: int) -> list[str]:
@@ -791,7 +808,12 @@ class ProgramGenerator:
         if returns and not named:
             body.append(self.return_statement(scope, returns))
         signature = ", ".join(f"{t} {name}" for name, t in params)
-        modifier = f" tick({self.rng.randint(1, 9)})" if self.rng.random() < 0.3 else ""
+        modifier = ""
+        if self.rng.random() < 0.3:
+            argument = str(self.rng.randint(1, 9))
+            if self.options.expression_control_flow:
+                argument = self.controlled("uint256", Scope(list(params)))
+            modifier = f" tick({argument})"
         declared = [f"{t} {name}" for name, t in outputs] if named else returns
         result = f" returns ({', '.join(declared)})" if returns else ""
         header = f"function f{index}({signature}) public{modifier}{result} {{"
@@ -825,9 +847,16 @@ class ProgramGenerator:
         if self.version < (0, 6, 0):
             return []
         self.helpers.append(("step", "uint256", "uint256"))
+        constructor = []
+        if self.options.expression_control_flow:
+            visibility = " public" if self.version < (0, 7, 0) else ""
+            constructor = [
+                f"    constructor(uint256 seed){visibility} {{ baseCount = uint64(seed % 1000); }}"
+            ]
         return [
             "contract FuzzBase {",
             "    uint64 public baseCount;",
+            *constructor,
             "    function step(uint256 x) internal virtual returns (uint256) {",
             "        baseCount += 1;",
             "        return x ^ 0x55;",
@@ -865,7 +894,12 @@ class ProgramGenerator:
         members += self.pointer_declarations()
         constructor_scope = Scope()
         visibility = " public" if self.version < (0, 7, 0) else ""
-        members.append(f"constructor(){visibility} {{")
+        base_call = ""
+        if self.options.expression_control_flow:
+            members.append(f"uint256 public seeded = {self.controlled('uint256', Scope())};")
+            if base:
+                base_call = f" FuzzBase({self.controlled('uint256', constructor_scope)})"
+        members.append(f"constructor(){visibility}{base_call} {{")
         if self.pointer_statements():
             members.append("    recArr.push();")
         for _ in range(self.rng.randint(0, 3)):

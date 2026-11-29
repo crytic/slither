@@ -16,7 +16,8 @@ from slither.slithir.interpreter.difffuzz.points_to_oracle import check_file
 
 SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
 CORPUS = Path(__file__).resolve().parent.parent / "test_data" / "storage_pointers.sol"
-OPTIONS = GeneratorOptions(ssa_stress=True, storage_pointers=True)
+# The storage pointer statements, without the branching arguments and initializers
+OPTIONS = GeneratorOptions(ssa_stress=True, storage_pointers=True, expression_control_flow=False)
 
 
 @pytest.mark.parametrize("version", ["0.8.28", "0.6.12"])

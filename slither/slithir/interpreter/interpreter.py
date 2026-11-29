@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from typing import TypeVar
 from decimal import Decimal
 
-from slither.core.cfg.node import Node
+from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -592,11 +592,12 @@ class Interpreter:
         declarer: Contract,
         message: Message,
     ) -> None:
-        """Initialize the state variables declared in `declarer` (in declaration order)."""
+        """Initialize the state variables declared in `declarer` (in declaration order): each
+        initializer runs from the first node lowered from its expression (conditionals and
+        short circuits are branches) to the node that writes the variable."""
         for node in _initializer_nodes(initializer, declarer):
             frame = Frame(initializer, instance, message)
-            for ir in node.irs:
-                self.execute(frame, ir)
+            self.run(frame, _lowered_entry(node), until=node.sons[0] if node.sons else None)
 
     def start_constructors(
         self, instance: ContractInstance, args: list[Value], message: Message
@@ -796,11 +797,26 @@ def _runtime_bytecode(contract: Contract) -> str | None:
 
 
 def _initializer_nodes(initializer: Function, declarer: Contract) -> list[Node]:
+    """The initializations of the state variables declared in `declarer` (not the nodes lowered
+    from the control flow of their expressions)."""
     return [
         node
         for node in initializer.nodes
-        if node.state_variables_written and node.state_variables_written[0].contract == declarer
+        if node.type is NodeType.OTHER_ENTRYPOINT
+        and node.state_variables_written
+        and node.state_variables_written[0].contract == declarer
     ]
+
+
+def _lowered_entry(node: Node) -> Node:
+    """The first of the nodes lowered from the control flow of the node's expression: the one
+    no other of them precedes."""
+    origin = node.expression_control_flow
+    if origin is None:
+        return node
+    group = [n for n in node.function.nodes if n.expression_control_flow is origin]
+    entries = [n for n in group if not any(f.expression_control_flow is origin for f in n.fathers)]
+    return entries[0] if entries else node
 
 
 def fold_constant(var: Variable) -> Value:

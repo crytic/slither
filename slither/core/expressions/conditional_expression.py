@@ -7,11 +7,7 @@ class ConditionalExpression(Expression):
         if_expression: Expression,
         then_expression: Expression,
         else_expression: Expression,
-        *,
-        short_circuit: bool = False,
     ) -> None:
-        """short_circuit: the lowering of `a && b` (`a ? b : false`) or `a || b`
-        (`a ? true : b`), not a conditional written in the source"""
         assert isinstance(if_expression, Expression)
         assert isinstance(then_expression, Expression)
         assert isinstance(else_expression, Expression)
@@ -19,11 +15,6 @@ class ConditionalExpression(Expression):
         self._if_expression: Expression = if_expression
         self._then_expression: Expression = then_expression
         self._else_expression: Expression = else_expression
-        self._short_circuit = short_circuit
-
-    @property
-    def short_circuit(self) -> bool:
-        return self._short_circuit
 
     @property
     def expressions(self) -> list[Expression]:

@@ -272,6 +272,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._nodes_ordered_dominators: list[Node] | None = None
 
         self._counter_nodes = 0
+        # See slither/utils/control_flow_lowering.py
+        self.control_flow_lowered = False
 
         # Memoize parameters:
         # TODO: identify all the memoize parameters and add a way to undo the memoization
@@ -1976,7 +1978,11 @@ class Function(SourceMapping, metaclass=ABCMeta):
         propagate_storage_references(self.nodes)
 
     def generate_slithir_and_analyze(self) -> None:
-        for node in self.nodes:
+        from slither.utils.control_flow_lowering import lower_control_flow
+
+        # Conditionals and short-circuiting operators become branches of the CFG first
+        lower_control_flow(self)
+        for node in _slithir_order(self.nodes):
             node.slithir_generation()
         # The clauses of a try/catch read the result of the TRY node's call
         for node in self.nodes:
@@ -2009,3 +2015,25 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self.name
 
     # endregion
+
+
+def _slithir_order(nodes: list["Node"]) -> list["Node"]:
+    """The order SlithIR is generated in: the nodes lowered from a statement's expression before
+    the statement, so that the variables they compute are typed before it reads them."""
+    order: list[Node] = []
+    seen: set[int] = set()
+    for node in nodes:
+        origin = node.expression_control_flow
+        if origin is None:
+            order.append(node)
+            continue
+        if id(origin) in seen:
+            continue
+        seen.add(id(origin))
+        lowered = [
+            n for n in nodes if n.expression_control_flow is origin and n is not origin.statement
+        ]
+        order += lowered
+        if origin.statement is not None:
+            order.append(origin.statement)
+    return order

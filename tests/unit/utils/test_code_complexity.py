@@ -31,6 +31,14 @@ contract C {
     function userTernary(uint x) external returns (uint) {
         return x > 0 ? 1 : 2;
     }
+    function valueTernary(uint x) external returns (uint) {
+        uint y = x > 0 ? 1 : 2;
+        return y;
+    }
+    function conditionTernary(uint x) external returns (uint) {
+        if (x > 0 ? x > 1 : h(x)) return 1;
+        return 0;
+    }
 }
 """
 
@@ -43,6 +51,9 @@ MASTER_COMPLEXITY = {
     "effectLoop": 2,
     "emptyIf": 2,
     "userTernary": 1,
+    # master split the statement on a conditional: one decision, two for a branching condition
+    "valueTernary": 2,
+    "conditionTernary": 3,
 }
 
 
@@ -61,6 +72,8 @@ def test_short_circuit_lowering_adds_no_decision(slither_from_solidity_source) -
                 ("effectLoop", "effectLoop(uint256)"),
                 ("emptyIf", "emptyIf(uint256)"),
                 ("userTernary", "userTernary(uint256)"),
+                ("valueTernary", "valueTernary(uint256)"),
+                ("conditionTernary", "conditionTernary(uint256)"),
             ]
         }
     assert complexity == MASTER_COMPLEXITY

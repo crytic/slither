@@ -341,6 +341,7 @@ slithir.contract @Issue1776 {
 
 slithir.contract @Issue1846TernaryInIf {
   slithir.func public @foo(%x: uint256) -> (%y: uint256) {
+    slithir.var %ternary_0: uint8
     slithir.ssa_signature(%x#0) -> (%y#0)
   ^bb0 entry_point:
     slithir.br ^bb1
@@ -349,7 +350,14 @@ slithir.contract @Issue1846TernaryInIf {
     slithir.condition %16
   ssa:
     %16 = slithir.gt %x#0, 0:uint256 : bool
-    slithir.cond_br %16, ^bb5, ^bb3
+    slithir.cond_br %16, ^bb6, ^bb3
+  ^bb2 expression:
+    %18 = slithir.convert %ternary_0 to uint256 : uint256
+    %y = slithir.assign %18 {rtype = "uint256"}
+  ssa:
+    %18 = slithir.convert %ternary_0#1 to uint256 : uint256
+    %y#3 = slithir.assign %18 {rtype = "uint256"}
+    slithir.br ^bb4(%y#3)
   ^bb3 expression:
     %y = slithir.assign 4:uint256 {rtype = "uint256"}
   ssa:
@@ -357,75 +365,89 @@ slithir.contract @Issue1846TernaryInIf {
     slithir.br ^bb4(%y#1)
   ^bb4(%y#2) end_if:
   ssa:
-    slithir.br ^bb9
-  ^bb5 if:
+    slithir.br ^bb5
+  ^bb5 return:
+    slithir.return %y
+  ssa:
+    slithir.return %y#2
+  ^bb6 if:
     %17 = slithir.gt %x, 1:uint256 : bool
     slithir.condition %17
   ssa:
     %17 = slithir.gt %x#0, 1:uint256 : bool
-    slithir.cond_br %17, ^bb6, ^bb7
-  ^bb6 expression:
-    %y = slithir.assign 2:uint256 {rtype = "uint256"}
+    slithir.cond_br %17, ^bb8, ^bb9
+  ^bb7(%ternary_0#1) end_if:
   ssa:
-    %y#3 = slithir.assign 2:uint256 {rtype = "uint256"}
-    slithir.br ^bb8(%y#3)
-  ^bb7 expression:
-    %y = slithir.assign 3:uint256 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb8 expression:
+    %ternary_0 = slithir.assign 2:uint8 {rtype = "uint8"}
   ssa:
-    %y#4 = slithir.assign 3:uint256 {rtype = "uint256"}
-    slithir.br ^bb8(%y#4)
-  ^bb8(%y#5) end_if:
+    %ternary_0#2 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb7(%ternary_0#2)
+  ^bb9 expression:
+    %ternary_0 = slithir.assign 3:uint8 {rtype = "uint8"}
   ssa:
-    slithir.br ^bb4(%y#5)
-  ^bb9 return:
-    slithir.return %y
-  ssa:
-    slithir.return %y#2
+    %ternary_0#3 = slithir.assign 3:uint8 {rtype = "uint8"}
+    slithir.br ^bb7(%ternary_0#3)
   }
 }
 
 slithir.contract @Issue1846TernaryInTernary {
   slithir.func public @foo(%x: uint256) -> (%y: uint256) {
+    slithir.var %ternary_0: uint8
+    slithir.var %ternary_1: uint8
     slithir.ssa_signature(%x#0) -> (%y#0)
   ^bb0 entry_point:
+    slithir.br ^bb3
+  ^bb1 expression:
+    %21 = slithir.convert %ternary_0 to uint256 : uint256
+    %y = slithir.assign %21 {rtype = "uint256"}
+  ssa:
+    %21 = slithir.convert %ternary_0#1 to uint256 : uint256
+    %y#1 = slithir.assign %21 {rtype = "uint256"}
     slithir.br ^bb2
-  ^bb2 if:
-    %18 = slithir.gt %x, 0:uint256 : bool
-    slithir.condition %18
-  ssa:
-    %18 = slithir.gt %x#0, 0:uint256 : bool
-    slithir.cond_br %18, ^bb6, ^bb4
-  ^bb4 expression:
-    %y = slithir.assign 4:uint256 {rtype = "uint256"}
-  ssa:
-    %y#1 = slithir.assign 4:uint256 {rtype = "uint256"}
-    slithir.br ^bb5(%y#1)
-  ^bb5(%y#2) end_if:
-  ssa:
-    slithir.br ^bb10
-  ^bb6 if:
-    %19 = slithir.gt %x, 1:uint256 : bool
-    slithir.condition %19
-  ssa:
-    %19 = slithir.gt %x#0, 1:uint256 : bool
-    slithir.cond_br %19, ^bb7, ^bb8
-  ^bb7 expression:
-    %y = slithir.assign 2:uint256 {rtype = "uint256"}
-  ssa:
-    %y#3 = slithir.assign 2:uint256 {rtype = "uint256"}
-    slithir.br ^bb9(%y#3)
-  ^bb8 expression:
-    %y = slithir.assign 3:uint256 {rtype = "uint256"}
-  ssa:
-    %y#4 = slithir.assign 3:uint256 {rtype = "uint256"}
-    slithir.br ^bb9(%y#4)
-  ^bb9(%y#5) end_if:
-  ssa:
-    slithir.br ^bb5(%y#5)
-  ^bb10 return:
+  ^bb2 return:
     slithir.return %y
   ssa:
-    slithir.return %y#2
+    slithir.return %y#1
+  ^bb3 if:
+    %19 = slithir.gt %x, 0:uint256 : bool
+    slithir.condition %19
+  ssa:
+    %19 = slithir.gt %x#0, 0:uint256 : bool
+    slithir.cond_br %19, ^bb5, ^bb10
+  ^bb4(%ternary_0#1) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb5 if:
+    %20 = slithir.gt %x, 1:uint256 : bool
+    slithir.condition %20
+  ssa:
+    %20 = slithir.gt %x#0, 1:uint256 : bool
+    slithir.cond_br %20, ^bb7, ^bb8
+  ^bb6(%ternary_1#1) end_if:
+  ssa:
+    slithir.br ^bb9
+  ^bb7 expression:
+    %ternary_1 = slithir.assign 2:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_1#2 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb6(%ternary_1#2)
+  ^bb8 expression:
+    %ternary_1 = slithir.assign 3:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_1#3 = slithir.assign 3:uint8 {rtype = "uint8"}
+    slithir.br ^bb6(%ternary_1#3)
+  ^bb9 expression:
+    %ternary_0 = slithir.assign %ternary_1 {rtype = "uint8"}
+  ssa:
+    %ternary_0#2 = slithir.assign %ternary_1#1 {rtype = "uint8"}
+    slithir.br ^bb4(%ternary_0#2)
+  ^bb10 expression:
+    %ternary_0 = slithir.assign 4:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_0#3 = slithir.assign 4:uint8 {rtype = "uint8"}
+    slithir.br ^bb4(%ternary_0#3)
   }
 }
 
@@ -435,11 +457,11 @@ slithir.contract @Issue2016 {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
-    %21 = slithir.new_array int256[](5:uint256) : int256[]
-    %a = slithir.assign %21
+    %23 = slithir.new_array int256[](5:uint256) : int256[]
+    %a = slithir.assign %23
   ssa:
-    %21 = slithir.new_array int256[](5:uint256) : int256[]
-    %a#1 = slithir.assign %21
+    %23 = slithir.new_array int256[](5:uint256) : int256[]
+    %a#1 = slithir.assign %23
     slithir.exit
   }
 }
@@ -470,11 +492,11 @@ slithir.contract @Issue2509BreakMergesAtLoopExit {
   ^bb5 variable {decl = %i}:
     slithir.br ^bb3
   ^bb6(%s#2, %p#2, %i#1) if_loop:
-    %22 = slithir.lt %i, %n : bool
-    slithir.condition %22
+    %24 = slithir.lt %i, %n : bool
+    slithir.condition %24
   ssa:
-    %22 = slithir.lt %i#1, %n#0 : bool
-    slithir.cond_br %22, ^bb7, ^bb4(%s#2, %p#2)
+    %24 = slithir.lt %i#1, %n#0 : bool
+    slithir.cond_br %24, ^bb7, ^bb4(%s#2, %p#2)
   ^bb7 expression:
     %s = slithir.add %s, %i
   ssa:
@@ -486,20 +508,20 @@ slithir.contract @Issue2509BreakMergesAtLoopExit {
     %p#4 = slithir.mul %p#2, %i#1
     slithir.br ^bb9
   ^bb9 if:
-    %23 = slithir.eq %i, 3:uint256 : bool
-    slithir.condition %23
+    %25 = slithir.eq %i, 3:uint256 : bool
+    slithir.condition %25
   ssa:
-    %23 = slithir.eq %i#1, 3:uint256 : bool
-    slithir.cond_br %23, ^bb10, ^bb11
+    %25 = slithir.eq %i#1, 3:uint256 : bool
+    slithir.cond_br %25, ^bb10, ^bb11
   ^bb10 break:
     slithir.br ^bb4(%s#4, %p#4)
   ^bb11 end_if:
     slithir.br ^bb12
   ^bb12 expression:
-    %24 = slithir.assign %i : uint256
+    %26 = slithir.assign %i : uint256
     %i = slithir.add %i, 1:uint256
   ssa:
-    %24 = slithir.assign %i#1 : uint256
+    %26 = slithir.assign %i#1 : uint256
     %i#2 = slithir.add %i#1, 1:uint256
     slithir.br ^bb6(%s#4, %p#4, %i#2)
   ^bb13 return:
@@ -526,11 +548,11 @@ slithir.contract @ContinueInNestedLoops {
     %i#1 = slithir.assign 0:uint256
     slithir.br ^bb1
   ^bb4(%c#1, %i#2) if_loop:
-    %25 = slithir.lt %i, 10:uint256 : bool
-    slithir.condition %25
+    %27 = slithir.lt %i, 10:uint256 : bool
+    slithir.condition %27
   ssa:
-    %25 = slithir.lt %i#2, 10:uint256 : bool
-    slithir.cond_br %25, ^bb7, ^bb2
+    %27 = slithir.lt %i#2, 10:uint256 : bool
+    slithir.cond_br %27, ^bb7, ^bb2
   ^bb5 start_loop:
     slithir.br ^bb8(%c#1, %k#1)
   ^bb6 end_loop:
@@ -541,57 +563,57 @@ slithir.contract @ContinueInNestedLoops {
     %k#1 = slithir.assign 0:uint256
     slithir.br ^bb5
   ^bb8(%c#2, %k#2) if_loop:
-    %26 = slithir.lt %k, 10:uint256 : bool
-    slithir.condition %26
+    %28 = slithir.lt %k, 10:uint256 : bool
+    slithir.condition %28
   ssa:
-    %26 = slithir.lt %k#2, 10:uint256 : bool
-    slithir.cond_br %26, ^bb9, ^bb6
+    %28 = slithir.lt %k#2, 10:uint256 : bool
+    slithir.cond_br %28, ^bb9, ^bb6
   ^bb9 if:
-    %27 = slithir.eq %k, 2:uint256 : bool
-    slithir.condition %27
+    %29 = slithir.eq %k, 2:uint256 : bool
+    slithir.condition %29
   ssa:
-    %27 = slithir.eq %k#2, 2:uint256 : bool
-    slithir.cond_br %27, ^bb10, ^bb11
+    %29 = slithir.eq %k#2, 2:uint256 : bool
+    slithir.cond_br %29, ^bb10, ^bb11
   ^bb10 continue:
     slithir.br ^bb13(%c#2)
   ^bb11 end_if:
     slithir.br ^bb12
   ^bb12 expression:
-    %28 = slithir.assign %c : uint256
+    %30 = slithir.assign %c : uint256
     %c = slithir.add %c, 1:uint256
   ssa:
-    %28 = slithir.assign %c#2 : uint256
+    %30 = slithir.assign %c#2 : uint256
     %c#5 = slithir.add %c#2, 1:uint256
     slithir.br ^bb13(%c#5)
   ^bb13(%c#6) expression:
-    %29 = slithir.assign %k : uint256
+    %31 = slithir.assign %k : uint256
     %k = slithir.add %k, 1:uint256
   ssa:
-    %29 = slithir.assign %k#2 : uint256
+    %31 = slithir.assign %k#2 : uint256
     %k#3 = slithir.add %k#2, 1:uint256
     slithir.br ^bb8(%c#6, %k#3)
   ^bb14 if:
-    %30 = slithir.eq %i, 5:uint256 : bool
-    slithir.condition %30
+    %32 = slithir.eq %i, 5:uint256 : bool
+    slithir.condition %32
   ssa:
-    %30 = slithir.eq %i#2, 5:uint256 : bool
-    slithir.cond_br %30, ^bb15, ^bb16
+    %32 = slithir.eq %i#2, 5:uint256 : bool
+    slithir.cond_br %32, ^bb15, ^bb16
   ^bb15 continue:
     slithir.br ^bb18(%c#2)
   ^bb16 end_if:
     slithir.br ^bb17
   ^bb17 expression:
-    %31 = slithir.assign %c : uint256
+    %33 = slithir.assign %c : uint256
     %c = slithir.add %c, 1:uint256
   ssa:
-    %31 = slithir.assign %c#2 : uint256
+    %33 = slithir.assign %c#2 : uint256
     %c#3 = slithir.add %c#2, 1:uint256
     slithir.br ^bb18(%c#3)
   ^bb18(%c#4) expression:
-    %32 = slithir.assign %i : uint256
+    %34 = slithir.assign %i : uint256
     %i = slithir.add %i, 1:uint256
   ssa:
-    %32 = slithir.assign %i#2 : uint256
+    %34 = slithir.assign %i#2 : uint256
     %i#3 = slithir.add %i#2, 1:uint256
     slithir.br ^bb4(%c#4, %i#3)
   ^bb19 return:
@@ -620,11 +642,11 @@ slithir.contract @BlockArgumentsMatchPhiView {
     %i#1 = slithir.assign 0:uint256
     slithir.br ^bb1
   ^bb4(%r#1, @BlockArgumentsMatchPhiView.s#2, %i#2) if_loop:
-    %33 = slithir.lt %i, %n : bool
-    slithir.condition %33
+    %35 = slithir.lt %i, %n : bool
+    slithir.condition %35
   ssa:
-    %33 = slithir.lt %i#2, %n#0 : bool
-    slithir.cond_br %33, ^bb5, ^bb2
+    %35 = slithir.lt %i#2, %n#0 : bool
+    slithir.cond_br %35, ^bb5, ^bb2
   ^bb5 if:
     slithir.condition %c
   ssa:
@@ -648,10 +670,10 @@ slithir.contract @BlockArgumentsMatchPhiView {
   ssa:
     slithir.br ^bb10
   ^bb10 expression:
-    %34 = slithir.assign %i : uint256
+    %36 = slithir.assign %i : uint256
     %i = slithir.add %i, 1:uint256
   ssa:
-    %34 = slithir.assign %i#2 : uint256
+    %36 = slithir.assign %i#2 : uint256
     %i#3 = slithir.add %i#2, 1:uint256
     slithir.br ^bb4(%r#4, @BlockArgumentsMatchPhiView.s#4, %i#3)
   ^bb11 return:
