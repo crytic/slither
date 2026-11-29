@@ -1248,7 +1248,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         Reads through storage parameters of the callees are attributed with the arguments
         of each call site (see slither.analyses.storage_pointer)
         """
-        from slither.analyses.storage_pointer.storage_pointer import (
+        from slither.analyses.storage_pointer import (
             context_free_state_variables_read,
             transitive_state_variables_read,
         )
@@ -1297,7 +1297,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         Writes through storage parameters of the callees are attributed with the arguments
         of each call site (see slither.analyses.storage_pointer)
         """
-        from slither.analyses.storage_pointer.storage_pointer import (
+        from slither.analyses.storage_pointer import (
             context_free_state_variables_written,
             transitive_state_variables_written,
         )

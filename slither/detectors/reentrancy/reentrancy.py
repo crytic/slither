@@ -8,7 +8,7 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 from collections import defaultdict
 from typing import TypeVar
 
-from slither.analyses.storage_pointer.storage_pointer import call_state_variable_nodes
+from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
 from slither.core.expressions import UnaryOperation, UnaryOperationType

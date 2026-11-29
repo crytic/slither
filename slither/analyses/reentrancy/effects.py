@@ -62,7 +62,7 @@ from slither.analyses.reentrancy.values import (
     solidity_variable_value,
     storage_dependencies,
 )
-from slither.analyses.storage_pointer.storage_pointer import (
+from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
 )
 from slither.core.cfg.node import Node, NodeType

@@ -30,7 +30,7 @@ from slither.analyses.access_path import (
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.lattice import SetMap
-from slither.analyses.storage_pointer.storage_pointer import points_to
+from slither.analyses.storage_pointer import points_to
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     entry_parameter_index,

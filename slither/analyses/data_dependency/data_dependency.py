@@ -512,7 +512,7 @@ def _add_storage_call_dependencies(function: Function, is_protected: bool) -> No
     A call writing a value through a storage parameter makes the state variable passed
     as argument depend on that value (e.g. "s.set(v)" with a library "set(S storage, uint)")
     """
-    from slither.analyses.storage_pointer.storage_pointer import storage_call_dependencies
+    from slither.analyses.storage_pointer import storage_call_dependencies
 
     for state_variable, arguments in storage_call_dependencies(function):
         values = {argument for argument in arguments if not isinstance(argument, Constant)}

@@ -248,7 +248,7 @@ class SlitherCompilationUnit(Context):
         operands from the callers (fix_phi; skipped when the SSA was loaded as written),
         compute the read/write sets from the SSA, then resolve storage pointers.
         """
-        from slither.analyses.storage_pointer.storage_pointer import compute_storage_pointers
+        from slither.analyses.storage_pointer import compute_storage_pointers
 
         self.propagate_function_calls()
         if fix_phi:

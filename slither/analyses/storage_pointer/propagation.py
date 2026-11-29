@@ -1,0 +1,406 @@
+"""
+Points-to propagation of one function over its SSA form.
+
+Every SSA variable has a single definition, so mapping each variable to the paths it
+may refer to is flow-sensitive: `p = a; p.x = 1; p = b;` gives the two versions of p
+different targets. The solver propagates sparsely along def-use chains (a worklist of
+the operations reading a changed variable).
+
+Sources of storage references:
+- a state variable: its own path (constants and immutables are not storage);
+- `x[k]`, `x.f`, `x.length` of a reference: the paths of x extended by the step;
+- a storage parameter at entry: `ParamRoot`, which callers substitute;
+- a storage local before any assignment (version 0): slot 0, where solc < 0.5 makes
+  uninitialized storage pointers point;
+- an internal or library call: the callee's summary, its parameters bound to the
+  arguments (`domain.substitute`);
+- inline assembly `x.slot := v`, which SlithIR lowers to `x = v`: slot `v` when v is a
+  constant, unknown storage (`ANY`) otherwise.
+
+Merges (block parameters) join their arguments. The other phis of a storage pointer
+(a new version after a write through it or through an alias) keep the targets of the
+previous version of the same variable.
+
+Soundness completion (`complete=True`): a storage pointer left without target after
+the fixpoint is defined by something the analysis does not model (e.g. assembly
+arithmetic on `x.slot`) and becomes `ANY`.
+"""
+
+from collections import deque
+from collections.abc import Mapping
+
+from slither.analyses.access_path import (
+    CALLER,
+    LENGTH,
+    AccessPath,
+    Const,
+    Element,
+    Field,
+    Key,
+    Opaque,
+    SlotRoot,
+    Step,
+    constant_key,
+    param_path,
+    state_path,
+)
+from slither.analyses.dataflow.ssa import entry_parameter_index, parameter_entry_versions
+from slither.analyses.storage_pointer.domain import (
+    ANY,
+    EMPTY,
+    CallBinding,
+    PathSet,
+    argument_key,
+    extend,
+    normalize,
+    substitute,
+)
+from slither.analyses.storage_pointer.results import (
+    EMPTY_SUMMARY,
+    FunctionSummary,
+    StorageCall,
+    storage_callee,
+)
+from slither.core.declarations.function import Function
+from slither.core.declarations.solidity_variables import SolidityVariableComposed
+from slither.core.declarations.structure import Structure
+from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
+from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
+from slither.slithir.operations import (
+    Assignment,
+    BlockArgumentPhi,
+    Delete,
+    Index,
+    InternalDynamicCall,
+    Length,
+    Member,
+    Operation,
+    OperationWithLValue,
+    Phi,
+    PhiCallback,
+    Unpack,
+)
+from slither.slithir.variables import (
+    Constant,
+    LocalIRVariable,
+    ReferenceVariable,
+    StateIRVariable,
+    TemporaryVariable,
+    TupleVariable,
+)
+from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+
+# Where a storage pointer declared without value points (solc < 0.5)
+UNINITIALIZED: PathSet = frozenset({AccessPath(SlotRoot(Const(0)))})
+
+
+def is_reference_type(variable_type: object) -> bool:
+    if isinstance(variable_type, (ArrayType, MappingType)):
+        return True
+    if isinstance(variable_type, ElementaryType):
+        return variable_type.is_dynamic
+    return isinstance(variable_type, UserDefinedType) and isinstance(variable_type.type, Structure)
+
+
+def is_storage_pointer(variable: object) -> bool:
+    """A local variable or parameter located in storage."""
+    return isinstance(variable, LocalVariable) and variable.is_storage
+
+
+def holds_pointer(variable: object) -> bool:
+    """Assigning to these variables changes what they refer to rather than writing storage."""
+    if is_storage_pointer(variable):
+        return True
+    return isinstance(variable, TemporaryVariable) and is_reference_type(variable.type)
+
+
+def folded_constant(variable: StateVariable) -> int | None:
+    """The integer value of a constant state variable, if it folds."""
+    expression = variable.expression
+    if not variable.is_constant or expression is None:
+        return None
+    try:
+        value = ConstantFolding(expression, "uint256").result().converted_value
+    except (NotConstant, ValueError, TypeError, AttributeError):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _step(ir: Index | Member | Length, key: Key) -> Step:
+    if isinstance(ir, Member):
+        return Field(str(ir.variable_right))
+    if isinstance(ir, Length):
+        return LENGTH
+    return Element(key)
+
+
+class PointsToSolver:
+    """Points-to sets of the SSA variables of one function."""
+
+    def __init__(
+        self,
+        function: Function,
+        summaries: Mapping[Function, FunctionSummary],
+        complete: bool,
+    ) -> None:
+        self.function = function
+        self._summaries = summaries
+        self._complete = complete
+        self._parameters = {p: i for i, p in enumerate(function.parameters)}
+        self.points_to: dict[object, PathSet] = {}
+        self.tuples: dict[object, dict[int, PathSet]] = {}
+        # Reference -> the variable it was taken from (x for x[k], x.f, x.length)
+        self.bases: dict[object, object] = {}
+        self._keys: dict[object, Key] = {}
+        self._seeded: set[object] = set()
+        self.operations: list[Operation] = [ir for n in function.nodes for ir in n.irs_ssa]
+        self._seed_parameters()
+
+    def _seed_parameters(self) -> None:
+        entries = parameter_entry_versions(self.function)
+        versions = [*entries, *self.function.parameters_ssa]
+        for version in versions:
+            if not isinstance(version, LocalIRVariable):
+                continue
+            index = self._parameters.get(version.non_ssa_version)
+            if index is None:
+                continue
+            self._seeded.add(version)
+            if version.is_storage:
+                self.points_to[version] = frozenset({param_path(self.function, index)})
+            else:
+                self._keys[version] = argument_key(self.function, index)
+
+    # region Queries
+
+    def paths(self, variable: object) -> PathSet:
+        """Storage locations variable may refer to."""
+        known = self.points_to.get(variable)
+        if known is not None:
+            return known
+        if isinstance(variable, StateVariable):
+            base = variable.non_ssa_version if isinstance(variable, StateIRVariable) else variable
+            if base.is_constant or base.is_immutable:
+                return EMPTY
+            return frozenset({state_path(base)})
+        if isinstance(variable, LocalIRVariable) and variable.is_storage and variable.index == 0:
+            index = self._parameters.get(variable.non_ssa_version)
+            if index is not None:
+                return frozenset({param_path(self.function, index)})
+            return UNINITIALIZED
+        return EMPTY
+
+    def key(self, variable: object) -> Key:
+        """Symbolic value of an index."""
+        if isinstance(variable, Constant):
+            return constant_key(variable.value)
+        if isinstance(variable, SolidityVariableComposed) and variable.name == "msg.sender":
+            return CALLER
+        known = self._keys.get(variable)
+        if known is not None:
+            return known
+        if isinstance(variable, StateIRVariable):
+            value = folded_constant(variable.non_ssa_version)
+            if value is not None:
+                return Const(value)
+        if isinstance(variable, LocalIRVariable) and variable.index == 0:
+            index = self._parameters.get(variable.non_ssa_version)
+            if index is not None:
+                return argument_key(self.function, index)
+        return Opaque(variable)
+
+    def binding(self, ir: StorageCall, callee: Function) -> CallBinding:
+        pointers: dict[int, PathSet] = {}
+        keys: dict[int, Key] = {}
+        for index, (parameter, argument) in enumerate(
+            zip(callee.parameters, ir.arguments, strict=False)
+        ):
+            if parameter.is_storage:
+                pointers[index] = self.paths(argument)
+            else:
+                keys[index] = self.key(argument)
+        return CallBinding(callee, pointers, keys)
+
+    def call_returns(self, ir: StorageCall, callee: Function) -> tuple[PathSet, ...]:
+        """Paths each return value of the call may refer to, in this function's terms."""
+        if not callee.is_implemented or not callee.nodes:
+            return tuple(ANY if r.is_storage else EMPTY for r in callee.returns)
+        summary = self._summaries.get(callee, EMPTY_SUMMARY)
+        binding = self.binding(ir, callee)
+        return tuple(substitute(paths, binding) for paths in summary.returns)
+
+    def origin(self, reference: object) -> object:
+        """The variable a chain of references was taken from."""
+        seen: set[int] = set()
+        while reference in self.bases and id(reference) not in seen:
+            seen.add(id(reference))
+            reference = self.bases[reference]
+        return reference
+
+    # endregion
+    # region Solving
+
+    def solve(self) -> None:
+        users = self._users()
+        self._propagate(users, list(range(len(self.operations))))
+        while self._complete:
+            pending = self._unresolved()
+            if not pending:
+                return
+            for variable in pending:
+                self.points_to[variable] = ANY
+            self._propagate(users, [i for v in pending for i in users.get(v, ())])
+
+    def _users(self) -> dict[object, list[int]]:
+        users: dict[object, list[int]] = {}
+        for index, ir in enumerate(self.operations):
+            for variable in ir.read:
+                users.setdefault(variable, []).append(index)
+        return users
+
+    def _propagate(self, users: Mapping[object, list[int]], initial: list[int]) -> None:
+        worklist = deque(initial)
+        queued = set(initial)
+        while worklist:
+            index = worklist.popleft()
+            queued.discard(index)
+            for changed in self._apply(self.operations[index]):
+                for user in users.get(changed, ()):
+                    if user not in queued:
+                        queued.add(user)
+                        worklist.append(user)
+
+    def _unresolved(self) -> list[object]:
+        """Storage pointers defined by something the analysis does not model."""
+        pending: list[object] = []
+        for ir in self.operations:
+            if not isinstance(ir, OperationWithLValue) or isinstance(ir, PhiCallback):
+                continue
+            lvalue = ir.lvalue
+            if lvalue in self._seeded or lvalue in pending:
+                continue
+            if is_storage_pointer(lvalue) and not self.points_to.get(lvalue, EMPTY):
+                pending.append(lvalue)
+            elif isinstance(ir, (StorageCall, InternalDynamicCall)):
+                self._complete_call(ir)
+        return pending
+
+    def _complete_call(self, ir: StorageCall | InternalDynamicCall) -> None:
+        """Storage returned by a call whose summary returns nothing (it never returns)."""
+        callee = storage_callee(ir)
+        lvalue = ir.lvalue
+        if callee is None or lvalue is None:
+            return
+        storage = [r.is_storage for r in callee.returns]
+        if isinstance(lvalue, TupleVariable):
+            slots = self.tuples.setdefault(lvalue, {})
+            for index, is_storage in enumerate(storage):
+                if is_storage and not slots.get(index, EMPTY):
+                    slots[index] = ANY
+        elif storage and storage[0] and not self.points_to.get(lvalue, EMPTY):
+            self.points_to[lvalue] = ANY
+
+    def _join(self, variable: object, paths: PathSet) -> list[object]:
+        if not paths:
+            return []
+        current = self.points_to.get(variable, EMPTY)
+        joined = normalize(current | paths)
+        if joined == current:
+            return []
+        self.points_to[variable] = joined
+        return [variable]
+
+    def _apply(self, ir: Operation) -> list[object]:
+        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+            return []
+        lvalue = ir.lvalue
+        if lvalue in self._seeded:
+            return []
+        if isinstance(ir, StorageCall):
+            return self._apply_call(ir)
+        if isinstance(ir, Unpack):
+            if not holds_pointer(lvalue):
+                return []
+            return self._join(lvalue, self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY))
+        paths = self._transfer(ir)
+        return [] if paths is None else self._join(lvalue, paths)
+
+    def _apply_call(self, ir: StorageCall) -> list[object]:
+        callee = storage_callee(ir)
+        lvalue = ir.lvalue
+        if callee is None or lvalue is None:
+            return []
+        returns = self.call_returns(ir, callee)
+        if not isinstance(lvalue, TupleVariable):
+            return self._join(lvalue, returns[0]) if returns else []
+        slots = self.tuples.setdefault(lvalue, {})
+        changed = False
+        for index, paths in enumerate(returns):
+            joined = normalize(slots.get(index, EMPTY) | paths)
+            changed = changed or joined != slots.get(index, EMPTY)
+            slots[index] = joined
+        return [lvalue] if changed else []
+
+    def _transfer(self, ir: OperationWithLValue) -> PathSet | None:
+        lvalue = ir.lvalue
+        if isinstance(ir, (Index, Member, Length)):
+            base = ir.value if isinstance(ir, Length) else ir.variable_left
+            self.bases[lvalue] = base
+            key = self.key(ir.variable_right) if isinstance(ir, Index) else Opaque(None)
+            return extend(self.paths(base), _step(ir, key))
+        if isinstance(ir, Assignment):
+            if is_storage_pointer(lvalue):
+                return self._pointer_source(ir.rvalue)
+            return self.paths(ir.rvalue) if holds_pointer(lvalue) else None
+        if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
+            return self._merge(ir) if is_storage_pointer(lvalue) else None
+        if isinstance(ir, Delete) and is_storage_pointer(lvalue):
+            # delete p.f defines a new version of p, pointing where p did
+            return self.paths(self.origin(ir.variable))
+        if isinstance(ir, InternalDynamicCall):
+            return self._dynamic_call_returns(ir)
+        return None
+
+    def _merge(self, ir: Phi) -> PathSet:
+        if entry_parameter_index(self.function, ir.node, ir) is not None:
+            return EMPTY
+        rvalues = list(ir.rvalues)
+        if not isinstance(ir, BlockArgumentPhi):
+            lvalue = ir.lvalue
+            assert isinstance(lvalue, LocalIRVariable)
+            family = lvalue.non_ssa_version
+            same = [
+                r for r in rvalues if isinstance(r, LocalIRVariable) and r.non_ssa_version is family
+            ]
+            rvalues = same or rvalues
+        joined: set[AccessPath] = set()
+        for rvalue in rvalues:
+            joined |= self.paths(rvalue)
+        return normalize(joined)
+
+    def _pointer_source(self, rvalue: object) -> PathSet:
+        """Targets of `p = rvalue` for a storage pointer p (or of `p.slot := rvalue`)."""
+        if isinstance(rvalue, Constant):
+            value = rvalue.value
+            if isinstance(value, int) and not isinstance(value, bool):
+                return frozenset({AccessPath(SlotRoot(Const(value)))})
+            return ANY
+        if is_reference_type(getattr(rvalue, "type", None)):
+            return self.paths(rvalue)
+        # A value type: inline assembly assigned the pointer's slot
+        if isinstance(rvalue, StateVariable):
+            base = rvalue.non_ssa_version if isinstance(rvalue, StateIRVariable) else rvalue
+            value = folded_constant(base)
+            if value is not None:
+                return frozenset({AccessPath(SlotRoot(Const(value)))})
+        return ANY
+
+    def _dynamic_call_returns(self, ir: InternalDynamicCall) -> PathSet | None:
+        """Storage returned through an internal function pointer: unknown."""
+        returns = ir.function_type.return_values
+        if len(returns) == 1 and is_storage_pointer(returns[0]):
+            return ANY
+        return None
+
+    # endregion
