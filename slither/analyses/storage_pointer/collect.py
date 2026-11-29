@@ -62,6 +62,15 @@ from slither.slithir.variables import (
 _DEFINITIONS = (Index, Member, Length, Phi, PhiCallback)
 
 
+def _by_variable(points_to: dict[object, PathSet]) -> dict[object, PathSet]:
+    versions: dict[object, set[AccessPath]] = {}
+    for variable, paths in points_to.items():
+        base = getattr(variable, "non_ssa_version", None)
+        if base is not None:
+            versions.setdefault(base, set()).update(paths)
+    return {base: normalize(paths) for base, paths in versions.items()}
+
+
 def _shared(paths: Iterable[AccessPath]) -> PathSet:
     """Accesses a caller can see: not those to memory the function allocated itself."""
     return export(p for p in paths if not isinstance(p.root, AllocRoot))
@@ -90,6 +99,7 @@ class EffectCollector:
                 self._collect_call(info, node, ir)
         info.ssa_calls = self._pair_calls()
         info.points_to = self._all_points_to()
+        info.by_variable = _by_variable(info.points_to)
         info.node_reads = {node: normalize(paths) for node, paths in self._reads.items()}
         info.node_writes = {node: normalize(paths) for node, paths in self._writes.items()}
         info.summary = self._summarize(info)

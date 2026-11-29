@@ -15,7 +15,8 @@ Sources of references:
 - a constant slot (see below) is also each state variable the layout stores there;
 - an internal or library call: the callee's summary, its parameters bound to the
   arguments (`domain.substitute`);
-- memory: a parameter's argument (`ParamRoot`), else an allocation site (`AllocRoot`):
+- memory: a parameter's argument (`ParamRoot`), else an allocation site (`AllocRoot`)
+  (a memory reference stored into memory is returned by the loads of that location):
   a declaration without value, `new`, a literal, a copy of storage or calldata into a
   memory variable, decoded or encoded data, the memory a DELEGATECALL returns; assigning
   memory to a memory variable aliases it (Vyper always copies);
@@ -97,6 +98,7 @@ from slither.slithir.operations import (
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
+    ReferenceVariable,
     StateIRVariable,
     TemporaryVariable,
     TupleVariable,
@@ -211,6 +213,9 @@ class PointsToSolver:
         self.bases: dict[object, object] = {}
         self._keys: dict[object, Key] = {}
         self._seeded: set[object] = set()
+        # Memory location -> the memory references stored there
+        self._heap: dict[AccessPath, PathSet] = {}
+        self._heap_changed = False
         self.operations: list[Operation] = [ir for n in function.nodes for ir in n.irs_ssa]
         self._seed_parameters()
 
@@ -340,14 +345,19 @@ class PointsToSolver:
 
     def solve(self) -> None:
         users = self._users()
-        self._propagate(users, list(range(len(self.operations))))
+        everything = list(range(len(self.operations)))
+        self._propagate(users, everything)
+        while self._heap_changed:
+            # References stored into memory reach the loads of the location
+            self._heap_changed = False
+            self._propagate(users, everything)
         while self._complete:
             pending = self._unresolved()
             if not pending:
                 return
-            for variable in pending:
-                self.points_to[variable] = ANY
-            self._propagate(users, [i for v in pending for i in users.get(v, ())])
+            for variable, paths in pending:
+                self.points_to[variable] = paths
+            self._propagate(users, [i for v, _ in pending for i in users.get(v, ())])
 
     def _users(self) -> dict[object, list[int]]:
         users: dict[object, list[int]] = {}
@@ -368,17 +378,22 @@ class PointsToSolver:
                         queued.add(user)
                         worklist.append(user)
 
-    def _unresolved(self) -> list[object]:
-        """Storage pointers defined by something the analysis does not model."""
-        pending: list[object] = []
+    def _unresolved(self) -> list[tuple[object, PathSet]]:
+        """References defined by something the analysis does not model: a storage pointer
+        is unknown storage, a member of a non-reference (`type(C).creationCode`) new memory."""
+        pending: list[tuple[object, PathSet]] = []
         for ir in self.operations:
             if not isinstance(ir, OperationWithLValue) or isinstance(ir, PhiCallback):
                 continue
             lvalue = ir.lvalue
-            if lvalue in self._seeded or lvalue in pending:
+            if lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
                 continue
-            if is_storage_pointer(lvalue) and not self.points_to.get(lvalue, EMPTY):
-                pending.append(lvalue)
+            if is_storage_pointer(lvalue):
+                pending.append((lvalue, ANY))
+            elif isinstance(ir, (Index, Member)) and is_reference_type(
+                getattr(lvalue, "type", None)
+            ):
+                pending.append((lvalue, allocation(ir, f"{self.function.name}:{lvalue}")))
             elif isinstance(ir, (StorageCall, InternalDynamicCall)):
                 self._complete_call(ir)
         return pending
@@ -464,10 +479,32 @@ class PointsToSolver:
         base = ir.value if isinstance(ir, Length) else ir.variable_left
         self.bases[ir.lvalue] = base
         key = self.key(ir.variable_right) if isinstance(ir, Index) else Opaque(None)
-        return extend(self.paths(base), _step(ir, key))
+        paths = extend(self.paths(base), _step(ir, key))
+        if not self._heap:
+            return paths
+        stored = [self._heap[p] for p in self._heap if any(p.may_alias(q) for q in paths)]
+        return normalize(paths.union(*stored))
+
+    def _store(self, ir: Assignment) -> None:
+        """A memory reference stored into memory (`a[0] = new uint[](1)`): loads of the
+        location may return it."""
+        stored = self.paths(ir.rvalue)
+        if not stored or not is_reference_type(getattr(ir.rvalue, "type", None)):
+            return
+        for location in self.paths(ir.lvalue):
+            if not is_memory_path(location, self.function):
+                continue
+            current = self._heap.get(location, EMPTY)
+            joined = normalize(current | stored)
+            if joined != current:
+                self._heap[location] = joined
+                self._heap_changed = True
 
     def _assignment(self, ir: Assignment) -> PathSet | None:
         lvalue = ir.lvalue
+        if isinstance(lvalue, ReferenceVariable):
+            self._store(ir)
+            return None
         if is_storage_pointer(lvalue):
             return self._pointer_source(ir.rvalue)
         if is_memory_reference(lvalue):
@@ -476,7 +513,7 @@ class PointsToSolver:
 
     def _other(self, ir: OperationWithLValue) -> PathSet | None:
         lvalue = ir.lvalue
-        if isinstance(ir, Delete) and is_storage_pointer(lvalue):
+        if isinstance(ir, Delete) and holds_pointer(lvalue):
             # delete p.f defines a new version of p, pointing where p did
             return self.paths(self.origin(ir.variable))
         if isinstance(ir, TypeConversion) and holds_pointer(lvalue):

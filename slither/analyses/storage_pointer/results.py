@@ -75,6 +75,7 @@ class FunctionPointsTo:
     repointed: storage pointers assigned at each node (`p = s`)
     calls: SSA call operation -> its CallInfo
     ssa_calls: call operation of node.irs -> its counterpart in node.irs_ssa
+    by_variable: non-SSA variable -> union of the points-to sets of its versions
     """
 
     function: Function
@@ -87,3 +88,4 @@ class FunctionPointsTo:
     repointed: dict[Node, set[LocalVariable]] = field(default_factory=dict)
     calls: dict[Operation, CallInfo] = field(default_factory=dict)
     ssa_calls: dict[Operation, Operation] = field(default_factory=dict)
+    by_variable: dict[object, PathSet] = field(default_factory=dict)

@@ -6,7 +6,6 @@ from slither.analyses.storage_pointer.domain import (
     CallBinding,
     PathSet,
     is_strong,
-    normalize,
 )
 from slither.analyses.storage_pointer.results import (
     CallInfo,
@@ -50,11 +49,11 @@ def points_to_paths(function: Function, variable: object) -> PathSet:
     result = storage_pointer_result(function)
     if result is None:
         return EMPTY
-    points_to = result.info.points_to
-    if variable in points_to:
-        return points_to[variable]
-    versions = [p for v, p in points_to.items() if getattr(v, "non_ssa_version", None) is variable]
-    return normalize(path for paths in versions for path in paths)
+    info = result.info
+    known = info.points_to.get(variable)
+    if known is not None:
+        return known
+    return info.by_variable.get(variable, EMPTY)
 
 
 def resolved_points_to(function: Function, variable: object) -> PathSet:

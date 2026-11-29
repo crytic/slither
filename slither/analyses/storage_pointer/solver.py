@@ -182,7 +182,8 @@ def solve_summaries(
     infos: dict[Function, FunctionPointsTo] = {}
     for component in strongly_connected_components(functions, callees):
         recursive = len(component) > 1 or component[0] in callees[component[0]]
-        for complete in (False, True):
+        # Within a recursive component, complete only once the summaries are stable
+        for complete in (False, True) if recursive else (True,):
             _solve_component(component, recursive, complete, summaries, infos)
     return infos
 
