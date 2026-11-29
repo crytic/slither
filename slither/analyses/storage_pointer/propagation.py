@@ -14,6 +14,8 @@ Sources of storage references:
   uninitialized storage pointers point;
 - an internal or library call: the callee's summary, its parameters bound to the
   arguments (`domain.substitute`);
+- a conversion between reference types (`string(b)` of a storage `bytes b`): the same
+  storage;
 - inline assembly `x.slot := v`, which SlithIR lowers to `x = v`: slot `v` when v is a
   constant, unknown storage (`ANY`) otherwise.
 
@@ -79,6 +81,7 @@ from slither.slithir.operations import (
     OperationWithLValue,
     Phi,
     PhiCallback,
+    TypeConversion,
     Unpack,
 )
 from slither.slithir.variables import (
@@ -358,6 +361,9 @@ class PointsToSolver:
         if isinstance(ir, Delete) and is_storage_pointer(lvalue):
             # delete p.f defines a new version of p, pointing where p did
             return self.paths(self.origin(ir.variable))
+        if isinstance(ir, TypeConversion) and holds_pointer(lvalue):
+            # string(b) of a storage bytes b is the same storage
+            return self.paths(ir.variable)
         if isinstance(ir, InternalDynamicCall):
             return self._dynamic_call_returns(ir)
         return None
