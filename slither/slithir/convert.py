@@ -4,6 +4,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 
+from slither.core.cfg.scope import Scope
 from slither.core.declarations import (
     Contract,
     Enum,
@@ -1029,6 +1030,10 @@ def _propagate_types_member(ir: Member, lvalue: ReferenceVariable) -> Operation 
     # Contracts, enums, events, errors, functions, import placeholders or elementary types
     # (e.g. bytes.concat) are handled below.
     left_type = left.type if isinstance(left, (Variable, SolidityVariable)) else None
+    if _is_yul_offset(ir):
+        # `x.offset` of a state variable in assembly: its byte offset in its slot
+        lvalue.set_type(ElementaryType("uint256"))
+        return None
     if isinstance(left, (Variable, SolidityVariable)):
         new_ir = _convert_member_of_value(ir, lvalue, left)
         if new_ir is not None:
@@ -1041,6 +1046,16 @@ def _propagate_types_member(ir: Member, lvalue: ReferenceVariable) -> Operation 
         return _convert_type_contract(ir)
     _type_member(ir, lvalue)
     return None
+
+
+def _is_yul_offset(ir: Member) -> bool:
+    scope = ir.node.scope
+    return (
+        isinstance(scope, Scope)
+        and scope.is_yul
+        and isinstance(ir.variable_left, StateVariable)
+        and ir.variable_right == "offset"
+    )
 
 
 def _convert_member_of_value(
