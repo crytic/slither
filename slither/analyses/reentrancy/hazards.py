@@ -55,6 +55,7 @@ _COMMUTING_POST = (
 _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
 _CONTEXT_KEY = "ReentrancyHazards"
 _ORDER_CONTEXT_KEY = "TransactionOrderDependencies"
+_SUMMARIES_CONTEXT_KEY = "ReentrancyEffectSummaries"
 
 # An attacker reentering as the same msg.sender, or from another address
 _REENTRANT = (Frame(CALLER, "re:"), Frame(OTHER_CALLER, "re:"))
@@ -157,14 +158,16 @@ class OrderDependence:
 class ContractReentrancy:
     """Reentrancy analysis of the entry points of one contract."""
 
-    def __init__(self, contract: Contract) -> None:
+    def __init__(self, contract: Contract, summaries: EffectSummaries | None = None) -> None:
+        """summaries may be shared by the contracts of a compilation unit: a summary depends
+        only on the function and its calling context, not on the contract analyzed."""
         self.contract = contract
         self.entries = [
             f
             for f in contract.functions_entry_points
             if f.entry_point is not None and not f.is_constructor
         ]
-        self._summaries = EffectSummaries()
+        self._summaries = summaries if summaries is not None else EffectSummaries()
         self._closures: dict[ClosureKey, tuple[Facts, list[Reentry]]] = {}
 
     def entry_state(self, function: Function) -> EffectState:
@@ -361,6 +364,16 @@ def _contexts(compilation_unit: SlitherCompilationUnit) -> list[Contract]:
     return [c for c in compilation_unit.contracts if not c.is_interface and not c.is_library]
 
 
+def _shared_summaries(compilation_unit: SlitherCompilationUnit) -> EffectSummaries:
+    """Effect summaries shared by every contract of the unit (library functions are called
+    with the same contexts from all the contracts using them)."""
+    summaries = compilation_unit.context.get(_SUMMARIES_CONTEXT_KEY)
+    if not isinstance(summaries, EffectSummaries):
+        summaries = EffectSummaries()
+        compilation_unit.context[_SUMMARIES_CONTEXT_KEY] = summaries
+    return summaries
+
+
 @dataclass(frozen=True)
 class _Cache:
     hazards: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]]
@@ -379,8 +392,9 @@ def order_dependencies(
     if isinstance(cached, _OrderCache):
         return cached.dependencies
     result: dict[FunctionContract, dict[CallSiteId, OrderDependence]] = {}
+    summaries = _shared_summaries(compilation_unit)
     for contract in _contexts(compilation_unit):
-        analysis = ContractReentrancy(contract)
+        analysis = ContractReentrancy(contract, summaries)
         for function in analysis.entries:
             by_call = result.setdefault(function, {})
             for dependence in analysis.order_dependencies(function):
@@ -401,8 +415,9 @@ def reentrancy_hazards(
     if isinstance(cached, _Cache):
         return cached.hazards
     result: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]] = {}
+    summaries = _shared_summaries(compilation_unit)
     for contract in _contexts(compilation_unit):
-        analysis = ContractReentrancy(contract)
+        analysis = ContractReentrancy(contract, summaries)
         for function in analysis.entries:
             by_call = result.setdefault(function, {})
             for hazards in analysis.analyze(function):
