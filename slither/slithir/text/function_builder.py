@@ -391,9 +391,13 @@ class FunctionBodyBuilder:
         return self.option(op, "target")
 
     def set_call_options(self, ir: Operation, op: OperationSyntax) -> None:
-        for key in ("value", "gas", "salt"):
+        for key in ("value", "gas", "salt", "default"):
             if key in op.options:
                 setattr(ir, f"call_{key}", self.operand(op.options[key]))
+        if "skip_contract_check" in op.flags:
+            if not isinstance(ir, HighLevelCall):
+                raise IRTextBuildError(f"{op.opcode} has no skip_contract_check", op.line)
+            ir.skip_contract_check = True
         if op.call_id is not None:
             if not isinstance(ir, (HighLevelCall, LowLevelCall, InternalDynamicCall, NewContract)):
                 raise IRTextBuildError(f"{op.opcode} has no call_id", op.line)

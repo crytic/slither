@@ -495,7 +495,9 @@ def _format_high_level_call(op: HighLevelCall) -> Formatted:
     target = op.called_function or op.called_getter
     if target is not None:
         attributes.append(f"target = {format_operand(target)}")
-    attributes += _attributes(op, ["call_value", "call_gas", "call_id", "names"])
+    attributes += _attributes(op, ["call_value", "call_gas", "call_default", "call_id", "names"])
+    if op.skip_contract_check:
+        attributes.append("skip_contract_check")
     return text + _format_arguments(op.arguments), attributes
 
 

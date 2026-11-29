@@ -200,7 +200,21 @@ def parse_external_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
     gas = call.keyword("gas")
     expression.call_value = parse_expression(value, ctx) if value is not None else None
     expression.call_gas = parse_expression(gas, ctx) if gas is not None else None
+    skip = call.keyword("skip_contract_check")
+    expression.skip_contract_check = _is_true(skip)
+    default = call.keyword("default_return_value")
+    if default is not None:
+        expression.default_return_value = parse_expression(default, ctx)
     return expression
+
+
+def _is_true(node: ASTNode | None) -> bool:
+    """The value of a boolean keyword argument, which Vyper requires to be a literal."""
+    if node is None:
+        return False
+    if isinstance(node, NameConstant):
+        return bool(node.value)
+    raise ParsingError(f"Unsupported value of a boolean keyword at {node.src}")
 
 
 def _member_call(node: Call, ctx: ExpressionContext) -> Expression:

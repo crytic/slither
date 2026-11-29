@@ -1414,6 +1414,8 @@ def _extract_high_level_call(ins: TmpCall, ori: Member, lvalue: LVALUE) -> HighL
         msgcall.call_gas = ins.call_gas
     if ins.call_value:
         msgcall.call_value = ins.call_value
+    msgcall.call_default = ins.call_default
+    msgcall.skip_contract_check = ins.skip_contract_check
     msgcall.set_expression(ins.expression)
 
     return msgcall

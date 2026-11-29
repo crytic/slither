@@ -178,7 +178,7 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 | InitArray | `LV = slithir.init_array [v, ...]` |
 | InternalCall | `[LV =] slithir.call funcref(args) [{nargs, names}]` |
 | InternalDynamicCall | `[LV =] slithir.call.indirect v(args) {ftype = T, value, gas}` |
-| HighLevelCall / LibraryCall | `[LV =] slithir.call.external dest, "name"(args) {target, value, gas, call_id, names}`; `slithir.call.library contract @L, ...` |
+| HighLevelCall / LibraryCall | `[LV =] slithir.call.external dest, "name"(args) {target, value, gas, default, call_id, names, skip_contract_check}` (`default` and `skip_contract_check`: Vyper's `default_return_value` and `skip_contract_check`); `slithir.call.library contract @L, ...` |
 | LowLevelCall | `LV = slithir.call.low_level dest, "call"(args) {value, gas}` |
 | SolidityCall | `[LV =] slithir.call.builtin "require(bool)"(args) [{returns = (T, ...)}]`; `slithir.revert_error @C.Err(uint256)(args)` reverts with a custom error; `LV = slithir.error_value @C.Err(uint256)(args)` is the ABI encoding of the error (the error of `require(bool, error)`), which does not revert |
 | Send / Transfer | `LV = slithir.send dest {value = v}`, `slithir.transfer dest {value = v}` |

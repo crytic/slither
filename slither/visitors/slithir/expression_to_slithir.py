@@ -318,6 +318,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._visit_operands(expression.arguments)
         for option in (expression.call_value, expression.call_gas, expression.call_salt):
             self._visit_expression(option)
+        self._visit_expression(expression.default_return_value)
 
     def _visit_operands(self, operands: list[Expression | None] | list[Expression]) -> None:
         """Visit operands left to right. Vyper reads a variable operand when it evaluates it:
@@ -671,6 +672,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if expression.call_salt:
                 call_salt = get(expression.call_salt)
                 message_call.call_salt = call_salt
+            if expression.default_return_value is not None:
+                message_call.call_default = get(expression.default_return_value)
+            message_call.skip_contract_check = expression.skip_contract_check
             self._result.append(message_call)
             set_val(expression, val)
 
