@@ -72,15 +72,7 @@ def array_of(base: Type, lengths: list[int | None]) -> Type:
     return base
 
 
-def _find_from_type_name(
-    name: str,
-    functions_direct_access: Collection["Function"],
-    contracts_direct_access: Collection["Contract"],
-    structures_direct_access: Collection["Structure"],
-    all_structures: Collection["Structure"],
-    enums_direct_access: Collection["Enum"],
-    all_enums: Collection["Enum"],
-) -> Type:
+def _find_from_type_name(name: str, scope: "_TypeScope") -> Type:
     name_elementary, lengths = split_array_suffixes(name.split(" ")[0])
     if name_elementary in ElementaryTypeName:
         return array_of(ElementaryType(name_elementary), lengths)
@@ -92,12 +84,12 @@ def _find_from_type_name(
         name_contract = name_contract[len("contract ") :]
     if name_contract.startswith("library "):
         name_contract = name_contract[len("library ") :]
-    var_type = next((c for c in contracts_direct_access if c.name == name_contract), None)
+    var_type = next((c for c in scope.contracts if c.name == name_contract), None)
 
     if not var_type:
-        var_type = next((st for st in structures_direct_access if st.name == name), None)
+        var_type = next((st for st in scope.structures_direct_access if st.name == name), None)
     if not var_type:
-        var_type = next((e for e in enums_direct_access if e.name == name), None)
+        var_type = next((e for e in scope.enums_direct_access if e.name == name), None)
     if not var_type:
         # any contract can refer to another contract's enum
         enum_name = name
@@ -105,40 +97,36 @@ def _find_from_type_name(
             enum_name = enum_name[len("enum ") :]
         elif enum_name.startswith("type(enum"):
             enum_name = enum_name[len("type(enum ") : -1]
-        var_type = next((e for e in all_enums if e.canonical_name == enum_name), None)
+        var_type = next((e for e in scope.all_enums if e.canonical_name == enum_name), None)
         if not var_type:
-            var_type = next((e for e in all_enums if e.name == enum_name), None)
+            var_type = next((e for e in scope.all_enums if e.name == enum_name), None)
     if not var_type:
         # any contract can refer to another contract's structure
         name_struct = name
         if name_struct.startswith("struct "):
             name_struct = name_struct[len("struct ") :]
             name_struct = name_struct.split(" ")[0]  # remove stuff like storage pointer at the end
-        var_type = next((st for st in all_structures if st.canonical_name == name_struct), None)
+        var_type = next(
+            (st for st in scope.all_structures if st.canonical_name == name_struct), None
+        )
         if not var_type:
-            var_type = next((st for st in all_structures if st.name == name_struct), None)
+            var_type = next((st for st in scope.all_structures if st.name == name_struct), None)
         # case where struct xxx.xx[] where not well formed in the AST
         if not var_type:
             name_struct, lengths = split_array_suffixes(name_struct)
-            var_type = next((st for st in all_structures if st.canonical_name == name_struct), None)
+            var_type = next(
+                (st for st in scope.all_structures if st.canonical_name == name_struct), None
+            )
             if var_type:
                 return array_of(UserDefinedType(var_type), lengths)
 
     if not var_type:
-        var_type = next((f for f in functions_direct_access if f.name == name), None)
+        var_type = next((f for f in scope.functions if f.name == name), None)
     if not var_type:
         if name.startswith("function "):
             return _function_type_from_name(
                 name,
-                lambda type_name: _find_from_type_name(
-                    type_name,
-                    functions_direct_access,
-                    contracts_direct_access,
-                    structures_direct_access,
-                    all_structures,
-                    enums_direct_access,
-                    all_enums,
-                ),
+                scope.find,
             )
     if not var_type:
         if name.startswith("mapping("):
@@ -154,24 +142,8 @@ def _find_from_type_name(
             from_ = found[0][0]
             to_ = found[0][1]
 
-            from_type = _find_from_type_name(
-                from_,
-                functions_direct_access,
-                contracts_direct_access,
-                structures_direct_access,
-                all_structures,
-                enums_direct_access,
-                all_enums,
-            )
-            to_type = _find_from_type_name(
-                to_,
-                functions_direct_access,
-                contracts_direct_access,
-                structures_direct_access,
-                all_structures,
-                enums_direct_access,
-                all_enums,
-            )
+            from_type = scope.find(from_)
+            to_type = scope.find(to_)
 
             return MappingType(from_type, to_type)
 
@@ -227,15 +199,7 @@ class _TypeScope:
     all_enums: Collection["Enum"]
 
     def find(self, name: str) -> Type:
-        return _find_from_type_name(
-            name,
-            self.functions,
-            self.contracts,
-            self.structures_direct_access,
-            self.all_structures,
-            self.enums_direct_access,
-            self.all_enums,
-        )
+        return _find_from_type_name(name, self)
 
     def resolve(self, name: str, reference_src: str | None, alias_reference: bool) -> Type:
         """
