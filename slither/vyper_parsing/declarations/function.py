@@ -85,12 +85,11 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
         self.module = module
         self.contract_parser = contract_parser
         # Interface functions with default arguments have one ABI function per number of
-        # arguments (``f(a)`` and ``f(a,b)`` have different selectors): arity selects one
+        # arguments (``f(a)`` and ``f(a,b)`` have different selectors): arity selects one. A
+        # call passes every argument of the selected function: the callee supplies the others,
+        # so interface defaults (``...`` since Vyper 0.5) are not values
         self._arguments = definition.args.args[:arity]
-        self._defaults = definition.args.defaults
-        if arity is not None:
-            kept = arity - (len(definition.args.args) - len(self._defaults))
-            self._defaults = self._defaults[: max(kept, 0)]
+        self._defaults = definition.args.defaults if arity is None else []
         function.name = definition.name
         function.id = definition.node_id
         function.has_documentation = definition.doc_string is not None

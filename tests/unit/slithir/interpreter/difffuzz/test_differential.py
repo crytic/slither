@@ -138,16 +138,31 @@ def _divergence(path: Path) -> object:
     return pytest.param(path, id=path.name, marks=mark)
 
 
+# A Vyper program for Vyper 0.5 runs with the compiler that SLITHER_TEST_VYPER_05 names
+_VYPER_05 = re.compile(r"^# pragma version >=0\.5", re.MULTILINE)
+
+
+def _use_vyper_05(monkeypatch: pytest.MonkeyPatch) -> None:
+    vyper = os.environ.get("SLITHER_TEST_VYPER_05")
+    if not vyper:
+        pytest.skip("needs Vyper >= 0.5 (set SLITHER_TEST_VYPER_05 to its executable)")
+    monkeypatch.setenv("PATH", f"{Path(vyper).parent}{os.pathsep}{os.environ['PATH']}")
+
+
 # Programs on which the interpreter once disagreed with the EVM, one per root cause
 @pytest.mark.parametrize(
     "path",
     [_divergence(p) for p in sorted((TEST_DATA / "divergences").glob("*.[sv][oy]*"))],
 )
 @pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
-def test_divergence_matches_evm(path: Path, ssa: bool, solc_binary_path) -> None:
+def test_divergence_matches_evm(
+    path: Path, ssa: bool, solc_binary_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     version = "vyper" if path.suffix == ".vy" else "0.8.28"
     if path.suffix == ".sol":
         solc_binary_path(version)
+    if _VYPER_05.search(path.read_text()):
+        _use_vyper_05(monkeypatch)
     reports = run_file(path, version, seed=3, transactions=40, via_ir=True, ssa=ssa)
     assert reports, path
     for report in reports:
