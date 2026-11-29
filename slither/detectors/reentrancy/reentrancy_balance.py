@@ -14,7 +14,7 @@ from slither.detectors.reentrancy.reentrancy import CustomCall, Reentrancy
 from slither.utils.output import Output
 from slither.slithir.operations import Binary, SolidityCall, HighLevelCall
 from slither.core.declarations.function import Function
-from slither.core.cfg.node import Node
+from slither.core.cfg.node import Node, node_order_key
 from slither.analyses.data_dependency.data_dependency import is_dependent
 from slither.slithir.variables import ReferenceVariable, TemporaryVariable, TupleVariable
 
@@ -137,7 +137,7 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
                 if variable is None:
                     continue
                 # Sort external calls by node_id for deterministic output
-                sorted_ext_calls = tuple(sorted(external_call_nodes, key=lambda x: x.node_id))
+                sorted_ext_calls = tuple(sorted(external_call_nodes, key=node_order_key))
                 finding_key = FindingKey(
                     function=f,
                     call_node=call_node,
@@ -161,10 +161,16 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
 
         result_sorted = sorted(
             reentrancies.items(),
-            key=lambda x: (x[0].function.name, x[0].call_node.node_id),
+            key=lambda x: (
+                x[0].function.canonical_name,
+                node_order_key(x[0].call_node),
+                node_order_key(x[0].balance_node),
+            ),
         )
         for (func, call_node, external_calls, balance_node), findings in result_sorted:
-            findings = sorted(findings, key=lambda x: (x.variable.name, x.guard_node.node_id))
+            findings = sorted(
+                findings, key=lambda x: (x.variable.name, node_order_key(x.guard_node))
+            )
 
             info: DETECTOR_INFO = ["Reentrancy in ", func, ":\n"]
 

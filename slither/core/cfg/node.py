@@ -116,6 +116,12 @@ class NodeType(Enum):
 # endregion
 
 
+def node_order_key(node: "Node") -> tuple[str, int]:
+    """A total order of nodes that is the same in every run: node ids are only unique within
+    a function, and ordering by object (hash or id) changes between runs."""
+    return (node.function.canonical_name, node.node_id)
+
+
 class ShortCircuitGroup:
     """The nodes that lowering short-circuit operators made out of one source node, so that
     metrics on the source-level control flow (cyclomatic complexity) count them as that node.
