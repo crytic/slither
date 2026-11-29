@@ -1,5 +1,6 @@
 from typing import Union, TYPE_CHECKING
 
+from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import Node
 from slither.core.cfg.node import NodeType
 from slither.core.expressions.assignment_operation import (
@@ -14,10 +15,6 @@ from slither.solc_parsing.expressions.expression_parsing import (
     parse_expression,
     parse_modifier_invocation,
 )
-from slither.visitors.expression.call_classification import classify_calls
-from slither.visitors.expression.find_calls import FindCalls
-from slither.visitors.expression.read_var import ReadVar
-from slither.visitors.expression.write_var import WriteVar
 
 if TYPE_CHECKING:
     from slither.solc_parsing.declarations.function import FunctionSolc
@@ -53,7 +50,7 @@ class NodeSolc:
             # Update the expression to be an assignement to the variable
             expression = self._assignment_to_variable(expression)
             self._node.add_expression(expression, bypass_verif_empty=True)
-        self._analyze_expression_uses(expression)
+        analyze_node_expression(self._node)
 
     def _parse_unparsed_expression(
         self, caller_context: Union["FunctionSolc", "ModifierSolc"]
@@ -75,20 +72,3 @@ class NodeSolc:
         if value.source_mapping is not None:
             assignment.set_offset(value.source_mapping, self._node.compilation_unit)
         return assignment
-
-    def _analyze_expression_uses(self, expression: Expression) -> None:
-        read_var = ReadVar(expression)
-        self._node.variables_read_as_expression = read_var.result()
-
-        write_var = WriteVar(expression)
-        self._node.variables_written_as_expression = write_var.result()
-
-        find_call = FindCalls(expression)
-        self._node.calls_as_expression = find_call.result()
-
-        # Classify calls into internal and external
-        # Internal: direct calls, Solidity built-ins (abi.encode, etc.), library calls
-        # External: calls to external contracts
-        internal, external = classify_calls(self._node.calls_as_expression)
-        self._node.internal_calls_as_expressions = internal
-        self._node.external_calls_as_expressions = external

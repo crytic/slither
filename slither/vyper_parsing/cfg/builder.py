@@ -57,7 +57,7 @@ from slither.vyper_parsing.ast.types import (
     Subscript,
     Tuple,
 )
-from slither.vyper_parsing.cfg.node import finalize_node
+from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.vyper_parsing.expressions.calls import lower_raw_call, raw_call_reverts_on_failure
 from slither.vyper_parsing.expressions.expression_parsing import (
     cannot_revert,
@@ -134,7 +134,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         node = self._function.new_node(node_type, src, self._scope)
         if expression is not None:
             node.add_expression(expression)
-            finalize_node(node)
+            analyze_node_expression(node)
         return node
 
     def _parse(self, node: ASTNode) -> Expression:
@@ -175,7 +175,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             variable.initialized = True
             assignment = self._assignment(Identifier(variable), value, src, _local_type(variable))
             node.add_expression(assignment)
-            finalize_node(node)
+            analyze_node_expression(node)
         return node
 
     def _builtin_call(self, name: str, arguments: list[Expression], src: str) -> Expression:
