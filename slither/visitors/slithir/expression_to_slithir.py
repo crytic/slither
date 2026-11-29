@@ -314,7 +314,16 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._visit_operands(expression.expressions)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
-        self._visit_expression(expression.called)
+        called = expression.called
+        if self._copies_operands and isinstance(called, MemberAccess):
+            if called.member_name == "append":
+                # Vyper evaluates the appended value before the array when they may overlap
+                # (`rows[1].append(rows.pop()[0])` checks the index after the pop); the order
+                # is not observable otherwise
+                self._visit_operands(expression.arguments)
+                self._visit_expression(called)
+                return
+        self._visit_expression(called)
         self._visit_operands(expression.arguments)
         for option in (expression.call_value, expression.call_gas, expression.call_salt):
             self._visit_expression(option)
