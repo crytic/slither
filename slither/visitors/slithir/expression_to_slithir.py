@@ -72,6 +72,7 @@ from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElement
 from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
 from slither.visitors.slithir.evaluation_order import (
     binary_operands,
+    assigns_variables,
     call_operands,
     has_side_effects,
 )
@@ -269,9 +270,13 @@ def _is_value_type(t: Any) -> bool:
     return isinstance(t, TypeAlias)
 
 
-def _may_change(value: Any) -> bool:
-    """Whether a later side effect may change what reading `value` gives (a value type)."""
+def _may_change(value: Any, assignments: bool) -> bool:
+    """Whether a later side effect may change what reading `value` gives (a value type).
+    A call cannot change a local variable of its caller: only `assignments` in the expression
+    can."""
     if isinstance(value, StateVariable) and (value.is_constant or value.is_immutable):
+        return False
+    if isinstance(value, LocalVariable) and not assignments:
         return False
     if not isinstance(value, (LocalVariable, StateVariable, ReferenceVariable)):
         return False
@@ -350,21 +355,23 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if not any(effects):
             return False
         for index, operand in enumerate(operands):
+            later = operands[index + 1 :]
             later_effects = any(effects[index + 1 :])
+            assignments = later_effects and any(assigns_variables(e) for e in later)
             if operand is callee and isinstance(operand, MemberAccess) and later_effects:
                 self._pre_member_access(operand)
                 self._visit_expression(operand.expression)
-                self._snapshot(operand.expression)
+                self._snapshot(operand.expression, assignments)
                 self._post_member_access(operand)
                 continue
             self._visit_expression(operand)
             if later_effects and operand is not callee:
-                self._snapshot(operand)
+                self._snapshot(operand, assignments)
         return True
 
-    def _snapshot(self, expression: Expression) -> None:
+    def _snapshot(self, expression: Expression, assignments: bool) -> None:
         value = get(expression)
-        if not _may_change(value):
+        if not _may_change(value, assignments):
             set_val(expression, value)
             return
         snapshot = TemporaryVariable(self._node)
