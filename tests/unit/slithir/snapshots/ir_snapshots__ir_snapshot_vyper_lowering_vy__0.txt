@@ -118,7 +118,7 @@ slithir.contract @vyper_lowering {
     slithir.var %raw_call_success_160: bool
     slithir.var %raw_call_data_160: bytes
     slithir.var %ok: bool
-    slithir.var %ternary_0: bytes default
+    slithir.var %ternary_0: bytes
     slithir.ssa_signature(%target#0) -> ()
   ^bb0 entry_point:
     slithir.br ^bb1
@@ -228,7 +228,7 @@ slithir.contract @vyper_lowering {
     slithir.exit
   }
   slithir.func external @guarded_index(%i: uint256) -> (bool) attributes {view, language = vyper} {
-    slithir.var %short_circuit_0: bool default
+    slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%i#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -350,7 +350,7 @@ slithir.contract @vyper_lowering {
     slithir.exit
   }
   slithir.func external @membership_calls(%x: uint256) -> (bool) attributes {language = vyper} {
-    slithir.var %short_circuit_0: bool default
+    slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
     slithir.br ^bb2
@@ -434,8 +434,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @ternary_on_short_circuit(%c: bool, %x: uint256) -> (int128) attributes {language = vyper} {
     slithir.var %v: int128
-    slithir.var %short_circuit_0: bool default
-    slithir.var %ternary_0: int128 default
+    slithir.var %short_circuit_0: bool
+    slithir.var %ternary_0: int128
     slithir.ssa_signature(%c#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:

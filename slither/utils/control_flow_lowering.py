@@ -222,7 +222,9 @@ class _Lowering:
         variable = LocalVariable()
         variable.name = name
         variable.set_function(self.function)
-        variable.set_location(_location(type_string or model.type_string))
+        # Vyper has no references: its values are copies
+        location = "memory" if self.vyper else _location(type_string or model.type_string)
+        variable.set_location(location)
         if var_type is not None:
             variable.type = var_type
         mapping = model.source_mapping or (

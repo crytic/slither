@@ -67,8 +67,8 @@ slithir.contract @control_flow_contexts {
   }
   slithir.func external @assignment(%a: bool, %x: uint256) -> (bool, uint256) attributes {language = vyper} {
     slithir.var %r: bool
-    slithir.var %short_circuit_0: bool default
-    slithir.var %short_circuit_1: bool default
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -131,8 +131,8 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb10(@control_flow_contexts.n#7, %short_circuit_1#3)
   }
   slithir.func external @return_value(%a: bool, %x: uint256) -> (bool) attributes {language = vyper} {
-    slithir.var %short_circuit_0: bool default
-    slithir.var %short_circuit_1: bool default
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
     slithir.br ^bb2
@@ -182,7 +182,7 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb4(%short_circuit_0#3)
   }
   slithir.func external @assertion(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
-    slithir.var %short_circuit_0: bool default
+    slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -266,8 +266,8 @@ slithir.contract @control_flow_contexts {
   }
   slithir.func external @ternary(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
     slithir.var %y: uint256
-    slithir.var %ternary_0: uint256 default
-    slithir.var %ternary_1: uint256 default
+    slithir.var %ternary_0: uint256
+    slithir.var %ternary_1: uint256
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -329,9 +329,9 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb8(%ternary_1#3)
   }
   slithir.func external @nested(%a: bool, %b: bool, %x: uint256) -> (bool) attributes {language = vyper} {
-    slithir.var %short_circuit_0: bool default
-    slithir.var %short_circuit_1: bool default
-    slithir.var %ternary_0: bool default
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
+    slithir.var %ternary_0: bool
     slithir.ssa_signature(%a#0, %b#0, %x#0) -> ()
   ^bb0 entry_point:
     slithir.br ^bb2
@@ -402,8 +402,8 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb8(%short_circuit_0#3)
   }
   slithir.func external @in_arguments(%a: bool, %x: uint256) -> (bytes32) attributes {language = vyper} {
-    slithir.var %ternary_0: uint256 default
-    slithir.var %short_circuit_0: bool default
+    slithir.var %ternary_0: uint256
+    slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -461,8 +461,8 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb8(@control_flow_contexts.n#15, %short_circuit_0#3)
   }
   slithir.func external @in_index(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
-    slithir.var %short_circuit_0: bool default
-    slithir.var %ternary_0: int8 default
+    slithir.var %short_circuit_0: bool
+    slithir.var %ternary_0: int8
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:
@@ -516,8 +516,8 @@ slithir.contract @control_flow_contexts {
     slithir.var %total: uint256
     slithir.var %i: uint256
     slithir.var %aug_target_472: uint256
-    slithir.var %short_circuit_0: bool default
-    slithir.var %ternary_0: uint256 default
+    slithir.var %short_circuit_0: bool
+    slithir.var %ternary_0: uint256
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
     slithir.br ^bb1
@@ -620,8 +620,8 @@ slithir.contract @control_flow_contexts {
     slithir.br ^bb20(%ternary_0#3)
   }
   slithir.func external @operands_before(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
-    slithir.var %operand_0: uint256 default
-    slithir.var %ternary_0: uint256 default
+    slithir.var %operand_0: uint256
+    slithir.var %ternary_0: uint256
     slithir.ssa_signature(%a#0, %x#0) -> ()
   ^bb0 entry_point:
   ssa:

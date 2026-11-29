@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from typing import TypeVar
 from decimal import Decimal
 
-from slither.core.cfg.node import Node
+from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -797,10 +797,14 @@ def _runtime_bytecode(contract: Contract) -> str | None:
 
 
 def _initializer_nodes(initializer: Function, declarer: Contract) -> list[Node]:
+    """The initializations of the state variables declared in `declarer` (not the nodes lowered
+    from the control flow of their expressions)."""
     return [
         node
         for node in initializer.nodes
-        if node.state_variables_written and node.state_variables_written[0].contract == declarer
+        if node.type is NodeType.OTHER_ENTRYPOINT
+        and node.state_variables_written
+        and node.state_variables_written[0].contract == declarer
     ]
 
 
