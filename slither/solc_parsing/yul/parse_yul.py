@@ -759,11 +759,14 @@ def _parse_yul_expression(root: YulScope, node: YulNode, ast: dict[str, Any]) ->
 def _parse_yul_assignment_common(
     root: YulScope, node: YulNode, ast: dict[str, Any], key: str
 ) -> Expression | None:
-    lhs: list[Identifier] = []
+    lhs: list[Identifier | MemberAccess] = []
     for arg in ast[key]:
         lhs_expression = parse_yul(root, node, arg)
-        if not isinstance(lhs_expression, Identifier):
-            raise SlitherException(f"expected identifier on the left side of {ast['nodeType']}")
+        # A member for a suffix, as in `fp.address := a` or `c.length := n`
+        if not isinstance(lhs_expression, (Identifier, MemberAccess)):
+            raise SlitherException(
+                f"expected a variable on the left side of {ast['nodeType']} at {arg['src']}"
+            )
         lhs.append(lhs_expression)
     rhs = _parse_yul_expression(root, node, ast["value"])
 
@@ -956,8 +959,8 @@ def types_to_typestr(types: Sequence[object]) -> str:
 
 
 def vars_to_val(
-    vars_to_convert: list[Identifier],
-) -> Identifier | TupleExpression:
+    vars_to_convert: Sequence[Identifier | MemberAccess],
+) -> Identifier | MemberAccess | TupleExpression:
     if len(vars_to_convert) == 1:
         return vars_to_convert[0]
     tuple_elements: list[Expression | None] = list(vars_to_convert)

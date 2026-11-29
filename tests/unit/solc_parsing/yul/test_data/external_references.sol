@@ -37,6 +37,15 @@ contract C {
 
     function target() external {}
 
+    function writes(uint256[] calldata c) external view returns (uint256 n) {
+        function() external fp = this.target;
+        assembly {
+            fp.address := 0
+            c.length := 1
+        }
+        n = c.length;
+    }
+
     function builtinNames() external view returns (uint256 r) {
         assembly {
             function basefee() -> v {

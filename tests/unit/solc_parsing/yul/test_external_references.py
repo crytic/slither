@@ -50,6 +50,10 @@ def test_assembly_references(solc_binary_path) -> None:
         "addr = fp.address",
         "sel = fp.selector",
     ]
+    assert _assembly_expressions(_function(slither, "writes(uint256[])")) == [
+        "fp.address = 0",
+        "c.length = 1",
+    ]
     # basefee is the Yul function, prevrandao the Yul variable, not the builtins of later EVMs
     builtin_names = _function(slither, "builtinNames()")
     assert _assembly_expressions(builtin_names) == [
