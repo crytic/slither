@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
 
 slithir.contract @NegativeLiteralsAreConstants {
   slithir.func external @f(%y: int16) -> (int8, int16, int256, int128) attributes {view, pure} {

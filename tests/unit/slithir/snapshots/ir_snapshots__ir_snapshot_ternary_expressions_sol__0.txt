@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.0", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.0", via_ir = false, ssa}
 
 slithir.interface @Test {
   slithir.func external @test() -> (uint256) attributes {payable, unimplemented}

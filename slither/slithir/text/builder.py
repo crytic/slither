@@ -72,7 +72,9 @@ class CompilationUnitBuilder:
             raise IRTextBuildError(f"unknown language {syntax.language}")
         self.syntax = syntax
         self.core = core
-        version = CompilerVersion(_LANGUAGES[syntax.language], syntax.compiler_version, False)
+        version = CompilerVersion(
+            _LANGUAGES[syntax.language], syntax.compiler_version, False, via_ir=syntax.via_ir
+        )
         self.compilation_unit = SlitherCompilationUnit(core, None, compiler_version=version)
         self.filename = Filename(absolute=path, used=path, relative=path, short=path)
         self.file_scope = FileScope(self.filename)

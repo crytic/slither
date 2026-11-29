@@ -3,10 +3,13 @@
 Programs are generated type-directed (every expression has a known Solidity type), so nearly all
 of them compile.  They mix checked/unchecked arithmetic, conversions, packed storage, mappings,
 arrays, structs, storage pointers, modifiers, inheritance, events, custom errors and helper calls
-whose side effects record the evaluation order in the `trace` state variable.
+whose side effects record the evaluation order in the `trace` state variable, and operands
+that update variables (`++x`, `(x = e)`): solc's two pipelines evaluate operands in different
+orders, which SlithIR follows.
 """
 
 import random
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -190,9 +193,27 @@ class ProgramGenerator:
             self.int_conversion,
             self.ternary,
             self.call_expr,
+            self.update,
             self.limit,
         ]
         return self.rng.choice(builders)(t, scope, depth)
+
+    def update(self, t: str, scope: Scope, depth: int) -> str:
+        """An operand with a side effect that is not a call: `++x`, `x--` or `(x = e)`, whose
+        order against the other operands differs between solc's pipelines."""
+        counters = re.compile(r"[iw]\d+$")
+        targets = [
+            name
+            for name, vt in scope.locals + self.state_vars
+            if vt == t and not counters.match(name)
+        ]
+        if not targets or not self.allow_calls:
+            return self.leaf(t, scope)
+        target = self.rng.choice(targets)
+        kind = self.rng.choice(["++x", "x++", "--x", "x--", "assign"])
+        if kind == "assign":
+            return f"({target} = {self.typed(self.expr(t, scope, depth - 1), t)})"
+        return f"({kind.replace('x', target)})"
 
     def arithmetic(self, t: str, scope: Scope, depth: int) -> str:
         return self.binary(t, self.rng.choice(["+", "-", "*", "/", "%"]), scope, depth)

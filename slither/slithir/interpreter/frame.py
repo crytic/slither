@@ -113,6 +113,15 @@ class ByteLocation:
     def delete(self) -> None:
         self.target.data[self.index] = 0
 
+    def delete_word(self) -> None:
+        """`delete b[i]` of solc's legacy code generator before 0.8.37: it clears the 32 bytes
+        starting at the element, past it up to the end of the 32-byte aligned allocation."""
+        data = self.target.data
+        end = self.index + 32
+        if end > (len(data) + 31) // 32 * 32:
+            raise Unsupported("legacy delete of a bytes element clears the next memory object")
+        data[self.index : min(end, len(data))] = bytes(min(end, len(data)) - self.index)
+
 
 class StorageByteLocation:
     """`b[i]` for `bytes` in storage."""

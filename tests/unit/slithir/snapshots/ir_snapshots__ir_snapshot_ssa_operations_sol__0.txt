@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
 
 slithir.contract @SsaSingleDefinition {
   slithir.func external @multiAssign(%x: uint256) -> (uint256) attributes {view, pure} {

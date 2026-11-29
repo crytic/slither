@@ -139,6 +139,26 @@ class SlitherCompilationUnit(Context):
         return self._compiler_version
 
     @property
+    def via_ir(self) -> bool | None:
+        """Whether solc generated the code through Yul (`--via-ir`, `settings.viaIR`).
+
+        None when the compilation artifacts do not say (e.g. crytic-compile's standard export),
+        and for Vyper, which has a single pipeline. The two solc pipelines differ in evaluation
+        order, constructor order and modifiers; see `legacy_codegen`.
+        """
+        if self.is_vyper:
+            return None
+        return self._compiler_version.via_ir
+
+    @property
+    def legacy_codegen(self) -> bool:
+        """Whether SlithIR follows solc's legacy code generator rather than via-IR.
+
+        An unknown pipeline is solc's default, the legacy code generator. Always False for Vyper.
+        """
+        return self.is_solidity and self.via_ir is not True
+
+    @property
     def solc_version(self) -> str:
         # TODO: make version a non optional argument of compiler version in cc
         version = self._compiler_version.version

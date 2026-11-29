@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.18", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.18", via_ir = false, ssa}
 
 slithir.contract @Test {
   slithir.state @variable : uint256 {visibility = internal}

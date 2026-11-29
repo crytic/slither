@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.7.6", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.7.6", via_ir = false, ssa}
 
 slithir.contract @VariableArgumentsKeepTheirType {
   slithir.struct @S(%v: int16)

@@ -72,8 +72,8 @@ def compile_file(path: Path, version: str, via_ir: bool = False) -> Slither | st
     """Slither for `path` compiled with `version` ("auto": the newest that compiles), or the
     compiler's error. A failure of Slither itself is raised.
 
-    With `via_ir`, solc generates code through Yul, which evaluates the operands of binary
-    operators left to right like SlithIR (the legacy code generator evaluates them right to left).
+    With `via_ir`, solc generates code through Yul (from 0.8.13; older versions use the legacy
+    code generator). SlithIR follows the pipeline of the compilation unit.
     """
     compilation = _compile(path, version, via_ir)
     return compilation if isinstance(compilation, str) else Slither(compilation)
@@ -88,8 +88,10 @@ def run_file(
     trace: bool = False,
     via_ir: bool = False,
     ssa: bool = False,
+    every: bool = False,
 ) -> list[ProgramReport]:
-    """Differentially test every deployable contract of a Solidity file (`ssa`: both IR forms)."""
+    """Differentially test every deployable contract of a Solidity file (`ssa`: both IR forms;
+    `every`: call each public function once before the random transactions)."""
     try:
         slither = compile_file(path, version, via_ir)
     except Exception as error:  # a crash of Slither fails the run, like a crash in a contract
@@ -100,7 +102,7 @@ def run_file(
     for contract in slither.contracts_derived:
         if deployable(contract, path):
             rng = random.Random(f"{seed}:{contract.name}")
-            reports.append(run_contract(contract, rng, transactions, trace, ssa))
+            reports.append(run_contract(contract, rng, transactions, trace, ssa, every=every))
     return reports
 
 
