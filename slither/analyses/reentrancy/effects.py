@@ -353,9 +353,42 @@ def compiler_locks(function: Function) -> list[AccessPath]:
     ]
 
 
+def _self_call_target(ir: Operation) -> Function | None:
+    """The function of a call to this contract's own code (`this.f()`), which runs no other
+    contract's code; None for other operations."""
+    if not isinstance(ir, HighLevelCall):
+        return None
+    destination, target = ir.destination, ir.function
+    if not (isinstance(destination, SolidityVariable) and destination.name == "this"):
+        return None
+    if isinstance(target, Function) and target.entry_point is not None:
+        return target
+    return None
+
+
+def _is_self_call(ir: Operation) -> bool:
+    return _self_call_target(ir) is not None
+
+
+def _self_call_closure(function: Function) -> list[Function]:
+    """function and the functions it runs through calls to this, transitively."""
+    functions: list[Function] = [function]
+    for current in functions:
+        for ir in current.all_slithir_operations():
+            target = _self_call_target(ir)
+            if target is not None and target not in functions:
+                functions.append(target)
+    return functions
+
+
 def conservative_summary(function: Function, facts: Facts) -> EffectState:
-    """Summary of a recursive callee: every access may happen before and after every call."""
-    nodes = function.all_nodes()
+    """Summary of a recursive callee: every access may happen before and after every call.
+
+    The code run through calls to this is part of the callee: those calls are not external.
+    """
+    functions = _self_call_closure(function)
+    nodes = [n for f in functions for n in f.all_nodes()]
+    operations = [ir for f in functions for ir in f.all_slithir_operations()]
     reads = frozenset(
         Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in n.state_variables_read
     )
@@ -368,12 +401,12 @@ def conservative_summary(function: Function, facts: Facts) -> EffectState:
     for access in writes:
         state.facts = kill_facts(state.facts, access.path)
     events = frozenset(
-        EventAccess(ir, (ir.node,))
-        for ir in function.all_slithir_operations()
-        if isinstance(ir, EventCall)
+        EventAccess(ir, (ir.node,)) for ir in operations if isinstance(ir, EventCall)
     )
     state.add_accesses(reads, frozenset())
-    for ir in function.all_slithir_operations():
+    for ir in operations:
+        if _is_self_call(ir):
+            continue
         flags = classify_call(ir)
         if flags is not None:
             state.add_call((ir,), flags, frozenset())
@@ -595,7 +628,7 @@ class NodeTransfer:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
             self.internal_call(ir, ir.function, self.frame)
-        elif isinstance(ir, HighLevelCall) and self._is_self_call(ir):
+        elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
             self.internal_call(ir, ir.function, replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
@@ -604,16 +637,6 @@ class NodeTransfer:
             self.state.add_accesses(frozenset(), frozenset({EventAccess(ir, (self.node,))}))
         else:
             self.simple(ir)
-
-    @staticmethod
-    def _is_self_call(ir: HighLevelCall) -> bool:
-        destination = ir.destination
-        return (
-            isinstance(destination, SolidityVariable)
-            and destination.name == "this"
-            and isinstance(ir.function, Function)
-            and ir.function.entry_point is not None
-        )
 
     def reference(self, ir: Index | Member | Length) -> None:
         if isinstance(ir, Index):

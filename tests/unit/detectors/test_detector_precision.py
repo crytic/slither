@@ -337,3 +337,38 @@ def test_destructive_read_only_reported_for_payments(slither_from_solidity_sourc
             slither.register_detector(detector)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in User.pay(address)"]
+
+
+RECURSIVE_SELF_CALL = """
+pragma solidity 0.8.30;
+contract R {
+    uint256 private locked = 1;
+    uint256 public enterTimes;
+    modifier nonReentrant() {
+        require(locked == 1);
+        locked = 2;
+        _;
+        locked = 1;
+    }
+    function unprotectedCall() public {
+        enterTimes++;
+        if (enterTimes > 1) return;
+        this.protectedCall();
+    }
+    function protectedCall() public nonReentrant {
+        enterTimes++;
+        if (enterTimes > 1) return;
+        this.protectedCall();
+    }
+}
+"""
+
+
+def test_reentrancy_recursive_self_call_runs_no_other_code(slither_from_solidity_source) -> None:
+    """`this.protectedCall()` calls the contract's own code, which makes no external call:
+    nothing else can run during it, even when the recursion is summarized"""
+    with slither_from_solidity_source(RECURSIVE_SELF_CALL, "0.8.30") as slither:
+        for detector in (ReentrancyEth, ReentrancyReadBeforeWritten, ReentrancyBenign):
+            slither.register_detector(detector)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []
