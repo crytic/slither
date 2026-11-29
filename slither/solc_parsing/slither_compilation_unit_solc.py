@@ -1,5 +1,4 @@
 from collections import defaultdict
-import json
 import logging
 import os
 import re
@@ -40,10 +39,6 @@ from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSo
 logging.basicConfig()
 logger = logging.getLogger("SlitherSolcParsing")
 logger.setLevel(logging.INFO)
-
-
-class InheritanceResolutionError(SlitherException):
-    pass
 
 
 def _add_to_file_scope(scope: FileScope, name: str, declaration: object) -> None:
@@ -109,10 +104,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     def compilation_unit(self) -> SlitherCompilationUnit:
         return self._compilation_unit
 
-    @property
-    def all_functions_and_modifiers_parser(self) -> list[FunctionSolc]:
-        return self._all_functions_and_modifier_parser
-
     def add_function_or_modifier_parser(self, f: FunctionSolc) -> None:
         self._all_functions_and_modifier_parser.append(f)
         self._functions_by_id[f.underlying_function.id].append(f.underlying_function)
@@ -153,32 +144,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     # region Parsing
     ###################################################################################
     ###################################################################################
-
-    def parse_top_level_from_json(self, json_data: str) -> bool:
-        try:
-            data_loaded = json.loads(json_data)
-            # Truffle AST
-            if "ast" in data_loaded:
-                self.parse_top_level_items(data_loaded["ast"], data_loaded["sourcePath"])
-                return True
-            # solc AST, where the non-json text was removed
-            if "attributes" in data_loaded:
-                filename = data_loaded["attributes"]["absolutePath"]
-            else:
-                filename = data_loaded["absolutePath"]
-            self.parse_top_level_items(data_loaded, filename)
-            return True
-        except ValueError:
-            first = json_data.find("{")
-            if first != -1:
-                last = json_data.rfind("}") + 1
-                filename = json_data[0:first]
-                json_data = json_data[first:last]
-
-                data_loaded = json.loads(json_data)
-                self.parse_top_level_items(data_loaded, filename)
-                return True
-            return False
 
     def _parse_enum(self, top_level_data: n.EnumDefinition, scope: FileScope) -> None:
         name = top_level_data.name

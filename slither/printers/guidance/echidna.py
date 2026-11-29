@@ -2,7 +2,6 @@ import json
 from collections import defaultdict
 from typing import Any, NamedTuple
 
-from slither.analyses.data_dependency.data_dependency import is_dependent
 from slither.core.cfg.node import Node
 from slither.core.declarations import Enum, Function, Contract
 from slither.core.declarations.solidity_variables import (
@@ -11,7 +10,6 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
 )
 from slither.core.expressions import NewContract
-from slither.core.slither_core import SlitherCore
 from slither.core.solidity_types import Type, TypeAlias
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
@@ -421,48 +419,6 @@ def _with_receive(contracts: list[Contract]) -> set[str]:
     return ret
 
 
-def _calls_to_parameter(function: Function, ir: Operation) -> list[dict[str, str | int | None]]:
-    """The parameters of function that ir calls (through a high or low level call)"""
-    if isinstance(ir, HighLevelCall):
-        destination = ir.destination
-        # A library call's destination is the library Contract: never a parameter
-        if isinstance(destination, Contract):
-            return []
-        signature = _get_name(ir.function) if ir.function is not None else None
-    elif isinstance(ir, LowLevelCall):
-        destination = ir.destination
-        signature = None
-    else:
-        return []
-    return [
-        {"function": _get_name(function), "parameter_idx": idx, "signature": signature}
-        for idx, parameter in enumerate(function.parameters)
-        if is_dependent(destination, parameter, function)
-    ]
-
-
-def _call_a_parameter(
-    slither: SlitherCore, contracts: list[Contract]
-) -> dict[str, list[dict[str, str | int | None]]]:
-    """
-    Detect the functions with external calls
-    :param slither:
-    :return:
-    """
-    # contract -> [ (function, idx, interface_called) ]
-    ret: dict[str, list[dict[str, str | int | None]]] = defaultdict(list)
-    for contract in contracts:
-        for function in contract.functions_entry_points:
-            try:
-                for ir in function.all_slithir_operations():
-                    ret[contract.name] += _calls_to_parameter(function, ir)
-            except Exception as e:
-                if slither.no_fail:
-                    continue
-                raise e
-    return ret
-
-
 class Echidna(AbstractPrinter):
     ARGUMENT = "echidna"
     HELP = "Export Echidna guiding information"
@@ -513,8 +469,6 @@ class Echidna(AbstractPrinter):
 
         external_calls = _have_external_calls(contracts)
 
-        # call_parameters = _call_a_parameter(self.slither, contracts)
-
         use_balance = _use_balance(contracts)
 
         with_fallback = list(_with_fallback(contracts))
@@ -536,7 +490,6 @@ class Echidna(AbstractPrinter):
             "functions_relations": functions_relations,
             "constructors": constructors,
             "have_external_calls": external_calls,
-            # "call_a_parameter": call_parameters,
             "use_balance": use_balance,
             "solc_versions": [unit.solc_version for unit in self.slither.compilation_units],
             "with_fallback": with_fallback,

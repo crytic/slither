@@ -998,7 +998,6 @@ def main_impl(
         ("TypeParsing", default_log),
         ("SSA_Conversion", default_log),
         ("Printers", default_log),
-        # ('CryticCompile', default_log)
     ]:
         logger_level = logging.getLogger(l_name)
         logger_level.setLevel(l_level)

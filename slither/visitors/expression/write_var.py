@@ -90,27 +90,12 @@ class WriteVar(ExpressionVisitor):
         else:
             set_val(expression, [])
 
-    #        if isinstance(expression.value, Variable):
-    #            set_val(expression, [expression.value])
-    #        else:
-    #            set_val(expression, [])
-
     def _post_index_access(self, expression: IndexAccess) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = left + right
         if expression.is_lvalue:
-            #       val += [expression]
             val += [expression.expression_left]
-        #       n = expression.expression_left
-        # parse all the a.b[..].c[..]
-        #      while isinstance(n, (IndexAccess, MemberAccess)):
-        #          if isinstance(n, IndexAccess):
-        #              val += [n.expression_left]
-        #              n = n.expression_left
-        #          else:
-        #              val += [n.expression]
-        #              n = n.expression
         set_val(expression, val)
 
     def _post_index_range_access(self, expression: IndexRangeAccess) -> None:

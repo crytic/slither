@@ -94,7 +94,6 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         self.compilation_unit: SlitherCompilationUnit = compilation_unit
         self.contracts: list[Contract] = compilation_unit.contracts
         self.slither: Slither = slither
-        # self.filename = slither.filename
         self.logger = logger
 
         if not self.HELP:
