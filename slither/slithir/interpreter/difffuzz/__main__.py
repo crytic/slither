@@ -54,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
         sub_parser.add_argument(
             "--via-ir",
             action="store_true",
-            help="compile through Yul (binary operands evaluated left to right, like SlithIR)",
+            help="compile through Yul (solc >= 0.8.13) instead of the legacy code generator",
         )
     for sub_parser in (generate, files, vyper):
         sub_parser.add_argument("--txs", type=int, default=20, help="transactions per contract")
