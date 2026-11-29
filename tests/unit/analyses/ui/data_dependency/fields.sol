@@ -67,3 +67,46 @@ contract ReturnedPointer {
     function viaLocal(uint b) public { S storage p = get(); p.x = b; } //~ depends(contract): st <- b
     function reader() public { out = st.x; } //~ depends(contract): out <- viaTemporary.a, viaLocal.b
 }
+
+contract Aliasing {
+    struct Inner { uint x; uint y; }
+    struct S { uint x; uint y; Inner inner; }
+    S s;
+    uint[] arr;
+    mapping(uint => uint) m;
+    uint out1;
+    uint out2;
+    uint out3;
+    uint out4;
+
+    // A memory parameter refers to the caller's memory
+    function setMemory(S memory p, uint v) internal pure { p.x = v; }
+
+    function memoryParameter(uint b) public pure returns (uint r) {
+        S memory u;
+        setMemory(u, b);
+        r = u.x; //~ depends: r <- b
+    }
+
+    // Copying storage to memory does not write storage
+    function memoryCopy(uint b) public {
+        S memory t = s;
+        t.x = b; //~ !depends(contract): s <- b
+    }
+
+    function nested(uint c) public {
+        s.inner.x = c;
+        out1 = s.inner.y; //~ !depends(contract): out1 <- c
+        out2 = s.inner.x; //~ depends(contract): out2 <- c
+    }
+
+    function element(uint d) public {
+        arr[0] = d;
+        out3 = arr[1]; //~ !depends(contract): out3 <- d
+    }
+
+    function key(uint e) public {
+        m[1] = e;
+        out4 = m[2]; //~ !depends(contract): out4 <- e
+    }
+}
