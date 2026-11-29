@@ -17,6 +17,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import Binary, BinaryType, SolidityCall
+from slither.slithir.variables import TemporaryVariable
 from slither.utils.output import Output
 
 
@@ -32,7 +33,10 @@ def _compared(node: Node) -> list[object]:
         if isinstance(ir, Binary) and BinaryType.return_bool(ir.type):
             values += ir.read
         elif isinstance(ir, SolidityCall) and ir.function.name in _CHECKS and ir.arguments:
-            values.append(ir.arguments[0])
+            # A condition computed in the node is judged by its comparisons
+            condition = ir.arguments[0]
+            if not isinstance(condition, TemporaryVariable):
+                values.append(condition)
     return values
 
 
