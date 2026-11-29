@@ -62,6 +62,7 @@ class DependencyDriver:
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
+        self._released = False
 
     # region InterproceduralAnalysis
 
@@ -96,6 +97,11 @@ class DependencyDriver:
 
     def analyze(self, function: Function) -> Replay:
         """The final pass over `function`'s fixpoint, computing its summary if needed."""
+        if self._released:
+            raise RuntimeError(
+                f"{function.canonical_name}: the dependency summaries were released; "
+                "analyze functions before calling release_summaries"
+            )
         if function not in self.results:
             self.engine.summary(function)
         return self.results[function]
@@ -205,6 +211,21 @@ class DependencyDriver:
             ]
             self._returned[function] = cached
         return cached
+
+    def release_summaries(self) -> None:
+        """Free the summaries and tables once the dependency tables are built.
+
+        The flow edges and definitions of each function are kept for the data flow graph.
+        """
+        self._released = True
+        self.engine = SummaryEngine(self, k=0)
+        self._formals.clear()
+        self._returned.clear()
+        for replay in self.results.values():
+            replay.table = {}
+            replay.returns = []
+            replay.exit_paths = {}
+            replay.call_sites = []
 
     # endregion
     # region contexts

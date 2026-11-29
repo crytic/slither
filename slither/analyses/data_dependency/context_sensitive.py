@@ -63,6 +63,7 @@ def compute_context_sensitive(
         if not same:
             table = _contract_table(driver, raw_unprotected, unprotected, formals)
         contract.context[key_unprotected] = table
+    driver.release_summaries()
 
 
 def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
