@@ -1,5 +1,6 @@
 """
-Storage pointer analysis: what storage each storage reference may refer to.
+Points-to analysis of storage and memory references (the package keeps its historical
+name): what each storage pointer, memory reference and reference variable may refer to.
 
 The analysis is
 - flow-sensitive: it runs on the SSA form, where each version of a pointer has its own
@@ -12,6 +13,13 @@ The analysis is
   shared by several state variables only writes, for each caller, what it passes;
 - sound for inline assembly: `x.slot := v` makes x point to slot v for a constant v and
   to unknown storage otherwise.
+
+Memory references point to the caller's argument (a parameter root) or to allocation
+sites (`AllocRoot`: `new`, literals, declarations, copies of storage or calldata, decoded
+data); a memory reference stored into memory is returned by loads of that location;
+writes through an allocation site are weak. Data dependency
+(slither.analyses.dataflow.dependency_transfer) takes the paths of storage and memory
+references from this analysis.
 
 It covers internal and library calls (inlined internal library functions and
 DELEGATECALLed public ones alike receive storage slots), modifiers, returns of storage
