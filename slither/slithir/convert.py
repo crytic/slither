@@ -447,6 +447,7 @@ def get_declared_param_names(
         | HighLevelCall
         | InternalDynamicCall
         | EventCall
+        | SolidityCall
     ),
 ) -> list[list[str | None]] | None:
     """
@@ -474,9 +475,26 @@ def get_declared_param_names(
         return None
     if isinstance(ins, InternalDynamicCall):
         return [[p.name for p in ins.function_type.params]]
+    if isinstance(ins, SolidityCall):
+        if isinstance(ins.function, SolidityCustomRevert):
+            return [[p.name for p in ins.function.custom_error.parameters]]
+        return None
+    if isinstance(ins, EventCall):
+        # Events may be overloaded: each declaration of the name is a candidate
+        return [[p.name for p in event.elems] for event in _events_named(ins)] or None
 
-    assert isinstance(ins, (EventCall, NewContract))
+    assert isinstance(ins, NewContract)
     return None
+
+
+def _events_named(ins: EventCall) -> list[Event]:
+    """The events that `emit Name(...)` may refer to: those of the emitting contract and the
+    top-level ones."""
+    function = ins.node.function
+    events: list[Event] = list(function.compilation_unit.events_top_level)
+    if isinstance(function, FunctionContract):
+        events += function.contract.events
+    return [event for event in events if event.name == ins.name]
 
 
 def reorder_arguments(
@@ -633,6 +651,7 @@ class _PendingArguments:
                     HighLevelCall,
                     InternalDynamicCall,
                     EventCall,
+                    SolidityCall,
                 ),
             )
             decl_param_names = get_declared_param_names(ins)
@@ -1186,6 +1205,9 @@ def _extract_internal_dynamic_call(ins: TmpCall, lvalue: LVALUE) -> InternalDyna
     call = InternalDynamicCall(lvalue, called, called_type)
     call.set_expression(ins.expression)
     call.call_id = ins.call_id
+    # The options of `fs[i]{value: v, gas: g}()`, an external function value
+    call.call_value = ins.call_value
+    call.call_gas = ins.call_gas
     return call
 
 
@@ -1211,7 +1233,7 @@ def _extract_member_call(
 
 
 def _event_call(ins: TmpCall, name: Constant | str) -> EventCall:
-    eventcall = EventCall(name)
+    eventcall = EventCall(name, ins.names)
     eventcall.set_expression(ins.expression)
     eventcall.call_id = ins.call_id
     return eventcall
@@ -1231,6 +1253,7 @@ def _extract_call_to_inherited(
             ins.nbr_arguments,
             lvalue,
             ins.type_call,
+            names=ins.names,
         )
         internalcall.set_expression(ins.expression)
         internalcall.call_id = ins.call_id
@@ -1263,7 +1286,9 @@ def _extract_call_to_contract_member(
     if custom_error is not None:
         assert isinstance(custom_error, CustomError)
         sol_function = SolidityCustomRevert(custom_error)
-        solidity_call = SolidityCall(sol_function, ins.nbr_arguments, lvalue, ins.type_call)
+        solidity_call = SolidityCall(
+            sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names
+        )
         solidity_call.set_expression(ins.expression)
         return solidity_call
 
@@ -1408,7 +1433,7 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
 
     if isinstance(called, CustomError):
         sol_function = SolidityCustomRevert(called)
-        s = SolidityCall(sol_function, ins.nbr_arguments, lvalue, ins.type_call)
+        s = SolidityCall(sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names)
         s.set_expression(ins.expression)
         return s
     return None
@@ -1454,7 +1479,7 @@ def _extract_call_to_declaration(ins: TmpCall, lvalue: LVALUE) -> Call | Nop:
         return new_structure
 
     if isinstance(called, Event):
-        e = EventCall(called.name)
+        e = EventCall(called.name, ins.names)
         e.set_expression(ins.expression)
         return e
 
@@ -1918,6 +1943,11 @@ def _top_level_using_for_call(
     internalcall.set_expression(ir.expression)
     internalcall.set_node(ir.node)
     internalcall.arguments = [ir.destination, *ir.arguments]
+    if ir.names is not None:
+        # The target was unknown when the arguments were attached, in call order
+        internalcall.arguments = _named_in_declaration_order(
+            internalcall.arguments, ir.names, destination
+        )
     _set_return_type(internalcall, destination.return_type)
     return internalcall
 
@@ -2005,6 +2035,9 @@ def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> Librar
     if func is None:
         return None
     ir.function = func
+    if isinstance(func, Function) and ir.names is not None:
+        # The target was unknown when the arguments were attached, in call order
+        ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
     # otherwise its a variable (getter)
     t = _value_type_of_function(func) if isinstance(func, Function) else func.type
     if t is not None and not (isinstance(t, list) and len(t) == 0):
@@ -2014,6 +2047,16 @@ def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> Librar
     else:
         ir.lvalue = None
     return ir
+
+
+def _named_in_declaration_order(
+    arguments: list[CallArgument], names: list[str], function: Function
+) -> list[CallArgument]:
+    """The arguments of `f({b: x, a: y})` in the order of f's parameters; the object of
+    `x.f({...})` (attached with `using for`) stays first."""
+    bound = len(arguments) - len(names)
+    declared: list[list[str | None]] = [[p.name for p in function.parameters[bound:]]]
+    return arguments[:bound] + reorder_arguments(arguments[bound:], names, declared)
 
 
 def _value_type_of_function(func: Function) -> Type | list[Type] | None:
@@ -2123,6 +2166,8 @@ def convert_type_of_high_and_internal_level_call(
         Potential new IR
     """
     func: Function | StateVariable | None
+    # The arguments of a call without target were attached in call order
+    in_call_order = ir.function is None and ir.names is not None
     if isinstance(ir, InternalCall):
         func = _find_internal_call_target(ir, contract)
     else:
@@ -2143,6 +2188,9 @@ def convert_type_of_high_and_internal_level_call(
         ir.function = func
     else:
         ir.function = func
+    if in_call_order and isinstance(func, Function):
+        assert ir.names is not None
+        ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
     _type_call_result(ir, _value_type_of_target(func))
     return None
 

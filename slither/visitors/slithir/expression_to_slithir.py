@@ -309,11 +309,46 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 values[idx] = snapshot
         return values
 
+    def _component_pairs(
+        self, left: list[Any], right: list[Any], expression: AssignmentOperation
+    ) -> tuple[list[Any], list[Any]]:
+        """The (target, value) leaves of a tuple assignment, in order. A nested tuple of targets
+        takes the components of a nested tuple of values, or of a tuple-returning call."""
+        if len(left) != len(right):
+            raise SlithIRError(f"Tuple assignment of {len(right)} values to {len(left)} targets")
+        targets: list[Any] = []
+        values: list[Any] = []
+        for target, value in zip(left, right, strict=True):
+            if isinstance(target, list) and isinstance(value, TupleVariable):
+                value = self._unpacked_components(value, len(target), expression)
+            if isinstance(target, list):
+                if not isinstance(value, list):
+                    raise SlithIRError(f"Tuple of targets assigned {value} in {expression}")
+                nested_targets, nested_values = self._component_pairs(target, value, expression)
+                targets += nested_targets
+                values += nested_values
+            else:
+                targets.append(target)
+                values.append(value)
+        return targets, values
+
+    def _unpacked_components(
+        self, value: TupleVariable, count: int, expression: AssignmentOperation
+    ) -> list[TemporaryVariable]:
+        components: list[TemporaryVariable] = []
+        for index in range(count):
+            component = TemporaryVariable(self._node)
+            operation = Unpack(component, value, index)
+            operation.set_expression(expression)
+            self._result.append(operation)
+            components.append(component)
+        return components
+
     def _convert_unbox_assignment(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation
     ) -> None:
-        """`(a, b) = (x, y)`: one assignment per component"""
-        assert len(left) == len(right)
+        """`(a, (b, c)) = (x, (y, z))`: one assignment per component, nested ones included"""
+        left, right = self._component_pairs(left, right, expression)
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
         if not expression.type or return_type is None or return_type == "":
@@ -358,13 +393,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
             # Init of array e.g. uint8[2] var = [1,2];
             if isinstance(right, list):
                 operation = InitArray(right, left)
-                operation.set_expression(expression)
-                self._result.append(operation)
-                set_val(expression, left)
-
-            # Special case for init of array, when the right has only one element e.g. arr = [1];
-            elif isinstance(left.type, ArrayType) and not isinstance(right.type, ArrayType):
-                operation = InitArray([right], left)
                 operation.set_expression(expression)
                 self._result.append(operation)
                 set_val(expression, left)
@@ -806,6 +834,18 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, val)
 
     def _post_tuple_expression(self, expression: TupleExpression) -> None:
+        if expression.array_type is not None:
+            # An array literal is a value of its own type, created element by element
+            elements = [get(e) for e in expression.expressions if e is not None]
+            if len(elements) != len(expression.expressions):
+                raise SlithIRError(f"Array literal with an omitted element: {expression}")
+            array = TemporaryVariable(self._node)
+            array.set_type(expression.array_type)
+            operation = InitArray(elements, array)
+            operation.set_expression(expression)
+            self._result.append(operation)
+            set_val(expression, array)
+            return
         all_expressions = [get(e) if e else None for e in expression.expressions]
         if len(all_expressions) == 1:
             val = all_expressions[0]

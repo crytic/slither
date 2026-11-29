@@ -14,9 +14,10 @@ class SolidityCall(Call, OperationWithLValue):
         nbr_arguments: int,
         result: LVALUE | None,
         type_call: str | Sequence[Type],
+        names: list[str] | None = None,
     ) -> None:
         assert isinstance(function, SolidityFunction)
-        super().__init__()
+        super().__init__(names)
         self._function = function
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call

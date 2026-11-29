@@ -1,4 +1,3 @@
-//@ known-bug: storage_pointer: a pointer to an array that is an element of a mapping or an array is not tracked
 // grid[i] and rows[i] are storage arrays: pushing through a pointer to one writes the
 // state variable. A pointer to a state array itself is tracked (local_pointers.sol).
 

@@ -1,4 +1,5 @@
-"""Command line: python -m slither.slithir.interpreter.difffuzz {generate,files} ..."""
+"""Command line: python -m slither.slithir.interpreter.difffuzz
+{generate,vyper,files,semantic,corpus} ..."""
 
 import argparse
 import json
@@ -6,6 +7,15 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from slither.slithir.interpreter.difffuzz.corpora import (
+    CORPORA,
+    CaseResult,
+    RunOptions,
+    cache_directory,
+    result_json,
+    run_corpus,
+    run_semantic_case,
+)
 from slither.slithir.interpreter.difffuzz.fuzz import (
     report_json,
     run_file,
@@ -36,6 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     vyper.add_argument("--keep", type=Path, help="directory where programs are kept")
     files = sub.add_parser("files", help="test the deployable contracts of Solidity or Vyper files")
     files.add_argument("paths", nargs="+", type=Path)
+    _add_corpus_parsers(sub)
     for sub_parser in (generate, files):
         sub_parser.add_argument(
             "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
@@ -61,6 +72,69 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_corpus_parsers(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    semantic = sub.add_parser(
+        "semantic", help="replay solc semantic tests (isoltest files) against their expectations"
+    )
+    semantic.add_argument("paths", nargs="+", type=Path)
+    corpus = sub.add_parser(
+        "corpus", help="fetch an external corpus at its pinned commit and run it"
+    )
+    corpus.add_argument("name", choices=sorted(CORPORA))
+    corpus.add_argument(
+        "--cache", type=Path, help="checkout directory (default: $SLITHIR_CORPORA_DIR)"
+    )
+    corpus.add_argument("--jobs", type=int, default=2, help="cases run at once")
+    corpus.add_argument("--timeout", type=float, default=300, help="seconds per case")
+    corpus.add_argument("--limit", type=int, help="run at most this many cases")
+    corpus.add_argument("--match", default="", help="only the cases whose name contains this")
+    corpus.add_argument("--vyper-bin", default="", help="directory of the vyper executable")
+    for sub_parser in (semantic, corpus):
+        sub_parser.add_argument(
+            "--txs", type=int, default=20, help="random transactions per contract (0: none)"
+        )
+        sub_parser.add_argument("--json", action="store_true", help="print JSON lines")
+        sub_parser.add_argument(
+            "--no-ssa", action="store_true", help="do not interpret the SSA form too"
+        )
+
+
+def _print_case(result: CaseResult, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(result_json(result)))
+        return
+    fuzz = f" [fuzz: {result.fuzz} {result.fuzz_reason}]" if result.fuzz else ""
+    print(f"{result.corpus} {result.case}: {result.status} {result.reason}{fuzz}")
+
+
+def _run_corpora(args: argparse.Namespace) -> int:
+    statuses: Counter[str] = Counter()
+    fuzz: Counter[str] = Counter()
+    if args.mode == "semantic":
+        results = (
+            run_semantic_case("semantic", path, path.parent, not args.no_ssa, args.txs)
+            for path in args.paths
+        )
+    else:
+        options = RunOptions(
+            not args.no_ssa,
+            args.txs,
+            args.jobs,
+            args.limit,
+            args.match,
+            args.vyper_bin,
+            args.timeout,
+        )
+        results = run_corpus(args.name, args.cache or cache_directory(), options)
+    for result in results:
+        statuses[result.status] += 1
+        if result.fuzz:
+            fuzz[result.fuzz] += 1
+        _print_case(result, args.json)
+    print(json.dumps({"summary": dict(statuses), "fuzz": dict(fuzz)}), file=sys.stderr)
+    return 1 if statuses["divergence"] + statuses["crash"] + fuzz["divergence"] else 0
+
+
 def _print(report: ProgramReport, label: str, as_json: bool) -> None:
     if as_json:
         data = report_json(report)
@@ -74,6 +148,8 @@ def _print(report: ProgramReport, label: str, as_json: bool) -> None:
 
 def main() -> int:
     args = _parser().parse_args()
+    if args.mode in ("semantic", "corpus"):
+        return _run_corpora(args)
     statuses: Counter[str] = Counter()
     if args.mode == "vyper":
         for seed in range(args.seed, args.seed + args.count):
