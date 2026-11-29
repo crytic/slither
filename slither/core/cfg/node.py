@@ -137,8 +137,6 @@ class Node(SourceMapping):
         self._fathers: list[Node] = []
 
         ## Dominators info
-        # Dominators nodes
-        self._dominators: set[Node] = set()
         self._immediate_dominator: Node | None = None
         ## Nodes of the dominators tree
         self._dom_successors: set[Node] = set()
@@ -782,15 +780,13 @@ class Node(SourceMapping):
 
     @property
     def dominators(self) -> set["Node"]:
-        """
-        Returns:
-            set(Node)
-        """
-        return self._dominators
-
-    @dominators.setter
-    def dominators(self, dom: set["Node"]) -> None:
-        self._dominators = dom
+        """The nodes dominating this node, itself included (the chain of immediate dominators)"""
+        dominators: set[Node] = set()
+        node: Node | None = self
+        while node is not None:
+            dominators.add(node)
+            node = node.immediate_dominator
+        return dominators
 
     @property
     def immediate_dominator(self) -> Optional["Node"]:
@@ -801,7 +797,7 @@ class Node(SourceMapping):
         return self._immediate_dominator
 
     @immediate_dominator.setter
-    def immediate_dominator(self, idom: "Node") -> None:
+    def immediate_dominator(self, idom: Optional["Node"]) -> None:
         self._immediate_dominator = idom
 
     @property

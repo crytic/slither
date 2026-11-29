@@ -31,6 +31,7 @@ clause counts as a definition of the state variables the try call defines.
 from collections.abc import Callable, Iterable, Iterator
 
 from slither.core.cfg.node import Node, NodeType
+from slither.core.dominators.utils import compute_dominance
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -148,15 +149,16 @@ class _Graph:
             self.preds[node] = _dedup(f for f in node.fathers if same(f))
             self.succs[node] = _dedup(s for s in node.sons if same(s))
         self.roots = [entry, *self._dead_roots()]
-        self.order = self._reverse_postorder()
-        self.idom = self._immediate_dominators()
+        dominance = compute_dominance(self.roots, self.succs.__getitem__)
+        self.order = dominance.order
+        self.idom = dominance.idom
+        self.frontier = dominance.frontier
         self.children: dict[Node, list[Node]] = {node: [] for node in self.nodes}
         for node, dominator in self.idom.items():
             if dominator is not None:
                 self.children[dominator].append(node)
         for children in self.children.values():
             children.sort(key=lambda n: n.node_id)
-        self.frontier = self._dominance_frontier()
 
     def _same_region(self, node: Node, members: set[Node]) -> Callable[[Node], bool]:
         in_live = node in self.live
@@ -192,77 +194,6 @@ class _Graph:
                     seen.add(son)
                     worklist.append(son)
         return seen
-
-    def _reverse_postorder(self) -> list[Node]:
-        postorder: list[Node] = []
-        visited: set[Node] = set()
-        for root in self.roots:
-            if root in visited:
-                continue
-            visited.add(root)
-            stack: list[tuple[Node, Iterator[Node]]] = [(root, iter(self.succs[root]))]
-            while stack:
-                node, sons = stack[-1]
-                son = next((s for s in sons if s not in visited), None)
-                if son is None:
-                    postorder.append(node)
-                    stack.pop()
-                else:
-                    visited.add(son)
-                    stack.append((son, iter(self.succs[son])))
-        postorder.reverse()
-        return postorder
-
-    def _immediate_dominators(self) -> dict[Node, Node | None]:
-        """Cooper, Harvey and Kennedy; None stands for a virtual root above all roots"""
-        number = {node: i for i, node in enumerate(self.order)}
-        roots = set(self.roots)
-        idom: dict[Node, Node | None] = {}
-        for root in self.roots:
-            idom[root] = None
-        changed = True
-        while changed:
-            changed = False
-            for node in self.order:
-                if node in roots:
-                    continue
-                processed = [p for p in self.preds[node] if p in idom]
-                new: Node | None = processed[0]
-                for pred in processed[1:]:
-                    new = _intersect(pred, new, number, idom)
-                if node not in idom or idom[node] is not new:
-                    idom[node] = new
-                    changed = True
-        return idom
-
-    def _dominance_frontier(self) -> dict[Node, set[Node]]:
-        frontier: dict[Node, set[Node]] = {node: set() for node in self.nodes}
-        for node in self.order:
-            if len(self.preds[node]) < 2:
-                continue
-            for pred in self.preds[node]:
-                runner: Node | None = pred
-                while runner is not None and runner is not self.idom[node]:
-                    frontier[runner].add(node)
-                    runner = self.idom[runner]
-        return frontier
-
-
-def _intersect(
-    left: Node | None,
-    right: Node | None,
-    number: dict[Node, int],
-    idom: dict[Node, Node | None],
-) -> Node | None:
-    """Nearest common dominator of two nodes, given their reverse postorder numbers"""
-    while left is not right:
-        if left is None or right is None:
-            return None
-        if number[left] > number[right]:
-            left = idom[left]
-        else:
-            right = idom[right]
-    return left
 
 
 class SSABuilder:
