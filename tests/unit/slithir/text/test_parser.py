@@ -5,6 +5,7 @@ import pytest
 from slither.slithir.text import parse_text
 from slither.slithir.text.lexer import IRTextSyntaxError
 
+
 HEADER = 'slithir.module {version = 1, language = solidity, compiler = "0.8.28"}\n'
 
 

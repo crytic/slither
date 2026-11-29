@@ -4,6 +4,7 @@ import pytest
 
 from slither.slithir.text import build_compilation_unit, compare_compilation_units
 
+
 UNIT = """slithir.module {version = 1, language = vyper, compiler = "0.4.3"}
 
 slithir.contract @C {

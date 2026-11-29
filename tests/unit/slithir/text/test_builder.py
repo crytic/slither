@@ -25,6 +25,7 @@ from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import StateIRVariable
 from tests.unit.slithir.text.corpus import TEST_DATA
 
+
 VAULT = TEST_DATA / "vault.slithir"
 T = TypeVar("T")
 

@@ -13,6 +13,7 @@ from slither.slithir.text import (
     print_compilation_unit,
 )
 
+
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
 SOURCE = """

@@ -12,6 +12,7 @@ from slither import Slither
 from slither.slithir.text import print_compilation_unit
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 
+
 CASES = Path(__file__).parent / "test_data" / "ir"
 DEFAULT_SOLC = "0.8.19"
 PROGRAMS = sorted(p for p in CASES.iterdir() if p.suffix in (".sol", ".vy"))

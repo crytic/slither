@@ -13,6 +13,7 @@ from slither.slithir.text import (
 )
 from slither.slithir.text.printer import IRTextPrintError, format_operand, function_ref
 
+
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
 DOLLAR_SOURCE = """

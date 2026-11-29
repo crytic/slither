@@ -10,7 +10,8 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.try_catch import TryCatchClauseKind
 from slither.core.declarations import Function
 
-TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data" / "try_catch"
+
+TEST_DATA_DIR = Path(__file__).resolve().parents[1] / "slithir" / "test_data" / "ir"
 
 
 @cache

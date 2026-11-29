@@ -1,0 +1,421 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.0", ssa}
+
+slithir.interface @Test {
+  slithir.func external @test() -> (uint256) attributes {payable, unimplemented}
+  slithir.func external @testTuple(uint256) -> (uint256, uint256) attributes {payable, unimplemented}
+}
+
+slithir.contract @C {
+  slithir.state @char : bytes {visibility = internal}
+  slithir.state @myIntegers : uint256[] {visibility = internal}
+  slithir.func external @a(%a: uint256, %b: uint256) {
+    slithir.var %min: uint256 {from_tuple = 0}
+    slithir.var %max: uint256 {from_tuple = 1}
+    slithir.ssa_signature(%a#0, %b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %min}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %max}:
+    slithir.br ^bb4
+  ^bb4 if:
+    %0 = slithir.lt %a, %b : bool
+    slithir.condition %0
+  ssa:
+    %0 = slithir.lt %a#0, %b#0 : bool
+    slithir.cond_br %0, ^bb5, ^bb6
+  ^bb5 expression:
+    %min = slithir.assign %a {rtype = "tuple()"}
+    %max = slithir.assign %b {rtype = "tuple()"}
+  ssa:
+    %min#1 = slithir.assign %a#0 {rtype = "tuple()"}
+    %max#1 = slithir.assign %b#0 {rtype = "tuple()"}
+    slithir.br ^bb7
+  ^bb6 expression:
+    %min = slithir.assign %b {rtype = "tuple()"}
+    %max = slithir.assign %a {rtype = "tuple()"}
+  ssa:
+    %min#2 = slithir.assign %b#0 {rtype = "tuple()"}
+    %max#2 = slithir.assign %a#0 {rtype = "tuple()"}
+    slithir.br ^bb7
+  ^bb7 end_if:
+    slithir.exit
+  }
+  slithir.func external @b(%a: address, %b: address) {
+    slithir.var %tokenA: address {from_tuple = 0}
+    slithir.var %tokenB: address {from_tuple = 1}
+    slithir.ssa_signature(%a#0, %b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %tokenA}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %tokenB}:
+    slithir.br ^bb4
+  ^bb4 if:
+    %1 = slithir.lt %a, %b : bool
+    slithir.condition %1
+  ssa:
+    %1 = slithir.lt %a#0, %b#0 : bool
+    slithir.cond_br %1, ^bb5, ^bb6
+  ^bb5 expression:
+    %tokenA = slithir.assign %a {rtype = "tuple()"}
+    %tokenB = slithir.assign %b {rtype = "tuple()"}
+  ssa:
+    %tokenA#1 = slithir.assign %a#0 {rtype = "tuple()"}
+    %tokenB#1 = slithir.assign %b#0 {rtype = "tuple()"}
+    slithir.br ^bb7
+  ^bb6 expression:
+    %tokenA = slithir.assign %b {rtype = "tuple()"}
+    %tokenB = slithir.assign %a {rtype = "tuple()"}
+  ssa:
+    %tokenA#2 = slithir.assign %b#0 {rtype = "tuple()"}
+    %tokenB#2 = slithir.assign %a#0 {rtype = "tuple()"}
+    slithir.br ^bb7
+  ^bb7 end_if:
+    slithir.exit
+  }
+  slithir.func external @c(%strAddress: bytes memory, %i: uint256, %padding: uint256, %length: uint256) {
+    slithir.ssa_signature(%strAddress#0, %i#0, %padding#0, %length#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @C.char#1 = slithir.phi(@C.char#0, @C.char#4) {nodes = []}
+    slithir.br ^bb2
+  ^bb2 if:
+    %2 = slithir.add %padding, 2:uint256 : uint256
+    %3 = slithir.lt %i, %2 : bool
+    slithir.condition %3
+  ssa:
+    %2 = slithir.add %padding#0, 2:uint256 : uint256
+    %3 = slithir.lt %i#0, %2 : bool
+    slithir.cond_br %3, ^bb3, ^bb4
+  ^bb3 expression:
+    %ref.0 = slithir.index %strAddress[%i] {points_to = %strAddress} : none
+    %ref.1 = slithir.index @C.char[0:uint256] {points_to = @C.char} : none
+    %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char} : none
+  ssa:
+    %ref.0 = slithir.index %strAddress#0[%i#0] {points_to = %strAddress#0} : none
+    %ref.1 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#2} : none
+    @C.char#2 = slithir.phi(@C.char#1) {nodes = [^bb3]}
+    %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2} : none
+    slithir.br ^bb5(@C.char#2)
+  ^bb4 expression:
+    %4 = slithir.add 42:uint256, %i : uint256
+    %5 = slithir.sub %4, %length : uint256
+    %ref.2 = slithir.index %strAddress[%5] {points_to = %strAddress} : none
+    %ref.3 = slithir.index @C.char[0:uint256] {points_to = @C.char} : none
+    %ref.3 = slithir.assign %ref.2 {rtype = "bytes1", points_to = @C.char} : none
+  ssa:
+    %4 = slithir.add 42:uint256, %i#0 : uint256
+    %5 = slithir.sub %4, %length#0 : uint256
+    %ref.2 = slithir.index %strAddress#0[%5] {points_to = %strAddress#0} : none
+    %ref.3 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#3} : none
+    @C.char#3 = slithir.phi(@C.char#1) {nodes = [^bb4]}
+    %ref.3 = slithir.assign %ref.2 {rtype = "bytes1", points_to = @C.char#3} : none
+    slithir.br ^bb5(@C.char#3)
+  ^bb5(@C.char#4) end_if:
+  ssa:
+    slithir.exit
+  }
+  slithir.func external @d(%cond: bool, %x: bytes calldata) {
+    slithir.var %a: bytes1
+    slithir.ssa_signature(%cond#0, %x#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb2
+  ^bb2 if {decl = %a}:
+    slithir.condition %cond
+  ssa:
+    slithir.cond_br %cond#0, ^bb3, ^bb4
+  ^bb3 expression:
+    %ref.4 = slithir.index %x[1:uint256] {points_to = %x} : none
+    %a = slithir.assign %ref.4
+  ssa:
+    %ref.4 = slithir.index %x#0[1:uint256] {points_to = %x#0} : none
+    %a#1 = slithir.assign %ref.4
+    slithir.br ^bb5
+  ^bb4 expression:
+    %ref.5 = slithir.index %x[2:uint256] {points_to = %x} : none
+    %a = slithir.assign %ref.5
+  ssa:
+    %ref.5 = slithir.index %x#0[2:uint256] {points_to = %x#0} : none
+    %a#2 = slithir.assign %ref.5
+    slithir.br ^bb5
+  ^bb5 end_if:
+    slithir.exit
+  }
+  slithir.func public @e(%one: address, %two: address) {
+    slithir.var %x: uint256
+    slithir.ssa_signature(%one#0, %two#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb2
+  ^bb2 if {decl = %x}:
+    slithir.condition true:bool
+  ssa:
+    slithir.cond_br true:bool, ^bb6, ^bb10
+  ^bb5 end_if:
+    slithir.exit
+  ^bb6 if:
+    %6 = slithir.eq msg.sender, %two : bool
+    slithir.condition %6
+  ssa:
+    %6 = slithir.eq msg.sender, %two#0 : bool
+    slithir.cond_br %6, ^bb7, ^bb8
+  ^bb7 expression:
+    %7 = slithir.convert %one to Test : Test
+    %8 = slithir.call.external %7, "test"() {target = func @Test.test(), value = 1:uint256, gas = 2:uint256} : uint256
+    %x = slithir.assign %8
+  ssa:
+    %7 = slithir.convert %one#0 to Test : Test
+    %8 = slithir.call.external %7, "test"() {target = func @Test.test(), value = 1:uint256, gas = 2:uint256} : uint256
+    %x#1 = slithir.assign %8
+    slithir.br ^bb9
+  ^bb8 expression:
+    %9 = slithir.convert %one to Test : Test
+    %10 = slithir.call.external %9, "test"() {target = func @Test.test(), value = 2:uint256, gas = 2:uint256} : uint256
+    %x = slithir.assign %10
+  ssa:
+    %9 = slithir.convert %one#0 to Test : Test
+    %10 = slithir.call.external %9, "test"() {target = func @Test.test(), value = 2:uint256, gas = 2:uint256} : uint256
+    %x#2 = slithir.assign %10
+    slithir.br ^bb9
+  ^bb9 end_if:
+    slithir.br ^bb5
+  ^bb10 if:
+    %11 = slithir.eq msg.sender, %two : bool
+    slithir.condition %11
+  ssa:
+    %11 = slithir.eq msg.sender, %two#0 : bool
+    slithir.cond_br %11, ^bb11, ^bb12
+  ^bb11 expression:
+    %12 = slithir.convert %one to Test : Test
+    %13 = slithir.call.builtin "gasleft()"() : uint256
+    %14 = slithir.call.external %12, "test"() {target = func @Test.test(), value = 1:uint256, gas = %13} : uint256
+    %x = slithir.assign %14
+  ssa:
+    %12 = slithir.convert %one#0 to Test : Test
+    %13 = slithir.call.builtin "gasleft()"() : uint256
+    %14 = slithir.call.external %12, "test"() {target = func @Test.test(), value = 1:uint256, gas = %13} : uint256
+    %x#3 = slithir.assign %14
+    slithir.br ^bb13
+  ^bb12 expression:
+    %15 = slithir.convert %one to Test : Test
+    %16 = slithir.call.builtin "gasleft()"() : uint256
+    %17 = slithir.call.external %15, "test"() {target = func @Test.test(), value = 2:uint256, gas = %16} : uint256
+    %x = slithir.assign %17
+  ssa:
+    %15 = slithir.convert %one#0 to Test : Test
+    %16 = slithir.call.builtin "gasleft()"() : uint256
+    %17 = slithir.call.external %15, "test"() {target = func @Test.test(), value = 2:uint256, gas = %16} : uint256
+    %x#4 = slithir.assign %17
+    slithir.br ^bb13
+  ^bb13 end_if:
+    slithir.br ^bb5
+  }
+  slithir.func public @f(%one: address, %two: address) {
+    slithir.var %x: uint256
+    slithir.ssa_signature(%one#0, %two#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb2
+  ^bb2 if {decl = %x}:
+    slithir.condition true:bool
+  ssa:
+    slithir.cond_br true:bool, ^bb6, ^bb10
+  ^bb5 end_if:
+    slithir.exit
+  ^bb6 if:
+    %18 = slithir.eq 1:uint8, 1:uint8 : bool
+    slithir.condition %18
+  ssa:
+    %18 = slithir.eq 1:uint8, 1:uint8 : bool
+    slithir.cond_br %18, ^bb14, ^bb18
+  ^bb9 end_if:
+    slithir.br ^bb5
+  ^bb10 if:
+    %19 = slithir.eq msg.sender, %two : bool
+    slithir.condition %19
+  ssa:
+    %19 = slithir.eq msg.sender, %two#0 : bool
+    slithir.cond_br %19, ^bb11, ^bb12
+  ^bb11 expression:
+    %20 = slithir.convert %one to Test : Test
+    %21 = slithir.call.builtin "gasleft()"() : uint256
+    %22 = slithir.call.external %20, "test"() {target = func @Test.test(), value = 1:uint256, gas = %21} : uint256
+    %x = slithir.assign %22
+  ssa:
+    %20 = slithir.convert %one#0 to Test : Test
+    %21 = slithir.call.builtin "gasleft()"() : uint256
+    %22 = slithir.call.external %20, "test"() {target = func @Test.test(), value = 1:uint256, gas = %21} : uint256
+    %x#5 = slithir.assign %22
+    slithir.br ^bb13
+  ^bb12 expression:
+    %23 = slithir.convert %one to Test : Test
+    %24 = slithir.call.builtin "gasleft()"() : uint256
+    %25 = slithir.call.external %23, "test"() {target = func @Test.test(), value = 2:uint256, gas = %24} : uint256
+    %x = slithir.assign %25
+  ssa:
+    %23 = slithir.convert %one#0 to Test : Test
+    %24 = slithir.call.builtin "gasleft()"() : uint256
+    %25 = slithir.call.external %23, "test"() {target = func @Test.test(), value = 2:uint256, gas = %24} : uint256
+    %x#6 = slithir.assign %25
+    slithir.br ^bb13
+  ^bb13 end_if:
+    slithir.br ^bb5
+  ^bb14 if:
+    %26 = slithir.eq msg.sender, %two : bool
+    slithir.condition %26
+  ssa:
+    %26 = slithir.eq msg.sender, %two#0 : bool
+    slithir.cond_br %26, ^bb15, ^bb16
+  ^bb15 expression:
+    %27 = slithir.convert %one to Test : Test
+    %28 = slithir.call.external %27, "test"() {target = func @Test.test(), value = 1:uint256, gas = 1:uint256} : uint256
+    %x = slithir.assign %28
+  ssa:
+    %27 = slithir.convert %one#0 to Test : Test
+    %28 = slithir.call.external %27, "test"() {target = func @Test.test(), value = 1:uint256, gas = 1:uint256} : uint256
+    %x#1 = slithir.assign %28
+    slithir.br ^bb17
+  ^bb16 expression:
+    %29 = slithir.convert %one to Test : Test
+    %30 = slithir.call.external %29, "test"() {target = func @Test.test(), value = 2:uint256, gas = 1:uint256} : uint256
+    %x = slithir.assign %30
+  ssa:
+    %29 = slithir.convert %one#0 to Test : Test
+    %30 = slithir.call.external %29, "test"() {target = func @Test.test(), value = 2:uint256, gas = 1:uint256} : uint256
+    %x#2 = slithir.assign %30
+    slithir.br ^bb17
+  ^bb17 end_if:
+    slithir.br ^bb9
+  ^bb18 if:
+    %31 = slithir.eq msg.sender, %two : bool
+    slithir.condition %31
+  ssa:
+    %31 = slithir.eq msg.sender, %two#0 : bool
+    slithir.cond_br %31, ^bb19, ^bb20
+  ^bb19 expression:
+    %32 = slithir.convert %one to Test : Test
+    %33 = slithir.call.external %32, "test"() {target = func @Test.test(), value = 1:uint256, gas = 2:uint256} : uint256
+    %x = slithir.assign %33
+  ssa:
+    %32 = slithir.convert %one#0 to Test : Test
+    %33 = slithir.call.external %32, "test"() {target = func @Test.test(), value = 1:uint256, gas = 2:uint256} : uint256
+    %x#3 = slithir.assign %33
+    slithir.br ^bb21
+  ^bb20 expression:
+    %34 = slithir.convert %one to Test : Test
+    %35 = slithir.call.external %34, "test"() {target = func @Test.test(), value = 2:uint256, gas = 2:uint256} : uint256
+    %x = slithir.assign %35
+  ssa:
+    %34 = slithir.convert %one#0 to Test : Test
+    %35 = slithir.call.external %34, "test"() {target = func @Test.test(), value = 2:uint256, gas = 2:uint256} : uint256
+    %x#4 = slithir.assign %35
+    slithir.br ^bb21
+  ^bb21 end_if:
+    slithir.br ^bb9
+  }
+  slithir.func public @g(%one: address, %cond: bool, %a: uint256, %b: uint256) {
+    slithir.var %x: uint256 {from_tuple = 1}
+    slithir.ssa_signature(%one#0, %cond#0, %a#0, %b#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @C.myIntegers#1 = slithir.phi(@C.myIntegers#0, @C.myIntegers#1) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    slithir.br ^bb3
+  ^bb3 if:
+    slithir.condition %cond
+  ssa:
+    slithir.cond_br %cond#0, ^bb4, ^bb5
+  ^bb4 expression:
+    %36 = slithir.convert %one to Test : Test
+    %ref.17 = slithir.index @C.myIntegers[%a] {points_to = @C.myIntegers} : uint256
+    %tuple.0 = slithir.call.external %36, "testTuple"(%ref.17) {target = func @Test.testTuple(uint256)} : (uint256, uint256)
+    %x = slithir.unpack %tuple.0[1]
+  ssa:
+    %36 = slithir.convert %one#0 to Test : Test
+    %ref.17 = slithir.index @C.myIntegers#1[%a#0] {points_to = @C.myIntegers#1} : uint256
+    %tuple.0 = slithir.call.external %36, "testTuple"(%ref.17) {target = func @Test.testTuple(uint256)} : (uint256, uint256)
+    %x#1 = slithir.unpack %tuple.0[1]
+    slithir.br ^bb6
+  ^bb5 expression:
+    %37 = slithir.convert %one to Test : Test
+    %ref.19 = slithir.index @C.myIntegers[%b] {points_to = @C.myIntegers} : uint256
+    %tuple.1 = slithir.call.external %37, "testTuple"(%ref.19) {target = func @Test.testTuple(uint256)} : (uint256, uint256)
+    %x = slithir.unpack %tuple.1[1]
+  ssa:
+    %37 = slithir.convert %one#0 to Test : Test
+    %ref.19 = slithir.index @C.myIntegers#1[%b#0] {points_to = @C.myIntegers#1} : uint256
+    %tuple.1 = slithir.call.external %37, "testTuple"(%ref.19) {target = func @Test.testTuple(uint256)} : (uint256, uint256)
+    %x#2 = slithir.unpack %tuple.1[1]
+    slithir.br ^bb6
+  ^bb6 end_if:
+    slithir.exit
+  }
+  slithir.func public @h(%cond: bool) {
+    slithir.var %a: bytes memory
+    slithir.ssa_signature(%cond#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb2
+  ^bb2 if {decl = %a}:
+    slithir.condition %cond
+  ssa:
+    slithir.cond_br %cond#0, ^bb3, ^bb4
+  ^bb3 expression:
+    %39 = slithir.new_elementary bytes(1:uint256) : bytes
+    %a = slithir.assign %39
+  ssa:
+    %39 = slithir.new_elementary bytes(1:uint256) : bytes
+    %a#1 = slithir.assign %39
+    slithir.br ^bb5
+  ^bb4 expression:
+    %41 = slithir.new_elementary bytes(2:uint256) : bytes
+    %a = slithir.assign %41
+  ssa:
+    %41 = slithir.new_elementary bytes(2:uint256) : bytes
+    %a#2 = slithir.assign %41
+    slithir.br ^bb5
+  ^bb5 end_if:
+    slithir.exit
+  }
+}
+
+slithir.contract @D {
+  slithir.func internal @values(%n: uint256) -> (uint256, uint256) {
+    slithir.ssa_signature(%n#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 0:uint256, 1:uint256
+  ssa:
+    slithir.return 0:uint256, 1:uint256
+  }
+  slithir.func external @a(%n: uint256) {
+    slithir.var %a: uint256
+    slithir.ssa_signature(%n#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    slithir.br ^bb3
+  ^bb3 if:
+    %42 = slithir.gt %n, 0:uint256 : bool
+    slithir.condition %42
+  ssa:
+    %42 = slithir.gt %n#0, 0:uint256 : bool
+    slithir.cond_br %42, ^bb4, ^bb5
+  ^bb4 expression:
+    %tuple.2 = slithir.call @D.values(uint256)(1:uint256) : (uint256, uint256)
+    %a = slithir.unpack %tuple.2[0]
+  ssa:
+    %tuple.2 = slithir.call @D.values(uint256)(1:uint256) : (uint256, uint256)
+    %a#1 = slithir.unpack %tuple.2[0]
+    slithir.br ^bb6
+  ^bb5 expression:
+    %tuple.3 = slithir.call @D.values(uint256)(0:uint256) : (uint256, uint256)
+    %a = slithir.unpack %tuple.3[0]
+  ssa:
+    %tuple.3 = slithir.call @D.values(uint256)(0:uint256) : (uint256, uint256)
+    %a#2 = slithir.unpack %tuple.3[0]
+    slithir.br ^bb6
+  ^bb6 end_if:
+    slithir.exit
+  }
+}

@@ -72,7 +72,7 @@ def ssa_basic_properties(function: Function) -> None:
                     lvalue_assignments[name] = 1
 
         for ssa in n.irs_ssa:
-            if isinstance(ssa, OperationWithLValue) and not _is_store(ssa):
+            if isinstance(ssa, OperationWithLValue) and ssa.lvalue and not _is_store(ssa):
                 # 1
                 assert ssa.lvalue not in ssa_lvalues
                 ssa_lvalues.add(ssa.lvalue)
@@ -256,7 +256,8 @@ def phi_values_inserted(f: Function) -> None:
 def verify_properties_hold(slither: Slither) -> None:
     """Ensures that basic properties of SSA hold true"""
     for cu in slither.compilation_units:
-        for func in cu.functions_and_modifiers:
+        # Functions without a body have no SSA
+        for func in (f for f in cu.functions_and_modifiers if f.nodes):
             have_ssa_if_ir(func)
             phi_values_inserted(func)
             ssa_basic_properties(func)

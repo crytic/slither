@@ -1,0 +1,285 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+
+slithir.alias @Int = int256
+
+slithir.contract @OverloadedCallWithInlineArrayArgument {
+  slithir.func public @f(%a: uint8[2] memory) {
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @f(%a: uint8[3] memory) {
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @g() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call.external this, "f"([1:uint256, 2:uint256]) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
+  ssa:
+    slithir.call.external this, "f"([1:uint256, 2:uint256]) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
+    slithir.exit
+  }
+}
+
+slithir.library @AbiDecodeTupleTypesAreTypesL {
+  slithir.struct @S(%a: uint256)
+}
+
+slithir.contract @AbiDecodeTupleTypesAreTypesC {
+  slithir.func public @g(%d: bytes memory) -> (uint256) {
+    slithir.var %s: AbiDecodeTupleTypesAreTypesL.S memory {from_tuple = 0}
+    slithir.var %x: uint256 {from_tuple = 1}
+    slithir.var %y: uint256 {from_tuple = 0}
+    slithir.var %b: bool {from_tuple = 1}
+    slithir.ssa_signature(%d#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %x}:
+    slithir.br ^bb3
+  ^bb3 expression:
+    %ref.2 = slithir.member contract @AbiDecodeTupleTypesAreTypesL, "S":string {points_to = contract @AbiDecodeTupleTypesAreTypesL} : none
+    %tuple.0 = slithir.call.builtin "abi.decode()"(%d, [%ref.2, type uint256]) : none
+    %s = slithir.unpack %tuple.0[0]
+    %x = slithir.unpack %tuple.0[1]
+  ssa:
+    %ref.2 = slithir.member contract @AbiDecodeTupleTypesAreTypesL, "S":string {points_to = contract @AbiDecodeTupleTypesAreTypesL} : none
+    %tuple.0 = slithir.call.builtin "abi.decode()"(%d#0, [%ref.2, type uint256]) : none
+    %s#1 = slithir.unpack %tuple.0[0]
+    %x#1 = slithir.unpack %tuple.0[1]
+    slithir.br ^bb4
+  ^bb4 variable {decl = %y}:
+    slithir.br ^bb5
+  ^bb5 variable {decl = %b}:
+    slithir.br ^bb6
+  ^bb6 expression:
+    %tuple.1 = slithir.call.builtin "abi.decode()"(%d, [type uint256, type bool]) : (uint256, bool)
+    %y = slithir.unpack %tuple.1[0]
+    %b = slithir.unpack %tuple.1[1]
+  ssa:
+    %tuple.1 = slithir.call.builtin "abi.decode()"(%d#0, [type uint256, type bool]) : (uint256, bool)
+    %y#1 = slithir.unpack %tuple.1[0]
+    %b#1 = slithir.unpack %tuple.1[1]
+    slithir.br ^bb7
+  ^bb7 return:
+    %ref.4 = slithir.member %s, "a":string {points_to = %s} : uint256
+    %1 = slithir.add %ref.4, %x : uint256
+    %2 = slithir.add %1, %y : uint256
+    slithir.return %2
+  ssa:
+    %ref.4 = slithir.member %s#1, "a":string {points_to = %s#1} : uint256
+    %1 = slithir.add %ref.4, %x#1 : uint256
+    %2 = slithir.add %1, %y#1 : uint256
+    slithir.return %2
+  }
+}
+
+slithir.library @ReturnOfACallReturningNothingLib {
+  slithir.func internal @f(%r: Int) {
+    slithir.ssa_signature(%r#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @ReturnOfACallReturningNothingT {
+  slithir.func internal @g() {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @using_for_call(%b: Int) {
+    slithir.ssa_signature(%b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b) {nargs = 0, target = func @ReturnOfACallReturningNothingLib.f(Int)}
+    slithir.return
+  ssa:
+    slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b#0) {nargs = 0, target = func @ReturnOfACallReturningNothingLib.f(Int)}
+    slithir.return
+  }
+  slithir.func public @library_call(%b: Int) {
+    slithir.ssa_signature(%b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b) {target = func @ReturnOfACallReturningNothingLib.f(Int)}
+    slithir.return
+  ssa:
+    slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b#0) {target = func @ReturnOfACallReturningNothingLib.f(Int)}
+    slithir.return
+  }
+  slithir.func public @internal_call() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.call @ReturnOfACallReturningNothingT.g()()
+    slithir.return
+  ssa:
+    slithir.call @ReturnOfACallReturningNothingT.g()()
+    slithir.return
+  }
+}
+
+slithir.contract @AssignmentEvaluatesRightHandSideFirst {
+  slithir.state @m : mapping<uint256, uint256> {visibility = internal}
+  slithir.state @arr : uint256[4] {visibility = internal}
+  slithir.state @t : uint256 {visibility = internal}
+  slithir.func internal @l() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.t#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %6 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
+    %7 = slithir.add %6, 1:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t = slithir.assign %7 {rtype = "uint256"}
+  ssa:
+    %6 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t#1, 10:uint256 : uint256
+    %7 = slithir.add %6, 1:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t#2 = slithir.assign %7 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return 1:uint256
+  ssa:
+    slithir.return 1:uint256
+  }
+  slithir.func internal @r() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.t#3 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %8 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
+    %9 = slithir.add %8, 2:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t = slithir.assign %9 {rtype = "uint256"}
+  ssa:
+    %8 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t#3, 10:uint256 : uint256
+    %9 = slithir.add %8, 2:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t#4 = slithir.assign %9 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return 2:uint256
+  ssa:
+    slithir.return 2:uint256
+  }
+  slithir.func internal @k() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.t#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %10 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
+    %11 = slithir.add %10, 3:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t = slithir.assign %11 {rtype = "uint256"}
+  ssa:
+    %10 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t#5, 10:uint256 : uint256
+    %11 = slithir.add %10, 3:uint256 : uint256
+    @AssignmentEvaluatesRightHandSideFirst.t#6 = slithir.assign %11 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return 3:uint256
+  ssa:
+    slithir.return 3:uint256
+  }
+  slithir.func external @assign() {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.m#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %12 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    %13 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%13] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.7 = slithir.assign %12 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+  ssa:
+    %12 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#2 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.m#1) {nodes = [^bb1], callee = 0, base = @AssignmentEvaluatesRightHandSideFirst.m#1}
+    %13 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#3 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.m#2) {nodes = [^bb1], callee = 2, base = @AssignmentEvaluatesRightHandSideFirst.m#2}
+    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#3[%13] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#4} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#4 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#3) {nodes = [^bb1]}
+    %ref.7 = slithir.assign %12 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m#4} : uint256
+    slithir.exit
+  }
+  slithir.func external @compound() {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.m#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %14 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    %15 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%15] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.8 = slithir.add %ref.8, %14 {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+  ssa:
+    %14 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#6 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.m#5) {nodes = [^bb1], callee = 0, base = @AssignmentEvaluatesRightHandSideFirst.m#5}
+    %15 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#7 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.m#6) {nodes = [^bb1], callee = 2, base = @AssignmentEvaluatesRightHandSideFirst.m#6}
+    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#7[%15] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#8} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.m#8 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#7) {nodes = [^bb1]}
+    %ref.8 = slithir.add %ref.8, %14 {points_to = @AssignmentEvaluatesRightHandSideFirst.m#8} : uint256
+    slithir.exit
+  }
+  slithir.func external @tuple() {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.arr#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %16 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    %17 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%17] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %18 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
+    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.9 = slithir.assign %16 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.10 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+  ssa:
+    %16 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#2 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#1) {nodes = [^bb1], callee = 0, base = @AssignmentEvaluatesRightHandSideFirst.arr#1}
+    %17 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#3 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#2) {nodes = [^bb1], callee = 2, base = @AssignmentEvaluatesRightHandSideFirst.arr#2}
+    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#3[%17] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
+    %18 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#4 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#3) {nodes = [^bb1], callee = 5, base = @AssignmentEvaluatesRightHandSideFirst.arr#3}
+    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#4[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#4) {nodes = [^bb1]}
+    %ref.9 = slithir.assign %16 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#6 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#5) {nodes = [^bb1]}
+    %ref.10 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
+    slithir.exit
+  }
+  slithir.func external @nested() {
+  ^bb0 entry_point:
+  ssa:
+    @AssignmentEvaluatesRightHandSideFirst.arr#7 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %19 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    %20 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
+    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%20] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.11 = slithir.assign %19 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %21 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    %ref.12 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.12 = slithir.assign %ref.11 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+  ssa:
+    %19 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#8 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#7) {nodes = [^bb1], callee = 0, base = @AssignmentEvaluatesRightHandSideFirst.arr#7}
+    %20 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#9 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#8) {nodes = [^bb1], callee = 2, base = @AssignmentEvaluatesRightHandSideFirst.arr#8}
+    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#9[%20] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#10} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#10 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#9) {nodes = [^bb1]}
+    %ref.11 = slithir.assign %19 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#10} : uint256
+    %21 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#11 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#10) {nodes = [^bb1], callee = 7, base = @AssignmentEvaluatesRightHandSideFirst.arr#10}
+    %ref.12 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#11[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#12} : uint256
+    @AssignmentEvaluatesRightHandSideFirst.arr#12 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#11) {nodes = [^bb1]}
+    %ref.12 = slithir.assign %ref.11 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#12} : uint256
+    slithir.exit
+  }
+}

@@ -114,3 +114,26 @@ contract StoragePointerRefersToThroughLoop {
         }
     }
 }
+
+// test_store_merges_the_version_left_by_a_call_in_the_index: In s.arr[g()] = 1, the store updates the version of s that g() left
+contract StoreMergesTheVersionLeftByACallInTheIndex {
+    struct S { uint x; uint[] arr; }
+    S s;
+    function g() internal returns (uint) { s.x = 2; return 0; }
+    function f() public returns (uint) {
+        s.arr[g()] = 1;
+        return s.x;
+    }
+}
+
+// test_delete_through_storage_pointer_updates_the_pointed_state: delete p.arr keeps what p points to, and versions the state p points to
+contract DeleteThroughStoragePointerUpdatesThePointedState {
+    struct S { uint x; uint[] arr; }
+    S a;
+    function f(uint v) public returns (uint) {
+        S storage p = a;
+        delete p.arr;
+        p.x = v;
+        return a.x;
+    }
+}

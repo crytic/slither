@@ -3,8 +3,8 @@
 
 from slither.core.solidity_types import ElementaryType
 from slither.slithir.operations import (
-    Phi,
     InternalCall,
+    Phi,
 )
 from slither.slithir.variables import (
     Constant,

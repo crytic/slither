@@ -1,0 +1,91 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+
+slithir.interface @I {
+  slithir.func external @testFunction(%a: uint256) attributes {unimplemented}
+}
+
+slithir.contract @A {
+  slithir.func public @testFunction() {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @Test {
+  slithir.struct @St(%a: uint256)
+  slithir.event @TestEvent()
+  slithir.error @TestError()
+  slithir.func public @testFunction(%a: uint256) {
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @testFunctionStructure(%s: Test.St memory) {
+    slithir.ssa_signature(%s#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @returnEvent() -> (bytes32) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %0 = slithir.assign "0x24ec1d3ff24c2f6ff210738839dbc339cd45a5294d85c79361016243157aae7b":bytes32 : bytes32
+    slithir.return %0
+  ssa:
+    %0 = slithir.assign "0x24ec1d3ff24c2f6ff210738839dbc339cd45a5294d85c79361016243157aae7b":bytes32 : bytes32
+    slithir.return %0
+  }
+  slithir.func public @returnError() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.assign "0x0d5e7082":bytes4 : bytes4
+    slithir.return %1
+  ssa:
+    %1 = slithir.assign "0x0d5e7082":bytes4 : bytes4
+    slithir.return %1
+  }
+  slithir.func public @returnFunctionFromContract() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %2 = slithir.assign "0x350c530b":bytes4 : bytes4
+    slithir.return %2
+  ssa:
+    %2 = slithir.assign "0x350c530b":bytes4 : bytes4
+    slithir.return %2
+  }
+  slithir.func public @returnFunction() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %3 = slithir.assign "0x350c530b":bytes4 : bytes4
+    slithir.return %3
+  ssa:
+    %3 = slithir.assign "0x350c530b":bytes4 : bytes4
+    slithir.return %3
+  }
+  slithir.func public @returnFunctionWithStructure() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.assign "0x5548ce9d":bytes4 : bytes4
+    slithir.return %4
+  ssa:
+    %4 = slithir.assign "0x5548ce9d":bytes4 : bytes4
+    slithir.return %4
+  }
+  slithir.func public @returnFunctionThroughLocaLVar() -> (bytes4) {
+    slithir.var %a: A
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    slithir.br ^bb2
+  ^bb2 return:
+    %5 = slithir.assign "0xe16b4a9b":bytes4 : bytes4
+    slithir.return %5
+  ssa:
+    %5 = slithir.assign "0xe16b4a9b":bytes4 : bytes4
+    slithir.return %5
+  }
+}

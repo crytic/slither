@@ -30,6 +30,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.variables import Constant
 
+
 VyperSource = Callable[[str], AbstractContextManager[Slither]]
 
 
