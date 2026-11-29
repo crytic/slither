@@ -1,0 +1,195 @@
+"""
+slither binds every name to the declaration solc references, and resolves the calls of the
+using-for issues whose root cause was name resolution.
+
+The binding check walks the expressions of every function analyzed in the contract declaring it
+(where virtual dispatch does not apply), and compares the declaration each Identifier denotes with
+solc's referencedDeclaration, through their source locations.
+"""
+
+import shutil
+from pathlib import Path
+
+import pytest
+from crytic_compile import CryticCompile
+from crytic_compile.platform.solc_standard_json import SolcStandardJson
+
+from slither import Slither
+from slither.core.declarations import Contract, Function
+from slither.core.expressions.expression import Expression
+from slither.core.expressions.identifier import Identifier
+from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
+from slither.slithir.operations import InternalCall, LibraryCall
+from slither.visitors.expression.expression import ExpressionVisitor
+from tests.unit.solc_parsing.resolution.solc_oracle import split_sources
+
+TEST_DATA = Path(__file__).resolve().parent / "test_data"
+ISSUES = TEST_DATA / "issues"
+
+Location = tuple[int, int, str]
+
+
+class _Identifiers(ExpressionVisitor):
+    def __init__(self, expression: Expression) -> None:
+        self.found: list[Identifier] = []
+        super().__init__(expression)
+
+    def _post_identifier(self, expression: Identifier) -> None:
+        self.found.append(expression)
+
+
+def _location(src: str, files: dict[int, str]) -> Location:
+    start, length, index = (int(part) for part in src.split(":"))
+    return start, length, files[index]
+
+
+def _solc_references(crytic_compile: CryticCompile) -> dict[Location, Location]:
+    """The location of each solc reference, to the location of the declaration it denotes"""
+    nodes: dict[int, str] = {}
+    references: list[tuple[str, int]] = []
+    files: dict[int, str] = {}
+    for unit in crytic_compile.compilation_units.values():
+        for source_unit in unit.source_units.values():
+            files[int(source_unit.ast["src"].split(":")[2])] = source_unit.filename.absolute
+            stack = [source_unit.ast]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, list):
+                    stack.extend(node)
+                    continue
+                if not isinstance(node, dict):
+                    continue
+                if "id" in node and "src" in node:
+                    nodes[node["id"]] = node["src"]
+                if node.get("nodeType") == "Identifier" and node.get("referencedDeclaration"):
+                    references.append((node["src"], node["referencedDeclaration"]))
+                stack.extend(node.values())
+    return {
+        _location(src, files): _location(nodes[ref], files)
+        for src, ref in references
+        if ref in nodes
+    }
+
+
+def _contains(outer: Location, inner: Location) -> bool:
+    return (
+        outer[2] == inner[2] and outer[0] <= inner[0] and inner[0] + inner[1] <= outer[0] + outer[1]
+    )
+
+
+def _slither_bindings(slither: Slither) -> dict[Location, Location]:
+    bindings = {}
+    functions = [f for c in slither.contracts for f in c.functions_and_modifiers_declared]
+    functions += [f for unit in slither.compilation_units for f in unit.functions_top_level]
+    for function in functions:
+        for node in function.nodes:
+            if node.expression is None:
+                continue
+            for identifier in _Identifiers(node.expression).found:
+                declaration = identifier.value.source_mapping
+                if declaration is None or identifier.source_mapping is None:
+                    continue
+                use = identifier.source_mapping
+                bindings[(use.start, use.length, use.filename.absolute)] = (
+                    declaration.start,
+                    declaration.length,
+                    declaration.filename.absolute,
+                )
+    return bindings
+
+
+def _slither(paths: list[Path], solc: str) -> Slither:
+    standard_json = SolcStandardJson()
+    for path in paths:
+        standard_json.add_source_file(path.as_posix())
+    return Slither(CryticCompile(standard_json, solc=solc), disallow_partial=True)
+
+
+CASES = sorted((TEST_DATA / "cases").glob("*.sol")) + sorted(ISSUES.iterdir())
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c.name for c in CASES])
+def test_identifiers_bind_to_solc_declarations(
+    case: Path, solc_binary_path, tmp_path, monkeypatch
+) -> None:
+    # solc only reads the files of its working directory
+    monkeypatch.chdir(tmp_path)
+    if case.is_dir():
+        shutil.copytree(case, tmp_path, dirs_exist_ok=True)
+        paths = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*.sol"))
+    else:
+        paths = []
+        for name, content in split_sources(case.read_text()).items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            paths.append(Path(name))
+    version = "0.8.24" if case.name == "pr3166" else "0.8.33"
+    slither = _slither(paths, solc_binary_path(version))
+    expected = _solc_references(slither.crytic_compile)
+    bound = _slither_bindings(slither)
+    assert bound
+    # slither locates a local variable at its declaration statement, which contains the
+    # declaration solc locates
+    wrong = {
+        use: (bound[use], expected[use])
+        for use in bound
+        if use in expected and not _contains(bound[use], expected[use])
+    }
+    assert wrong == {}
+
+
+def _calls(function: Function, kind: type) -> list:
+    return [ir for node in function.nodes for ir in node.irs if isinstance(ir, kind)]
+
+
+def test_bases_bind_by_id_2757(solc_binary_path) -> None:
+    """A base named like a library imported elsewhere is the interface the file imports
+    (crytic/slither#2757: the analysis looped forever)"""
+    slither = _slither(sorted((ISSUES / "i2757").glob("*.sol")), solc_binary_path("0.8.33"))
+    vault = slither.get_contract_from_name("Vault")[0]
+    assert [(b.name, b.contract_kind) for b in vault.inheritance] == [("Errors", "interface")]
+    function = vault.get_function_from_signature("f(uint256)")
+    assert function is not None
+    calls = _calls(function, LibraryCall)
+    assert [(c.destination.name, c.function.name) for c in calls] == [("Helper", "h")]
+
+
+def test_alias_does_not_collapse_to_local_name_3163(solc_binary_path) -> None:
+    """ErrorsLib.NotOwner is the error of the imported library, not of the local library named
+    Errors (crytic/slither#3163: withdraw lost its IR, hiding a reentrancy)"""
+    slither = _slither(sorted((ISSUES / "i3163").glob("*.sol")), solc_binary_path("0.8.33"))
+    vault = slither.get_contract_from_name("Vault")[0]
+    withdraw = vault.get_function_from_signature("withdraw()")
+    assert withdraw is not None
+    assert [v.name for v in withdraw.state_variables_written] == ["balances"]
+    slither.register_detector(ReentrancyEth)
+    assert sum(len(results) for results in slither.run_detectors()) == 1
+
+
+def test_global_using_for_by_declaration_3166(solc_binary_path) -> None:
+    """Two files declare the same struct, value type and global using-for: each call uses the
+    library attached to its own type (crytic/slither PR #3166)"""
+    slither = _slither([ISSUES / "pr3166" / "All.sol"], solc_binary_path("0.8.24"))
+    contracts = [c for c in slither.contracts if c.name == "C"]
+    assert len(contracts) == 2
+    for contract in contracts:
+        directory = Path(contract.source_mapping.filename.absolute).parent
+        function = contract.get_function_from_signature("f((uint256))")
+        assert function is not None
+        calls = _calls(function, LibraryCall) + _calls(function, InternalCall)
+        libraries = {Path(c.function.source_mapping.filename.absolute).parent for c in calls}
+        assert len(calls) == 2
+        assert libraries == {directory}
+
+
+def test_using_for_merges_bases_3082(solc_binary_path) -> None:
+    """Inherited bodies use the using-for of the contract declaring them (crytic/slither#3082)"""
+    slither = _slither([ISSUES / "i3082" / "D.sol"], solc_binary_path("0.8.33"))
+    derived = slither.get_contract_from_name("Derived")[0]
+    for signature, library in (("callPing(uint256)", "LibA"), ("callPong(uint256)", "LibB")):
+        function = derived.get_function_from_signature(signature)
+        assert function is not None
+        calls = _calls(function, LibraryCall)
+        assert [c.destination.name for c in calls] == [library]
+        assert isinstance(calls[0].destination, Contract)
