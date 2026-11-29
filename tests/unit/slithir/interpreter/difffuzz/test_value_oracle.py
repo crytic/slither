@@ -25,7 +25,7 @@ def _violations(reports: list[OracleReport]) -> str:
 
 
 @pytest.mark.parametrize("version", ["0.8.28", "0.6.12"])
-@pytest.mark.parametrize("seed", range(SEEDS))
+@pytest.mark.parametrize("seed", range(1, SEEDS + 1))
 def test_generated_programs_are_covered(seed: int, version: str, solc_binary_path) -> None:
     solc_binary_path(version)
     source = generated_program(seed, version, OPTIONS)
