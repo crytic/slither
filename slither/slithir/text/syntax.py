@@ -214,6 +214,8 @@ class OperationSyntax:
     no_callee: bool = False
     # Types of the IR variables among PHI operands, by position
     operand_types: dict[int, "TypeSyntax"] = field(default_factory=dict)
+    # What the references among PHI operands point to, by position
+    operand_points_to: dict[int, "Operand"] = field(default_factory=dict)
 
 
 # endregion
@@ -283,6 +285,8 @@ class FunctionSyntax:
     ssa_parameters: list[VariableRef] | None = None
     ssa_returns: list[VariableRef] | None = None
     entry: int | None = None
+    # Without an entry attribute, the first block is the entry
+    explicit_entry: bool = False
     nodes: list[NodeSyntax] = field(default_factory=list)
 
 

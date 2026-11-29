@@ -3,8 +3,8 @@
 from pathlib import Path
 
 from slither.core.solidity_types.elementary_type import ElementaryType
-from slither.detectors.naming_convention.naming_convention import NamingConvention
 from slither.detectors.functions.external_function import ExternalFunction
+from slither.detectors.naming_convention.naming_convention import NamingConvention
 from slither.formatters.functions.external_function import custom_format
 from slither.formatters.naming_convention.naming_convention import (
     custom_format as naming_convention_format,
@@ -12,6 +12,7 @@ from slither.formatters.naming_convention.naming_convention import (
 from slither.slithir.operations import InternalCall
 from slither.slithir.variables.constant import Constant
 from slither.visitors.expression.constants_folding import ConstantFolding
+
 
 EXTERNAL_FUNCTION_SOURCE = """
 pragma solidity 0.5.16;

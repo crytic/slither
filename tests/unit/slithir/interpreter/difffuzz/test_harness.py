@@ -8,6 +8,7 @@ import pytest
 from slither.slithir.interpreter.difffuzz import fuzz
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
 
+
 pytest.importorskip("pyrevm")
 
 PROGRAM = """// SPDX-License-Identifier: UNLICENSED

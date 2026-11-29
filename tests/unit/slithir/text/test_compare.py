@@ -4,11 +4,11 @@ import pytest
 
 from slither.slithir.text import build_compilation_unit, compare_compilation_units
 
-UNIT = """slithir 1
-compiler vyper "0.4.3"
 
-contract C {
-    state x: TYPE internal
+UNIT = """slithir.module {version = 1, language = vyper, compiler = "0.4.3"}
+
+slithir.contract @C {
+  slithir.state @x : TYPE {visibility = internal}
 }
 """
 
@@ -17,7 +17,7 @@ contract C {
     "left, right",
     [
         ("uint256[max 3]", "uint256[max 4]"),
-        ("mapping(uint256 => uint256[max 3])", "mapping(uint256 => uint256[max 4])"),
+        ("mapping<uint256, uint256[max 3]>", "mapping<uint256, uint256[max 4]>"),
         ("function() external", "function()"),
     ],
 )

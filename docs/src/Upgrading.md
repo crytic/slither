@@ -98,8 +98,8 @@ against Slither may need updates.
 ## New features
 
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
-- The `slithir-text` printer and `.slithir` targets
-  (see [SlithIR text format](./api/SlithIR-text.md)).
+- The `slithir` and `slithir-ssa` printers write the MLIR-like
+  [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
   and `@nonreentrant` as a lock.
 - A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and

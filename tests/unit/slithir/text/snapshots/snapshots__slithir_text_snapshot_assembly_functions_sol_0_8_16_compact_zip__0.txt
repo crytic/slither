@@ -1,81 +1,101 @@
-slithir 1
-compiler solidity "0.8.16"
+slithir.module {version = 1, language = solidity, compiler = "0.8.16"}
 
-contract A {
-    function foo() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 ASSEMBLY unchecked yul -> 2
-        node 2 EXPRESSION unchecked yul -> 3
-            INTERNAL_CALL A.foo.asm_0.g()() type_call ""
-        node 3 ENDASSEMBLY
-    }
-    function f() private kind none language yul scope("foo", "asm_0") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.f.z()() type_call ""
-    }
-    function z() private kind none language yul scope("foo", "asm_0", "f") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.f.z.x()() type_call ""
-    }
-    function x() private kind none language yul scope("foo", "asm_0", "f", "z") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.g()() type_call ""
-    }
-    function w() private kind none language yul scope("foo", "asm_0") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.w.b()() type_call ""
-    }
-    function a() private kind none language yul scope("foo", "asm_0", "w") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead
-    }
-    function b() private kind none language yul scope("foo", "asm_0", "w") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.w.a()() type_call ""
-    }
-    function g() private kind none language yul scope("foo", "asm_0") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL A.foo.asm_0.f()() type_call ""
-    }
+slithir.contract @A {
+  slithir.func public @foo() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.g()()
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.exit
+  }
+  slithir.func private @f() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.f.z()()
+    slithir.exit
+  }
+  slithir.func private @z() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "f"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.f.z.x()()
+    slithir.exit
+  }
+  slithir.func private @x() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "f", "z"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.g()()
+    slithir.exit
+  }
+  slithir.func private @w() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.w.b()()
+    slithir.exit
+  }
+  slithir.func private @a() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "w"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.exit
+  }
+  slithir.func private @b() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "w"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.w.a()()
+    slithir.exit
+  }
+  slithir.func private @g() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @A.foo.asm_0.f()()
+    slithir.exit
+  }
 }
 
-contract B {
-    function test(%a: int256 memory) internal {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 ASSEMBLY unchecked yul -> 2
-        node 2 ENDASSEMBLY
-    }
-    function a() private kind none language yul scope("test", "asm_0") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead
-    }
-    function b() private kind none language yul scope("test", "asm_0") {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 EXPRESSION unchecked yul dead
-            INTERNAL_CALL B.test.asm_0.a()() type_call ""
-    }
+slithir.contract @B {
+  slithir.func internal @test(%a: int256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 end_assembly:
+    slithir.exit
+  }
+  slithir.func private @a() attributes {kind = none, language = yul, scope = ["test", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.exit
+  }
+  slithir.func private @b() attributes {kind = none, language = yul, scope = ["test", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul, dead}:
+    slithir.call @B.test.asm_0.a()()
+    slithir.exit
+  }
 }

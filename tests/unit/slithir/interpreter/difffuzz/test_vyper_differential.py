@@ -9,6 +9,7 @@ import pytest
 
 from slither.slithir.interpreter.difffuzz.fuzz import run_generated_vyper
 
+
 pytest.importorskip("pyrevm")
 
 SEEDS = int(os.environ.get("SLITHIR_VYPER_FUZZ_SEEDS", "4"))

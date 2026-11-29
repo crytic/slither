@@ -1,7 +1,8 @@
 from pathlib import Path
 
 from slither import Slither
-from slither.printers.guidance.echidna import _extract_constants, ConstantValue
+from slither.printers.guidance.echidna import ConstantValue, _extract_constants
+
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
