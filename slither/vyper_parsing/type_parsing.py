@@ -32,6 +32,7 @@ from slither.vyper_parsing.ast.types import (
     Subscript,
     Tuple,
     VyType,
+    vy_type_from_json,
 )
 
 if TYPE_CHECKING:
@@ -169,6 +170,29 @@ def _tuple_type(elements: list[Type], module: ContractVyper) -> UserDefinedType:
         structure.name += f"_{index}"
     structure.canonical_name = f"{contract.name}.{structure.name}"
     return UserDefinedType(structure)
+
+
+def tuple_member_types(vy_type: VyType, module: ContractVyper) -> list[Type] | None:
+    """The types of the components of a tuple type inferred by the compiler."""
+    members = vy_type.data.get("member_types")
+    if vy_type.typeclass != "tuple" or not isinstance(members, list):
+        return None
+    types: list[Type] = []
+    for member in members:
+        member_type = vy_type_from_json(member)
+        nested = tuple_member_types(member_type, module)
+        converted = (
+            _tuple_type(nested, module) if nested is not None else type_from_vy(member_type, module)
+        )
+        if converted is None:
+            return None
+        types.append(converted)
+    return types
+
+
+def tuple_value_type(member_types: list[Type], module: ContractVyper) -> UserDefinedType:
+    """The type of a variable holding a tuple (see _tuple_type)."""
+    return _tuple_type(member_types, module)
 
 
 def is_tuple_structure(declaration: object) -> TypeGuard[Structure]:

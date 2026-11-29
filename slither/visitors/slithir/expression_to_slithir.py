@@ -417,11 +417,15 @@ class ExpressionToSlithIR(ExpressionVisitor):
         left, right = self._component_pairs(left, right, expression)
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
-        if not expression.type or return_type is None or return_type == "":
+        # Vyper's tuple assignments are untyped: each component has the type of its target
+        untyped = return_type is None or return_type == ""
+        typed_by_target = self._copies_operands and untyped
+        if not expression.type or (untyped and not typed_by_target):
             return
         for target, value in zip(left, right, strict=True):
             if target is not None:
-                operation = convert_assignment(target, value, expression.type, return_type)
+                component_type = target.type if typed_by_target else return_type
+                operation = convert_assignment(target, value, expression.type, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
 
