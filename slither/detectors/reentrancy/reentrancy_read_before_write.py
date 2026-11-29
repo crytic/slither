@@ -30,8 +30,7 @@ it (the function itself, or another one in cross-function reentrancy). Internal 
 library calls and modifiers are followed. An entry point that cannot complete while the
 function holds a lock (a mutex, OpenZeppelin's ReentrancyGuard, a transient or assembly
 lock) is not a reentrancy target; locks are found by analysis, not by name. A slot read
-before and after the call to compute a payment, while a reentrant call can write it, is
-reported too. Not reported: writes made only when the call failed, a balance only checked
+before and after the call to compute a payment is reported by `reentrancy-eth`. Not reported: writes made only when the call failed, a balance only checked
 to be large enough before the call and decreased with checked arithmetic after it, and
 reentrant calls that only add to the balance."""
     # endregion wiki_description

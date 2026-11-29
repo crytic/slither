@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from slither import Slither
-from slither.analyses.access_path import ParamRoot, param_path
-from slither.analyses.storage_pointer.storage_pointer import (
+from slither.analyses.access_path import Field, ParamRoot, param_path
+from slither.analyses.storage_pointer import (
     call_site_state_reads,
     call_site_state_writes,
     storage_pointer_result,
@@ -93,7 +93,8 @@ def test_summaries(libraries: Slither) -> None:
     set_a_function = _function(library, "setA(L.S,uint256)")
     set_a = storage_pointer_result(set_a_function)
     assert set_a is not None
-    assert set_a.summary.writes == frozenset({param_path(set_a_function, 0)})
+    # Field-sensitive: setA writes s.a, not the whole struct
+    assert set_a.summary.writes == frozenset({param_path(set_a_function, 0).extend(Field("a"))})
     assert set_a.summary.write_dependencies == {ParamRoot(set_a_function, 0): frozenset({1})}
 
     pick_function = _function(library, "pick(L.S,L.S,bool)")

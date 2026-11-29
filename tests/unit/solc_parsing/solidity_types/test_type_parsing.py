@@ -6,6 +6,7 @@ from contextlib import AbstractContextManager
 from slither import Slither
 from slither.core.solidity_types import FunctionType
 from slither.core.variables.variable import Variable
+from slither.solc_parsing.solidity_types.type_parsing import split_array_suffixes
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
@@ -68,3 +69,30 @@ def test_nested_array_length_in_top_level_function(
     with slither_from_solidity_source(TOP_LEVEL_ARRAYS, "0.8.30") as slither:
         f = slither.compilation_units[0].functions_top_level[0]
         assert [str(v.type) for v in f.local_variables] == ["uint256[2][3]"]
+
+
+def test_array_suffixes_of_type_strings() -> None:
+    """The lengths of a type string, innermost first; not the number of brackets"""
+    assert split_array_suffixes("uint8[3]") == ("uint8", [3])
+    assert split_array_suffixes("uint8[2][]") == ("uint8", [2, None])
+    assert split_array_suffixes("C.S[][4]") == ("C.S", [None, 4])
+    assert split_array_suffixes("bytes32") == ("bytes32", [])
+
+
+VAR_ARRAY = """
+contract C {
+    function f() public pure returns (uint8) {
+        var a = [uint8(1), 2, 3];
+        return a[2];
+    }
+}
+"""
+
+
+def test_var_array_takes_the_length_of_its_type(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """`var` takes the type solc prints, "uint8[3] memory", an array of 3 elements"""
+    with slither_from_solidity_source(VAR_ARRAY, "0.4.24") as slither:
+        f = slither.get_contract_from_name("C")[0].functions[0]
+        assert [str(v.type) for v in f.local_variables] == ["uint8[3]"]

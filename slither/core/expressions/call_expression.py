@@ -1,6 +1,9 @@
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from slither.core.expressions.expression import Expression
+
+if TYPE_CHECKING:
+    from slither.core.declarations.function import Function
 
 
 class CallExpression(Expression):
@@ -36,6 +39,10 @@ class CallExpression(Expression):
         self._gas: Expression | None = None
         self._value: Expression | None = None
         self._salt: Expression | None = None
+        # See calls_function_value, attached_function and declared_names
+        self.calls_function_value = False
+        self.attached_function: Function | None = None
+        self.declared_names: list[str] | None = None
         # Options of Vyper's external calls: no check that the callee has code, and the value of
         # a call that returns no data
         self.skip_contract_check = False
@@ -50,6 +57,19 @@ class CallExpression(Expression):
         For calls without named fields, None.
         """
         return self._names
+
+    # calls_function_value: the call is an internal call through a function value computed by
+    # the callee expression, as in `f()(x)` or `s.fp(x)`.
+    #
+    # attached_function: the function attached with `using for` that `r().f(x)` calls, with `r()`
+    # as its first argument.
+    #
+    # solc's legacy code generator evaluates the arguments before such callees when the call is
+    # internal (see slither/visitors/slithir/evaluation_order.py).
+    #
+    # declared_names: for a call with named arguments, the parameter names in declaration order
+    # (None when unknown). solc's legacy code generator evaluates named arguments in this order,
+    # via-IR in the order of the call.
 
     @property
     def call_value(self) -> Expression | None:

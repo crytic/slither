@@ -100,8 +100,11 @@ def _modifier_call(
     node = ir.node
     rest = node.sons[0] if node.sons else None
 
+    entry = interp.body_entry(frame)
+
     def run_body() -> None:
         frame.stopped = False
+        interp.restart_body(frame, entry)
         if frame.ssa:
             # The state versions after the modifier call (PhiCallback) start the body
             position = next(i for i, op in enumerate(node.irs_ssa) if op is ir)

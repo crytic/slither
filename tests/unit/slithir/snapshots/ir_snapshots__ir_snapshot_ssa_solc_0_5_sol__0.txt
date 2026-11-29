@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.5.0", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.5.0", via_ir = false, ssa}
 
 slithir.contract @ShadowLocal {
   slithir.func internal @shadowing_local() {

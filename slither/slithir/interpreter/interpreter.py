@@ -69,6 +69,7 @@ from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
 from slither.slithir.variables.state_variable import StateIRVariable
+from slither.slithir.variables.temporary import TemporaryVariable
 
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
@@ -101,6 +102,8 @@ class Interpreter:
         self.block = block or BlockEnv()
         self.world = World()
         self.vyper = compilation_unit.is_vyper
+        # Constructors and modifiers follow solc's pipeline (see construct and restart_body)
+        self.legacy = compilation_unit.legacy_codegen
         # Vyper checks arithmetic and shifts like Solidity >= 0.8 (but reverts without data)
         self.version = (
             VYPER_SEMANTICS if self.vyper else parse_version(compilation_unit.solc_version)
@@ -371,6 +374,37 @@ class Interpreter:
             frame.variables[ret] = self.initial_local(ret)
         return frame
 
+    def body_entry(self, frame: Frame) -> dict[object, Value]:
+        """The parameters and return variables when a modifier is entered, its arguments
+        evaluated (they may assign both): via-IR starts each run of `_` from them."""
+        function = frame.function
+        return {
+            var: frame.variables[var]
+            for var in [*function.parameters, *function.returns]
+            if var in frame.variables
+        }
+
+    def restart_body(self, frame: Frame, entry: dict[object, Value]) -> None:
+        """Before each run of the rest of a function from a modifier's placeholder `_`.
+
+        via-IR implements each modifier as a function that passes the parameters and return
+        variables it was entered with (`entry`) to every run of `_`, and returns the values of
+        the last run. The legacy code generator runs the body on one set of parameters and
+        return variables: a run sees what the previous one left, and a `return` of a previous
+        run only set the return variables.
+        """
+        returned, frame.returned = frame.returned, None
+        if not self.legacy:
+            frame.variables.update(entry)
+            return
+        if returned is not None and len(returned) == len(frame.function.returns):
+            for ret, value in zip(frame.function.returns, returned, strict=True):
+                frame.variables[ret] = self.local_value(frame, ret, value)
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import continue_with_latest
+
+            continue_with_latest(self, frame)
+
     def results(self, frame: Frame) -> list[Value]:
         returns = frame.function.returns
         if frame.returned is None:
@@ -429,9 +463,23 @@ class Interpreter:
             if constructor is not None:
                 self.call(constructor, args, instance, message)
             return
-        started = self.start_constructors(instance, args, message)
         initializer = contract.get_function_from_signature("slitherConstructorVariables()")
-        for current in [*reversed(contract.inheritance), contract]:
+        hierarchy = [*reversed(contract.inheritance), contract]
+        if self.legacy:
+            # The legacy code generator initializes the state variables of the whole hierarchy,
+            # then evaluates the base constructor arguments and runs the constructors; via-IR
+            # evaluates the arguments first, then initializes each contract before its
+            # constructor runs
+            if initializer is not None:
+                for current in hierarchy:
+                    self.run_initializers(instance, initializer, current, message)
+            started = self.start_constructors(instance, args, message)
+            for current in hierarchy:
+                if current in started:
+                    self.finish_constructor(*started[current])
+            return
+        started = self.start_constructors(instance, args, message)
+        for current in hierarchy:
             if initializer is not None:
                 self.run_initializers(instance, initializer, current, message)
             if current in started:
@@ -539,6 +587,10 @@ class Interpreter:
         if isinstance(var, LocalVariable) and var.is_storage:
             if not isinstance(value, StorageRef):
                 raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
+            return value
+        if isinstance(var, TemporaryVariable) and isinstance(value, StorageRef) and not self.vyper:
+            # A storage reference returned by a call: the temporary aliases it, a copy happens
+            # only once it is assigned to a memory variable
             return value
         if self.vyper:
             # Vyper has no references: assignments copy

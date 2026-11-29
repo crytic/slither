@@ -9,8 +9,9 @@ from typing import TypeVar
 
 from slither.all_exceptions import SlitherException
 from slither.core.expressions import UnaryOperation
+from slither.core.expressions.unary_operation import UnaryOperationType
 from slither.core.expressions.assignment_operation import AssignmentOperation
-from slither.core.expressions.binary_operation import BinaryOperation
+from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
 from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.conditional_expression import ConditionalExpression
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
@@ -24,6 +25,7 @@ from slither.core.expressions.new_contract import NewContract
 from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.new_elementary_type import NewElementaryType
+from slither.core.solidity_types.elementary_type import ElementaryType
 
 # Expressions whose operands are stored in `_expressions`
 _ExpressionsHolder = AssignmentOperation | BinaryOperation | TupleExpression | IndexAccess
@@ -75,10 +77,13 @@ class SplitTernaryExpression:
         self.true_expression: Expression
         self.false_expression: Expression
         self.condition: Expression | None
+        # Whether the conditional split is the lowering of a short-circuit operator
+        self.short_circuit = False
         if isinstance(expression, ConditionalExpression):
             self.true_expression = copy.copy(expression.then_expression)
             self.false_expression = copy.copy(expression.else_expression)
             self.condition = copy.copy(expression.if_expression)
+            self.short_circuit = expression.short_circuit
         else:
             self.true_expression = copy.copy(expression)
             self.false_expression = copy.copy(expression)
@@ -108,6 +113,7 @@ class SplitTernaryExpression:
             f(true_expression, copy.copy(next_expr.then_expression))
             f(false_expression, copy.copy(next_expr.else_expression))
             self.condition = copy.copy(next_expr.if_expression)
+            self.short_circuit = next_expr.short_circuit
             return False
 
         f(true_expression, copy.copy(next_expr))
@@ -285,3 +291,86 @@ class SplitTernaryExpression:
                     true_expression.arguments[-1],
                     false_expression.arguments[-1],
                 )
+
+
+def short_circuit_value(expression: Expression) -> bool | None:
+    """The value of a constant added by lowering a short-circuit (see `Literal.short_circuit`),
+    None for any other expression"""
+    while isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
+        inner = expression.expressions[0]
+        if inner is None:
+            return None
+        expression = inner
+    if isinstance(expression, Literal) and expression.short_circuit:
+        return str(expression.value) == "true"
+    return None
+
+
+def _short_circuit_constant(value: bool, replaced: Expression) -> Literal:
+    constant = Literal("true" if value else "false", ElementaryType("bool"), short_circuit=True)
+    constant.source_mapping = replaced.source_mapping
+    return constant
+
+
+def _fold_operator(expression: Expression) -> Expression:
+    if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.BANG:
+        value = short_circuit_value(expression.expression)
+        if value is not None:
+            return _short_circuit_constant(not value, expression)
+    if isinstance(expression, BinaryOperation) and expression.type in (
+        BinaryOperationType.ANDAND,
+        BinaryOperationType.OROR,
+    ):
+        left, right = expression.expressions
+        value = short_circuit_value(left)
+        if value is not None:
+            is_and = expression.type is BinaryOperationType.ANDAND
+            # true && e and false || e are e; false && e and true || e skip e
+            return right if value == is_and else _short_circuit_constant(value, expression)
+    return expression
+
+
+def _fold_operands(expression: Expression) -> Expression:
+    """A copy of expression with its folded operands, or expression if none changed"""
+    if isinstance(expression, TupleExpression):
+        components = [
+            None if e is None else fold_short_circuit_constants(e) for e in expression.expressions
+        ]
+        if all(new is old for new, old in zip(components, expression.expressions, strict=True)):
+            return expression
+        folded_tuple = copy.copy(expression)
+        folded_tuple._expressions = components
+        return folded_tuple
+    if isinstance(expression, (AssignmentOperation, BinaryOperation, IndexAccess)):
+        operands = [fold_short_circuit_constants(e) for e in expression.expressions]
+        if all(new is old for new, old in zip(operands, expression.expressions, strict=True)):
+            return expression
+        folded = copy.copy(expression)
+        folded._expressions = operands
+        return folded
+    if isinstance(expression, (TypeConversion, UnaryOperation, MemberAccess)):
+        operand = fold_short_circuit_constants(expression.expression)
+        if operand is expression.expression:
+            return expression
+        folded_single = copy.copy(expression)
+        folded_single._expression = operand
+        return folded_single
+    if isinstance(expression, CallExpression):
+        arguments = [fold_short_circuit_constants(a) for a in expression.arguments]
+        if all(new is old for new, old in zip(arguments, expression.arguments, strict=True)):
+            return expression
+        folded_call = copy.copy(expression)
+        folded_call._arguments = arguments
+        return folded_call
+    return expression
+
+
+def fold_short_circuit_constants(expression: Expression) -> Expression:
+    """Simplify the operators applied to a short-circuit constant that a ternary split put in
+    an expression: `(a && f()) || b` splits into `f() || b` and `false || b`, which is `b`.
+
+    Constants written in the source are kept. Conditionals are left for a later split.
+    """
+    if isinstance(expression, ConditionalExpression):
+        return expression
+    return _fold_operator(_fold_operands(expression))

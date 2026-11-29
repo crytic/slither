@@ -150,15 +150,26 @@ def _evm_version(constraint: str) -> str:
     return EVM_VERSIONS[max(candidates)]
 
 
-def compile_settings(test: SemanticTest) -> CompileSettings:
+def compile_settings(test: SemanticTest, via_ir: bool | None = None) -> CompileSettings:
+    """The settings of `test` in a pipeline: via-IR or legacy, or None for the test's own
+    (via-IR unless the test is legacy only). A pipeline the test excludes skips it."""
     settings = test.settings
     if settings.get("bytecodeFormat", "legacy") not in ("legacy", ">=legacy"):
         raise _Stop(SKIPPED, f"bytecode format {settings['bytecodeFormat']}")
-    if settings.get("ABIEncoderV1Only") == "true":
+    # "also" (both pipelines), "true" (via-IR only) or "false" (legacy only)
+    allowed = settings.get("compileViaYul", "also")
+    if via_ir is None:
+        via_ir = allowed != "false" and settings.get("ABIEncoderV1Only") != "true"
+    elif allowed != "also" and via_ir != (allowed == "true"):
+        raise _Stop(SKIPPED, f"the test runs only {pipeline_name(allowed == 'true')}")
+    if via_ir and settings.get("ABIEncoderV1Only") == "true":
         raise _Stop(SKIPPED, "ABI coder v1 only (removed from via-IR)")
-    via_ir = settings.get("compileViaYul", "also") != "false"
     evm_version = _evm_version(settings.get("EVMVersion", ""))
     return CompileSettings(via_ir, evm_version, settings.get("revertStrings", "default"))
+
+
+def pipeline_name(via_ir: bool) -> str:
+    return "via-IR" if via_ir else "with the legacy code generator"
 
 
 def revm_spec(evm_version: str) -> str:
@@ -450,13 +461,16 @@ def _directory() -> Generator[Path]:
         yield Path(directory).resolve()
 
 
-def run_semantic_test(path: Path, ssa: bool = False, fuzz_transactions: int = 0) -> SemanticReport:
+def run_semantic_test(
+    path: Path, ssa: bool = False, fuzz_transactions: int = 0, via_ir: bool | None = None
+) -> SemanticReport:
     """Replay the semantic test at `path`; with `fuzz_transactions`, also send that many random
-    transactions to a fresh deployment of the contract (the difffuzz path)."""
+    transactions to a fresh deployment of the contract (the difffuzz path). `via_ir` chooses the
+    pipeline (see compile_settings); SlithIR follows the pipeline it was compiled with."""
     report = SemanticReport(str(path))
     try:
         test = parse_file(path)
-        settings = compile_settings(test)
+        settings = compile_settings(test, via_ir)
         with _directory() as directory:
             slither = compile_test(test, settings, directory)
             main = _source_path(directory, test.main)

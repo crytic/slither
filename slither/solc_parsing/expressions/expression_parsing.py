@@ -3,6 +3,9 @@ import re
 from functools import singledispatch
 
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.event import Event
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.enum import Enum
 from slither.core.declarations.structure import Structure
 from slither.core.declarations.function import Function
@@ -162,6 +165,84 @@ def _parse_type_conversion(
     return conversion
 
 
+def _is_internal_function_type(type_string: str | None) -> bool:
+    """`function (...) ... returns (...)` without `external`, as solc prints function types."""
+    if type_string is None or not type_string.startswith("function ("):
+        return False
+    depth = 0
+    for index, char in enumerate(type_string):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if char == ")" and depth == 0:
+            qualifiers = type_string[index + 1 :].split(" returns ")[0]
+            return "external" not in qualifiers.split()
+    return False
+
+
+def _callee_declaration(callee: n.Expression, caller_context: CallerContextExpression) -> object:
+    if isinstance(callee, n.FunctionCallOptions):
+        callee = callee.expression
+    if not isinstance(callee, (n.Identifier, n.MemberAccess)):
+        return None
+    if callee.referenced_declaration is None:
+        return None
+    return caller_context.slither_parser.declarations.get(callee.referenced_declaration)
+
+
+def _calls_function_value(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> bool:
+    """See CallExpression.calls_function_value"""
+    callee = expression.expression
+    if expression.kind != "functionCall":
+        return False
+    if isinstance(callee, (n.Identifier, n.FunctionCallOptions, n.NewExpression)):
+        # A named function, an external call with options or a `new`
+        return False
+    if isinstance(callee, n.MemberAccess):
+        # A struct member of internal function type, not a function
+        declaration = _callee_declaration(callee, caller_context)
+        if not isinstance(declaration, Variable):
+            return False
+    return _is_internal_function_type(callee.type_string)
+
+
+def _attached_function(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> Function | None:
+    """See CallExpression.attached_function"""
+    callee = expression.expression
+    if expression.kind != "functionCall" or not isinstance(callee, n.MemberAccess):
+        return None
+    if (callee.expression.type_string or "").startswith("type("):
+        # L.f(x) or C.f(x): the base is not a value
+        return None
+    declaration = _callee_declaration(callee, caller_context)
+    if isinstance(declaration, FunctionContract) and not declaration.contract.is_library:
+        # A method of a contract value: an external call
+        return None
+    return declaration if isinstance(declaration, Function) else None
+
+
+def _declared_names(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> list[str] | None:
+    """See CallExpression.declared_names"""
+    if not expression.names:
+        return None
+    declaration = _callee_declaration(expression.expression, caller_context)
+    parameters: list[object] = []
+    if isinstance(declaration, (Function, CustomError)):
+        parameters = list(declaration.parameters)
+    elif isinstance(declaration, Event):
+        parameters = list(declaration.elems)
+    elif isinstance(declaration, Structure):
+        parameters = list(declaration.elems_ordered)
+    names = [getattr(parameter, "name", None) for parameter in parameters]
+    if sorted(str(name) for name in names) != sorted(expression.names):
+        return None
+    return [str(name) for name in names]
+
+
 def parse_call(
     expression: n.FunctionCall, caller_context: CallerContextExpression
 ) -> CallExpression | TypeConversion:
@@ -179,6 +260,9 @@ def parse_call(
 
     call_expression = CallExpression(called, arguments, type_return, names=expression.names or None)
     call_expression.set_offset(expression.src, caller_context.compilation_unit)
+    call_expression.calls_function_value = _calls_function_value(expression, caller_context)
+    call_expression.attached_function = _attached_function(expression, caller_context)
+    call_expression.declared_names = _declared_names(expression, caller_context)
 
     # The gas/value/salt information is only available here if the syntax {gas:, value:} was used
     # For .gas().value(), the members are function calls, converted later (see convert.py)
@@ -403,12 +487,12 @@ def _short_circuit(
     unconditionally.
     """
     is_and = operation_type is BinaryOperationType.ANDAND
-    constant = Literal("false" if is_and else "true", ElementaryType("bool"))
+    constant = Literal("false" if is_and else "true", ElementaryType("bool"), short_circuit=True)
     constant.set_offset(src, caller_context.compilation_unit)
     if is_and:
-        conditional = ConditionalExpression(left, right, constant)
+        conditional = ConditionalExpression(left, right, constant, short_circuit=True)
     else:
-        conditional = ConditionalExpression(left, constant, right)
+        conditional = ConditionalExpression(left, constant, right, short_circuit=True)
     conditional.set_offset(src, caller_context.compilation_unit)
     return conditional
 
@@ -650,6 +734,21 @@ def _is_module(expression: n.Expression, caller_context: CallerContextExpression
     return isinstance(declaration, Import)
 
 
+def _is_super(expression: n.Expression, caller_context: CallerContextExpression) -> bool:
+    """True if expression is the builtin `super`, possibly parenthesized as in `(super).f`"""
+    while (
+        isinstance(expression, n.TupleExpression)
+        and not expression.is_inline_array
+        and len(expression.components) == 1
+        and expression.components[0] is not None
+    ):
+        expression = expression.components[0]
+    if not isinstance(expression, n.Identifier) or expression.name != "super":
+        return False
+    declarations = caller_context.slither_parser.declarations
+    return declarations.get(expression.referenced_declaration) is None
+
+
 @_parse.register
 def _parse_member_access(
     expression: n.MemberAccess, caller_context: CallerContextExpression
@@ -659,9 +758,9 @@ def _parse_member_access(
         return _identifier_from_declaration(
             expression.member_name, expression, expression.referenced_declaration, caller_context
         )
-    member_expression = parse_expression(expression.expression, caller_context)
-    if str(member_expression) == "super":
+    if _is_super(expression.expression, caller_context):
         return _parse_super_member(expression, caller_context)
+    member_expression = parse_expression(expression.expression, caller_context)
 
     member_access = MemberAccess(
         expression.member_name,

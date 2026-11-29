@@ -1,4 +1,4 @@
-slithir.module {version = 1, language = solidity, compiler = "0.8.15", ssa}
+slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = false, ssa}
 
 slithir.contract @DiamondA {
   slithir.state @valueA : uint256 {visibility = public}

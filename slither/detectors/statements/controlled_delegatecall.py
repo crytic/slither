@@ -16,7 +16,7 @@ def controlled_delegatecall(function: FunctionContract) -> list[Node]:
             "delegatecall",
             "callcode",
         ]:
-            if is_tainted(ir.destination, function.contract):
+            if is_tainted(ir.destination, function.contract, ignore_constructor_parameters=True):
                 ret.append(ir.node)
     return ret
 

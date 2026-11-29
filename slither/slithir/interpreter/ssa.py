@@ -102,6 +102,27 @@ def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> N
     frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
 
 
+def continue_with_latest(interp: "Interpreter", frame: Frame) -> None:
+    """A body run again from a placeholder by the legacy code generator starts from the latest
+    values of the parameters and return variables, not from their entry versions: the CFG has
+    no edge from the end of the body back to its start."""
+    function = frame.function
+    latest = {
+        var: frame.variables[var]
+        for var in [*function.parameters, *function.returns]
+        if var in frame.variables
+    }
+    for var, value in latest.items():
+        frame.versions[(var, var.name or "", 0)] = value
+        if var in frame.arguments:
+            frame.arguments[var] = value
+    entry = function.entry_point
+    for ir in entry.irs_ssa if entry is not None else []:
+        lvalue = ir.lvalue if isinstance(ir, Phi) else None
+        if isinstance(lvalue, LocalIRVariable) and lvalue.non_ssa_version in latest:
+            frame.versions[version_key(lvalue)] = latest[lvalue.non_ssa_version]
+
+
 def storage_changed(interp: "Interpreter", frame: Frame) -> None:
     """Record the storage in every state version, after code outside the frame changed it.
 

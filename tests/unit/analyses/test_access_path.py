@@ -14,6 +14,8 @@ from slither.analyses.access_path import (
     Element,
     Field,
     GhostRoot,
+    Hashed,
+    AllocRoot,
     LocalRoot,
     Opaque,
     ParamRoot,
@@ -144,6 +146,25 @@ def test_raw_slots() -> None:
     assert not AccessPath(SlotRoot(Const(1))).may_alias(AccessPath(SlotRoot(Const(1), True)))
     assert str(AccessPath(SlotRoot(Const(7), True))) == "tslot(7)"
     assert not AccessPath(SlotRoot(TOP)).is_precise
+
+
+def test_hashed_slots_differ_from_constant_slots() -> None:
+    """A keccak256 slot is any key but a constant one (collisions are negligible); a slot
+    computed from it (keccak + offset) is an unknown key again, which may be anything."""
+    hashed = AccessPath(SlotRoot(Hashed("site"), True))
+    assert not hashed.may_alias(AccessPath(SlotRoot(Const(0), True)))
+    assert not keys_may_alias(Const(2**255), Hashed("site"))
+    assert keys_may_alias(Hashed("site"), Hashed("other"))
+    assert keys_may_alias(Hashed("site"), Opaque("offset"))
+    assert keys_may_alias(Hashed("site"), TOP)
+    assert not hashed.is_precise
+
+
+def test_allocation_sites_are_weakly_updated() -> None:
+    first, second = AccessPath(AllocRoot("a")), AccessPath(AllocRoot("b"))
+    assert not first.may_alias(second)
+    assert first.may_alias(AccessPath(AllocRoot("a", "label")))
+    assert not first.is_precise
 
 
 def test_unknown_storage_aliases_every_root() -> None:

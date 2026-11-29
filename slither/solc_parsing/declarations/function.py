@@ -1,7 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
-from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
+from slither.core.cfg.node import Node, NodeType, ShortCircuitGroup, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
 from slither.core.declarations.contract import Contract
@@ -12,7 +12,7 @@ from slither.core.declarations.function import (
 )
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
-from slither.core.expressions import AssignmentOperation
+from slither.core.expressions import AssignmentOperation, Identifier
 from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
@@ -20,6 +20,7 @@ from slither.core.variables.local_variable_init_from_tuple import LocalVariableI
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.cfg.node import NodeSolc
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
+from slither.solc_parsing.resolution.binding import bind
 from slither.solc_parsing.exceptions import ParsingError
 from slither.solc_parsing.expressions.expression_parsing import parse_modifier_invocation
 from slither.solc_parsing.variables.local_variable import LocalVariableSolc
@@ -27,7 +28,12 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.utils.expression_manipulations import SplitTernaryExpression
+from slither.core.expressions.literal import Literal
+from slither.core.expressions.tuple_expression import TupleExpression
+from slither.utils.expression_manipulations import (
+    SplitTernaryExpression,
+    fold_short_circuit_constants,
+)
 from slither.visitors.expression.export_values import ExportValues
 from slither.visitors.expression.has_conditional import HasConditional
 
@@ -324,7 +330,16 @@ class FunctionSolc(CallerContextExpression):
         self._node_to_nodesolc[node] = node_parser
         return node_parser
 
-    def _new_yul_block(self, src: str, father_scope: Scope | Function) -> YulBlock:
+    def _bind_external_reference(self, declaration: int) -> Identifier:
+        """The Identifier of the Solidity declaration an assembly identifier refers to"""
+        return Identifier(bind(declaration, None, self))
+
+    def _new_yul_block(
+        self,
+        src: str,
+        father_scope: Scope | Function,
+        external_references: dict[str, n.ExternalReference],
+    ) -> YulBlock:
         scope = Scope(False, True, father_scope)
         node = self._function.new_node(NodeType.ASSEMBLY, src, scope)
         contract = None
@@ -335,6 +350,7 @@ class FunctionSolc(CallerContextExpression):
             node,
             [self._function.name, f"asm_{len(self._node_to_yulobject)}"],
             scope,
+            (external_references, self._bind_external_reference),
         )
         self._node_to_yulobject[node] = yul_object
         return yul_object
@@ -663,7 +679,7 @@ class FunctionSolc(CallerContextExpression):
         self._function.contains_assembly = True
         # Added with solc 0.6 - the yul code is an AST
         if statement.yul is not None and not self.compilation_unit.core.skip_assembly:
-            yul_object = self._new_yul_block(statement.src, scope)
+            yul_object = self._new_yul_block(statement.src, scope, statement.external_references)
             entrypoint = yul_object.entrypoint
             exitpoint = yul_object.convert(statement.yul)
 
@@ -1107,13 +1123,32 @@ class FunctionSolc(CallerContextExpression):
                         raise ParsingError(
                             f"Incorrect ternary conversion {node.expression} {node.source_mapping}"
                         )
-                    true_expr = st.true_expression
-                    false_expr = st.false_expression
+                    true_expr = fold_short_circuit_constants(st.true_expression)
+                    false_expr = fold_short_circuit_constants(st.false_expression)
+                    before = set(self._node_to_nodesolc)
+                    group, sons = self._short_circuit_group(node, st.short_circuit)
                     self._split_ternary_node(node, condition, true_expr, false_expr)
+                    for new_node in set(self._node_to_nodesolc) - before:
+                        new_node.short_circuit_group = group
+                    if group is not None:
+                        group.offset = sons - ShortCircuitGroup.exits(group, self._function.nodes)
                     ternary_found = True
                     updated = True
                     break
         return updated
+
+    def _short_circuit_group(
+        self, node: Node, short_circuit: bool
+    ) -> tuple[ShortCircuitGroup | None, int]:
+        """The group of the nodes a split of node creates, and the number of successors of
+        the source node. A conditional written in the source makes its own decisions: only a
+        short-circuit split, or a split of a node already lowered from one, is grouped."""
+        group = node.short_circuit_group
+        if group is not None:
+            return group, group.sons(self._function.nodes)
+        if short_circuit:
+            return ShortCircuitGroup(), len(node.sons)
+        return None, 0
 
     def _split_ternary_node(
         self,
@@ -1232,28 +1267,33 @@ class FunctionSolc(CallerContextExpression):
         """`if (c ? a : b)` becomes `if (c) { if (a) } else { if (b) }`.
 
         Both inner branching nodes keep the successors of the original node, so the
-        branch taken still depends on the value of the whole condition.
+        branch taken still depends on the value of the whole condition. A Boolean literal
+        branch (`a && f()` is `a ? f() : false`) jumps to the successor it selects.
         """
         condition_node = self._new_ternary_condition(node, condition)
+        condition_underlying = condition_node.underlying_node
         source = node.source_mapping
         assert source is not None
+        sons = node.sons
+        for son in sons:
+            son.remove_father(node)
 
-        branches = []
         for expression in (true_expr, false_expr):
+            value = _boolean_literal(expression)
+            if value is not None and len(sons) == 2:
+                target = sons[0] if value else sons[1]
+                condition_underlying.add_son(target)
+                target.add_father(condition_underlying)
+                continue
             branch = self._new_node(node.type, source, node.scope)
             branch.underlying_node.add_expression(expression)
             branch.analyze_expressions(self)
             link_underlying_nodes(condition_node, branch)
-            branches.append(branch.underlying_node)
+            for son in sons:
+                son.add_father(branch.underlying_node)
+                branch.underlying_node.add_son(son)
 
-        self._redirect_fathers(node, condition_node.underlying_node)
-
-        for son in node.sons:
-            son.remove_father(node)
-            for branch_node in branches:
-                son.add_father(branch_node)
-                branch_node.add_son(son)
-
+        self._redirect_fathers(node, condition_underlying)
         self._delete_node(node)
 
     def _split_ternary_try_node(
@@ -1312,3 +1352,15 @@ class FunctionSolc(CallerContextExpression):
         return try_node.underlying_node
 
     # endregion
+
+
+def _boolean_literal(expression: Expression) -> bool | None:
+    """The value of a Boolean literal (possibly parenthesized), None for other expressions"""
+    while isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
+        inner = expression.expressions[0]
+        if inner is None:
+            return None
+        expression = inner
+    if isinstance(expression, Literal) and str(expression.type) == "bool":
+        return str(expression.value) == "true"
+    return None
