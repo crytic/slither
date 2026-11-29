@@ -123,17 +123,6 @@ class FunctionType(Enum):
     CONSTRUCTOR_CONSTANT_VARIABLES = 11  # Fake function to hold variable declaration statements
 
 
-def _filter_state_variables_written(expressions: list["Expression"]):
-    ret = []
-
-    for expression in expressions:
-        if isinstance(expression, (Identifier, UnaryOperation, MemberAccess)):
-            ret.append(expression.expression)
-        elif isinstance(expression, IndexAccess):
-            ret.append(expression.expression_left)
-    return ret
-
-
 def _variable_type(variable: "Variable") -> Type:
     """
     Type of a parameter/return variable, which is always a solidity Type once parsed
@@ -256,7 +245,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._is_shadowed: bool = False
         self._shadows: bool = False
 
-        # set(ReacheableNode)
         self._reachable_from_nodes: set[ReacheableNode] = set()
         self._reachable_from_functions: set[Function] = set()
         self._all_reachable_from_functions: set[Function] | None = None
@@ -689,14 +677,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def nodes_ordered_dominators(self) -> list["Node"]:
         # TODO: does not work properly; most likely due to modifier call
         # This will not work for modifier call that lead to multiple nodes
-        # from slither.core.cfg.node import NodeType
         if self._nodes_ordered_dominators is None:
             self._nodes_ordered_dominators = []
             if self.entry_point:
                 self._compute_nodes_ordered_dominators(self.entry_point)
 
             for node in self.nodes:
-                # if node.type == NodeType.OTHER_ENTRYPOINT:
                 if node not in self._nodes_ordered_dominators:
                     self._compute_nodes_ordered_dominators(node)
 
@@ -1111,14 +1097,11 @@ class Function(SourceMapping, metaclass=ABCMeta):
         (name, list parameters type, list return values type)
         """
         # FIXME memoizing this function is not working properly for vyper
-        # if self._signature is None:
         return (
             self.name,
             [str(x.type) for x in self.parameters],
             [str(x.type) for x in self.returns],
         )
-        #     self._signature = signature
-        # return self._signature
 
     @property
     def signature_str(self) -> str:

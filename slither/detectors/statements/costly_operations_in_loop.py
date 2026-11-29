@@ -1,10 +1,11 @@
-from slither.core.cfg.node import NodeType, Node
+from slither.core.cfg.node import Node
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
 from slither.core.declarations import Contract
+from slither.utils.loops import calls_stack_info, loop_depth_change
 from slither.utils.output import Output
 from slither.slithir.operations import InternalCall, OperationWithLValue
 from slither.core.variables.state_variable import StateVariable
@@ -36,10 +37,7 @@ def costly_operations_in_loop(
     # shared visited
     visited.append(node)
 
-    if node.type == NodeType.STARTLOOP:
-        in_loop_counter += 1
-    elif node.type == NodeType.ENDLOOP:
-        in_loop_counter -= 1
+    in_loop_counter += loop_depth_change(node)
 
     if in_loop_counter > 0:
         for ir in node.irs:
@@ -112,12 +110,7 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
                 info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
                 info += ["\t- ", node, "\n"]
 
-                if len(calls_stack) > 0:
-                    info.append("\tCalls stack containing the loop:\n")
-                    for call in calls_stack:
-                        info.extend(["\t\t", call, "\n"])
-
-                res = self.generate_result(info)
-                results.append(res)
+                info += calls_stack_info(calls_stack)
+                results.append(self.generate_result(info))
 
         return results

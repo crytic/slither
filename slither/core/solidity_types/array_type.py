@@ -1,5 +1,5 @@
 import math
-from typing import Union, Any, TYPE_CHECKING
+from typing import Any
 
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.literal import Literal

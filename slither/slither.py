@@ -14,7 +14,7 @@ from slither.printers.abstract_printer import AbstractPrinter
 from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
 from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
-from slither.utils.output import JsonDict, Output
+from slither.utils.output import JsonDict
 
 logger = logging.getLogger("Slither")
 logging.basicConfig()

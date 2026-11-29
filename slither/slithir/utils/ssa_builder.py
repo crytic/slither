@@ -38,10 +38,11 @@ clause counts as a definition of the state variables the try call defines.
 """
 
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 
 from slither.core.cfg.node import Node, NodeType
-from slither.core.dominators.utils import compute_dominance
+from slither.utils.utils import unroll
+from slither.core.dominators.utils import compute_dominance, reverse_postorder
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
@@ -94,14 +95,6 @@ Event = tuple[str, Family, int]
 _EMPTY: frozenset[Family] = frozenset()
 
 
-def _flatten(values: Iterable[object]) -> Iterator[object]:
-    for value in values:
-        if isinstance(value, list):
-            yield from _flatten(value)
-        else:
-            yield value
-
-
 def _enqueue(worklist: deque[Node], queued: set[Node], nodes: Iterable[Node]) -> None:
     for node in nodes:
         if node not in queued:
@@ -109,14 +102,8 @@ def _enqueue(worklist: deque[Node], queued: set[Node], nodes: Iterable[Node]) ->
             worklist.append(node)
 
 
-def _dedup(nodes: Iterable[Node]) -> list[Node]:
-    seen: set[Node] = set()
-    ret: list[Node] = []
-    for node in nodes:
-        if node not in seen:
-            seen.add(node)
-            ret.append(node)
-    return ret
+def dedup(nodes: Iterable[Node]) -> list[Node]:
+    return list(dict.fromkeys(nodes))
 
 
 def storage_key(variable: LocalVariable) -> LocalKey:
@@ -159,17 +146,17 @@ class _Graph:
     """
 
     def __init__(self, function: Function, entry: Node) -> None:
-        self.nodes = _dedup([entry, *function.nodes])
+        self.nodes = dedup([entry, *function.nodes])
         members = set(self.nodes)
-        self.live = self._reachable([entry], members)
+        self.live = set(reverse_postorder([entry], lambda n: [s for s in n.sons if s in members]))
         self.preds: dict[Node, list[Node]] = {}
         self.succs: dict[Node, list[Node]] = {}
         for node in self.nodes:
             same = self._same_region(node, members)
-            self.preds[node] = _dedup(f for f in node.fathers if same(f))
-            self.succs[node] = _dedup(s for s in node.sons if same(s))
+            self.preds[node] = dedup(f for f in node.fathers if same(f))
+            self.succs[node] = dedup(s for s in node.sons if same(s))
         self.roots = [entry, *self._dead_roots()]
-        dominance = compute_dominance(self.roots, self.succs.__getitem__)
+        dominance = compute_dominance(self.roots, lambda n: self.succs[n])
         self.order = dominance.order
         self.idom = dominance.idom
         self.frontier = dominance.frontier
@@ -184,36 +171,15 @@ class _Graph:
         in_live = node in self.live
         return lambda other: other in members and (other in self.live) == in_live
 
-    @staticmethod
-    def _reachable(roots: list[Node], members: set[Node]) -> set[Node]:
-        seen = set(roots)
-        worklist = list(roots)
-        while worklist:
-            for son in worklist.pop().sons:
-                if son in members and son not in seen:
-                    seen.add(son)
-                    worklist.append(son)
-        return seen
-
     def _dead_roots(self) -> list[Node]:
         dead = [node for node in self.nodes if node not in self.live]
         roots = [node for node in dead if not self.preds[node]]
-        covered = self._reachable_in(roots)
+        covered = set(reverse_postorder(roots, lambda n: self.succs[n]))
         for node in sorted(dead, key=lambda n: n.node_id):
             if node not in covered:
                 roots.append(node)
-                covered |= self._reachable_in([node])
+                covered.update(reverse_postorder([node], lambda n: self.succs[n]))
         return roots
-
-    def _reachable_in(self, roots: list[Node]) -> set[Node]:
-        seen = set(roots)
-        worklist = list(roots)
-        while worklist:
-            for son in self.succs[worklist.pop()]:
-                if son not in seen:
-                    seen.add(son)
-                    worklist.append(son)
-        return seen
 
 
 class SSABuilder:
@@ -445,7 +411,7 @@ class SSABuilder:
             events.append(("decl", self._family(declared) or local_key(declared), -1))
         self._declaration_transfer(node, aliases)
         for position, ir in enumerate(node.irs):
-            for read in _flatten(ir.read):
+            for read in unroll(ir.read):
                 family = self._family(read)
                 if family is not None:
                     events.append(("use", family, position))

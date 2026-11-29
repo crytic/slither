@@ -341,7 +341,6 @@ Call only one time every initialize function.
             most_derived_init = _get_most_derived_init(self.contract)
         except MultipleInitTarget:
             # Should be already reported by MissingCalls
-            # logger.error(red(f'Too many init targets in {self.contract}'))
             return []
 
         if most_derived_init is None:
@@ -389,7 +388,6 @@ Ensure that the function is called at deployment.
             most_derived_init = _get_most_derived_init(self.contract)
         except MultipleInitTarget:
             # Should be already reported by MissingCalls
-            # logger.error(red(f'Too many init targets in {self.contract}'))
             return []
 
         if most_derived_init is None:
