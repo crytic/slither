@@ -297,13 +297,13 @@ def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     return isinstance(value, ReferenceVariable) or any(t is value for t in earlier_targets)
 
 
-def _may_change_state(expression: Expression | None) -> bool:
+def may_change_state(expression: Expression | None) -> bool:
     """True if evaluating `expression` may write a variable: it makes a call or an assignment."""
     if expression is None:
         return False
     if isinstance(expression, CallExpression | AssignmentOperation):
         return True
-    return any(_may_change_state(child) for child in _children(expression))
+    return any(may_change_state(child) for child in _children(expression))
 
 
 def _children(expression: Expression) -> list[Expression | None]:
@@ -375,7 +375,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if operand is None:
                 continue
             self._visit_expression(operand)
-            if self._copies_operands and any(_may_change_state(o) for o in operands[index + 1 :]):
+            if self._copies_operands and any(may_change_state(o) for o in operands[index + 1 :]):
                 self._copy_operand(operand)
 
     def _copy_operand(self, operand: Expression) -> None:

@@ -163,7 +163,9 @@ def _vyper_files_of_directory(target: str, kwargs: dict[str, Any]) -> list[Path]
 
 
 _IMPORT = re.compile(r"^[ \t]*import[ \t]+([\w.]+)", re.MULTILINE)
-_FROM_IMPORT = re.compile(r"^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+([\w \t,]+)", re.MULTILINE)
+_FROM_IMPORT = re.compile(
+    r"^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+([\w \t,]+)", re.MULTILINE
+)
 
 
 def _imported_paths(path: Path, root: Path) -> set[Path]:

@@ -70,6 +70,7 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     uint_literal,
     value_type,
 )
+from slither.visitors.slithir.expression_to_slithir import may_change_state as _may_change_state
 from slither.vyper_parsing.type_parsing import (
     is_tuple_structure,
     tuple_member_types,
@@ -306,7 +307,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             # ``**=`` evaluates its target twice
             if statement.op == "**" or not cannot_revert(statement.value):
                 target, current = self._hoist_indices(current, target)
-            expression = self._aug_assignment(statement, target)
+            expression, current = self._aug_assignment_read_first(current, statement, target)
         node = self._new_node(NodeType.EXPRESSION, statement.src, expression)
         _link(current, node)
         return node
@@ -370,6 +371,29 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         _link(current, node)
         hoisted = Name(id=name, src=index.src, node_id=index.node_id, vy_type=index.vy_type)
         return replace(target, value=value, slice=hoisted), node
+
+    def _aug_assignment_read_first(
+        self, current: Node | None, statement: AugAssign, target: ASTNode
+    ) -> tuple[Expression, Node | None]:
+        """
+        Vyper reads the target of ``x += f()`` before it evaluates the value: when the value
+        makes a call (which may write x), the target is first read into a variable,
+        ``x_old = x; x = x_old + f()``.
+        """
+        value = self._parse(statement.value)
+        if statement.op == "**" or not _may_change_state(value):
+            return self._aug_assignment(statement, target), current
+        target_type = value_type(target, self._ctx)
+        if target_type is None:
+            raise ParsingError(f"Unknown type of the target at {target.src}")
+        old = self._declare(f"aug_target_{statement.node_id}", target_type, target.src)
+        node = self._variable_node(old, self._parse(target), target.src)
+        _link(current, node)
+        operation = BinaryOperation(
+            Identifier(old), value, BinaryOperationType.get_type(statement.op)
+        )
+        operation.set_offset(statement.src, self._compilation_unit)
+        return self._assignment(self._parse(target), operation, statement.src), node
 
     def _aug_assignment(self, statement: AugAssign, target: ASTNode) -> Expression:
         operator = f"{statement.op}="
