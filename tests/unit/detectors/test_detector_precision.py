@@ -1,6 +1,9 @@
 """Regression tests for false positives and false negatives of detectors."""
 
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
+from slither.detectors.reentrancy.transaction_order_dependence import (
+    TransactionOrderDependence,
+)
 from slither.detectors.statements.boolean_constant_misuse import BooleanConstantMisuse
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
@@ -233,3 +236,35 @@ def test_boolean_cst_ignores_short_circuit_lowering(slither_from_solidity_source
     with slither_from_solidity_source(SHORT_CIRCUIT, "0.8.30") as slither:
         descriptions = _descriptions(slither, BooleanConstantMisuse)
     assert [d.split("(")[0] for d in descriptions] == ["S.written"]
+
+
+OVERWRITTEN_RECIPIENT = """
+pragma solidity 0.8.30;
+contract Child { constructor() payable {} receive() external payable {} }
+contract T {
+    Child child;
+    function setChild(Child c) external { child = c; }
+    function deploy() external payable {
+        child = new Child();
+        payable(address(child)).transfer(msg.value);
+    }
+    function pay() external { payable(address(child)).transfer(1); }
+    function payOld() external {
+        Child old = child;
+        child = new Child();
+        payable(address(old)).transfer(1);
+    }
+}
+"""
+
+
+def test_tod_ignores_slot_written_before_the_transfer(slither_from_solidity_source) -> None:
+    """`deploy` pays the contract it just stored: another transaction writing `child` first
+    does not change the recipient. `payOld` pays the value stored before the transaction."""
+    with slither_from_solidity_source(OVERWRITTEN_RECIPIENT, "0.8.30") as slither:
+        descriptions = _descriptions(slither, TransactionOrderDependence)
+    reported = sorted(d.split(" (")[0] for d in descriptions)
+    assert reported == [
+        "Transaction order dependence in T.pay()",
+        "Transaction order dependence in T.payOld()",
+    ]

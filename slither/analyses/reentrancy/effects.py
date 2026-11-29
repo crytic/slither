@@ -473,7 +473,7 @@ class NodeTransfer:
         dependencies: frozenset[AccessPath] = frozenset()
         for variable in ir.read:
             dependencies |= storage_dependencies(self.value(variable))
-            dependencies |= self.paths(variable)
+            dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
 
     def _missed_writes(self) -> None:
@@ -518,7 +518,11 @@ class NodeTransfer:
         path = next(iter(paths))
         if path.steps and path.steps[-1] is LENGTH:
             return self.state.facts.get(path, STORED_LENGTH)
-        return self.state.facts.get(path, Stored(path, frozenset(self.state.active)))
+        if path in self.state.facts:
+            return self.state.facts[path]
+        if path in self.state.stores:
+            return self.state.stores[path]
+        return Stored(path, frozenset(self.state.active))
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -561,11 +565,14 @@ class NodeTransfer:
             return
         for path in paths:
             self.state.facts = kill_facts(self.state.facts, path)
+            self.state.kill_store(path)
             self.written_roots.add(path.root)
         if len(paths) == 1:
             path = next(iter(paths))
             if path.is_precise and isinstance(value, (Const, Sym)):
                 self.state.facts[path] = value
+            elif path.is_precise and not _reads_storage(value):
+                self.state.stores[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
         self.state.add_accesses(accesses, frozenset())
 
@@ -792,3 +799,9 @@ def _compound_kind(ir: Binary) -> AccessKind:
 
 def _raw_slot(name: str, slot: SymValue) -> AccessPath:
     return AccessPath(SlotRoot(key_of(slot), transient=name.startswith("t")))
+
+
+def _reads_storage(value: SymValue) -> bool:
+    """Whether value was computed from storage: a later load of a slot it is written to keeps
+    the stored value, so that a copy of the slot is still recognized (`x = s; ...; x == s`)"""
+    return bool(storage_dependencies(value)) or isinstance(value, Unchanged)
