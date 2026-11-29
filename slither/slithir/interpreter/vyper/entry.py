@@ -244,6 +244,11 @@ def _encoded_results(
 ) -> bytes:
     results = interp.call(function, args, instance, message)
     results = [interp.materialize(instance.storage, value) for value in results]
+    if function.returns_raw:
+        [data] = results
+        if not isinstance(data, BytesValue):
+            raise Unsupported(f"@raw_return of {data!r}")
+        return bytes(data.data)
     return abi_encode(results, [type_of(r) for r in function.returns])
 
 

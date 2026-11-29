@@ -123,6 +123,7 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
         function.view = mutability == "view"
         function.pure = mutability == "pure"
         function.payable = mutability == "payable"
+        function.returns_raw = "raw_return" in names
         self.is_nonreentrant = self._nonreentrant(names, mutability == "pure")
 
     def _nonreentrant(self, names: list[str], is_pure: bool) -> bool:

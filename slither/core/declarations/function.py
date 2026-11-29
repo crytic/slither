@@ -199,6 +199,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._parameters_src: SourceMapping = SourceMapping()
         # This is used for vyper calls with default arguments: the parsed default values
         self._default_args_as_expressions: list[Expression] = []
+        # Vyper's @raw_return: the function returns its Bytes value as the return data, without
+        # ABI encoding
+        self.returns_raw = False
         self._returns: list[LocalVariable] = []
         self._returns_ssa: list[LocalIRVariable] = []
         self._returns_src: SourceMapping = SourceMapping()
