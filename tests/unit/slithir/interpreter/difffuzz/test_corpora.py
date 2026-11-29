@@ -39,6 +39,7 @@ def test_corpus_cases(tmp_path: Path) -> None:
     (tmp_path / "_support").mkdir()
     (tmp_path / "_support" / "lib.sol").write_text("contract L {}")
     (tmp_path / "a.sol").write_text("contract A {}\n// ----\n// f() ->\n")
+    (tmp_path / "._a.sol").write_bytes(b"\x00\x05\x16\x07")
     assert semantic_files(tmp_path) == [tmp_path / "a.sol"]
     (tmp_path / "test_x.py").write_text(
         'code = """\n@external\ndef f() -> uint256:\n    return 1\n"""\n'

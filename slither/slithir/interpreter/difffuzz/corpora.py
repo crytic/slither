@@ -138,11 +138,11 @@ def fetch(repo: PinnedRepo, cache: Path) -> Path:
 
 def semantic_files(root: Path) -> list[Path]:
     """The test files under `root`; isoltest skips directories starting with `_` (support files
-    of other tests)."""
+    of other tests), and hidden files (such as macOS's `._` metadata) are not tests."""
     return sorted(
         path
         for path in root.rglob("*.sol")
-        if not any(part.startswith("_") for part in path.relative_to(root).parts)
+        if not any(part.startswith(("_", ".")) for part in path.relative_to(root).parts)
     )
 
 
