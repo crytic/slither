@@ -38,6 +38,7 @@ from slither.slithir.interpreter.types import (
     unalias,
 )
 from slither.core.solidity_types.array_type import ArrayType
+from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.slithir.interpreter.vyper.entry import callables as vyper_callables
 from slither.slithir.interpreter.vyper.storage import declared_slots as vyper_declared_slots
@@ -109,6 +110,9 @@ def _random_scalar(rng: random.Random, t: Type, addresses: list[int]) -> AbiValu
         return rng.random() < 0.5
     if is_address(t):
         return rng.choice(addresses).to_bytes(20, "big")
+    if isinstance(t, FunctionType) and t.is_external:
+        # An external function is the address of its contract followed by its selector
+        return rng.choice(addresses).to_bytes(20, "big") + rng.randbytes(4)
     size = bytes_n(t)
     if size is None:
         return None

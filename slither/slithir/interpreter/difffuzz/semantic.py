@@ -339,14 +339,13 @@ class Replay:
         self.libraries[library.name] = address
 
     def _deploy(self, call: ExpectedCall | None) -> None:
+        # Without a constructor call, isoltest deploys without arguments and expects success
+        call = call or ExpectedCall(CallKind.CONSTRUCTOR, "constructor()", line=0)
         code = _creation_code(self.contract, self.libraries)
-        args = call.arguments if call else b""
-        value = call.value if call else 0
-        evm, results, address = self.run.create(self.contract, code, args, self.sender, value)
-        if call is not None:
-            self._check(call, evm, results, address)
-        elif not evm.result.success:
-            raise _Stop(FORMAT_GAP, "the deployment without arguments reverted in revm")
+        evm, results, address = self.run.create(
+            self.contract, code, call.arguments, self.sender, call.value
+        )
+        self._check(call, evm, results, address)
         self.run.address = address if evm.result.success else None
         self._compare_storage("constructor")
         if self.run.address is None:
@@ -464,7 +463,8 @@ def run_semantic_test(path: Path, ssa: bool = False, fuzz_transactions: int = 0)
             replay = Replay(test, slither, main, settings, ssa)
             report = replay.report
             _replay(replay)
-            if fuzz_transactions:
+            # Random transactions compare revert data exactly, which needs default revert strings
+            if fuzz_transactions and replay.exact_revert_data:
                 _fuzz(report, replay.contract, fuzz_transactions, ssa)
     except FormatError as error:
         report.status, report.reason = FORMAT_GAP, f"parse: {error}"
