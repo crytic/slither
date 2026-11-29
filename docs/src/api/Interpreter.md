@@ -25,7 +25,10 @@ print(result.success, result.output.hex(), result.logs)
 `deploy` takes the constructor arguments ABI encoded (`args_data`) and returns the
 transaction result and the new address. `transact` sends a message call and returns a
 `TxResult` (`success`, `output`, `logs`). `storage_of(address)` reads the storage of a
-deployed contract. Operations the interpreter does not model raise `Unsupported`.
+deployed contract. Calldata, constructor arguments, return data and `abi.decode` are decoded with the
+ABI coder of the contract's file: v2 validates value types and reverts, v1 (`pragma abicoder
+v1`, or no coder pragma before solc 0.8.0) truncates them, reads a bool as a non-zero word and
+panics (0x21) on an enum out of range. Operations the interpreter does not model raise `Unsupported`.
 
 ## Compiler pipelines
 

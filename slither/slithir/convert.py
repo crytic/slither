@@ -21,7 +21,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
 )
-from slither.core.expressions import Identifier, Literal
+from slither.core.expressions import CallExpression, Identifier, Literal
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
@@ -1443,6 +1443,8 @@ def _extract_high_level_call(ins: TmpCall, ori: Member, lvalue: LVALUE) -> HighL
         msgcall.call_gas = ins.call_gas
     if ins.call_value:
         msgcall.call_value = ins.call_value
+    msgcall.call_default = ins.call_default
+    msgcall.skip_contract_check = ins.skip_contract_check
     msgcall.set_expression(ins.expression)
 
     return msgcall
@@ -1613,10 +1615,14 @@ def convert_to_low_level(
         new_ir.call_value = ir.call_value
         new_ir.arguments = ir.arguments
         if ir.node.compilation_unit.is_vyper:
-            # The value of Vyper's raw_call depends on its options (see vyper_parsing)
+            # The value of Vyper's raw_call depends on its options (see vyper_parsing): the
+            # data is bounded by max_outsize
+            expression = ir.expression
+            outsize = expression.max_outsize if isinstance(expression, CallExpression) else None
+            data_type = ElementaryType("bytes", outsize)
             vyper_types: dict[str, list[Type]] = {
-                "tuple(bool,bytes)": [ElementaryType("bool"), ElementaryType("bytes")],
-                "bytes": [ElementaryType("bytes")],
+                "tuple(bool,bytes)": [ElementaryType("bool"), data_type],
+                "bytes": [data_type],
             }
             types = vyper_types.get(str(ir.type_call), [ElementaryType("bool")])
             call_lvalue.set_type(types if len(types) > 1 else types[0])

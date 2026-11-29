@@ -31,8 +31,10 @@ from slither.core.expressions.member_access import MemberAccess
 from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import ParsingError
 from slither.utils.expression_manipulations import SplitTernaryExpression
 from slither.visitors.expression.has_conditional import HasConditional
@@ -58,6 +60,7 @@ from slither.vyper_parsing.ast.types import (
     Raise,
     Return,
     Subscript,
+    Tuple,
 )
 from slither.vyper_parsing.cfg.node import finalize_node
 from slither.vyper_parsing.expressions.calls import lower_raw_call, raw_call_reverts_on_failure
@@ -66,6 +69,12 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     parse_expression,
     uint_literal,
     value_type,
+)
+from slither.visitors.slithir.expression_to_slithir import may_change_state as _may_change_state
+from slither.vyper_parsing.type_parsing import (
+    is_tuple_structure,
+    tuple_member_types,
+    tuple_value_type,
 )
 from slither.vyper_parsing.variables.local_variable import new_local_variable
 
@@ -86,6 +95,13 @@ class _Loop:
 def _link(father: Node | None, son: Node) -> None:
     if father is not None:
         link_nodes(father, son)
+
+
+def _is_custom_error(node: ASTNode | None) -> bool:
+    """True for ``E(...)`` where E is a custom error (Vyper >= 0.5)."""
+    if not isinstance(node, Call) or node.func.vy_type is None:
+        return False
+    return node.func.vy_type.typeclass == "error"
 
 
 def _call_name(node: ASTNode) -> str | None:
@@ -203,9 +219,11 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         if isinstance(statement, Pass):
             return current
         if isinstance(statement, Return):
-            value = self._parse(statement.value) if statement.value is not None else None
+            value, current = self._value(current, statement.value)
             _link(current, self._new_node(NodeType.RETURN, statement.src, value))
             return None
+        if isinstance(statement, Assert) and _is_custom_error(statement.msg):
+            return self._assert_custom_error(current, statement)
         if isinstance(statement, Assert):
             node = self._new_node(NodeType.EXPRESSION, statement.src, self._assert(statement))
             _link(current, node)
@@ -243,27 +261,91 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         variable = self._declare(
             statement.target.id, statement.annotation, statement.src, self._decl_ref(statement)
         )
+        if value is not None:
+            parsed = self._tuple_literal(value, variable.type) or parsed
         node = self._variable_node(variable, parsed, statement.src)
         _link(current, node)
         return node
+
+    def _tuple_literal(self, node: ASTNode, target: object) -> Expression | None:
+        """
+        A tuple literal assigned to a tuple variable (``x: (A, B) = (a, b)``) builds the
+        structure that holds tuples (see type_parsing): ``FAKE_TUPLE(a, b)``.
+        """
+        if not isinstance(node, Tuple) or not isinstance(target, UserDefinedType):
+            return None
+        structure = target.type
+        if not is_tuple_structure(structure):
+            return None
+        fields = structure.elems_ordered
+        if len(fields) != len(node.elements):
+            raise ParsingError(f"Tuple of {len(node.elements)} values assigned at {node.src}")
+        values = [
+            self._tuple_literal(element, field.type) or self._parse(element)
+            for element, field in zip(node.elements, fields, strict=True)
+        ]
+        literal = CallExpression(Identifier(structure), values, str(target))
+        literal.set_offset(node.src, self._compilation_unit)
+        return literal
 
     def _assign(self, current: Node | None, statement: Assign | AugAssign) -> Node:
         if isinstance(statement, Assign):
             if isinstance(statement.value, Call) and self._is_reverting_raw_call(statement.value):
                 target = self._parse(statement.target)
                 return self._raw_call(current, statement.value, target, statement.src)
+            value = statement.value if isinstance(statement.target, Tuple) else None
+            parsed, current = self._value(current, value)
+            target = self._parse(statement.target)
+            if parsed is None and isinstance(target, Identifier):
+                if isinstance(target.value, Variable):
+                    parsed = self._tuple_literal(statement.value, target.value.type)
             expression = self._assignment(
-                self._parse(statement.target), self._parse(statement.value), statement.src
+                target, parsed or self._parse(statement.value), statement.src
             )
         else:
             target = statement.target
             # ``**=`` evaluates its target twice
             if statement.op == "**" or not cannot_revert(statement.value):
                 target, current = self._hoist_indices(current, target)
-            expression = self._aug_assignment(statement, target)
+            expression, current = self._aug_assignment_read_first(current, statement, target)
         node = self._new_node(NodeType.EXPRESSION, statement.src, expression)
         _link(current, node)
         return node
+
+    def _value(
+        self, current: Node | None, node: ASTNode | None
+    ) -> tuple[Expression | None, Node | None]:
+        """
+        A returned or unpacked value. A tuple held by a variable (``x: (A, B)``, a structure
+        in Slither) is unpacked into its components, ``(x._0, x._1)``, evaluated once.
+        """
+        if node is None:
+            return None, current
+        member_types = self._tuple_components(node)
+        if member_types is None:
+            return self._parse(node), current
+        if isinstance(node, (Name, Attribute)):
+            bases = [self._parse(node) for _ in member_types]
+        else:
+            held_type = tuple_value_type(member_types, self._module)
+            variable = self._declare(f"tuple_{node.node_id}", held_type, node.src)
+            held = self._variable_node(variable, self._parse(node), node.src)
+            _link(current, held)
+            current = held
+            bases = [Identifier(variable) for _ in member_types]
+        components: list[Expression | None] = [
+            MemberAccess(f"_{index}", str(t), base)
+            for index, (t, base) in enumerate(zip(member_types, bases, strict=True))
+        ]
+        value = TupleExpression(components)
+        value.set_offset(node.src, self._compilation_unit)
+        return value, current
+
+    def _tuple_components(self, node: ASTNode) -> list[Type] | None:
+        """The component types of a tuple value that is not a tuple literal or a call."""
+        if isinstance(node, (Tuple, Call, ExtCall)) or node.vy_type is None:
+            return None
+        return tuple_member_types(node.vy_type, self._module)
 
     def _hoist_indices(self, current: Node | None, target: ASTNode) -> tuple[ASTNode, Node | None]:
         """
@@ -289,6 +371,29 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         _link(current, node)
         hoisted = Name(id=name, src=index.src, node_id=index.node_id, vy_type=index.vy_type)
         return replace(target, value=value, slice=hoisted), node
+
+    def _aug_assignment_read_first(
+        self, current: Node | None, statement: AugAssign, target: ASTNode
+    ) -> tuple[Expression, Node | None]:
+        """
+        Vyper reads the target of ``x += f()`` before it evaluates the value: when the value
+        makes a call (which may write x), the target is first read into a variable,
+        ``x_old = x; x = x_old + f()``.
+        """
+        value = self._parse(statement.value)
+        if statement.op == "**" or not _may_change_state(value):
+            return self._aug_assignment(statement, target), current
+        target_type = value_type(target, self._ctx)
+        if target_type is None:
+            raise ParsingError(f"Unknown type of the target at {target.src}")
+        old = self._declare(f"aug_target_{statement.node_id}", target_type, target.src)
+        node = self._variable_node(old, self._parse(target), target.src)
+        _link(current, node)
+        operation = BinaryOperation(
+            Identifier(old), value, BinaryOperationType.get_type(statement.op)
+        )
+        operation.set_offset(statement.src, self._compilation_unit)
+        return self._assignment(self._parse(target), operation, statement.src), node
 
     def _aug_assignment(self, statement: AugAssign, target: ASTNode) -> Expression:
         operator = f"{statement.op}="
@@ -352,6 +457,22 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             return self._builtin_call("require(bool)", [test], statement.src)
         message = self._parse(statement.msg)
         return self._builtin_call("require(bool,string)", [test, message], statement.src)
+
+    def _assert_custom_error(self, current: Node | None, statement: Assert) -> Node:
+        """
+        ``assert test, E(...)`` builds the error only when the test fails:
+        ``if test: pass else: raise E(...)``.
+        """
+        assert statement.msg is not None
+        test, current = self._condition(current, statement.test)
+        condition = self._new_node(NodeType.IF, statement.test.src, test)
+        _link(current, condition)
+        end_if = self._new_node(NodeType.ENDIF, statement.src)
+        # The first son of IF is its true branch
+        link_nodes(condition, end_if)
+        error = self._new_node(NodeType.EXPRESSION, statement.msg.src, self._parse(statement.msg))
+        link_nodes(condition, error)
+        return end_if
 
     def _raise(self, statement: Raise) -> Expression:
         if _is_unreachable(statement.exc):
@@ -467,9 +588,16 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             end = Identifier(end_variable)
         bound = iterator.keyword("bound")
         if bound is not None:
+            # The start is evaluated once, before the end: the checks read the loop variable
+            # unless the start is a literal or a variable
             implicit_start = len(arguments) == 1
+            start_value: Expression | None = start
+            if implicit_start:
+                start_value = None
+            elif not isinstance(start, Literal | Identifier):
+                start_value = Identifier(loop_variable)
             current_node = self._range_bound_checks(
-                current_node, None if implicit_start else start, end, bound, iterator.src
+                current_node, start_value, end, bound, iterator.src
             )
         condition = self._less_than(Identifier(loop_variable), end, iterator.src)
         return self._loop(

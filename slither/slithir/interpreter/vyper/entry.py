@@ -3,13 +3,13 @@
 The ABI the compiler emits lists the external functions of the contract, including the ones it
 exports from modules and one function per number of arguments of a function with default
 arguments. The arguments left out of the calldata take their default value. Vyper checks the
-calldata: a DynArray longer than its bound or a value that is not a flag reverts.
+calldata: a DynArray, Bytes[N] or String[N] longer than its bound, nested ones included, or a
+value that is not a flag reverts.
 
 Every function decorated with @nonreentrant takes the single lock of the contract (a view
 function only checks it): a call that finds it taken reverts.
 """
 
-import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -160,6 +160,9 @@ def validate_argument(value: Value, t: Type) -> None:
     t = unalias(t)
     if is_flag(t) and isinstance(value, int) and not 0 <= value < flag_limit(t):
         raise Revert(b"", "not a flag value")
+    if isinstance(t, ElementaryType) and isinstance(value, BytesValue):
+        if t.max_length is not None and len(value.data) > t.max_length:
+            raise Revert(b"", f"{t}[{t.max_length}] longer than its bound")
     if isinstance(t, ArrayType) and isinstance(value, ArrayValue):
         if isinstance(t, BoundedArrayType) and len(value.items) > t.max_length:
             raise Revert(b"", "DynArray longer than its bound")
@@ -171,38 +174,10 @@ def validate_argument(value: Value, t: Type) -> None:
             validate_argument(value.fields[name], member_type)
 
 
-_BOUNDED_BYTES = re.compile(r"^\s*\w+\s*:\s*(?:String|Bytes)\[(\d+)\]")
-# The key of each HashMap of a declaration, with its bound when it is Bytes[N] or String[N]
-_MAPPING_KEY = re.compile(r"HashMap\[\s*(?:(?:String|Bytes)\[(\d+)\])?")
-
-
-def _check_bound(name: str | None, value: Value, bound: int | None) -> None:
-    if bound is not None and isinstance(value, BytesValue) and len(value.data) > bound:
-        raise Revert(b"", f"{name} is longer than its bound")
-
-
-def _check_declared_bound(param: LocalVariable, value: Value) -> None:
-    """Bytes[N] and String[N] arguments longer than N revert.
-
-    Slither's types do not keep N: it is read from the declaration of the parameter.
-    """
-    source = param.source_mapping
-    match = _BOUNDED_BYTES.match(source.content) if source is not None else None
-    _check_bound(param.name, value, int(match.group(1)) if match is not None else None)
-
-
 def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[Type]) -> None:
-    """The getter of `var` checks its arguments like a function: keys first, then indices.
-
-    HashMaps only nest in the values of HashMaps, so the keys of the declaration come in the
-    order of the arguments.
-    """
-    source = var.source_mapping
-    keys = _MAPPING_KEY.findall(source.content) if source is not None else []
-    bounds = [int(bound) if bound else None for bound in keys]
-    for index, (value, t) in enumerate(zip(args, types, strict=True)):
+    """The getter of `var` checks its arguments like a function: keys first, then indices."""
+    for value, t in zip(args, types, strict=True):
         validate_argument(value, t)
-        _check_bound(var.name, value, bounds[index] if index < len(bounds) else None)
 
 
 def default_argument(interp: "Interpreter", frame: Frame, expression: Expression, t: Type) -> Value:
@@ -234,9 +209,8 @@ def _arguments(
 ) -> list[Value]:
     types = [type_of(p) for p in function.parameters]
     args = abi_decode(frame.message.data[4:], types[: entry.arity])
-    for param, value, t in zip(function.parameters, args, types, strict=False):
+    for value, t in zip(args, types, strict=False):
         validate_argument(value, t)
-        _check_declared_bound(param, value)
     defaults = function._default_args_as_expressions
     missing = len(function.parameters) - entry.arity
     for expression, t in zip(
@@ -270,6 +244,11 @@ def _encoded_results(
 ) -> bytes:
     results = interp.call(function, args, instance, message)
     results = [interp.materialize(instance.storage, value) for value in results]
+    if function.returns_raw:
+        [data] = results
+        if not isinstance(data, BytesValue):
+            raise Unsupported(f"@raw_return of {data!r}")
+        return bytes(data.data)
     return abi_encode(results, [type_of(r) for r in function.returns])
 
 
@@ -288,14 +267,15 @@ def getter(
     """A public variable returns its whole value (a struct as one tuple)."""
     var = entry.target
     assert isinstance(var, StateVariable)
-    if var.is_constant:
-        return abi_encode([interp.constant_of(instance, message, var)], [type_of(var)])
-    if var.is_immutable:
-        value = instance.immutables.get(var, default_value(type_of(var)))
-        return abi_encode([value], [type_of(var)])
     types = entry_types(entry)
     args = abi_decode(message.data[4:], types)
     _check_getter_arguments(var, args, types)
+    if var.is_constant or var.is_immutable:
+        if var.is_constant:
+            value = interp.constant_of(instance, message, var)
+        else:
+            value = instance.immutables.get(var, default_value(type_of(var)))
+        return _constant_element(value, type_of(var), args)
     storage = instance.storage
     ref = interp.state_ref(instance, var)
     for arg in args:
@@ -306,6 +286,18 @@ def getter(
         else:
             raise Revert(b"", "getter index")
     return abi_encode([storage.to_memory(ref)], [ref.type])
+
+
+def _constant_element(value: Value, t: Type, indices: list[Value]) -> bytes:
+    """The getter of a constant or an immutable: arrays take an index per dimension."""
+    for index in indices:
+        t = unalias(t)
+        if not isinstance(t, ArrayType) or not isinstance(value, ArrayValue):
+            raise Unsupported(f"getter index into {t}")
+        if not isinstance(index, int) or not 0 <= index < len(value.items):
+            raise Revert(b"", "getter index out of bounds")
+        value, t = value.items[index], t.type
+    return abi_encode([value], [t])
 
 
 # Reentrancy lock -----------------------------------------------------------------------------

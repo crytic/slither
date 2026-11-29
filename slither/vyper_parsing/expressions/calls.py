@@ -51,7 +51,7 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     uint_literal,
     value_type,
 )
-from slither.vyper_parsing.type_parsing import parse_annotation
+from slither.vyper_parsing.type_parsing import constant_int, parse_annotation
 
 _WEI_DENOMINATIONS = {
     "wei": 0,
@@ -200,7 +200,21 @@ def parse_external_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
     gas = call.keyword("gas")
     expression.call_value = parse_expression(value, ctx) if value is not None else None
     expression.call_gas = parse_expression(gas, ctx) if gas is not None else None
+    skip = call.keyword("skip_contract_check")
+    expression.skip_contract_check = _is_true(skip)
+    default = call.keyword("default_return_value")
+    if default is not None:
+        expression.default_return_value = parse_expression(default, ctx)
     return expression
+
+
+def _is_true(node: ASTNode | None) -> bool:
+    """The value of a boolean keyword argument, which Vyper requires to be a literal."""
+    if node is None:
+        return False
+    if isinstance(node, NameConstant):
+        return bool(node.value)
+    raise ParsingError(f"Unsupported value of a boolean keyword at {node.src}")
 
 
 def _member_call(node: Call, ctx: ExpressionContext) -> Expression:
@@ -278,7 +292,15 @@ def _builtin_convert(node: Call, ctx: ExpressionContext) -> Expression:
 
 
 def _builtin_empty(node: Call, ctx: ExpressionContext) -> Expression:
+    """``empty(T)``: the zero value of T, a literal for integers, addresses and booleans."""
     target = _type_argument(node, 0, ctx)
+    if isinstance(target, ElementaryType):
+        if target.name == "bool":
+            return Literal("false", target)
+        if target.name == "address":
+            return Literal("0x0000000000000000000000000000000000000000", target)
+        if target.name.startswith(("int", "uint")):
+            return Literal("0", target)
     return CallExpression(builtin("empty()", [target]), [], str(target))
 
 
@@ -363,6 +385,9 @@ def lower_raw_call(node: Call, ctx: ExpressionContext, returns: str) -> CallExpr
     gas = node.keyword("gas")
     call.call_value = parse_expression(value, ctx) if value is not None else None
     call.call_gas = parse_expression(gas, ctx) if gas is not None else None
+    outsize = node.keyword("max_outsize")
+    if outsize is not None:
+        call.max_outsize = constant_int(outsize, ctx.module)
     call.set_offset(node.src, ctx.compilation_unit)
     return call
 

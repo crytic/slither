@@ -82,7 +82,9 @@ CALL_OPCODES = {
     "call.library": "LIBRARY_CALL",
     "call.low_level": "LOW_LEVEL_CALL",
 }
-OPERAND_ATTRIBUTES = {"value", "gas", "salt", "target", "base", "start", "end"}
+OPERAND_ATTRIBUTES = {"value", "gas", "salt", "default", "target", "base", "start", "end"}
+# Flags of operations, such as the options of Vyper's external calls
+OPERATION_FLAGS = {"skip_contract_check"}
 TYPE_ATTRIBUTES = {"rtype", "returns", "ftype"}
 TERMINATORS = {"br", "cond_br", "exit"}
 
@@ -398,6 +400,8 @@ class Parser:
             op.nodes = self._bracket_list(self._block)
         elif key == "call_id":
             op.call_id = self._expect_string("a call id")
+        elif key in OPERATION_FLAGS:
+            op.flags.add(key)
         elif key == "points_to" and op.lvalue is not None:
             op.lvalue.points_to = self.parse_operand()
         else:

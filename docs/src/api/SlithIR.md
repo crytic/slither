@@ -46,8 +46,8 @@ oracle (solc 0.4.24 to 0.8.39, `tests/unit/slithir/interpreter/test_data/evaluat
 
 A value read before a later side effect is copied to a temporary, as in `t + f()` when `f`
 writes `t`. Which of two operands reverts first is not modelled. A ternary inside a larger
-expression is split into an `if` whose condition runs before the other operands (a known
-limitation). The interpreter follows the pipeline for what is not in the IR: the order of state
+expression is split into an `if` on its condition; the operands evaluated before it are first
+computed into `ternary_operand_N` variables (except in loop conditions). The interpreter follows the pipeline for what is not in the IR: the order of state
 variable initializers and base constructors, the parameters and return variables of a body run
 several times by a modifier, `delete` of a `bytes` element and the limit of the free memory
 pointer (see [Interpreter](Interpreter.md)).

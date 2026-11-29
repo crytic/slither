@@ -17,6 +17,7 @@ from slither.slithir.interpreter import Interpreter, TxResult
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
 from slither.slithir.interpreter.difffuzz.harness import DifferentialRun, contract_bytecode
 from slither.slithir.interpreter.errors import error_string_data
+from slither.slithir.interpreter.vyper.storage import VyperStorage
 
 
 SENDER = 0x1000000000000000000000000000000000000001
@@ -292,3 +293,34 @@ def test_getters_check_calldata_like_vyper(tmp_path: Path) -> None:
         for signature, types, args in GETTER_CALLS
     ]
     assert mismatches == [None] * len(GETTER_CALLS)
+
+
+BYTES_COPIES = """# pragma version ^0.4.0
+s: Bytes[100]
+
+@external
+def set_long(x: Bytes[100]):
+    self.s = x
+
+@external
+def set_short(x: Bytes[10]):
+    self.s = x
+"""
+
+
+def test_bytes_are_copied_to_storage_by_words(tmp_path: Path) -> None:
+    """Vyper writes the length and ceil(length / 32) data words, or always one data word from
+    an expression bounded by 32 bytes; the bytes past the length are unspecified."""
+    path = tmp_path / "copies.vy"
+    path.write_text(BYTES_COPIES)
+    c = Deployed(path)
+    s = c.slot_of("s")
+    storage = c.interpreter.storage_of(ADDRESS)
+    assert isinstance(storage, VyperStorage)
+    assert c.call("set_long(bytes)", ["bytes"], [b"\xab" * 40]).success
+    assert [c.word(s + i) for i in range(3)] == [40, int("ab" * 32, 16), int("ab" * 8, 16) << 192]
+    assert storage.unspecified == {s + 2: (1 << 192) - 1}
+    assert c.call("set_short(bytes)", ["bytes"], [b""]).success
+    # The data word is written although the value is empty; the second word is left as it was
+    assert [c.word(s + i) for i in range(3)] == [0, 0, int("ab" * 8, 16) << 192]
+    assert storage.unspecified == {s + 1: WORD, s + 2: (1 << 192) - 1}

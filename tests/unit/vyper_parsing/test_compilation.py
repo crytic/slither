@@ -211,3 +211,19 @@ def test_crytic_compile_matches_the_fallback(
 
     assert set(with_crytic_compile["asts"]) == {"main.vy", "ownable.vy", "IVault.vyi", "IERC20.vyi"}
     assert with_crytic_compile == fallback
+
+
+@pytest.mark.usefixtures("recorded_compilations")
+def test_directory_compiles_the_vyper_files_no_other_imports(tmp_path: Path) -> None:
+    """A module imported elsewhere is analyzed with its importers (alone, a module that
+    `uses:` another one does not compile); subdirectories are searched too."""
+    (tmp_path / "pkg" / "mocks").mkdir(parents=True)
+    (tmp_path / "pkg" / "lib.vy").write_text("x: uint256\n")
+    (tmp_path / "pkg" / "other.vy").write_text("y: uint256\n")
+    (tmp_path / "pkg" / "mocks" / "lib_mock.vy").write_text("from .. import lib\n")
+    (tmp_path / "pkg" / "mocks" / "both.vy").write_text("from pkg import other as o\n")
+    (tmp_path / "foundry.toml").write_text("")
+    targets = _compiled_targets(tmp_path, {"compile_force_framework": "vyper"})
+    assert all(isinstance(t, VyperPlatform) for t in targets)
+    assert sorted(Path(t.target).name for t in targets) == ["both.vy", "lib_mock.vy"]
+    assert all(t.search_paths == [tmp_path] for t in targets)

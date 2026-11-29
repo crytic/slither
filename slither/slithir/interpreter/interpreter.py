@@ -1,6 +1,9 @@
 """Execute SlithIR (non-SSA) of Solidity contracts against an explicit EVM-like state."""
 
+import sys
+import threading
 from collections.abc import Callable, Sequence
+from typing import TypeVar
 from decimal import Decimal
 
 from slither.core.cfg.node import Node
@@ -26,7 +29,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     panic_data,
 )
-from slither.slithir.interpreter.frame import Frame, to_memory_value
+from slither.slithir.interpreter.frame import Frame, StorageLocation, to_memory_value
 from slither.slithir.interpreter.machine import (
     BlockEnv,
     ContractInstance,
@@ -42,6 +45,7 @@ from slither.slithir.interpreter.vyper.entry import (
     entry_points as vyper_entry_points,
     has_lock,
     reentrancy_lock,
+    validate_argument,
 )
 from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
@@ -73,7 +77,50 @@ from slither.slithir.variables.temporary import TemporaryVariable
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
 MAX_CODE_SIZE = 24576
+# The EVM stack holds 1024 words and a message call nests at most 1024 deep: a deeper chain of
+# calls, internal or external, halts the call that makes it
+MAX_CALL_DEPTH = 1024
+# The Python frames and C stack the interpreter needs for MAX_CALL_DEPTH nested calls
+_PYTHON_FRAMES_PER_CALL = 64
+_STACK_BYTES = 1 << 30
 VYPER_SEMANTICS = (0, 8, 0)
+
+
+_T = TypeVar("_T")
+
+
+def with_call_stack(run: Callable[[], _T]) -> _T:
+    """
+    run() in a thread whose Python recursion limit and C stack hold MAX_CALL_DEPTH nested calls:
+    the interpreter recurses on calls, and must reach the EVM limit before Python's.
+    """
+    if threading.current_thread().name == _STACK_THREAD:
+        return run()
+    outcome: list[_T] = []
+    failure: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            outcome.append(run())
+        except BaseException as error:  # re-raised in the calling thread
+            failure.append(error)
+
+    previous_stack = threading.stack_size(_STACK_BYTES)
+    previous_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(previous_limit, MAX_CALL_DEPTH * _PYTHON_FRAMES_PER_CALL))
+    try:
+        thread = threading.Thread(target=target, name=_STACK_THREAD)
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(previous_stack)
+        sys.setrecursionlimit(previous_limit)
+    if failure:
+        raise failure[0]
+    return outcome[0]
+
+
+_STACK_THREAD = "slithir-interpreter"
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -109,9 +156,12 @@ class Interpreter:
         )
         self.max_steps = max_steps
         self.steps = 0
+        # Calls running, internal and external
+        self.depth = 0
         self.constants: dict[Variable, Value] = {}
         self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
+        self._coder_v1: dict[Contract, bool] = {}
         self._vyper_entry_points: dict[Contract, dict[bytes, VyperEntry]] = {}
 
     # Transactions ------------------------------------------------------------------------
@@ -125,6 +175,16 @@ class Interpreter:
         value: int = 0,
     ) -> tuple[TxResult, int]:
         """Create `contract` (constructor arguments ABI-encoded in `args_data`)."""
+        return with_call_stack(lambda: self._deploy(contract, sender, address, args_data, value))
+
+    def _deploy(
+        self,
+        contract: Contract,
+        sender: int,
+        address: int | None = None,
+        args_data: bytes = b"",
+        value: int = 0,
+    ) -> tuple[TxResult, int]:
         self.steps = 0
         if address is None:
             nonce = self.world.nonces.get(sender, 0)
@@ -134,8 +194,12 @@ class Interpreter:
         # A contract without a constructor of its own is deployed without arguments
         own = contract.constructors_declared
         params = own.parameters if own is not None else []
+        types = [type_of(p) for p in params]
         try:
-            args = abi_decode(args_data, [type_of(p) for p in params])
+            args = abi_decode(args_data, types, self.coder_v1(contract))
+            if self.vyper:
+                for arg, t in zip(args, types, strict=True):
+                    validate_argument(arg, t)
         except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
@@ -144,10 +208,17 @@ class Interpreter:
         return TxResult(success, output, tuple(self.world.logs[log_start:])), address
 
     def transact(self, sender: int, to: int, data: bytes, value: int = 0) -> TxResult:
+        return with_call_stack(lambda: self._transact(sender, to, data, value))
+
+    def _transact(self, sender: int, to: int, data: bytes, value: int) -> TxResult:
         self.steps = 0
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
-        success, output = self.message_call(Message(sender, value, data, sender), to)
+        try:
+            success, output = self.message_call(Message(sender, value, data, sender), to)
+        except RecursionError as error:
+            # Only gas bounds the depth of calls in the EVM, which the interpreter does not model
+            raise Unsupported("calls nested deeper than the interpreter can run") from error
         self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:]))
 
@@ -194,6 +265,22 @@ class Interpreter:
         except (Revert, Panic) as error:
             self.world.restore(snapshot)
             return False, self.revert_data(error)
+
+    def coder_v1(self, contract: Contract) -> bool:
+        """Whether the code of `contract` decodes ABI data with solc's ABI coder v1: its file
+        selects it (`pragma abicoder v1`), or selects no coder and solc is older than 0.8.0."""
+        cached = self._coder_v1.get(contract)
+        if cached is not None:
+            return cached
+        coders = {pragma.abi_coder for pragma in contract.file_scope.pragmas} - {None}
+        if self.vyper:
+            v1 = False
+        elif coders:
+            v1 = coders == {1}
+        else:
+            v1 = self.version < (0, 8, 0)
+        self._coder_v1[contract] = v1
+        return v1
 
     def runtime_code_size(self, contract: Contract) -> int:
         return len(_runtime_bytecode(contract) or "") // 2
@@ -268,7 +355,8 @@ class Interpreter:
             raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
-        args = abi_decode(message.data[4:], [type_of(p) for p in entry.parameters])
+        types = [type_of(p) for p in entry.parameters]
+        args = abi_decode(message.data[4:], types, self.coder_v1(instance.contract))
         results = self.call(entry, args, instance, message)
         results = [self.materialize(instance.storage, value) for value in results]
         return abi_encode(results, [type_of(r) for r in entry.returns])
@@ -294,7 +382,8 @@ class Interpreter:
         if var.is_immutable:
             value = instance.immutables.get(var, default_value(type_of(var)))
             return abi_encode([value], returns)
-        args = abi_decode(message.data[4:], params)
+        v1 = self.coder_v1(instance.contract)
+        args = abi_decode(message.data[4:], params, v1, check_enums=False)
         storage = instance.storage
         ref = self.state_ref(instance, var)
         for arg in args:
@@ -334,13 +423,19 @@ class Interpreter:
         message: Message,
         placeholder: Callable[[], None] | None = None,
     ) -> list[Value]:
+        if self.depth >= MAX_CALL_DEPTH:
+            raise Revert(b"", f"more than {MAX_CALL_DEPTH} nested calls")
         frame = self.enter(function, args, instance, message, placeholder)
         function = frame.function
-        if self.vyper and has_lock(function):
-            with reentrancy_lock(self.world, instance.address, function):
+        self.depth += 1
+        try:
+            if self.vyper and has_lock(function):
+                with reentrancy_lock(self.world, instance.address, function):
+                    self.run(frame, function.entry_point)
+            else:
                 self.run(frame, function.entry_point)
-        else:
-            self.run(frame, function.entry_point)
+        finally:
+            self.depth -= 1
         return self.results(frame)
 
     def enter(
@@ -652,31 +747,39 @@ class Interpreter:
         if var.is_constant:
             return self.constant_of(frame.instance, frame.message, var)
         if var.is_immutable:
-            return frame.instance.immutables.get(var, default_value(type_of(var)))
+            # An immutable read before its assignment holds the zero value, the same one each time
+            return frame.instance.immutables.setdefault(var, default_value(type_of(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))
 
-    def write_state(self, frame: Frame, var: StateVariable, value: Value) -> None:
+    def write_state(
+        self, frame: Frame, var: StateVariable, value: Value, source: Type | None = None
+    ) -> None:
         if var.is_constant:
             self.constants[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
         elif var.is_immutable:
             frame.instance.immutables[var] = coerce(value, type_of(var))
         else:
-            frame.storage.assign(self.state_ref(frame.instance, var), value)
+            frame.storage.assign(self.state_ref(frame.instance, var), value, source)
 
     def read(self, frame: Frame, var: object) -> Value:
         from slither.slithir.interpreter.operations import read_variable
 
         return read_variable(self, frame, var)
 
-    def write(self, frame: Frame, var: object, value: Value) -> None:
+    def write(self, frame: Frame, var: object, value: Value, source: Type | None = None) -> None:
+        """`var = value`; `source` is the type of the assigned expression, when known."""
         if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
             from slither.slithir.interpreter.ssa import write_version
 
-            write_version(self, frame, var, value)
+            write_version(self, frame, var, value, source)
         elif isinstance(var, ReferenceVariable):
-            frame.location(var).store(value)
+            location = frame.location(var)
+            if isinstance(location, StorageLocation):
+                location.storage.assign(location.ref, value, source)
+            else:
+                location.store(value)
         elif isinstance(var, StateVariable):
-            self.write_state(frame, var, value)
+            self.write_state(frame, var, value, source)
         elif isinstance(var, Variable):
             self.write_local(frame, var, value)
         else:

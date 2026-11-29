@@ -92,6 +92,15 @@ def process_single(
     return _process(slither, detector_classes, printer_classes, args.warn_unused_ignores)
 
 
+def _unseen(results: list[dict[str, Any]], seen_ids: set[str]) -> list[dict[str, Any]]:
+    unseen = []
+    for result in results:
+        if result["id"] not in seen_ids:
+            seen_ids.add(result["id"])
+            unseen.append(result)
+    return unseen
+
+
 def process_all(
     target: str,
     args: argparse.Namespace,
@@ -103,6 +112,9 @@ def process_all(
     results_detectors = []
     results_printers = []
     analyzed_contracts_count = 0
+    # Code shared by several compilations (a Vyper module and its importers, a library) is
+    # analyzed with each of them: a finding is reported once
+    seen_ids: set[str] = set()
     for compilation in compilations:
         (
             slither,
@@ -110,7 +122,7 @@ def process_all(
             current_results_printers,
             current_analyzed_count,
         ) = process_single(compilation, args, detector_classes, printer_classes)
-        results_detectors.extend(current_results_detectors)
+        results_detectors.extend(_unseen(current_results_detectors, seen_ids))
         results_printers.extend(current_results_printers)
         slither_instances.append(slither)
         analyzed_contracts_count += current_analyzed_count

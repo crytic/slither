@@ -390,7 +390,8 @@ class SlitherCompilationUnit(Context):
     def compute_storage_layout(self) -> None:
         assert self.is_solidity
 
-        for contract in self.contracts_derived:
+        # Every contract, not only the most derived ones: a base can be deployed too
+        for contract in self.contracts:
             self._compute_storage_layout(
                 contract.name,
                 contract.storage_variables_ordered,

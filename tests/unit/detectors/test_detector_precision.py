@@ -1,7 +1,14 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+import shutil
+from pathlib import Path
+
 import pytest
 
+from slither import Slither
+from slither.detectors.functions.dead_code import DeadCode
+
+from slither.detectors.attributes.locked_ether import LockedEther
 from slither.detectors.reentrancy.reentrancy_balance import ReentrancyBalance
 from slither.detectors.reentrancy.reentrancy_benign import ReentrancyBenign
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
@@ -14,6 +21,7 @@ from slither.detectors.statements.boolean_constant_misuse import BooleanConstant
 from slither.detectors.statements.controlled_delegatecall import ControlledDelegateCall
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
+from slither.detectors.statements.write_after_write import WriteAfterWrite
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
 
 SIGNED_RANGE = """
@@ -543,3 +551,101 @@ def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_so
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
+
+
+PAYABLE_CONSTRUCTOR = """
+pragma solidity 0.8.30;
+contract Deployed {
+    address owner;
+    constructor() payable { owner = msg.sender; }
+}
+contract Receiving {
+    constructor() payable {}
+    function deposit() external payable {}
+}
+"""
+
+
+def test_locked_ether_ignores_payable_constructor(slither_from_solidity_source) -> None:
+    """Only the deployer can send ether to a payable constructor, once: a contract whose only
+    payable function is its constructor does not lock ether that others send."""
+    with slither_from_solidity_source(PAYABLE_CONSTRUCTOR, "0.8.30") as slither:
+        descriptions = _descriptions(slither, LockedEther)
+    assert len(descriptions) == 1
+    assert "Contract Receiving" in descriptions[0]
+    assert "Receiving.deposit()" in descriptions[0]
+    assert "constructor" not in descriptions[0]
+
+
+LIBRARY_MODULE = """
+@internal
+def double(x: uint256) -> uint256:
+    return 2 * x
+
+@internal
+def triple(x: uint256) -> uint256:
+    return 3 * x
+"""
+
+IMPORTING_CONTRACT = """
+import library
+
+@internal
+def unused() -> uint256:
+    return 1
+
+@external
+def f(x: uint256) -> uint256:
+    return library.double(x)
+"""
+
+
+def test_dead_code_keeps_vyper_module_functions(tmp_path: Path) -> None:
+    """The internal functions of an imported Vyper module are its interface to importers:
+    only the unused function of the importing contract is dead."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    (tmp_path / "library.vy").write_text(LIBRARY_MODULE)
+    main = tmp_path / "main.vy"
+    main.write_text(IMPORTING_CONTRACT)
+    descriptions = _descriptions(Slither(str(main)), DeadCode)
+    assert [d.split("(")[0] for d in descriptions] == ["main.unused"]
+
+
+ECRECOVER_VYPER = """
+@external
+def check(h: bytes32, v: uint256, r: uint256, s: uint256) -> address:
+    signer: address = ecrecover(h, v, r, s)
+    assert signer != empty(address), "invalid signature"
+    return signer
+"""
+
+
+def test_ecrecover_vyper_empty_address_is_a_zero_check(tmp_path: Path) -> None:
+    """`empty(address)` is the zero address: comparing the signer with it is a zero check."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    target = tmp_path / "signer.vy"
+    target.write_text(ECRECOVER_VYPER)
+    assert _descriptions(Slither(str(target)), Ecrecover) == []
+
+
+AUGMENTED_WITH_BUILTIN = """
+@external
+def f(a: uint256, b: uint256, c: uint256) -> uint256:
+    x: uint256 = a
+    x = unsafe_div(x, c)
+    y: uint256 = unsafe_add(unsafe_div(b, c), 1)
+    x |= unsafe_mul(b, y)
+    return x
+"""
+
+
+def test_write_after_write_vyper_augmented_assignment_reads(tmp_path: Path) -> None:
+    """`x |= unsafe_mul(...)` reads x: a builtin without side effects is evaluated in place
+    (snekmate's math._mul_div)."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    target = tmp_path / "aug.vy"
+    target.write_text(AUGMENTED_WITH_BUILTIN)
+    assert _descriptions(Slither(str(target)), WriteAfterWrite) == []

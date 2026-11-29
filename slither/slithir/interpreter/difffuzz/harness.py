@@ -41,6 +41,8 @@ from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.slithir.interpreter.vyper.entry import callables as vyper_callables
+from slither.slithir.interpreter.storage import Storage
+from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.vyper.storage import declared_slots as vyper_declared_slots
 
 SENDERS = (0x1000000000000000000000000000000000000001, 0x2000000000000000000000000000000000000002)
@@ -269,13 +271,19 @@ class DifferentialRun:
             for address, instance in interpreter.world.instances.items():
                 slots = set(instance.storage.words) | self.evm.stored_slots
                 slots |= _declared_slots(interpreter, instance)
+                unspecified = _unspecified_bits(instance.storage)
                 for slot in sorted(slots):
                     expected = self.evm.storage(address, slot)
                     actual = instance.storage.load(slot)
-                    if expected != actual:
+                    if (expected ^ actual) & ~unspecified.get(slot, 0):
                         where = f"{after}: storage {address:x}[{slot:#x}]"
                         mismatches.append(Mismatch(kind, where, hex(expected), hex(actual)))
         return mismatches
+
+
+def _unspecified_bits(storage: Storage) -> dict[int, int]:
+    """The bits of storage words whose value the language leaves unspecified."""
+    return storage.unspecified if isinstance(storage, VyperStorage) else {}
 
 
 def _first_mismatch(label: str, evm: TxResult, results: dict[str, ModeResult]) -> Mismatch | None:
