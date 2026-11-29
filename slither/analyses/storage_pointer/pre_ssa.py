@@ -128,23 +128,26 @@ class FunctionTargets:
     def _apply(self, ir: Operation) -> bool:
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return False
-        lvalue = ir.lvalue
         if isinstance(ir, StorageCall):
             return self._call(ir)
         if isinstance(ir, (Index, Member, Length)):
             base = ir.value if isinstance(ir, Length) else ir.variable_left
-            return self._join(lvalue, self.targets(base))
-        if not holds_pointer(lvalue):
+            return self._join(ir.lvalue, self.targets(base))
+        if not holds_pointer(ir.lvalue):
             return False
+        return self._join(ir.lvalue, self._pointer_definition(ir))
+
+    def _pointer_definition(self, ir: OperationWithLValue) -> Targets:
+        """Roots of a storage pointer or reference temporary ir defines."""
         if isinstance(ir, Assignment):
-            if is_storage_pointer(lvalue):
-                return self._join(lvalue, self._pointer_source(ir.rvalue))
-            return self._join(lvalue, self.targets(ir.rvalue))
+            if is_storage_pointer(ir.lvalue):
+                return self._pointer_source(ir.rvalue)
+            return self.targets(ir.rvalue)
         if isinstance(ir, Unpack):
-            return self._join(lvalue, self.env.get((ir.tuple, ir.index), NONE))
+            return self.env.get((ir.tuple, ir.index), NONE)
         if isinstance(ir, TypeConversion):
-            return self._join(lvalue, self.targets(ir.variable))
-        return self._join(lvalue, ANY) if is_storage_pointer(lvalue) else False
+            return self.targets(ir.variable)
+        return ANY if is_storage_pointer(ir.lvalue) else NONE
 
     def _pointer_source(self, rvalue: object) -> Targets:
         """`p = rvalue` for a storage pointer p, or `p.slot := rvalue` in assembly."""
