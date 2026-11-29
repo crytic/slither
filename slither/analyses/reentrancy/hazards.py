@@ -31,6 +31,8 @@ from slither.analyses.access_path import (
     OTHER_CALLER,
     ANY_ROOT,
     AccessPath,
+    Const,
+    Element,
     RemoteRoot,
     Root,
     SlotRoot,
@@ -87,8 +89,8 @@ class Reentry:
         return bool(self.state.writes or self.state.calls or self.state.events)
 
     @cached_property
-    def _accesses_by_path(self) -> dict[AccessPath, list[Access]]:
-        return _by_path(self.state.reads | self.state.writes)
+    def _index(self) -> "_PathIndex":
+        return _PathIndex(self.state.reads | self.state.writes)
 
     @cached_property
     def _written_paths(self) -> frozenset[AccessPath]:
@@ -100,7 +102,7 @@ class Reentry:
 
     def accesses(self, path: AccessPath) -> list[Access]:
         if path not in self._aliasing_cache:
-            self._aliasing_cache[path] = _aliasing(self._accesses_by_path, path)
+            self._aliasing_cache[path] = self._index.aliasing(path)
         return self._aliasing_cache[path]
 
     @cached_property
@@ -181,24 +183,30 @@ class ReentrySet:
 
 
 class _PathIndex:
-    """Accesses grouped by path, and paths grouped by the roots they may alias: a query
-    compares a path only with the paths whose root may alias its root."""
+    """Accesses grouped by path, and paths grouped by root and first step: a query compares
+    a path only with the paths that may alias it at their root and first step (see
+    roots_may_alias and steps_may_alias); may_alias decides the rest."""
 
     def __init__(self, accesses: Iterable[Access]) -> None:
         self.groups = _by_path(accesses)
-        self._buckets: dict[Hashable, list[AccessPath]] = {}
+        self._buckets: dict[Hashable, dict[Hashable, list[AccessPath]]] = {}
         for path in self.groups:
-            self._buckets.setdefault(_root_bucket(path.root), []).append(path)
+            by_step = self._buckets.setdefault(_root_bucket(path.root), {})
+            by_step.setdefault(_step_bucket(path), []).append(path)
 
     def aliasing(self, path: AccessPath) -> list[Access]:
         if path.root is ANY_ROOT:
             candidates: Iterable[AccessPath] = self.groups
         else:
             candidates = (
-                *self._buckets.get(_root_bucket(path.root), ()),
-                *self._buckets.get(ANY_ROOT, ()),
+                *_candidates(self._buckets.get(_root_bucket(path.root)), path),
+                *_candidates(self._buckets.get(ANY_ROOT), path),
             )
         return [a for p in candidates if p.may_alias(path) for a in self.groups[p]]
+
+
+_NO_STEP = "<no step>"
+_OTHER_ELEMENT = "<element>"
 
 
 def _root_bucket(root: Root) -> Hashable:
@@ -208,6 +216,36 @@ def _root_bucket(root: Root) -> Hashable:
     if isinstance(root, RemoteRoot):
         return (RemoteRoot, root.variable)
     return root
+
+
+def _step_bucket(path: AccessPath) -> Hashable:
+    """A field, the length, an element at a constant key: steps only aliasing themselves
+    among these. Elements at other keys share a bucket."""
+    if not path.steps:
+        return _NO_STEP
+    step = path.steps[0]
+    if isinstance(step, Element) and not isinstance(step.key, Const):
+        return _OTHER_ELEMENT
+    return step
+
+
+def _candidates(
+    by_step: dict[Hashable, list[AccessPath]] | None, path: AccessPath
+) -> Iterable[AccessPath]:
+    if by_step is None:
+        return ()
+    if not path.steps:
+        return [p for paths in by_step.values() for p in paths]
+    step = path.steps[0]
+    if isinstance(step, Element) and not isinstance(step.key, Const):
+        keys = [
+            k for k in by_step if k is _NO_STEP or k is _OTHER_ELEMENT or isinstance(k, Element)
+        ]
+    elif isinstance(step, Element):
+        keys = [_NO_STEP, step, _OTHER_ELEMENT]
+    else:
+        keys = [_NO_STEP, step]
+    return [p for key in keys for p in by_step.get(key, ())]
 
 
 @dataclass
@@ -498,10 +536,6 @@ def _by_path(accesses: Iterable[Access]) -> dict[AccessPath, list[Access]]:
     for access in accesses:
         grouped.setdefault(access.path, []).append(access)
     return grouped
-
-
-def _aliasing(grouped: dict[AccessPath, list[Access]], path: AccessPath) -> list[Access]:
-    return [a for p, group in grouped.items() if p.may_alias(path) for a in group]
 
 
 def _locks(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:

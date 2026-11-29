@@ -781,7 +781,7 @@ class NodeTransfer:
         else:
             return
         remote = frozenset(
-            replace(a, path=_remote_path(a.path, instance), feeds_call=self.feeds_call)
+            Access(_remote_path(a.path, instance), a.chain, a.kind, self.feeds_call)
             for a in accesses
             if isinstance(a.path.root, StateRoot)
         )

@@ -71,7 +71,7 @@ class Access:
         return self.chain[0]
 
     def prefixed(self, node: Node) -> "Access":
-        return replace(self, chain=(node,) + self.chain)
+        return Access(self.path, (node,) + self.chain, self.kind, self.feeds_call)
 
 
 @dataclass(frozen=True)
