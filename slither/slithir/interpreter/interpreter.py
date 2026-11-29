@@ -149,7 +149,11 @@ class Interpreter:
         self.steps = 0
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
-        success, output = self.message_call(Message(sender, value, data, sender), to)
+        try:
+            success, output = self.message_call(Message(sender, value, data, sender), to)
+        except RecursionError as error:
+            # Only gas bounds the depth of calls in the EVM, which the interpreter does not model
+            raise Unsupported("calls nested deeper than the interpreter can run") from error
         self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:]))
 
