@@ -1,5 +1,7 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+import pytest
+
 from slither.detectors.reentrancy.reentrancy_benign import ReentrancyBenign
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.detectors.reentrancy.reentrancy_no_gas import ReentrancyNoGas
@@ -403,5 +405,42 @@ def test_reentrancy_lock_released_after_callback(slither_from_solidity_source) -
     with slither_from_solidity_source(UNLOCK_CALLBACK, "0.8.30") as slither:
         for detector in (ReentrancyEth, ReentrancyReadBeforeWritten):
             slither.register_detector(detector)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []
+
+
+TRANSIENT_LOCK_HASHED_SLOT = """
+pragma solidity 0.8.30;
+interface ICallback { function unlockCallback(bytes calldata data) external returns (bytes memory); }
+contract M {
+    bytes32 constant SLOT = 0xc090fc4683624cfc3884e9d8de5eca132f2d0ec062aff75d43c0465d5ceeab23;
+    function isUnlocked() internal view returns (bool u) { assembly { u := tload(SLOT) } }
+    function setUnlocked(bool u) internal { assembly { tstore(SLOT, u) } }
+    function unlock(bytes calldata data) external returns (bytes memory result) {
+        require(!isUnlocked());
+        setUnlocked(true);
+        result = ICallback(msg.sender).unlockCallback(data);
+        setUnlocked(false);
+    }
+    function credit(address who, uint256 amount) external {
+        require(isUnlocked());
+        assembly {
+            mstore(0, who)
+            let slot := keccak256(0, 32)
+            tstore(slot, add(tload(slot), amount))
+        }
+    }
+}
+"""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="access_path: a keccak256 slot is an unknown key, which may alias the constant "
+    "lock slot, so the lock is not held during the callback (Uniswap v4 PoolManager.unlock)",
+)
+def test_reentrancy_transient_lock_with_hashed_slots(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(TRANSIENT_LOCK_HASHED_SLOT, "0.8.30") as slither:
+        slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
