@@ -27,7 +27,12 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.utils.expression_manipulations import SplitTernaryExpression
+from slither.core.expressions.literal import Literal
+from slither.core.expressions.tuple_expression import TupleExpression
+from slither.utils.expression_manipulations import (
+    SplitTernaryExpression,
+    fold_short_circuit_constants,
+)
 from slither.visitors.expression.export_values import ExportValues
 from slither.visitors.expression.has_conditional import HasConditional
 
@@ -1107,8 +1112,8 @@ class FunctionSolc(CallerContextExpression):
                         raise ParsingError(
                             f"Incorrect ternary conversion {node.expression} {node.source_mapping}"
                         )
-                    true_expr = st.true_expression
-                    false_expr = st.false_expression
+                    true_expr = fold_short_circuit_constants(st.true_expression)
+                    false_expr = fold_short_circuit_constants(st.false_expression)
                     self._split_ternary_node(node, condition, true_expr, false_expr)
                     ternary_found = True
                     updated = True
@@ -1232,28 +1237,33 @@ class FunctionSolc(CallerContextExpression):
         """`if (c ? a : b)` becomes `if (c) { if (a) } else { if (b) }`.
 
         Both inner branching nodes keep the successors of the original node, so the
-        branch taken still depends on the value of the whole condition.
+        branch taken still depends on the value of the whole condition. A Boolean literal
+        branch (`a && f()` is `a ? f() : false`) jumps to the successor it selects.
         """
         condition_node = self._new_ternary_condition(node, condition)
+        condition_underlying = condition_node.underlying_node
         source = node.source_mapping
         assert source is not None
+        sons = node.sons
+        for son in sons:
+            son.remove_father(node)
 
-        branches = []
         for expression in (true_expr, false_expr):
+            value = _boolean_literal(expression)
+            if value is not None and len(sons) == 2:
+                target = sons[0] if value else sons[1]
+                condition_underlying.add_son(target)
+                target.add_father(condition_underlying)
+                continue
             branch = self._new_node(node.type, source, node.scope)
             branch.underlying_node.add_expression(expression)
             branch.analyze_expressions(self)
             link_underlying_nodes(condition_node, branch)
-            branches.append(branch.underlying_node)
+            for son in sons:
+                son.add_father(branch.underlying_node)
+                branch.underlying_node.add_son(son)
 
-        self._redirect_fathers(node, condition_node.underlying_node)
-
-        for son in node.sons:
-            son.remove_father(node)
-            for branch_node in branches:
-                son.add_father(branch_node)
-                branch_node.add_son(son)
-
+        self._redirect_fathers(node, condition_underlying)
         self._delete_node(node)
 
     def _split_ternary_try_node(
@@ -1312,3 +1322,15 @@ class FunctionSolc(CallerContextExpression):
         return try_node.underlying_node
 
     # endregion
+
+
+def _boolean_literal(expression: Expression) -> bool | None:
+    """The value of a Boolean literal (possibly parenthesized), None for other expressions"""
+    while isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
+        inner = expression.expressions[0]
+        if inner is None:
+            return None
+        expression = inner
+    if isinstance(expression, Literal) and str(expression.type) == "bool":
+        return str(expression.value) == "true"
+    return None

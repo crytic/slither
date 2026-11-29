@@ -16,6 +16,7 @@ from slither.slithir.operations import Binary, SolidityCall, HighLevelCall
 from slither.core.declarations.function import Function
 from slither.core.cfg.node import Node
 from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.slithir.variables import ReferenceVariable, TemporaryVariable, TupleVariable
 
 # function: the vulnerable function
 # call_node: the external call allowing reentrancy (may be internal function containing external call)
@@ -28,8 +29,12 @@ FindingValue = namedtuple("FindingValue", ["variable", "guard_node"])
 
 
 def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | SolidityVariable | None:
-    """The first variable read by a binary operation of node that depends on the result of
-    the balance call."""
+    """The first source variable read by a binary operation of node that depends on the
+    result of the balance call.
+
+    A value read before the call reaches the node through a source variable: a SlithIR
+    temporary is computed in the node itself, from a balance read again after the call (in a
+    loop, the balance call of the next iteration)."""
     balance = balance_call.lvalue
     if balance is None:
         return None
@@ -37,6 +42,8 @@ def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | Solidity
         if not isinstance(ir, Binary):
             continue
         for v in ir.read:
+            if isinstance(v, (TemporaryVariable, ReferenceVariable, TupleVariable)):
+                continue
             if isinstance(v, (Variable, SolidityVariable)) and is_dependent(v, balance, node):
                 return v
     return None

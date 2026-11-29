@@ -6,6 +6,8 @@ At a program point the state records, for the paths that reach it:
   accesses done before it, the constant storage facts that held when it was
   made (must) and the accesses and events after it,
 - constant facts about storage (must) used to prune infeasible branches,
+- the values stored in storage slots since the last external call (must), which later
+  loads read instead of the value the slot held before,
 - the symbolic value of local variables and the storage location of
   references and storage pointers.
 
@@ -165,6 +167,9 @@ class EffectState(Domain):
     calls: dict[CallSiteId, CallInfo] = field(default_factory=dict)
     after: dict[CallSiteId, AfterInfo] = field(default_factory=dict)
     facts: Facts = field(default_factory=dict)
+    # The value last written to a slot on every path since the last external call, when it
+    # is not a fact (must): a reentrant call may write the slot again
+    stores: dict[AccessPath, SymValue] = field(default_factory=dict)
     env: dict[Variable, SymValue] = field(default_factory=dict)
     refs: dict[Variable, frozenset[AccessPath]] = field(default_factory=dict)
     returned: SymValue | None = None
@@ -179,6 +184,7 @@ class EffectState(Domain):
             calls=dict(self.calls),
             after=dict(self.after),
             facts=dict(self.facts),
+            stores=dict(self.stores),
             env=dict(self.env),
             refs=dict(self.refs),
             verified=dict(self.verified),
@@ -228,6 +234,7 @@ class EffectState(Domain):
             calls=self._join_calls(other),
             after=self._join_after(other),
             facts=meet_facts(self.facts, other.facts),
+            stores={p: x for p, x in self.stores.items() if other.stores.get(p) == x},
             env={v: x for v, x in self.env.items() if other.env.get(v) == x},
             refs=self._join_refs(other),
             returned=_join_values(self.returned, other.returned),
@@ -253,6 +260,9 @@ class EffectState(Domain):
             current = self.after.get(call_id)
             self.after[call_id] = new_after if current is None else current.join(new_after)
 
+    def kill_store(self, written: AccessPath) -> None:
+        self.stores = {p: x for p, x in self.stores.items() if not p.may_alias(written)}
+
     def add_call(
         self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
     ) -> None:
@@ -261,6 +271,7 @@ class EffectState(Domain):
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
+        self.stores = {}
         self.verified[call_id] = frozenset()
 
     def append(self, callee: "EffectState", call: Operation | None) -> SymValue | None:
@@ -295,6 +306,8 @@ class EffectState(Domain):
             self.verified[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
         self.facts = dict(callee.facts)
+        for write in callee.writes:
+            self.kill_store(write.path)
         return _rebased(callee.returned, call_id, active_at_call)
 
     def _append_call(
@@ -313,3 +326,4 @@ class EffectState(Domain):
         )
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)
+        self.stores = {}
