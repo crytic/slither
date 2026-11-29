@@ -156,3 +156,22 @@ contract TopLevelFunctionParameterMergesCallers {
         return square(x);
     }
 }
+
+// test_calls_do_not_version_constants_nor_immutables: a call can change neither a constant nor,
+// outside a constructor, an immutable (the constructor's base constructor call can)
+contract ImmutableBase {
+    uint immutable i;
+    constructor(uint v) { i = v; }
+}
+
+contract CallsKeepConstants is ImmutableBase {
+    uint constant K = 3;
+    uint immutable j;
+    uint s;
+    constructor() ImmutableBase(4) { j = i + 1; }
+    function g() internal { s += 1; }
+    function f() public returns (uint) {
+        g();
+        return K + i + j + s;
+    }
+}
