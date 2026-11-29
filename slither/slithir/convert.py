@@ -1226,6 +1226,9 @@ def _extract_member_call(
         return _extract_call_to_contract_member(ins, ori_left, ori_right, lvalue)
     if isinstance(ori_left, Function):
         return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
+    if isinstance(ori_left, Variable) and isinstance(ori_left.type, Function):
+        # An external function value, as in `this.f.g()` with `using L for function() external`
+        return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
     concat = _extract_concat(ins, ori, lvalue)
     if concat is not None:
         return concat
@@ -1306,7 +1309,7 @@ def _extract_call_to_contract_member(
 
 
 def _extract_library_call_on_function(
-    ins: TmpCall, ori_left: Function, ori_right: Constant, lvalue: LVALUE
+    ins: TmpCall, ori_left: Function | Variable, ori_right: Constant, lvalue: LVALUE
 ) -> LibraryCall:
     """
     Support for library call where the parameter is a function
@@ -1327,7 +1330,7 @@ def _extract_library_call_on_function(
         }
     }
     """
-    candidates = _function_library_candidates(ins, ori_right)
+    candidates = _function_library_candidates(ins, ori_right, ori_left)
     if len(candidates) != 1:
         # We do not support several functions of the same name, such as
         # function h(function() internal _t, uint8) internal {  }
@@ -1357,20 +1360,44 @@ def _extract_library_call_on_function(
     return lib_call
 
 
-def _function_library_candidates(ins: TmpCall, name: Constant) -> list[Function]:
-    """The functions named name attached by `using for` to function types"""
+def _function_type_signature(value: Function | Variable) -> tuple[str, str]:
+    """The visibility and signature of the function type of a function value, as in
+    FunctionType.signature: an internal function, or an external one (`this.f`)"""
+    if isinstance(value, Function):
+        function, visibility = value, "internal"
+    else:
+        assert isinstance(value.type, Function)
+        function, visibility = value.type, "external"
+    params = ",".join(str(p.type) for p in function.parameters)
+    returns = ",".join(str(r.type) for r in function.returns)
+    return visibility, f"({params}) returns({returns})" if returns else f"({params})"
+
+
+def _function_library_candidates(
+    ins: TmpCall, name: Constant, value: Function | Variable
+) -> list[Function]:
+    """The functions named name attached by `using for` to the function type of value"""
     node_func = ins.node.function
     using_for: USING_FOR = (
         node_func.contract_declarer.using_for_complete
         if isinstance(node_func, FunctionContract)
         else {}
     )
-    targeted_libraries = [] + using_for.get("*", []) + using_for.get(FunctionType([], []), [])
+    visibility, signature = _function_type_signature(value)
+    targeted_libraries = list(using_for.get("*", []))
+    for key, attached in using_for.items():
+        if (
+            isinstance(key, FunctionType)
+            and key.visibility == visibility
+            and key.signature == signature
+        ):
+            targeted_libraries += attached
     candidates: list[Function] = []
     for lib_contract_type in targeted_libraries:
         if isinstance(lib_contract_type, FunctionContract):
             # Using for with list of functions, this is the function called
-            candidates.append(lib_contract_type)
+            if lib_contract_type.name == name:
+                candidates.append(lib_contract_type)
         elif isinstance(lib_contract_type, UserDefinedType) and isinstance(
             lib_contract_type.type, Contract
         ):
