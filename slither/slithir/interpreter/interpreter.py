@@ -112,6 +112,7 @@ class Interpreter:
         self.constants: dict[Variable, Value] = {}
         self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
+        self._coder_v1: dict[Contract, bool] = {}
         self._vyper_entry_points: dict[Contract, dict[bytes, VyperEntry]] = {}
 
     # Transactions ------------------------------------------------------------------------
@@ -135,7 +136,7 @@ class Interpreter:
         own = contract.constructors_declared
         params = own.parameters if own is not None else []
         try:
-            args = abi_decode(args_data, [type_of(p) for p in params])
+            args = abi_decode(args_data, [type_of(p) for p in params], self.coder_v1(contract))
         except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)
@@ -194,6 +195,22 @@ class Interpreter:
         except (Revert, Panic) as error:
             self.world.restore(snapshot)
             return False, self.revert_data(error)
+
+    def coder_v1(self, contract: Contract) -> bool:
+        """Whether the code of `contract` decodes ABI data with solc's ABI coder v1: its file
+        selects it (`pragma abicoder v1`), or selects no coder and solc is older than 0.8.0."""
+        cached = self._coder_v1.get(contract)
+        if cached is not None:
+            return cached
+        coders = {pragma.abi_coder for pragma in contract.file_scope.pragmas} - {None}
+        if self.vyper:
+            v1 = False
+        elif coders:
+            v1 = coders == {1}
+        else:
+            v1 = self.version < (0, 8, 0)
+        self._coder_v1[contract] = v1
+        return v1
 
     def runtime_code_size(self, contract: Contract) -> int:
         return len(_runtime_bytecode(contract) or "") // 2
@@ -268,7 +285,8 @@ class Interpreter:
             raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
-        args = abi_decode(message.data[4:], [type_of(p) for p in entry.parameters])
+        types = [type_of(p) for p in entry.parameters]
+        args = abi_decode(message.data[4:], types, self.coder_v1(instance.contract))
         results = self.call(entry, args, instance, message)
         results = [self.materialize(instance.storage, value) for value in results]
         return abi_encode(results, [type_of(r) for r in entry.returns])
@@ -294,7 +312,8 @@ class Interpreter:
         if var.is_immutable:
             value = instance.immutables.get(var, default_value(type_of(var)))
             return abi_encode([value], returns)
-        args = abi_decode(message.data[4:], params)
+        v1 = self.coder_v1(instance.contract)
+        args = abi_decode(message.data[4:], params, v1, check_enums=False)
         storage = instance.storage
         ref = self.state_ref(instance, var)
         for arg in args:

@@ -227,7 +227,7 @@ def _message_call(
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
         raise Revert(output, "callee reverted")
-    return abi_decode(output, _return_types(ir))
+    return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
 
 
 def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:

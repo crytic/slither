@@ -72,6 +72,7 @@ from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElement
 from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
 from slither.visitors.slithir.evaluation_order import (
     binary_operands,
+    assigns_variables,
     call_operands,
     has_side_effects,
 )
@@ -269,9 +270,13 @@ def _is_value_type(t: Any) -> bool:
     return isinstance(t, TypeAlias)
 
 
-def _may_change(value: Any) -> bool:
-    """Whether a later side effect may change what reading `value` gives (a value type)."""
+def _may_change(value: Any, assignments: bool) -> bool:
+    """Whether a later side effect may change what reading `value` gives (a value type).
+    A call cannot change a local variable of its caller: only `assignments` in the expression
+    can."""
     if isinstance(value, StateVariable) and (value.is_constant or value.is_immutable):
+        return False
+    if isinstance(value, LocalVariable) and not assignments:
         return False
     if not isinstance(value, (LocalVariable, StateVariable, ReferenceVariable)):
         return False
@@ -309,6 +314,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._ordered = compilation_unit.is_solidity and not node.is_yul
         self._legacy = compilation_unit.legacy_codegen
         self._effects: dict[int, bool] = {}
+        # Tuples of assignment targets, whose components are locations, not values
+        self._target_tuples: set[int] = set()
         # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
         self._visit_expression(self.expression)
@@ -325,8 +332,44 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
         # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
         # in `a[i()] = v()`, `v()` runs before `i()`
-        self._visit_expression(expression.expression_right)
-        self._visit_expression(expression.expression_left)
+        right, left = expression.expression_right, expression.expression_left
+        self._visit_expression(right)
+        if self._ordered and has_side_effects(left, self._effects):
+            # The target's indices run after the value is read: `(a[f()], t) = (t, ..)` stores
+            # the value of t before f writes it
+            self._snapshot_value(right, assigns_variables(left))
+        self._mark_target_tuples(left)
+        self._visit_expression(left)
+
+    def _mark_target_tuples(self, target: Expression) -> None:
+        if isinstance(target, TupleExpression):
+            self._target_tuples.add(id(target))
+            for component in target.expressions:
+                if component is not None:
+                    self._mark_target_tuples(component)
+
+    def _visit_tuple_expression(self, expression: TupleExpression) -> None:
+        components = [e for e in expression.expressions if e is not None]
+        if id(expression) in self._target_tuples or not self._visit_in_order(components, None):
+            super()._visit_tuple_expression(expression)
+
+    def _snapshot_value(self, expression: Expression, assignments: bool) -> None:
+        """Copy the value of `expression` (each component of a tuple) if it may change."""
+        value = get(expression)
+        values = value if isinstance(value, list) else [value]
+        copies = [
+            self._copy(item, expression) if _may_change(item, assignments) else item
+            for item in values
+        ]
+        set_val(expression, copies if isinstance(value, list) else copies[0])
+
+    def _copy(self, value: Any, expression: Expression) -> TemporaryVariable:
+        snapshot = TemporaryVariable(self._node)
+        snapshot.set_type(value.type)
+        operation = Assignment(snapshot, value, value.type)
+        operation.set_expression(expression)
+        self._result.append(operation)
+        return snapshot
 
     def _visit_binary_operation(self, expression: BinaryOperation) -> None:
         operands = binary_operands(expression, self._legacy)
@@ -350,29 +393,25 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if not any(effects):
             return False
         for index, operand in enumerate(operands):
+            later = operands[index + 1 :]
             later_effects = any(effects[index + 1 :])
+            assignments = later_effects and any(assigns_variables(e) for e in later)
             if operand is callee and isinstance(operand, MemberAccess) and later_effects:
                 self._pre_member_access(operand)
                 self._visit_expression(operand.expression)
-                self._snapshot(operand.expression)
+                self._snapshot(operand.expression, assignments)
                 self._post_member_access(operand)
                 continue
             self._visit_expression(operand)
             if later_effects and operand is not callee:
-                self._snapshot(operand)
+                self._snapshot(operand, assignments)
         return True
 
-    def _snapshot(self, expression: Expression) -> None:
+    def _snapshot(self, expression: Expression, assignments: bool) -> None:
         value = get(expression)
-        if not _may_change(value):
-            set_val(expression, value)
-            return
-        snapshot = TemporaryVariable(self._node)
-        snapshot.set_type(value.type)
-        operation = Assignment(snapshot, value, value.type)
-        operation.set_expression(expression)
-        self._result.append(operation)
-        set_val(expression, snapshot)
+        set_val(
+            expression, self._copy(value, expression) if _may_change(value, assignments) else value
+        )
 
     def _snapshot_tuple_components(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation

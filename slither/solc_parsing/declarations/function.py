@@ -12,13 +12,18 @@ from slither.core.declarations.function import (
 )
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
-from slither.core.expressions import AssignmentOperation, Identifier
+from slither.core.expressions import AssignmentOperation, AssignmentOperationType, Identifier
 from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.cfg.node import NodeSolc
+from slither.solc_parsing.declarations.ternary_operands import (
+    location_of,
+    operands_before_ternary,
+    replace_operand,
+)
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.resolution.binding import bind
 from slither.solc_parsing.exceptions import ParsingError
@@ -1117,6 +1122,7 @@ class FunctionSolc(CallerContextExpression):
             for node in self._node_to_nodesolc:
                 expression = node.expression
                 if expression is not None and HasConditional(expression).result():
+                    self._compute_operands_before_ternary(node, expression)
                     st = SplitTernaryExpression(expression)
                     condition = st.condition
                     if not condition:
@@ -1149,6 +1155,66 @@ class FunctionSolc(CallerContextExpression):
         if short_circuit:
             return ShortCircuitGroup(), len(node.sons)
         return None, 0
+
+    def _compute_operands_before_ternary(self, node: Node, expression: Expression) -> None:
+        """Compute into variables, in nodes before `node`, the operands that solc evaluates
+        before the ternary that is split (see ternary_operands)."""
+        if node.type in (NodeType.IFLOOP, NodeType.TRY) or self._in_call_statement(node):
+            # A loop condition runs on every iteration, and these nodes keep their place in a
+            # modifier or base constructor call
+            return
+        legacy = self._function.compilation_unit.legacy_codegen
+        hoisted = operands_before_ternary(expression, legacy)
+        if not hoisted:
+            return
+        node_solc = self._node_to_nodesolc[node]
+        source = node.source_mapping
+        assert source is not None
+        previous: NodeSolc | None = None
+        for parent, operand in hoisted:
+            variable = self._ternary_operand_variable(operand)
+            reference = Identifier(variable)
+            reference.set_offset(operand.source_mapping or source, self._function.compilation_unit)
+            reference.type_string = operand.type_string
+            replace_operand(parent, operand, reference)
+            assignment = AssignmentOperation(
+                Identifier(variable), operand, AssignmentOperationType.ASSIGN, None
+            )
+            assignment.set_offset(operand.source_mapping or source, self._function.compilation_unit)
+            computed = self._new_node(NodeType.EXPRESSION, source, node.scope)
+            computed.underlying_node.add_expression(assignment)
+            computed.analyze_expressions(self)
+            if previous is None:
+                self._redirect_fathers(node, computed.underlying_node)
+            else:
+                link_underlying_nodes(previous, computed)
+            previous = computed
+        assert previous is not None
+        node.set_fathers([])
+        link_underlying_nodes(previous, node_solc)
+
+    def _in_call_statement(self, node: Node) -> bool:
+        statements = [
+            *self._function.modifiers_statements,
+            *self._function.explicit_base_constructor_calls_statements,
+        ]
+        return any(node in statement.nodes for statement in statements)
+
+    def _ternary_operand_variable(self, operand: Expression) -> LocalVariable:
+        """A variable holding an operand computed before a ternary; it is typed by the IR."""
+        names = {variable.name for variable in self._function.variables}
+        index = 0
+        while f"ternary_operand_{index}" in names:
+            index += 1
+        name = f"ternary_operand_{index}"
+        variable = LocalVariable()
+        variable.name = name
+        variable.set_function(self._function)
+        variable.set_location(location_of(operand.type_string))
+        if operand.source_mapping is not None:
+            variable.set_offset(operand.source_mapping, self._function.compilation_unit)
+        self._function.variables_as_dict[name] = variable
+        return variable
 
     def _split_ternary_node(
         self,
