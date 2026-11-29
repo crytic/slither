@@ -88,7 +88,7 @@ def compute_cyclomatic_complexity(function: "Function") -> int:
             N += 1
         elif group not in groups:
             groups.add(group)
-            E += group.sons(function.nodes)
+            E += group.sons(function.nodes) + group.decisions
             N += 1
     P = 1
     return E - N + 2 * P

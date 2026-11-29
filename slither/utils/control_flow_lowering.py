@@ -314,6 +314,7 @@ class _Lowering:
                     self._branch(left, cursor, true, rest)
                 return
         if isinstance(expression, ConditionalExpression):
+            self.origin.decisions += _decisions(self.statement)
             then, otherwise = expression.then_expression, expression.else_expression
             on_then = _Target(build=lambda c: self._branch(then, c, true, false))
             on_else = _Target(build=lambda c: self._branch(otherwise, c, true, false))
@@ -410,6 +411,7 @@ class _Lowering:
 
     def _conditional(self, conditional: ConditionalExpression, cursor: _Cursor) -> Expression:
         """t is computed by IF(c) -> t = a | t = b -> END_IF (a tuple: one variable each)"""
+        self.origin.decisions += _decisions(self.statement)
         condition = self._value(conditional.if_expression, cursor)
         results = self._results(conditional)
         branch = self._node(NodeType.IF, condition)
@@ -465,6 +467,13 @@ class _Lowering:
             arm.link_to(merge)
         cursor.preds = [merge]
         return self._reference(result, operation)
+
+
+def _decisions(statement: Node | None) -> int:
+    """The decisions a conditional adds to its statement (see ExpressionControlFlow)."""
+    if statement is None or statement.type is NodeType.RETURN:
+        return 0
+    return 2 if statement.type in _CONDITIONS else 1
 
 
 def _values_in(

@@ -137,6 +137,10 @@ class ExpressionControlFlow:
         self.offset = 0
         # The statement's node when it remains (its expression reads what the others compute)
         self.statement: Node | None = None
+        # The decisions the statement's conditionals add to the source-level control flow, as
+        # splitting the statement on each made them: one, two for a branching condition (both
+        # copies branch), none for a return (each copy returns)
+        self.decisions = 0
 
     def exits(self, nodes: Iterable["Node"]) -> int:
         """The number of edges from the lowered nodes to other nodes"""
