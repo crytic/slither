@@ -21,6 +21,10 @@ class AbstractPrinter(metaclass=abc.ABCMeta):
 
     WIKI = ""
 
+    # The printer reads the compiler's bytecode or source maps: Slither then asks crytic-compile
+    # for a full build instead of an AST-only one
+    NEEDS_BYTECODE = False
+
     def __init__(
         self, compilation_unit: "SlitherCompilationUnit", slither: "Slither", logger: Logger | None
     ) -> None:

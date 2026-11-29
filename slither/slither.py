@@ -23,6 +23,19 @@ logger_detector = logging.getLogger("Detectors")
 logger_printer = logging.getLogger("Printers")
 
 
+def _unparsable_reason(compilation_unit: CompilationUnit) -> str | None:
+    """Why Slither cannot parse this crytic-compile unit, or None if it can."""
+    compiler = compilation_unit.compiler_version.compiler
+    if compiler not in ("solc", "vyper"):
+        return f"Slither analyzes Solidity and Vyper only, not {compiler} output"
+    # crytic-compile before the Yul fix labels Yul units vyper; they have no AST
+    if compiler == "vyper" and not any(
+        "ast" in source_unit.ast for source_unit in compilation_unit.source_units.values()
+    ):
+        return "the vyper output has no AST (is it a Yul unit labeled vyper?)"
+    return None
+
+
 def _check_common_things(
     thing_name: str,
     cls: type,
@@ -131,6 +144,14 @@ class Slither(SlitherCore):
         except InvalidCompilation as e:
             raise SlitherError(f"Invalid compilation: \n{e!s}")
         for compilation_unit in crytic_compile.compilation_units.values():
+            reason = _unparsable_reason(compilation_unit)
+            if reason is not None:
+                files = ", ".join(sorted(f.short for f in compilation_unit.filenames))
+                logger.warning(
+                    f"Skipping compilation unit {compilation_unit.unique_id}: {reason} "
+                    f"(files: {files})"
+                )
+                continue
             compilation_unit_slither = SlitherCompilationUnit(self, compilation_unit)
             self._compilation_units.append(compilation_unit_slither)
             if compilation_unit_slither.is_vyper:
