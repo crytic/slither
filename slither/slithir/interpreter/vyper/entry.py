@@ -262,14 +262,15 @@ def getter(
     """A public variable returns its whole value (a struct as one tuple)."""
     var = entry.target
     assert isinstance(var, StateVariable)
-    if var.is_constant:
-        return abi_encode([interp.constant_of(instance, message, var)], [type_of(var)])
-    if var.is_immutable:
-        value = instance.immutables.get(var, default_value(type_of(var)))
-        return abi_encode([value], [type_of(var)])
     types = entry_types(entry)
     args = abi_decode(message.data[4:], types)
     _check_getter_arguments(var, args, types)
+    if var.is_constant or var.is_immutable:
+        if var.is_constant:
+            value = interp.constant_of(instance, message, var)
+        else:
+            value = instance.immutables.get(var, default_value(type_of(var)))
+        return _constant_element(value, type_of(var), args)
     storage = instance.storage
     ref = interp.state_ref(instance, var)
     for arg in args:
@@ -280,6 +281,18 @@ def getter(
         else:
             raise Revert(b"", "getter index")
     return abi_encode([storage.to_memory(ref)], [ref.type])
+
+
+def _constant_element(value: Value, t: Type, indices: list[Value]) -> bytes:
+    """The getter of a constant or an immutable: arrays take an index per dimension."""
+    for index in indices:
+        t = unalias(t)
+        if not isinstance(t, ArrayType) or not isinstance(value, ArrayValue):
+            raise Unsupported(f"getter index into {t}")
+        if not isinstance(index, int) or not 0 <= index < len(value.items):
+            raise Revert(b"", "getter index out of bounds")
+        value, t = value.items[index], t.type
+    return abi_encode([value], [t])
 
 
 # Reentrancy lock -----------------------------------------------------------------------------
