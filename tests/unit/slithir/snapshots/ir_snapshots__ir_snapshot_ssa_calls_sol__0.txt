@@ -186,13 +186,15 @@ slithir.contract @Issue2210 {
     %ref.2 = slithir.member contract @Issue2210, "y":string {points_to = contract @Issue2210} : int256
     %9 = slithir.sub %h, %k : int256
     %10 = slithir.add %h, %k : int256
-    %arr = slithir.init_array [%x, %ref.1, %ref.2, %9, %10]
+    %11 = slithir.init_array [%x, %ref.1, %ref.2, %9, %10] : int256[5]
+    %arr = slithir.assign %11
   ssa:
     %ref.1 = slithir.member contract @Issue2210, "x":string {points_to = contract @Issue2210} : int256
     %ref.2 = slithir.member contract @Issue2210, "y":string {points_to = contract @Issue2210} : int256
     %9 = slithir.sub %h#1, %k#1 : int256
     %10 = slithir.add %h#1, %k#1 : int256
-    %arr#1 = slithir.init_array [%x#0, %ref.1, %ref.2, %9, %10]
+    %11 = slithir.init_array [%x#0, %ref.1, %ref.2, %9, %10] : int256[5]
+    %arr#1 = slithir.assign %11
     slithir.exit
   }
   slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
@@ -236,11 +238,11 @@ slithir.contract @Issue1683ParameterWithoutInternalCaller {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %11 = slithir.add %a, %b : int256
-    slithir.return %11
+    %12 = slithir.add %a, %b : int256
+    slithir.return %12
   ssa:
-    %11 = slithir.add %a#0, %b#0 : int256
-    slithir.return %11
+    %12 = slithir.add %a#0, %b#0 : int256
+    slithir.return %12
   }
 }
 
@@ -262,11 +264,11 @@ slithir.contract @PublicParameterMergesExternalAndInternalCallers {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %12 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x) : uint256
-    slithir.return %12
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x) : uint256
+    slithir.return %13
   ssa:
-    %12 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x#0) : uint256
-    slithir.return %12
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x#0) : uint256
+    slithir.return %13
   }
 }
 
@@ -321,11 +323,11 @@ slithir.contract @ConstructorVariablesHaveSsa {
   }
   slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
   ^bb0 other_entry_point {dead}:
-    %14 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
-    @ConstructorVariablesHaveSsa.a = slithir.assign %14
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
+    @ConstructorVariablesHaveSsa.a = slithir.assign %15
   ssa:
-    %14 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
-    @ConstructorVariablesHaveSsa.a#2 = slithir.assign %14
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
+    @ConstructorVariablesHaveSsa.a#2 = slithir.assign %15
     slithir.exit
   }
 }
@@ -366,11 +368,11 @@ slithir.contract @ModifierPlaceholderMayModifyState {
     @ModifierPlaceholderMayModifyState.counter#5 = slithir.phi_callback(@ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#4, @ModifierPlaceholderMayModifyState.counter#5) {nodes = [^bb2], callee = none, base = @ModifierPlaceholderMayModifyState.counter#4}
     slithir.br ^bb3
   ^bb3 expression:
-    %16 = slithir.ge @ModifierPlaceholderMayModifyState.counter, %before : bool
-    %17 = slithir.call.builtin "require(bool)"(%16) : none
+    %17 = slithir.ge @ModifierPlaceholderMayModifyState.counter, %before : bool
+    %18 = slithir.call.builtin "require(bool)"(%17) : none
   ssa:
-    %16 = slithir.ge @ModifierPlaceholderMayModifyState.counter#5, %before#1 : bool
-    %17 = slithir.call.builtin "require(bool)"(%16) : none
+    %17 = slithir.ge @ModifierPlaceholderMayModifyState.counter#5, %before#1 : bool
+    %18 = slithir.call.builtin "require(bool)"(%17) : none
     slithir.exit
   }
 }
@@ -381,11 +383,11 @@ slithir.contract @TopLevelFunctionParameterMergesCallers {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %18 = slithir.call @square(uint256)(%x) : uint256
-    slithir.return %18
+    %19 = slithir.call @square(uint256)(%x) : uint256
+    slithir.return %19
   ssa:
-    %18 = slithir.call @square(uint256)(%x#0) : uint256
-    slithir.return %18
+    %19 = slithir.call @square(uint256)(%x#0) : uint256
+    slithir.return %19
   }
 }
 
@@ -410,17 +412,17 @@ ssa:
   %i#1 = slithir.assign 0:uint256
   slithir.br ^bb2
 ^bb5(%val#2, %i#2) if_loop:
-  %19 = slithir.lt %i, %v : bool
-  slithir.condition %19
-ssa:
-  %19 = slithir.lt %i#2, %v#0 : bool
-  slithir.cond_br %19, ^bb6, ^bb3
-^bb6 if:
-  %20 = slithir.gt %val, %i : bool
+  %20 = slithir.lt %i, %v : bool
   slithir.condition %20
 ssa:
-  %20 = slithir.gt %val#2, %i#2 : bool
-  slithir.cond_br %20, ^bb7, ^bb8
+  %20 = slithir.lt %i#2, %v#0 : bool
+  slithir.cond_br %20, ^bb6, ^bb3
+^bb6 if:
+  %21 = slithir.gt %val, %i : bool
+  slithir.condition %21
+ssa:
+  %21 = slithir.gt %val#2, %i#2 : bool
+  slithir.cond_br %21, ^bb7, ^bb8
 ^bb7 expression:
   %val = slithir.assign %i {rtype = "uint256"}
 ssa:
@@ -435,10 +437,10 @@ ssa:
 ssa:
   slithir.br ^bb10
 ^bb10 expression:
-  %21 = slithir.assign %i : uint256
+  %22 = slithir.assign %i : uint256
   %i = slithir.add %i, 1:uint256
 ssa:
-  %21 = slithir.assign %i#2 : uint256
+  %22 = slithir.assign %i#2 : uint256
   %i#3 = slithir.add %i#2, 1:uint256
   slithir.br ^bb5(%val#5, %i#3)
 ^bb11 return:
@@ -455,9 +457,9 @@ ssa:
   %val#1 = slithir.phi(%x#0) {nodes = []}
   slithir.br ^bb1
 ^bb1 return:
-  %22 = slithir.mul %val, %val : uint256
-  slithir.return %22
+  %23 = slithir.mul %val, %val : uint256
+  slithir.return %23
 ssa:
-  %22 = slithir.mul %val#1, %val#1 : uint256
-  slithir.return %22
+  %23 = slithir.mul %val#1, %val#1 : uint256
+  slithir.return %23
 }
