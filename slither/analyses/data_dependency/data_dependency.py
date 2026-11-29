@@ -378,10 +378,13 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
                 compilation_unit.context[KEY_INPUT_SSA].update(function.parameters_ssa)
     contexts += compilation_unit.functions_top_level
     for context in contexts:
-        context.context[KEY_NON_SSA] = convert_to_non_ssa(context.context[KEY_SSA])
-        context.context[KEY_NON_SSA_UNPROTECTED] = convert_to_non_ssa(
-            context.context[KEY_SSA_UNPROTECTED]
-        )
+        table = context.context[KEY_SSA]
+        non_ssa = convert_to_non_ssa(table)
+        context.context[KEY_NON_SSA] = non_ssa
+        unprotected = context.context[KEY_SSA_UNPROTECTED]
+        if unprotected is not table:
+            non_ssa = convert_to_non_ssa(unprotected)
+        context.context[KEY_NON_SSA_UNPROTECTED] = non_ssa
 
 
 def compute_dependency_contract(
