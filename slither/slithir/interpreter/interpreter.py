@@ -609,7 +609,8 @@ class Interpreter:
         if var.is_constant:
             return self.constant_of(frame.instance, frame.message, var)
         if var.is_immutable:
-            return frame.instance.immutables.get(var, default_value(type_of(var)))
+            # An immutable read before its assignment holds the zero value, the same one each time
+            return frame.instance.immutables.setdefault(var, default_value(type_of(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))
 
     def write_state(
