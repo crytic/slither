@@ -1,6 +1,6 @@
 // Inline assembly assigning a pointer's slot: a constant slot is the state variable stored
 // there, an alias of another variable's slot is that variable, and any other slot is
-// unknown storage (no declared state variable is reported for it).
+// unknown storage, which may hold any state variable.
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
@@ -28,7 +28,8 @@ contract AssemblySlots {
         p.a = 2; //~ points-to: p -> data
     }
 
-    function computedSlot(uint256 k) external { //~ writes:
+    // An unknown slot may hold any state variable: the write may modify each of them
+    function computedSlot(uint256 k) external { //~ writes: counter, data
         S storage p;
         assembly {
             p.slot := k

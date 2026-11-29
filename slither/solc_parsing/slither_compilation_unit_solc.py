@@ -665,13 +665,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                         f"{func_expressions}"
                     )
                     raise e
-            try:
-                contract.convert_expression_to_slithir_ssa()
-            except Exception as e:
-                logger.error(
-                    f"\nFailed to convert IR to SSA for {contract.name} contract. Please open an issue https://github.com/crytic/slither/issues.\n "
-                )
-                raise e
 
         for func in self._compilation_unit.functions_top_level:
             try:
@@ -688,6 +681,17 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 )
                 raise e
 
+        # SSA construction looks at the storage the callees return: all the IR comes first
+        for contract in self._compilation_unit.contracts:
+            try:
+                contract.convert_expression_to_slithir_ssa()
+            except Exception as e:
+                logger.error(
+                    f"\nFailed to convert IR to SSA for {contract.name} contract. Please open an issue https://github.com/crytic/slither/issues.\n "
+                )
+                raise e
+
+        for func in self._compilation_unit.functions_top_level:
             try:
                 func.generate_slithir_ssa({})
             except Exception as e:

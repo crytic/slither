@@ -18,7 +18,11 @@ Definitions taken into account:
 - direct writes (strong updates);
 - writes through a reference (x[i] = v, s.f = v, delete x[i]): a weak update of
   the variable the reference points to, and of every state variable (or
-  storage parameter) a storage pointer may alias at that point;
+  storage parameter) a storage pointer may alias at that point. The aliases are
+  tracked flow-sensitively per root here, on top of the storage the IR's
+  temporaries, tuples and callees' returns may refer to
+  (slither.analyses.storage_pointer.pre_ssa, which runs before SSA); the precise
+  points-to analysis for clients runs on the SSA form afterwards;
 - calls that may modify state variables, and the placeholder of a modifier
   (PhiCallback, refined by fix_phi). A call never changes a constant, nor an
   immutable outside a constructor (base constructors) or a modifier (which may
@@ -59,6 +63,8 @@ from slither.slithir.operations import (
     Phi,
     PhiCallback,
 )
+from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa_targets
+from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
 from slither.slithir.utils.try_catch import try_call
@@ -224,6 +230,9 @@ class SSABuilder:
         # Latest version of each state variable, shared by all the functions of a contract
         self._all_state = all_state_variables_instances
         self._graph = _Graph(function, self._entry)
+        self._pointers = pre_ssa_targets(function)
+        # Families each storage pointer definition (node, position) may refer to
+        self._def_targets: dict[tuple[Node, int], frozenset[Family]] = {}
         self._initial: dict[Family, SSAVariable] = {}
         self._counters: dict[LocalKey, int] = {}
         self._order: dict[Family, int] = {}
@@ -350,27 +359,65 @@ class SSABuilder:
     # endregion
     # region Effects of the operations on variables
 
+    def _translate(self, targets: Iterable[Target]) -> frozenset[Family]:
+        """Families of the roots the pre-SSA pass gives (unknown storage: every family)"""
+        families: set[Family] = set()
+        for target in targets:
+            if target == ANY_TARGET or isinstance(target, tuple):
+                families |= self._call_defined
+                families |= {storage_key(v) for v in self._storage_parameters()}
+            elif isinstance(target, str) and target in self._all_state:
+                families.add(target)
+            elif isinstance(target, int):
+                parameter = self._function.parameters[target]
+                if bool(parameter.name) and parameter.is_storage:
+                    families.add(storage_key(parameter))
+        return frozenset(families)
+
+    def _storage_parameters(self) -> list[LocalVariable]:
+        variables = [*self._function.parameters, *self._function.returns]
+        return [v for v in variables if bool(v.name) and v.is_storage]
+
     def _pointer_targets(self, value: object, aliases: AliasState) -> frozenset[Family]:
-        if isinstance(value, ReferenceVariable):
+        if isinstance(value, ReferenceVariable) and isinstance(
+            value.points_to_origin, (StateVariable, LocalVariable)
+        ):
             value = value.points_to_origin
-        if isinstance(value, StateVariable):
+        if isinstance(value, StateVariable) and not value.is_constant:
             family = self._family(value)
             return _EMPTY if family is None else frozenset({family})
         if isinstance(value, LocalVariable) and value.is_storage:
             return aliases.get(local_key(value), _EMPTY)
-        return _EMPTY
+        return self._translate(self._pointers.targets(value))
 
-    def _alias_transfer(self, ir: Operation, aliases: AliasState) -> None:
+    def _alias_transfer(
+        self, ir: Operation, aliases: AliasState, site: tuple[Node, int] | None = None
+    ) -> None:
         if not isinstance(ir, OperationWithLValue) or is_store(ir):
             return
         lvalue = ir.lvalue
         if deletes_through_pointer(ir):
             return
         if isinstance(lvalue, LocalVariable) and lvalue.is_storage:
-            targets = _EMPTY
-            if isinstance(ir, Assignment):
+            if isinstance(ir, Assignment) and is_reference_type(getattr(ir.rvalue, "type", None)):
                 targets = self._pointer_targets(ir.rvalue, aliases)
+            else:
+                targets = self._translate(self._pointers.definition(ir))
             aliases[local_key(lvalue)] = targets
+            if site is not None:
+                self._def_targets[site] = targets
+
+    def _declaration_transfer(self, node: Node, aliases: AliasState) -> None:
+        """A storage pointer declared without value points to slot 0 (solc < 0.5)"""
+        declared = node.variable_declaration
+        if (
+            isinstance(declared, LocalVariable)
+            and declared.is_storage
+            and not any(
+                isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+            )
+        ):
+            aliases[local_key(declared)] = self._translate(self._pointers.at_slot(0))
 
     def _initial_aliases(self, node: Node) -> AliasState:
         if node is not self._entry:
@@ -396,6 +443,7 @@ class SSABuilder:
             isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
         ):
             events.append(("decl", self._family(declared) or local_key(declared), -1))
+        self._declaration_transfer(node, aliases)
         for position, ir in enumerate(node.irs):
             for read in _flatten(ir.read):
                 family = self._family(read)
@@ -404,7 +452,7 @@ class SSABuilder:
             events += self._definition_events(node, position, ir, aliases)
             if may_modify_state(ir):
                 events.append(("call", "", position))
-            self._alias_transfer(ir, aliases)
+            self._alias_transfer(ir, aliases, (node, position))
         if node.type is NodeType.PLACEHOLDER:
             # The body of the modified function runs here and may write any state variable
             events.append(("call", "", len(node.irs)))
@@ -434,13 +482,16 @@ class SSABuilder:
         events: list[Event] = [] if family is None else [("weak", family, position)]
         if isinstance(origin, LocalVariable) and origin.is_storage:
             events += self._alias_events(node, position, origin, aliases)
+        elif family is None:
+            # A write through storage a call returned (f().a = 1)
+            events += self._alias_events(node, position, origin, aliases)
         return events
 
     def _alias_events(
-        self, node: Node, position: int, pointer: LocalVariable, aliases: AliasState
+        self, node: Node, position: int, pointer: object, aliases: AliasState
     ) -> list[Event]:
         """Weak updates of what a storage pointer may point to, on a write through it"""
-        targets = aliases.get(local_key(pointer), _EMPTY)
+        targets = self._pointer_targets(pointer, aliases)
         self._store_aliases[(node, position)] = targets
         return [("weak", target, position) for target in sorted(targets, key=self._rank)]
 
@@ -461,6 +512,7 @@ class SSABuilder:
             state = self._merge_aliases([self._initial_aliases(node), *preds])
             alias_in[node] = state
             out = dict(state)
+            self._declaration_transfer(node, out)
             for ir in node.irs:
                 self._alias_transfer(ir, out)
             if alias_out.get(node) != out:
@@ -710,6 +762,9 @@ class SSABuilder:
             return [], []
         version = self._new_version(family, locals_, states)
         new_ir.lvalue = version
+        targets = self._def_targets.get((node, position))
+        if targets is not None and isinstance(version, LocalIRVariable):
+            version.refers_to = {self._current(t, locals_, states) for t in targets}
         if deletes_through_pointer(new_ir):
             return [], self._alias_phis(node, position, version, locals_, states)
         return [], []
@@ -728,7 +783,11 @@ class SSABuilder:
         origin = last.points_to
         family = self._family(origin)
         if family is None or not isinstance(origin, (LocalIRVariable, StateIRVariable)):
-            return [], []
+            # A write through storage a call returned: what it may point to is updated
+            if origin is None or (node, position) not in self._store_aliases:
+                return [], []
+            assert isinstance(origin, (SlithIRVariable, TemporaryVariable))
+            return [], self._alias_phis(node, position, origin, locals_, states)
         # A call between the creation of the reference and the store may have defined a version
         previous = self._current(family, locals_, states)
         version = self._new_version(family, locals_, states)
@@ -742,7 +801,7 @@ class SSABuilder:
         self,
         node: Node,
         position: int,
-        pointer: SSAVariable,
+        pointer: PhiRValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
     ) -> list[Operation]:
@@ -775,8 +834,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
         if value.refers_to:
             return set(value.refers_to)
         return {value} if fallback else set()
-    if isinstance(value, Constant) or not isinstance(value, (SlithIRVariable, TemporaryVariable)):
-        # Constants, top level and Solidity variables are not storage locations
+    if isinstance(value, Constant) or not isinstance(value, SlithIRVariable):
+        # Constants, top level and Solidity variables are not storage locations; what a
+        # temporary refers to is set where the pointer is defined (SSABuilder._def_targets)
         return set()
     return {value}
 
