@@ -1,6 +1,12 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+import shutil
+from pathlib import Path
+
 import pytest
+
+from slither import Slither
+from slither.detectors.functions.dead_code import DeadCode
 
 from slither.detectors.attributes.locked_ether import LockedEther
 from slither.detectors.reentrancy.reentrancy_balance import ReentrancyBalance
@@ -568,3 +574,38 @@ def test_locked_ether_ignores_payable_constructor(slither_from_solidity_source) 
     assert "Contract Receiving" in descriptions[0]
     assert "Receiving.deposit()" in descriptions[0]
     assert "constructor" not in descriptions[0]
+
+
+LIBRARY_MODULE = """
+@internal
+def double(x: uint256) -> uint256:
+    return 2 * x
+
+@internal
+def triple(x: uint256) -> uint256:
+    return 3 * x
+"""
+
+IMPORTING_CONTRACT = """
+import library
+
+@internal
+def unused() -> uint256:
+    return 1
+
+@external
+def f(x: uint256) -> uint256:
+    return library.double(x)
+"""
+
+
+def test_dead_code_keeps_vyper_module_functions(tmp_path: Path) -> None:
+    """The internal functions of an imported Vyper module are its interface to importers:
+    only the unused function of the importing contract is dead."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    (tmp_path / "library.vy").write_text(LIBRARY_MODULE)
+    main = tmp_path / "main.vy"
+    main.write_text(IMPORTING_CONTRACT)
+    descriptions = _descriptions(Slither(str(main)), DeadCode)
+    assert [d.split("(")[0] for d in descriptions] == ["main.unused"]
