@@ -126,6 +126,9 @@ class FunctionSolc(CallerContextExpression):
         self._variables_renamed: dict[int, LocalVariableSolc | LocalVariableInitFromTupleSolc] = {}
 
         self._analyze_type()
+        # Known from the declaration alone, so set before any body is parsed: a body can refer to
+        # a function whose header (parameters, overrides) is analyzed after it
+        self._analyze_declared_attributes()
 
         self._node_to_nodesolc: dict[Node, NodeSolc] = {}
         # Where a continue jumps, for each loop header that _find_if_loop returns
@@ -221,6 +224,14 @@ class FunctionSolc(CallerContextExpression):
             if self._function.name == self._function.contract_declarer.name:
                 self._function.function_type = FunctionType.CONSTRUCTOR
 
+    def _analyze_declared_attributes(self) -> None:
+        """Visibility, mutability, kind and virtual, as the declaration states them."""
+        data = self._functionNotParsed
+        if isinstance(data, n.FunctionDefinition):
+            self._analyze_function_attributes(data)
+        self._function.visibility = data.visibility
+        self._function.is_virtual = data.virtual
+
     def _analyze_function_attributes(self, data: n.FunctionDefinition) -> None:
         if data.state_mutability == "payable":
             self._function.payable = True
@@ -233,8 +244,6 @@ class FunctionSolc(CallerContextExpression):
         if data.kind == "constructor":
             self._function.function_type = FunctionType.CONSTRUCTOR
         self._function.is_implicit_constructor = data.implicit
-
-        self._add_overrides(data.base_functions)
 
     def _add_overrides(self, base_functions: list[int]) -> None:
         function = self._function
@@ -250,12 +259,11 @@ class FunctionSolc(CallerContextExpression):
                     function.overrides.append(f)
                     f.overridden_by.append(function)
 
-    def _analyze_attributes(self) -> None:
+    def _analyze_overrides(self) -> None:
+        """Link the functions this one overrides, which needs every function to exist."""
         data = self._functionNotParsed
         if isinstance(data, n.FunctionDefinition):
-            self._analyze_function_attributes(data)
-
-        self._function.visibility = data.visibility
+            self._add_overrides(data.base_functions)
 
         # Attaches reference to override specifier e.g. X is referenced by "function a() override(X)"
         for override in data.overrides:
@@ -269,8 +277,6 @@ class FunctionSolc(CallerContextExpression):
                     override.src, self.compilation_unit
                 )
 
-        self._function.is_virtual = data.virtual
-
     def analyze_params(self) -> None:
         # Can be re-analyzed due to inheritance
         if self._params_was_analyzed:
@@ -278,7 +284,7 @@ class FunctionSolc(CallerContextExpression):
 
         self._params_was_analyzed = True
 
-        self._analyze_attributes()
+        self._analyze_overrides()
 
         self._parse_params(self._functionNotParsed.parameters)
         if isinstance(self._functionNotParsed, n.FunctionDefinition):
