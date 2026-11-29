@@ -1,6 +1,9 @@
 """Execute SlithIR (non-SSA) of Solidity contracts against an explicit EVM-like state."""
 
+import sys
+import threading
 from collections.abc import Callable, Sequence
+from typing import TypeVar
 from decimal import Decimal
 
 from slither.core.cfg.node import Node
@@ -73,7 +76,50 @@ from slither.slithir.variables.temporary import TemporaryVariable
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
 MAX_CODE_SIZE = 24576
+# The EVM stack holds 1024 words and a message call nests at most 1024 deep: a deeper chain of
+# calls, internal or external, halts the call that makes it
+MAX_CALL_DEPTH = 1024
+# The Python frames and C stack the interpreter needs for MAX_CALL_DEPTH nested calls
+_PYTHON_FRAMES_PER_CALL = 64
+_STACK_BYTES = 1 << 30
 VYPER_SEMANTICS = (0, 8, 0)
+
+
+_T = TypeVar("_T")
+
+
+def with_call_stack(run: Callable[[], _T]) -> _T:
+    """
+    run() in a thread whose Python recursion limit and C stack hold MAX_CALL_DEPTH nested calls:
+    the interpreter recurses on calls, and must reach the EVM limit before Python's.
+    """
+    if threading.current_thread().name == _STACK_THREAD:
+        return run()
+    outcome: list[_T] = []
+    failure: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            outcome.append(run())
+        except BaseException as error:  # re-raised in the calling thread
+            failure.append(error)
+
+    previous_stack = threading.stack_size(_STACK_BYTES)
+    previous_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(previous_limit, MAX_CALL_DEPTH * _PYTHON_FRAMES_PER_CALL))
+    try:
+        thread = threading.Thread(target=target, name=_STACK_THREAD)
+        thread.start()
+        thread.join()
+    finally:
+        threading.stack_size(previous_stack)
+        sys.setrecursionlimit(previous_limit)
+    if failure:
+        raise failure[0]
+    return outcome[0]
+
+
+_STACK_THREAD = "slithir-interpreter"
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -109,6 +155,8 @@ class Interpreter:
         )
         self.max_steps = max_steps
         self.steps = 0
+        # Calls running, internal and external
+        self.depth = 0
         self.constants: dict[Variable, Value] = {}
         self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
@@ -125,6 +173,16 @@ class Interpreter:
         value: int = 0,
     ) -> tuple[TxResult, int]:
         """Create `contract` (constructor arguments ABI-encoded in `args_data`)."""
+        return with_call_stack(lambda: self._deploy(contract, sender, address, args_data, value))
+
+    def _deploy(
+        self,
+        contract: Contract,
+        sender: int,
+        address: int | None = None,
+        args_data: bytes = b"",
+        value: int = 0,
+    ) -> tuple[TxResult, int]:
         self.steps = 0
         if address is None:
             nonce = self.world.nonces.get(sender, 0)
@@ -144,6 +202,9 @@ class Interpreter:
         return TxResult(success, output, tuple(self.world.logs[log_start:])), address
 
     def transact(self, sender: int, to: int, data: bytes, value: int = 0) -> TxResult:
+        return with_call_stack(lambda: self._transact(sender, to, data, value))
+
+    def _transact(self, sender: int, to: int, data: bytes, value: int) -> TxResult:
         self.steps = 0
         self.world.nonces[sender] = self.world.nonces.get(sender, 0) + 1
         log_start = len(self.world.logs)
@@ -334,13 +395,19 @@ class Interpreter:
         message: Message,
         placeholder: Callable[[], None] | None = None,
     ) -> list[Value]:
+        if self.depth >= MAX_CALL_DEPTH:
+            raise Revert(b"", f"more than {MAX_CALL_DEPTH} nested calls")
         frame = self.enter(function, args, instance, message, placeholder)
         function = frame.function
-        if self.vyper and has_lock(function):
-            with reentrancy_lock(self.world, instance.address, function):
+        self.depth += 1
+        try:
+            if self.vyper and has_lock(function):
+                with reentrancy_lock(self.world, instance.address, function):
+                    self.run(frame, function.entry_point)
+            else:
                 self.run(frame, function.entry_point)
-        else:
-            self.run(frame, function.entry_point)
+        finally:
+            self.depth -= 1
         return self.results(frame)
 
     def enter(
