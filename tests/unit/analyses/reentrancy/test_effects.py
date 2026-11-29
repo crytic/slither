@@ -48,7 +48,7 @@ contract C {
 
 def _observable(summaries: EffectSummaries, function: Function) -> tuple[object, ...]:
     state = summaries.entry_summary(function, {}, OUTER)
-    return (state.reads, state.writes, state.events, frozenset(state.calls), state.after)
+    return (state.occurrences(), frozenset(state.calls), state.after)
 
 
 def test_recursive_summaries_do_not_depend_on_the_caller_asking_first(

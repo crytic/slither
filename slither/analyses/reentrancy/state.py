@@ -13,16 +13,22 @@ At a program point the state records, for the paths that reach it:
 
 The state is closed under composition: the exit state of a callee, computed
 from an empty state, can be appended to a caller state (see EffectState.append).
+
+Accesses and events are kept in logs (see Log) that reference the callee logs they come
+from through the call site, instead of copies of every callee access with the call
+prefixed onto its node chain. Appending a callee is then constant time, whatever the
+number of call chains below it, and the chains (and the calls each access follows) are
+expanded only when the hazards of an entry point are computed.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from slither.analyses.access_path import TOP, AccessPath, Const, Sym
+from slither.analyses.access_path import TOP, AccessPath, Const, RemoteRoot, StateRoot, Sym
 from slither.analyses.reentrancy.framework import Domain
-from slither.analyses.reentrancy.values import CallSiteId, Stored, SymValue, Unchanged
+from slither.analyses.reentrancy.values import CallSiteId, Stored, SymValue, Unchanged, key_of
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.event_call import EventCall
@@ -103,6 +109,194 @@ def kill_facts(facts: Facts, written: AccessPath) -> Facts:
     return {path: value for path, value in facts.items() if not path.may_alias(written)}
 
 
+Item = Access | EventAccess
+
+
+@dataclass(frozen=True, slots=True)
+class AccessKey:
+    """What the hazards decide on: an access without the chain of nodes leading to it."""
+
+    path: AccessPath
+    kind: AccessKind
+    feeds_call: bool = False
+
+
+def remote_path(path: AccessPath, instance: SymValue) -> AccessPath:
+    """A state variable's path in the instance of its contract the caller called."""
+    root = path.root
+    assert isinstance(root, StateRoot)
+    return AccessPath(RemoteRoot(root.variable, key_of(instance)), path.steps, path.truncated)
+
+
+@dataclass(frozen=True, slots=True)
+class _Local:
+    """An access or event of the analyzed function, after the calls active when it happened."""
+
+    item: Item
+    active: frozenset[CallSiteId]
+
+
+@dataclass(frozen=True, slots=True)
+class _Via:
+    """Every access or event of a callee's log, through call (None for a modifier body):
+    its chains prefixed by the call's node, its calls renamed as calls of the caller, and
+    after the caller's calls active at the call."""
+
+    call: Operation | None
+    log: "Log"
+    active: frozenset[CallSiteId]
+
+
+@dataclass(frozen=True, slots=True)
+class _Remote:
+    """The state-variable accesses of a function of another contract called at node, as
+    accesses of the called instance's storage, after the caller's active calls."""
+
+    node: Node
+    log: "Log"
+    instance: SymValue
+    feeds_call: bool
+    active: frozenset[CallSiteId]
+
+
+_Atom = _Local | _Via | _Remote
+Occurrences = dict[Item, frozenset[CallSiteId]]
+
+
+class Log:
+    """A set of accesses (or events), each with the calls it may happen after.
+
+    The log is a flat set of atoms: local accesses, and references to callee logs through
+    a call site (_Via, _Remote). Logs are immutable and compared by their atoms, so the
+    fixpoint of a function terminates as before: atoms are drawn from the function's nodes,
+    its active call sets and the (memoized) summaries of its callees.
+    """
+
+    __slots__ = ("_access_keys", "_keys", "atoms")
+
+    def __init__(self, atoms: frozenset[_Atom] = frozenset()) -> None:
+        self.atoms = atoms
+        self._keys: frozenset[AccessKey | EventCall] | None = None
+        self._access_keys: frozenset[AccessKey] | None = None
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Log) and (self.atoms is other.atoms or self.atoms == other.atoms)
+
+    def __hash__(self) -> int:
+        return hash(self.atoms)
+
+    def __bool__(self) -> bool:
+        return bool(self.atoms)
+
+    def union(self, other: "Log") -> "Log":
+        if not other.atoms or other.atoms is self.atoms:
+            return self
+        if not self.atoms:
+            return other
+        if other.atoms <= self.atoms:
+            return self
+        return Log(self.atoms | other.atoms)
+
+    def add(self, atoms: Iterable[_Atom]) -> "Log":
+        return self.union(Log(frozenset(atoms)))
+
+    @property
+    def keys(self) -> "frozenset[AccessKey | EventCall]":
+        """The accesses without their chains (AccessKey), or the events (EventCall)."""
+        if self._keys is None:
+            keys: set[AccessKey | EventCall] = set()
+            for atom in self.atoms:
+                if isinstance(atom, _Local):
+                    keys.add(_key(atom.item))
+                elif isinstance(atom, _Via):
+                    keys |= atom.log.keys
+                else:
+                    keys |= _remote_keys(atom)
+            self._keys = frozenset(keys)
+        return self._keys
+
+    @property
+    def access_keys(self) -> frozenset[AccessKey]:
+        """The keys of a log of accesses (not events)."""
+        if self._access_keys is None:
+            self._access_keys = frozenset(k for k in self.keys if isinstance(k, AccessKey))
+        return self._access_keys
+
+    def paths_from(self, node: Node, since: "Log") -> Iterator[AccessPath]:
+        """Paths of the accesses recorded at node (directly or through a call it makes) since
+        the log was since."""
+        for atom in self.atoms - since.atoms:
+            if isinstance(atom, _Local):
+                if atom.item.chain and atom.item.chain[0] is node and isinstance(atom.item, Access):
+                    yield atom.item.path
+            elif isinstance(atom, _Via):
+                if atom.call is not None and atom.call.node is node:
+                    yield from (k.path for k in atom.log.keys if isinstance(k, AccessKey))
+            elif atom.node is node:
+                yield from (k.path for k in _remote_keys(atom))
+
+    def occurrences(self, memo: dict[int, Occurrences] | None = None) -> Occurrences:
+        """Each access or event with its chain, and the calls it may happen after."""
+        memo = {} if memo is None else memo
+        cached = memo.get(id(self))
+        if cached is not None:
+            return cached
+        result: Occurrences = {}
+        for atom in self.atoms:
+            if isinstance(atom, _Local):
+                _add(result, atom.item, atom.active)
+            elif isinstance(atom, _Via):
+                _expand_via(atom, memo, result)
+            else:
+                _expand_remote(atom, memo, result)
+        memo[id(self)] = result
+        return result
+
+
+EMPTY_LOG = Log()
+
+
+def _key(item: Item) -> "AccessKey | EventCall":
+    if isinstance(item, EventAccess):
+        return item.event
+    return AccessKey(item.path, item.kind, item.feeds_call)
+
+
+def _remote_keys(atom: _Remote) -> frozenset[AccessKey]:
+    return frozenset(
+        AccessKey(remote_path(k.path, atom.instance), k.kind, atom.feeds_call)
+        for k in atom.log.keys
+        if isinstance(k, AccessKey) and isinstance(k.path.root, StateRoot)
+    )
+
+
+def _add(result: Occurrences, item: Item, calls: frozenset[CallSiteId]) -> None:
+    current = result.get(item)
+    result[item] = calls if current is None else current | calls
+
+
+def _expand_via(atom: _Via, memo: dict[int, Occurrences], result: Occurrences) -> None:
+    call = atom.call
+    renamed: dict[frozenset[CallSiteId], frozenset[CallSiteId]] = {}
+    for item, calls in atom.log.occurrences(memo).items():
+        if call is None:
+            _add(result, item, calls | atom.active)
+            continue
+        mapped = renamed.get(calls)
+        if mapped is None:
+            mapped = frozenset((call,) + c for c in calls) | atom.active
+            renamed[calls] = mapped
+        _add(result, item.prefixed(call.node), mapped)
+
+
+def _expand_remote(atom: _Remote, memo: dict[int, Occurrences], result: Occurrences) -> None:
+    for item in atom.log.occurrences(memo):
+        if isinstance(item, Access) and isinstance(item.path.root, StateRoot):
+            path = remote_path(item.path, atom.instance)
+            remote = Access(path, (atom.node,) + item.chain, item.kind, atom.feeds_call)
+            _add(result, remote, atom.active)
+
+
 @dataclass(frozen=True)
 class CallFlags:
     # Can reenter with enough gas to change state
@@ -115,7 +309,7 @@ class CallFlags:
 @dataclass
 class CallInfo:
     flags: CallFlags
-    reads_before: frozenset[Access]
+    reads_before: Log
     facts_at: Facts
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
@@ -124,7 +318,7 @@ class CallInfo:
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
             self.flags,
-            self.reads_before | other.reads_before,
+            self.reads_before.union(other.reads_before),
             meet_facts(self.facts_at, other.facts_at),
             self.active_before | other.active_before,
             self.depends | other.depends,
@@ -168,14 +362,12 @@ def _join_values(left: SymValue | None, right: SymValue | None) -> SymValue | No
 @dataclass
 class EffectState(Domain):
     reachable: bool = False
-    reads: frozenset[Access] = frozenset()
-    writes: frozenset[Access] = frozenset()
-    events: frozenset[EventAccess] = frozenset()
+    # Each access and event with the calls it may happen after (see Log)
+    reads: Log = EMPTY_LOG
+    writes: Log = EMPTY_LOG
+    events: Log = EMPTY_LOG
     active: frozenset[CallSiteId] = frozenset()
     calls: dict[CallSiteId, CallInfo] = field(default_factory=dict)
-    # The calls each access and event may happen after: the active calls when it happened,
-    # on some path. The accesses after a call are derived from it (see after)
-    after_calls: dict[Access | EventAccess, frozenset[CallSiteId]] = field(default_factory=dict)
     facts: Facts = field(default_factory=dict)
     # The value last written to a slot on every path since the last external call, when it
     # is not a fact (must): a reentrant call may write the slot again
@@ -192,7 +384,6 @@ class EffectState(Domain):
         return replace(
             self,
             calls=dict(self.calls),
-            after_calls=dict(self.after_calls),
             facts=dict(self.facts),
             stores=dict(self.stores),
             env=dict(self.env),
@@ -217,37 +408,19 @@ class EffectState(Domain):
             calls[call_id] = calls[call_id].join(info) if call_id in calls else info
         return calls
 
-    def _join_after(
-        self, other: "EffectState"
-    ) -> dict[Access | EventAccess, frozenset[CallSiteId]]:
-        after = dict(self.after_calls)
-        for item, calls in other.after_calls.items():
-            current = after.get(item)
-            after[item] = calls if current is None else current | calls
-        return after
+    def occurrences(self) -> Occurrences:
+        """Every access and event with its chain and the calls it may happen after."""
+        memo: dict[int, Occurrences] = {}
+        result: Occurrences = {}
+        for log in (self.reads, self.writes, self.events):
+            for item, calls in log.occurrences(memo).items():
+                _add(result, item, calls)
+        return result
 
     @property
     def after(self) -> dict[CallSiteId, AfterInfo]:
-        """The accesses and events after each call (computed from after_calls)."""
-        reads: dict[CallSiteId, set[Access]] = {}
-        writes: dict[CallSiteId, set[Access]] = {}
-        events: dict[CallSiteId, set[EventAccess]] = {}
-        for item, calls in self.after_calls.items():
-            for call_id in calls:
-                if isinstance(item, EventAccess):
-                    events.setdefault(call_id, set()).add(item)
-                elif item.kind.is_read:
-                    reads.setdefault(call_id, set()).add(item)
-                else:
-                    writes.setdefault(call_id, set()).add(item)
-        return {
-            call_id: AfterInfo(
-                frozenset(reads.get(call_id, ())),
-                frozenset(writes.get(call_id, ())),
-                frozenset(events.get(call_id, ())),
-            )
-            for call_id in reads.keys() | writes.keys() | events.keys()
-        }
+        """The accesses and events after each call."""
+        return after_infos(self.occurrences())
 
     def _join_refs(self, other: "EffectState") -> dict[Variable, frozenset[AccessPath]]:
         refs = dict(self.refs)
@@ -263,12 +436,11 @@ class EffectState(Domain):
             return True
         joined = EffectState(
             reachable=True,
-            reads=self.reads | other.reads,
-            writes=self.writes | other.writes,
-            events=self.events | other.events,
+            reads=self.reads.union(other.reads),
+            writes=self.writes.union(other.writes),
+            events=self.events.union(other.events),
             active=self.active | other.active,
             calls=self._join_calls(other),
-            after_calls=self._join_after(other),
             facts=meet_facts(self.facts, other.facts),
             stores={p: x for p, x in self.stores.items() if other.stores.get(p) == x},
             env={v: x for v, x in self.env.items() if other.env.get(v) == x},
@@ -286,18 +458,24 @@ class EffectState(Domain):
         """Record accesses done at the current point, after every active call."""
         if not accesses and not events:
             return
-        reads = frozenset(a for a in accesses if a.kind.is_read)
-        writes = accesses - reads
-        self.reads |= reads
-        self.writes |= writes
-        self.events |= events
         active = self.active
-        if not active:
-            return
-        after = self.after_calls
-        for item in (*accesses, *events):
-            current = after.get(item)
-            after[item] = active if current is None else current | active
+        self.reads = self.reads.add(_Local(a, active) for a in accesses if a.kind.is_read)
+        self.writes = self.writes.add(_Local(a, active) for a in accesses if not a.kind.is_read)
+        self.events = self.events.add(_Local(e, active) for e in events)
+
+    def add_remote(
+        self, node: Node, callee: "EffectState", observed: bool, instance: SymValue, feeds: bool
+    ) -> frozenset[AccessKey]:
+        """Record the storage accesses of a function of another contract called at node (its
+        reads only if observed) as accesses of the instance's storage; return them."""
+        written = _Remote(node, callee.writes, instance, feeds, self.active)
+        self.writes = self.writes.add((written,))
+        remote = _remote_keys(written)
+        if observed:
+            read = _Remote(node, callee.reads, instance, feeds, self.active)
+            self.reads = self.reads.add((read,))
+            remote |= _remote_keys(read)
+        return remote
 
     def kill_store(self, written: AccessPath) -> None:
         self.kill_stores((written,))
@@ -326,44 +504,46 @@ class EffectState(Domain):
 
         call is the operation calling the callee, used to prefix the callee's
         call sites and accesses; None appends a modifier's placeholder body.
-        Return the callee's return value.
+        Return the callee's return value. The callee's accesses are referenced, not copied.
         """
         if not callee.reachable:
             self.reachable = False
             return None
-        node = call.node if call is not None else None
         active_at_call = self.active
-        rename = _Renaming(call, node)
-        access, call_id = rename.access, rename.call_id
+        renamed: dict[CallSiteId, CallSiteId] = {}
+
+        def call_id(c: CallSiteId) -> CallSiteId:
+            if call is None:
+                return c
+            name = renamed.get(c)
+            if name is None:
+                name = (call,) + c
+                renamed[c] = name
+            return name
 
         for callee_id, info in callee.calls.items():
-            self._append_call(call_id(callee_id), info, access, call_id)
-        after = self.after_calls
-        for item, calls in callee.after_calls.items():
-            new_item = rename.item(item)
-            renamed = rename.calls(calls)
-            current = after.get(new_item)
-            after[new_item] = renamed if current is None else current | renamed
-        events = frozenset(rename.event(e) for e in callee.events)
-        self.add_accesses(frozenset(access(a) for a in callee.reads | callee.writes), events)
+            self._append_call(call_id(callee_id), info, call, call_id)
+        self.reads = self.reads.add(_via(call, callee.reads, active_at_call))
+        self.writes = self.writes.add(_via(call, callee.writes, active_at_call))
+        self.events = self.events.add(_via(call, callee.events, active_at_call))
         self.active |= {call_id(c) for c in callee.active}
         for callee_id, paths in callee.verified.items():
             self.verified[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
         self.facts = dict(callee.facts)
-        self.kill_stores(write.path for write in callee.writes)
+        self.kill_stores(key.path for key in callee.writes.access_keys)
         return _rebased(callee.returned, call_id, active_at_call)
 
     def _append_call(
         self,
         new_id: CallSiteId,
         info: CallInfo,
-        access: Callable[[Access], Access],
+        call: Operation | None,
         call_id: Callable[[CallSiteId], CallSiteId],
     ) -> None:
         appended = CallInfo(
             info.flags,
-            self.reads | frozenset(access(a) for a in info.reads_before),
+            self.reads.add(_via(call, info.reads_before, frozenset())),
             dict(info.facts_at),
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
@@ -373,55 +553,28 @@ class EffectState(Domain):
         self.stores = {}
 
 
-class _Renaming:
-    """A callee's accesses and call sites as seen from its caller, each computed once.
+def _via(call: Operation | None, log: Log, active: frozenset[CallSiteId]) -> tuple[_Atom, ...]:
+    return (_Via(call, log, active),) if log else ()
 
-    call is the operation calling the callee and node its node; None for a modifier's body,
-    which keeps the names of the function it wraps."""
 
-    def __init__(self, call: Operation | None, node: Node | None) -> None:
-        self._call = call
-        self._node = node
-        self._accesses: dict[Access, Access] = {}
-        self._events: dict[EventAccess, EventAccess] = {}
-        self._ids: dict[CallSiteId, CallSiteId] = {}
-        self._sets: dict[frozenset[CallSiteId], frozenset[CallSiteId]] = {}
-
-    def access(self, access: Access) -> Access:
-        if self._node is None:
-            return access
-        renamed = self._accesses.get(access)
-        if renamed is None:
-            renamed = access.prefixed(self._node)
-            self._accesses[access] = renamed
-        return renamed
-
-    def event(self, event: EventAccess) -> EventAccess:
-        if self._node is None:
-            return event
-        renamed = self._events.get(event)
-        if renamed is None:
-            renamed = event.prefixed(self._node)
-            self._events[event] = renamed
-        return renamed
-
-    def item(self, item: Access | EventAccess) -> Access | EventAccess:
-        return self.event(item) if isinstance(item, EventAccess) else self.access(item)
-
-    def call_id(self, call_id: CallSiteId) -> CallSiteId:
-        if self._call is None:
-            return call_id
-        renamed = self._ids.get(call_id)
-        if renamed is None:
-            renamed = (self._call,) + call_id
-            self._ids[call_id] = renamed
-        return renamed
-
-    def calls(self, calls: frozenset[CallSiteId]) -> frozenset[CallSiteId]:
-        if self._call is None:
-            return calls
-        renamed = self._sets.get(calls)
-        if renamed is None:
-            renamed = frozenset(self.call_id(c) for c in calls)
-            self._sets[calls] = renamed
-        return renamed
+def after_infos(occurrences: Occurrences) -> dict[CallSiteId, AfterInfo]:
+    """The accesses and events after each call, from the calls each one follows."""
+    reads: dict[CallSiteId, set[Access]] = {}
+    writes: dict[CallSiteId, set[Access]] = {}
+    events: dict[CallSiteId, set[EventAccess]] = {}
+    for item, calls in occurrences.items():
+        for call_id in calls:
+            if isinstance(item, EventAccess):
+                events.setdefault(call_id, set()).add(item)
+            elif item.kind.is_read:
+                reads.setdefault(call_id, set()).add(item)
+            else:
+                writes.setdefault(call_id, set()).add(item)
+    return {
+        call_id: AfterInfo(
+            frozenset(reads.get(call_id, ())),
+            frozenset(writes.get(call_id, ())),
+            frozenset(events.get(call_id, ())),
+        )
+        for call_id in reads.keys() | writes.keys() | events.keys()
+    }

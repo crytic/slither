@@ -49,6 +49,7 @@ from slither.analyses.reentrancy.state import (
     Fact,
     Facts,
     kill_facts,
+    remote_path,
 )
 from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
@@ -571,8 +572,8 @@ class NodeTransfer:
             self.operation(ir)
         self._missed_writes()
         if self.node.type in (NodeType.IF, NodeType.IFLOOP) and not _guards_revert(self.node):
-            read = self.state.reads - reads_before
-            self.state.conditions |= frozenset(a.path for a in read if a.chain[0] is self.node)
+            read = self.state.reads.paths_from(self.node, reads_before)
+            self.state.conditions |= frozenset(read)
 
     def _dependencies(self, ir: Operation) -> frozenset[AccessPath]:
         dependencies: frozenset[AccessPath] = frozenset()
@@ -808,24 +809,20 @@ class NodeTransfer:
         instance = self.value(ir.destination)
         target = ir.function
         if isinstance(target, StateVariable):
-            accesses = [Access(state_path(target), (self.node,), AccessKind.READ)]
-        elif isinstance(target, Function) and target.entry_point is not None:
-            summary = self.summaries.remote_summary(target)
-            # A state-changing function's reads are checks of its own consistency; the caller
-            # observes the storage it reads through views and getters
-            observed = summary.reads if target.view or target.pure else frozenset()
-            accesses = [a.prefixed(self.node) for a in observed | summary.writes]
-        else:
+            path = remote_path(state_path(target), instance)
+            getter = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
+            self.state.add_accesses(frozenset({getter}), frozenset())
             return
-        remote = frozenset(
-            Access(_remote_path(a.path, instance), a.chain, a.kind, self.feeds_call)
-            for a in accesses
-            if isinstance(a.path.root, StateRoot)
-        )
-        for access in remote:
-            if not access.kind.is_read:
-                self.state.facts = kill_facts(self.state.facts, access.path)
-        self.state.add_accesses(remote, frozenset())
+        if not isinstance(target, Function) or target.entry_point is None:
+            return
+        summary = self.summaries.remote_summary(target)
+        # A state-changing function's reads are checks of its own consistency; the caller
+        # observes the storage it reads through views and getters
+        observed = target.view or target.pure
+        remote = self.state.add_remote(self.node, summary, observed, instance, self.feeds_call)
+        for key in remote:
+            if not key.kind.is_read:
+                self.state.facts = kill_facts(self.state.facts, key.path)
 
     def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
         """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
@@ -885,12 +882,6 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
     failed = post.copy()
     failed.active = frozenset(c for c in post.active if not any(c[-1] is ir for ir in tried))
     return failed
-
-
-def _remote_path(path: AccessPath, instance: SymValue) -> AccessPath:
-    root = path.root
-    assert isinstance(root, StateRoot)
-    return AccessPath(RemoteRoot(root.variable, key_of(instance)), path.steps, path.truncated)
 
 
 def _compound_kind(ir: Binary) -> AccessKind:
