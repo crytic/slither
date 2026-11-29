@@ -282,6 +282,9 @@ def _compare(op: str, a: Value, b: Value) -> bool:
         a = int.from_bytes(a, "big")
     if isinstance(b, bytes) and isinstance(a, int) and not isinstance(a, bool):
         b = int.from_bytes(b, "big")
+    if isinstance(a, BytesValue) and isinstance(b, BytesValue):
+        # Vyper compares Bytes and String values by content (solc has no such comparison)
+        a, b = bytes(a.data), bytes(b.data)
     if op == "==":
         return a == b
     if op == "!=":
