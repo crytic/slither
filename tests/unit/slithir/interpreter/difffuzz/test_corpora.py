@@ -1,0 +1,58 @@
+"""Semantic tests (solc's isoltest format) replayed through the interpreter and revm.
+
+The files under test_data/semantic are written for Slither. The external corpora (solc's
+semantic tests, Vyper's functional tests, evm-corpus) are fetched at pinned commits and run only
+when SLITHIR_CORPORA names them, e.g. SLITHIR_CORPORA=solidity,vyper-0.4.3; a run fails on a
+divergence or a crash, and the other categories are summarised.
+"""
+
+import os
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from slither.slithir.interpreter.difffuzz.corpora import (
+    CORPORA,
+    RunOptions,
+    cache_directory,
+    run_corpus,
+)
+from slither.slithir.interpreter.difffuzz.semantic import (
+    CRASH,
+    DIVERGENCE,
+    PASS,
+    SOLC_VERSION,
+    run_semantic_test,
+)
+
+pytest.importorskip("pyrevm")
+
+SEMANTIC = Path(__file__).resolve().parent.parent / "test_data" / "semantic"
+SELECTED = [name for name in os.environ.get("SLITHIR_CORPORA", "").split(",") if name]
+
+
+@pytest.mark.parametrize("path", sorted(SEMANTIC.glob("*.sol")), ids=lambda path: path.stem)
+def test_semantic_test_passes(path: Path, solc_binary_path) -> None:
+    solc_binary_path(SOLC_VERSION)
+    report = run_semantic_test(path, ssa=True, fuzz_transactions=10)
+    assert report.status == PASS, report
+    assert report.fuzz in ("ok", "skipped"), report
+
+
+@pytest.mark.skipif(not SELECTED, reason="set SLITHIR_CORPORA to run the external corpora")
+@pytest.mark.parametrize("name", SELECTED)
+def test_external_corpus(name: str, solc_binary_path) -> None:
+    assert name in CORPORA, f"unknown corpus {name}; choose from {sorted(CORPORA)}"
+    if CORPORA[name].kind == "semantic":
+        solc_binary_path(SOLC_VERSION)
+    jobs = int(os.environ.get("SLITHIR_CORPORA_JOBS", "2"))
+    options = RunOptions(jobs=jobs, vyper_bin=os.environ.get("SLITHIR_VYPER_BIN", ""))
+    statuses: Counter[str] = Counter()
+    failures: list[str] = []
+    for result in run_corpus(name, cache_directory(), options):
+        statuses[result.status] += 1
+        if result.status in (DIVERGENCE, CRASH) or result.fuzz in (DIVERGENCE, CRASH):
+            failures.append(f"{result.case}: {result.reason} {result.fuzz_reason}")
+    print(dict(statuses))
+    assert not failures, "\n".join(failures)
