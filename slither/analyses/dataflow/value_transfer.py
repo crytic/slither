@@ -6,7 +6,8 @@ conditions, `require` and `assert` refine the operands of the comparisons they
 test, including through `&&`, `||`, `!`, copies and value-preserving
 conversions. Internal calls and modifiers are applied through summaries, so a check
 done in a helper or a modifier refines the caller's argument. `revert` and failed
-checks make the rest of the path unreachable (`None`).
+checks make the rest of the path unreachable (`None`), as does checked arithmetic whose
+result never fits its type.
 """
 
 from collections.abc import Iterable
@@ -210,13 +211,16 @@ class FunctionValues:
             return self.driver.apply_call(self, ir, values)
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return values
-        lvalue = ir.lvalue
-        values[lvalue] = self._evaluate(node, ir, values)
+        result = self._evaluate(node, ir, values)
+        if result is None:
+            return None
+        values[ir.lvalue] = result
         return values
 
     def _evaluate(
         self, node: Node, ir: Operation, values: dict[Variable, AbstractValue]
-    ) -> AbstractValue:
+    ) -> AbstractValue | None:
+        """The value of the lvalue of ir, or None if ir always reverts"""
         if isinstance(ir, (Phi, PhiCallback)):
             return self._merge(node, ir, values)
         if isinstance(ir, Assignment):
@@ -266,7 +270,7 @@ class FunctionValues:
             return self.value(source, values)
         return TOP
 
-    def _binary(self, ir: Binary, values: dict[Variable, AbstractValue]) -> AbstractValue:
+    def _binary(self, ir: Binary, values: dict[Variable, AbstractValue]) -> AbstractValue | None:
         lvalue = ir.lvalue
         op = ir.type
         if op in COMPARISONS:
@@ -425,7 +429,7 @@ ARITHMETIC = {
 }
 
 
-def _arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> AbstractValue:
+def _arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> AbstractValue | None:
     operation = ARITHMETIC.get(ir.type)
     if operation is None or left.constants is None or right.constants is None:
         return _interval_arithmetic(ir, left, right)
@@ -433,7 +437,9 @@ def _arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> Abstra
     return _fit(ir, AbstractValue.of_constants(results))
 
 
-def _interval_arithmetic(ir: Binary, left: AbstractValue, right: AbstractValue) -> AbstractValue:
+def _interval_arithmetic(
+    ir: Binary, left: AbstractValue, right: AbstractValue
+) -> AbstractValue | None:
     low = high = None
     if ir.type is BinaryType.ADDITION:
         low, high = _add(left.low, right.low), _add(left.high, right.high)
@@ -452,8 +458,9 @@ def _sub(a: int | None, b: int | None) -> int | None:
     return None if a is None or b is None else a - b
 
 
-def _fit(ir: Binary, value: AbstractValue) -> AbstractValue:
-    """Keep a result within its type: checked arithmetic reverts, unchecked wraps."""
+def _fit(ir: Binary, value: AbstractValue) -> AbstractValue | None:
+    """Keep a result within its type: checked arithmetic reverts (None if it always does),
+    unchecked wraps."""
     bounds = _type_bounds(ir.lvalue.type if ir.lvalue is not None else None)
     if bounds is None:
         return TOP
@@ -461,7 +468,7 @@ def _fit(ir: Binary, value: AbstractValue) -> AbstractValue:
     if value.low is not None and value.high is not None and low <= value.low <= value.high <= high:
         return value
     if ir.node.scope.is_checked:
-        return value.meet(AbstractValue.interval(low, high)) or TOP
+        return value.meet(AbstractValue.interval(low, high))
     return TOP
 
 
