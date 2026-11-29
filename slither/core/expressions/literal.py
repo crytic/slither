@@ -19,12 +19,18 @@ class Literal(Expression):
         custom_type: "Type | str",
         subdenomination: str | None = None,
         hex_written: bool = False,
+        *,
+        short_circuit: bool = False,
     ) -> None:
         """hex_written: value is "0x" followed by the bytes of the literal (a literal that is
-        not valid UTF-8, which solc only gives in hex)"""
+        not valid UTF-8, which solc only gives in hex)
+
+        short_circuit: the result of a `&&` or `||` whose right operand is skipped, added when
+        lowering it to branches (it is not written in the source)"""
         super().__init__()
         self._value = value
         self._hex_written = hex_written
+        self._short_circuit = short_circuit
         self._type = custom_type
         self._subdenomination = subdenomination
 
@@ -55,6 +61,10 @@ class Literal(Expression):
     @property
     def hex_written(self) -> bool:
         return self._hex_written
+
+    @property
+    def short_circuit(self) -> bool:
+        return self._short_circuit
 
     @property
     def type(self) -> "Type | str":

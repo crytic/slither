@@ -1,6 +1,7 @@
 """Regression tests for false positives and false negatives of detectors."""
 
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
+from slither.detectors.statements.boolean_constant_misuse import BooleanConstantMisuse
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
@@ -193,3 +194,42 @@ def test_reentrancy_after_require_with_custom_error(slither_from_solidity_source
     with slither_from_solidity_source(REQUIRE_CUSTOM_ERROR, "0.8.28") as slither:
         descriptions = _descriptions(slither, ReentrancyEth)
     assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in Vault.withdraw()"]
+
+
+SHORT_CIRCUIT = """
+pragma solidity 0.8.30;
+contract S {
+    address owner;
+    uint[] arr;
+    mapping(address => bool) ok;
+    function h(uint x) internal returns (bool) { return x > 1; }
+    function inIf(uint x) external returns (bool) {
+        if (!h(x) && h(x + 1)) return false;
+        return true;
+    }
+    function inOr(uint x) external {
+        if (x == 0 || arr[x] == 1) { ok[msg.sender] = true; }
+    }
+    function nested(uint x) external returns (bool) {
+        return (x != 0 && h(x)) || msg.sender == owner;
+    }
+    function negated(uint x) external returns (bool) {
+        if (!(x != 0 && h(x))) return false;
+        return true;
+    }
+    function loop(uint x) external {
+        while (x > 0 && h(x)) { x--; }
+    }
+    function written(bool b) external pure returns (bool) {
+        return true || b;
+    }
+}
+"""
+
+
+def test_boolean_cst_ignores_short_circuit_lowering(slither_from_solidity_source) -> None:
+    """`a && b` with a side-effecting `b` is lowered to branches: the constant result of the
+    skipped operand is not written in the source, so only `true || b` is reported"""
+    with slither_from_solidity_source(SHORT_CIRCUIT, "0.8.30") as slither:
+        descriptions = _descriptions(slither, BooleanConstantMisuse)
+    assert [d.split("(")[0] for d in descriptions] == ["S.written"]
