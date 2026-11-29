@@ -40,5 +40,15 @@ class Pragma(SourceMapping):
             return self._directive[0] == "experimental" and self._directive[1] == "ABIEncoderV2"
         return False
 
+    @property
+    def abi_coder(self) -> int | None:
+        """The ABI coder the pragma selects (`pragma abicoder v1/v2`, `pragma experimental
+        ABIEncoderV2`), None for other pragmas."""
+        if self.is_abi_encoder_v2:
+            return 2
+        if len(self._directive) == 2 and self._directive[0] == "abicoder":
+            return {"v1": 1, "v2": 2}.get(self._directive[1])
+        return None
+
     def __str__(self) -> str:
         return "pragma " + "".join(self.directive)
