@@ -181,7 +181,8 @@ EXPRESSION:
 v_iterable = (1,2,3)
 
 IRs:
-v_iterable(uint256[3]) = ['1(uint256)', '2(uint256)', '3(uint256)']"];
+TMP_11(uint256[3]) = ['1(uint256)', '2(uint256)', '3(uint256)']
+v_iterable(uint256[3]) := TMP_11(uint256[3])"];
 25->26;
 26[label="Node Type: NEW VARIABLE 26
 
@@ -210,8 +211,8 @@ v_index < v_iterable.length
 
 IRs:
 REF_1 -> LENGTH v_iterable
-TMP_11(bool) = v_index < REF_1
-CONDITION TMP_11"];
+TMP_12(bool) = v_index < REF_1
+CONDITION TMP_12"];
 29->27[label="True"];
 29->30[label="False"];
 30[label="Node Type: END_LOOP 30

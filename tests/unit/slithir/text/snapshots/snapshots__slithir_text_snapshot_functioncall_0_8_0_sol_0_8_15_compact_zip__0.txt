@@ -46,7 +46,7 @@ slithir.contract @C {
   ^bb10 variable {decl = %ptr}:
     slithir.br ^bb11
   ^bb11 expression:
-    slithir.call.indirect %ptr(1:uint256) {ftype = function(uint256) external}
+    slithir.call.indirect %ptr(1:uint256) {ftype = function(uint256) external, value = 10000000000000000000:uint256 orig("10", ether)}
     slithir.br ^bb12
   ^bb12 expression:
     %11 = slithir.convert msg.sender to I : I

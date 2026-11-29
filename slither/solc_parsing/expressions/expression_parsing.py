@@ -2,6 +2,9 @@ import logging
 import re
 from functools import singledispatch
 
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.enum import Enum
+from slither.core.declarations.structure import Structure
 from slither.core.declarations.function import Function
 from slither.core.declarations.import_directive import Import
 from slither.core.declarations.solidity_variables import (
@@ -46,6 +49,8 @@ from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
 
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
+from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.type_alias import TypeAlias
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.resolution.binding import bind, bind_super
@@ -442,9 +447,8 @@ def _parse_function_call_options(
     expression: n.FunctionCallOptions, caller_context: CallerContextExpression
 ) -> Expression:
     # call/gas info are handled in parse_call
-    called = parse_expression(expression.expression, caller_context)
-    assert isinstance(called, (MemberAccess, NewContract, Identifier, TupleExpression))
-    return called
+    # Any expression of an external function type takes options, as in `fs[0]{value: 1}()`
+    return parse_expression(expression.expression, caller_context)
 
 
 @_parse.register
@@ -456,9 +460,37 @@ def _parse_tuple_expression(
         None if component is None else parse_expression(component, caller_context)
         for component in expression.components
     ]
-    t = TupleExpression(components)
+    t = TupleExpression(components, _inline_array_type(expression, caller_context))
     t.set_offset(expression.src, caller_context.compilation_unit)
     return t
+
+
+_DATA_LOCATION = re.compile(r" (?:memory|storage|calldata)(?: (?:pointer|ref|slice))?")
+_LAST_DIMENSION = re.compile(r"\[(\d*)\]$")
+
+
+def _inline_array_type(
+    expression: n.TupleExpression, caller_context: CallerContextExpression
+) -> ArrayType | None:
+    """The type solc gives to the array literal `[a, b]` (its elements have a common type)."""
+    if not expression.is_inline_array:
+        return None
+    # As "uint8[2] memory[3] memory": the data locations are dropped, the dimensions are read
+    # here (outermost last) and the base type is resolved like any other type name
+    text = _DATA_LOCATION.sub("", _type_string(expression))
+    dimensions: list[str] = []
+    while (dimension := _LAST_DIMENSION.search(text)) is not None:
+        dimensions.insert(0, dimension.group(1))
+        text = text[: dimension.start()]
+    if not dimensions:
+        raise ParsingError(f"Array literal of type {_type_string(expression)} at {expression.src}")
+    array_type: Type = parse_type(UnknownType(text), caller_context)
+    for length in dimensions:
+        array_type = ArrayType(
+            array_type, Literal(length, ElementaryType("uint256")) if length else None
+        )
+    assert isinstance(array_type, ArrayType)
+    return array_type
 
 
 @_parse.register
@@ -543,13 +575,42 @@ def _parse_identifier(
     )
 
 
+def _denoted_type(expression: Expression) -> Type | None:
+    """The type that a type expression (`uint`, `C`, `S`, `E`, `T[2]`) denotes."""
+    if isinstance(expression, ElementaryTypeNameExpression):
+        return expression.type
+    value = expression.value if isinstance(expression, Identifier) else None
+    if isinstance(value, Contract | Structure | Enum):
+        return UserDefinedType(value)
+    if isinstance(value, TypeAlias):
+        return value
+    return None
+
+
+def _denoted_array_type(
+    expression: n.IndexAccess, caller_context: CallerContextExpression
+) -> ArrayType | None:
+    if not (expression.type_string or "").startswith("type("):
+        return None
+    element = _denoted_type(parse_expression(expression.base_expression, caller_context))
+    if element is None:
+        return None
+    index = expression.index_expression
+    length = None if index is None else parse_expression(index, caller_context)
+    return ArrayType(element, length)
+
+
 @_parse.register
 def _parse_index_access(
     expression: n.IndexAccess, caller_context: CallerContextExpression
 ) -> Expression:
-    # IndexAccess is used to describe ElementaryTypeNameExpression
-    # if abi.decode is used
-    # For example, abi.decode(data, ...(uint[]) )
+    # An index access denotes an array type in the type arguments of abi.decode, as in
+    # abi.decode(data, (C[], uint[2][]))
+    array_type = _denoted_array_type(expression, caller_context)
+    if array_type is not None:
+        type_expression = ElementaryTypeNameExpression(array_type)
+        type_expression.set_offset(expression.src, caller_context.compilation_unit)
+        return type_expression
     if expression.index_expression is None:
         ret = parse_expression(expression.base_expression, caller_context)
         # Nested array are not yet available in abi.decode

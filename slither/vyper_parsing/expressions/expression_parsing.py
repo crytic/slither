@@ -286,7 +286,10 @@ def _parse_tuple(node: Tuple, ctx: ExpressionContext) -> Expression:
 
 
 def _parse_list(node: VyList, ctx: ExpressionContext) -> Expression:
-    return TupleExpression([_list_element(x, ctx) for x in node.elements])
+    list_type = value_type(node, ctx)
+    if not isinstance(list_type, ArrayType):
+        raise ParsingError(f"List of type {list_type} at {node.src}")
+    return TupleExpression([_list_element(x, ctx) for x in node.elements], list_type)
 
 
 def _list_element(node: ASTNode, ctx: ExpressionContext) -> Expression:

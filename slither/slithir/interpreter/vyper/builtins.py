@@ -131,7 +131,17 @@ def _uint2str(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[
     return BytesValue(str(_int(args[0])).encode(), True)
 
 
+def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """Unlike Solidity's, Vyper's blockhash reverts outside the 256 blocks before this one."""
+    number = _int(args[0])
+    current = interp.block.number
+    if not current - 256 <= number < current:
+        raise Revert(b"", "blockhash of a block out of range")
+    return interp.block.block_hash(number)
+
+
 VYPER_BUILTINS: dict[str, Builtin] = {
+    "blockhash(uint256)": _blockhash,
     "unsafe_add()": _unsafe(lambda a, b: a + b),
     "unsafe_sub()": _unsafe(lambda a, b: a - b),
     "unsafe_mul()": _unsafe(lambda a, b: a * b),

@@ -295,6 +295,8 @@ def _copy_internal_dynamic_call(ir: InternalDynamicCall, instances: SSAInstances
     function = get(ir.function, instances)
     new_ir = InternalDynamicCall(lvalue, function, ir.function_type)
     new_ir.arguments = _get_traversal(ir.arguments, instances)
+    new_ir.call_value = get(ir.call_value, instances)
+    new_ir.call_gas = get(ir.call_gas, instances)
     return new_ir
 
 
