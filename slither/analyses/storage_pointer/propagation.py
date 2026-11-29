@@ -439,7 +439,7 @@ class PointsToSolver:
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return []
-        returns = self.call_returns(ir, callee)
+        returns = tuple(self._with_stored(paths) for paths in self.call_returns(ir, callee))
         if not isinstance(lvalue, TupleVariable):
             return self._join(lvalue, returns[0]) if returns else []
         slots = self.tuples.setdefault(lvalue, {})
@@ -479,7 +479,10 @@ class PointsToSolver:
         base = ir.value if isinstance(ir, Length) else ir.variable_left
         self.bases[ir.lvalue] = base
         key = self.key(ir.variable_right) if isinstance(ir, Index) else Opaque(None)
-        paths = extend(self.paths(base), _step(ir, key))
+        return self._with_stored(extend(self.paths(base), _step(ir, key)))
+
+    def _with_stored(self, paths: PathSet) -> PathSet:
+        """Locations, and the memory references stored at them."""
         if not self._heap:
             return paths
         stored = [self._heap[p] for p in self._heap if any(p.may_alias(q) for q in paths)]
@@ -509,7 +512,12 @@ class PointsToSolver:
             return self._pointer_source(ir.rvalue)
         if is_memory_reference(lvalue):
             return self._memory_source(ir)
-        return self.paths(ir.rvalue) if holds_pointer(lvalue) else None
+        if not holds_pointer(lvalue):
+            return None
+        if isinstance(ir.rvalue, Constant):
+            # A literal (bytes, string) is new memory
+            return allocation(ir, f"{self.function.name}:{lvalue}")
+        return self.paths(ir.rvalue)
 
     def _other(self, ir: OperationWithLValue) -> PathSet | None:
         lvalue = ir.lvalue

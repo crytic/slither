@@ -33,6 +33,7 @@ from slither.analyses.access_path import (
     Key,
     Opaque,
     ParamRoot,
+    Root,
     Step,
     Sym,
 )
@@ -67,17 +68,23 @@ def extend(paths: Iterable[AccessPath], step: Step) -> PathSet:
     return normalize(ANY_PATH if p.root is ANY_ROOT else p.extend(step) for p in paths)
 
 
-def _covers(prefix: AccessPath, path: AccessPath) -> bool:
-    """A truncated path stands for every location below it."""
-    return prefix.truncated and prefix != path and prefix.is_prefix_of(path)
+def _covered(path: AccessPath, truncated: set[tuple[Root, tuple[Step, ...]]]) -> bool:
+    """A truncated path stands for every location below it (and at it)."""
+    steps = path.steps
+    for length in range(len(steps) + 1):
+        if path.truncated and length == len(steps):
+            return False
+        if (path.root, steps[:length]) in truncated:
+            return True
+    return False
 
 
 def normalize(paths: Iterable[AccessPath]) -> PathSet:
     """Drop the paths a truncated path covers, then widen."""
     unique = set(paths)
-    truncated = [p for p in unique if p.truncated]
+    truncated = {(p.root, p.steps) for p in unique if p.truncated}
     if truncated:
-        unique = {p for p in unique if not any(_covers(t, p) for t in truncated)}
+        unique = {p for p in unique if not _covered(p, truncated)}
     return widen(frozenset(unique))
 
 

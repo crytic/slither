@@ -1,6 +1,6 @@
 """Queries on the results of the storage pointer analysis (see the package docstring)."""
 
-from slither.analyses.access_path import ParamRoot
+from slither.analyses.access_path import AccessPath, ParamRoot
 from slither.analyses.storage_pointer.domain import (
     EMPTY,
     CallBinding,
@@ -216,16 +216,20 @@ def node_state_variables_written_through_parameters(node: Node) -> frozenset[Sta
 def _context_free(
     accessed: list[StateVariable], result: StoragePointerResult, writes: bool
 ) -> list[StateVariable]:
+    cached = result.context_free.get(writes)
+    if cached is not None:
+        return cached
     info = result.info
     node_accesses = info.node_writes if writes else info.node_reads
-    through: set[StateVariable] = set()
+    through_parameters: set[AccessPath] = set()
     direct: set[StateVariable] = set()
     for paths in node_accesses.values():
-        through |= state_variables(
-            result.resolve(p for p in paths if isinstance(p.root, ParamRoot))
-        )
+        through_parameters |= {p for p in paths if isinstance(p.root, ParamRoot)}
         direct |= state_variables(p for p in paths if not isinstance(p.root, ParamRoot))
-    return [v for v in accessed if v in direct or v not in through]
+    through = state_variables(result.resolve(through_parameters))
+    free = [v for v in accessed if v in direct or v not in through]
+    result.context_free[writes] = free
+    return free
 
 
 def context_free_state_variables_written(function: Function) -> list[StateVariable]:

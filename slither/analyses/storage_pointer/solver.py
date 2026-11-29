@@ -56,6 +56,10 @@ class StoragePointerResult:
 
     info: FunctionPointsTo
     bindings: Bindings = field(default_factory=dict)
+    # Memoized context-free read (False) and write (True) sets (see storage_pointer.api)
+    context_free: dict[bool, list[StateVariable]] = field(
+        default_factory=dict, compare=False, hash=False
+    )
 
     @property
     def summary(self) -> FunctionSummary:
