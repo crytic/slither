@@ -17,6 +17,7 @@ from slither.core.expressions import (
     TypeConversion,
     CallExpression,
     MemberAccess,
+    IndexAccess,
 )
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
@@ -251,8 +252,8 @@ class ConstantFolding(ExpressionVisitor):
         if not isinstance(expr, Literal):
             expr = ConstantFolding(expr, self._type).result()
         value = expr.converted_value
-        # Boolean literals are kept as strings, as in _post_literal
-        if isinstance(value, str) and str(expr.type) in ("string", "bool"):
+        # Boolean literals and byte strings are kept as strings, as in _post_literal
+        if isinstance(value, str) and str(variable.type) in ("string", "bytes", "bool"):
             return value
         return _literal_value_to_int(value)
 
@@ -289,7 +290,7 @@ class ConstantFolding(ExpressionVisitor):
     def _post_literal(self, expression: Literal) -> None:
         if str(expression.type) == "bool":
             set_val(expression, expression.converted_value)
-        elif str(expression.type) == "string":
+        elif str(expression.type) in ("string", "bytes"):
             set_val(expression, expression.converted_value)
         else:
             try:
@@ -346,7 +347,14 @@ class ConstantFolding(ExpressionVisitor):
         pass
 
     def _post_index_access(self, expression: expressions.IndexAccess) -> None:
-        raise NotConstant
+        # A byte of a constant byte string, as in `b[0]` with `bytes constant b = hex"03"`
+        base = get_val(expression.expression_left)
+        index = get_val(expression.expression_right)
+        if not isinstance(base, str) or not isinstance(index, (int, Fraction)):
+            raise NotConstant
+        if index != int(index) or not 0 <= index < len(base):
+            raise NotConstant
+        set_val(expression, ord(base[int(index)]))
 
     def _post_index_range_access(self, expression: expressions.IndexRangeAccess) -> None:
         raise NotConstant
@@ -438,6 +446,7 @@ class ConstantFolding(ExpressionVisitor):
                 TypeConversion,
                 CallExpression,
                 MemberAccess,
+                IndexAccess,
             ),
         ):
             raise NotConstant
