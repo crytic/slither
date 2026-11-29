@@ -75,6 +75,7 @@ def _extract_evm_info(slither):
 
 class PrinterEVM(AbstractPrinter):
     ARGUMENT = "evm"
+    NEEDS_BYTECODE = True
     HELP = "Print the evm instructions of nodes in functions"
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#evm"

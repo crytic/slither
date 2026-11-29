@@ -907,6 +907,16 @@ def _fail_on_detection(fail_on: FailOnLevel, results_detectors: list[dict[str, A
     return False
 
 
+def needs_bytecode(args: argparse.Namespace, printer_classes: list[type[AbstractPrinter]]) -> bool:
+    """Whether the run reads bytecode: a printer that needs it, or compilations in the JSON.
+
+    Otherwise a Foundry project is compiled for its ASTs only, which is several times faster.
+    """
+    if any(printer.NEEDS_BYTECODE for printer in printer_classes):
+        return True
+    return "compilations" in args.json_types
+
+
 def main_impl(
     all_detector_classes: list[type[AbstractDetector]],
     all_printer_classes: list[type[AbstractPrinter]],
@@ -957,6 +967,8 @@ def main_impl(
 
     printer_classes = choose_printers(args, all_printer_classes)
     detector_classes = choose_detectors(args, all_detector_classes)
+    if not needs_bytecode(args, printer_classes):
+        args.foundry_ast_only = True
 
     default_log = logging.INFO if not args.debug else logging.DEBUG
 
