@@ -109,3 +109,49 @@ def test_recursion_stops_below_a_widened_approximation(slither_from_solidity_sou
         contract = slither.get_contract_from_name("C")[0]
         engine = SummaryEngine(Clamped(), k=0)
         assert engine.summary(contract.get_function_from_signature("a(uint256)")) == 5
+
+
+CHAIN = """
+contract C {
+    function root() public returns (uint) { return middle(); }
+    function middle() internal returns (uint) { return leaf(); }
+    function leaf() internal pure returns (uint) { return 1; }
+}
+"""
+
+
+class DepthLimited:
+    """Summarizes calls up to a fixed stack depth, deeper calls are cut (depend on the root)."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.calls = 0
+
+    def bottom_summary(self, function: Function, context: CallContext) -> int:
+        return 0
+
+    def join_summaries(self, left: int, right: int, widen: bool) -> int:
+        return max(left, right)
+
+    def summarize(self, engine, function: Function, context: CallContext) -> int:
+        self.calls += 1
+        depth = 1
+        for node in function.nodes:
+            for ir in node.irs:
+                if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
+                    if engine.depth >= self.limit:
+                        engine.depend_on(0)
+                        continue
+                    depth = max(depth, 1 + engine.summary(ir.function))
+        return depth
+
+
+def test_summaries_depending_on_a_cut_are_not_published(slither_from_solidity_source) -> None:
+    """middle, cut at the depth limit below root, would be wrong for a caller asking first."""
+    with slither_from_solidity_source(CHAIN) as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        root = contract.get_function_from_signature("root()")
+        middle = contract.get_function_from_signature("middle()")
+        engine = SummaryEngine(DepthLimited(limit=2), k=0)
+        assert engine.summary(root) == 2
+        assert engine.summary(middle) == 2, "middle is summarized again from its own root"

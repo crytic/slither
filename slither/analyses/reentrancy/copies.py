@@ -16,6 +16,7 @@ from collections.abc import Hashable, Iterable
 from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
 )
+from slither.analyses.storage_pointer.solver import strongly_connected_components
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -27,19 +28,11 @@ def representatives(compilation_unit: SlitherCompilationUnit) -> dict[Function, 
     The copy in the contract declaring the function is preferred, as it is the one the
     declaration's own contract uses.
     """
-    functions = _closure(
-        [
-            *compilation_unit.functions,
-            *compilation_unit.modifiers,
-            *compilation_unit.functions_top_level,
-        ]
-    )
-    targets = {f: _targets(f) for f in functions}
+    functions = _unit_functions(compilation_unit)
+    edges = {f: targets(f) for f in functions}
     classes = _number({f: _local_key(f) for f in functions})
     while True:
-        refined = _number(
-            {f: (classes[f], tuple(classes[t] for t in targets[f])) for f in functions}
-        )
+        refined = _number({f: (classes[f], tuple(classes[t] for t in edges[f])) for f in functions})
         if len(set(refined.values())) == len(set(classes.values())):
             break
         classes = refined
@@ -51,6 +44,31 @@ def representatives(compilation_unit: SlitherCompilationUnit) -> dict[Function, 
     return {f: chosen[classes[f]] for f in functions}
 
 
+def call_graph_components(
+    compilation_unit: SlitherCompilationUnit,
+) -> dict[Function, frozenset[Function]]:
+    """The strongly connected component of each function in the graph of what the effect
+    analysis looks into (calls and modifiers)."""
+    functions = _unit_functions(compilation_unit)
+    callees = {f: targets(f) for f in functions}
+    result: dict[Function, frozenset[Function]] = {}
+    for component in strongly_connected_components(functions, callees):
+        members = frozenset(component)
+        for function in component:
+            result[function] = members
+    return result
+
+
+def _unit_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:
+    return _closure(
+        [
+            *compilation_unit.functions,
+            *compilation_unit.modifiers,
+            *compilation_unit.functions_top_level,
+        ]
+    )
+
+
 def _closure(roots: Iterable[Function]) -> list[Function]:
     seen: dict[Function, None] = {}
     pending = list(roots)
@@ -59,11 +77,11 @@ def _closure(roots: Iterable[Function]) -> list[Function]:
         if function in seen:
             continue
         seen[function] = None
-        pending.extend(_targets(function))
+        pending.extend(targets(function))
     return list(seen)
 
 
-def _targets(function: Function) -> list[Function]:
+def targets(function: Function) -> list[Function]:
     """Functions the analysis of function looks into, in order: modifiers, then calls."""
     result: list[Function] = [m.modifier for m in function.modifiers_statements]
     for node in function.nodes:

@@ -18,8 +18,12 @@ and calls that re-enter a function already being analysed, use its general conte
 (empty call string, `None` entry), which the client must treat as "any caller".
 
 A client may also build contexts itself (`CallContext(entry=...)`) and cut recursion on
-its own, with `is_active` and `depth`, when its domain has no finite height under
-recursion: the engine then only memoizes, and never re-enters an active context.
+its own, with `active_depth` and `depth`, when its domain has no finite height under
+recursion: the engine then only memoizes, and never re-enters an active context. The
+client reports each cut with `depend_on`: a summary computed above the frame a cut
+depends on is valid only while that frame is active, so it is kept for that frame's
+lifetime and then discarded, never published. Summaries thus do not depend on which
+caller asked for them first.
 """
 
 from collections.abc import Hashable
@@ -60,6 +64,12 @@ class _Frame:
     key: tuple[Function, CallContext]
     depth: int
     low: int
+    # The lowest frame whose activity the summary depends on (a client's cut)
+    cut: int = -1
+
+    def __post_init__(self) -> None:
+        if self.cut < 0:
+            self.cut = self.depth
 
 
 @dataclass
@@ -82,6 +92,8 @@ class SummaryEngine(Generic[S]):
     _stack: list[_Frame] = field(default_factory=list)
     _contexts: dict[Function, set[CallContext]] = field(default_factory=dict)
     _reentered: set[tuple[Function, CallContext]] = field(default_factory=set)
+    # Summaries valid while the frame at their depth is active: (depth, summary)
+    _scoped: dict[tuple[Function, CallContext], tuple[int, S]] = field(default_factory=dict)
 
     def callee_context(
         self, caller: CallContext, call_site: Operation, callee: Function, entry: Hashable | None
@@ -106,10 +118,31 @@ class SummaryEngine(Generic[S]):
     def is_active(self, function: Function) -> bool:
         return any(frame.key[0] is function for frame in self._stack)
 
+    def active_functions(self) -> list[Function]:
+        """The functions whose summaries are being computed."""
+        return [frame.key[0] for frame in self._stack]
+
+    def active_depth(self, function: Function) -> int | None:
+        """Depth of the lowest frame computing a summary of function, if any."""
+        for frame in self._stack:
+            if frame.key[0] is function:
+                return frame.depth
+        return None
+
+    def depend_on(self, depth: int) -> None:
+        """The summary being computed is valid only while the frame at depth is active."""
+        if self._stack:
+            top = self._stack[-1]
+            top.cut = min(top.cut, depth)
+
     def summary(self, function: Function, context: CallContext = GENERAL) -> S:
         key = (function, context)
         if key in self._final:
             return self._final[key]
+        if key in self._scoped:
+            cut, scoped = self._scoped[key]
+            self.depend_on(cut)
+            return scoped
         if key in self._provisional:
             low, value = self._provisional[key]
             self._lower(low)
@@ -152,8 +185,18 @@ class SummaryEngine(Generic[S]):
         self._stack.pop()
         self._approx.pop(key, None)
         self._reentered.discard(key)
+        self._drop_scoped(depth)
+        if frame.cut < depth:
+            self._scoped[key] = (frame.cut, result)
+            self.depend_on(frame.cut)
+            return result
         self._settle(key, frame, result)
         return result
+
+    def _drop_scoped(self, depth: int) -> None:
+        """Forget the summaries that depended on the frame at depth, which just completed."""
+        if self._scoped:
+            self._scoped = {k: v for k, v in self._scoped.items() if v[0] < depth}
 
     def _settle(self, key: tuple[Function, CallContext], frame: _Frame, value: S) -> None:
         if frame.low < frame.depth:
