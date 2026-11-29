@@ -604,10 +604,6 @@ def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if not isinstance(target, ArrayType):
         raise Unsupported(f"array literal of type {target}")
     values = [interp.read(frame, v) for v in ir.init_values]
-    single = ir.init_values[0] if len(ir.init_values) == 1 else None
-    if single is not None and str(_var_type(single)) == str(target):
-        interp.write(frame, ir.lvalue, values[0])
-        return
     length = fixed_length(target)
     if length is not None and length != len(values):
         raise Unsupported(f"array literal of {len(values)} elements for {target}")

@@ -365,13 +365,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 self._result.append(operation)
                 set_val(expression, left)
 
-            # Special case for init of array, when the right has only one element e.g. arr = [1];
-            elif isinstance(left.type, ArrayType) and not isinstance(right.type, ArrayType):
-                operation = InitArray([right], left)
-                operation.set_expression(expression)
-                self._result.append(operation)
-                set_val(expression, left)
-
             elif (
                 isinstance(left.type, UserDefinedType)
                 and isinstance(left.type.type, Structure)
