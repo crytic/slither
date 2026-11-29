@@ -126,3 +126,30 @@ def test_documentation_flag(slither_from_solidity_source: SlitherFromSource) -> 
     with slither_from_solidity_source(source, "0.6.12") as slither:
         assert _function(slither, "f()").has_documentation
         assert not _function(slither, "g()").has_documentation
+
+
+def test_if_with_empty_true_branch_keeps_branch_order(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    source = """
+    contract C {
+        uint w;
+        function f(uint a, uint b) public {
+            if (a > b) {} else w = a;
+        }
+        function g(uint a, uint b) public {
+            if (a > b) {} else {}
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        branch = next(
+            n for n in _function(slither, "f(uint256,uint256)").nodes if n.type is NodeType.IF
+        )
+        assert branch.son_true is not None and branch.son_true.type is NodeType.ENDIF
+        assert branch.son_false is not None and branch.son_false.type is NodeType.EXPRESSION
+
+        branch = next(
+            n for n in _function(slither, "g(uint256,uint256)").nodes if n.type is NodeType.IF
+        )
+        assert branch.son_true is not None and branch.son_true.type is NodeType.ENDIF

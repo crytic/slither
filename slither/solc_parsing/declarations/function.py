@@ -365,6 +365,12 @@ class FunctionSolc(CallerContextExpression):
 
         endIf_node = self._new_node(NodeType.ENDIF, if_statement.src, scope)
         link_underlying_nodes(trueStatement, endIf_node)
+        if trueStatement is condition_node and falseStatement is not None:
+            # An empty true branch adds no son, so the false branch was linked first: the
+            # end-if just appended is the true son and must come first
+            underlying = condition_node.underlying_node
+            sons = underlying.sons
+            underlying.set_sons([sons[-1], *sons[:-1]])
 
         if falseStatement:
             link_underlying_nodes(falseStatement, endIf_node)
