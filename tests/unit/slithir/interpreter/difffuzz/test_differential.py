@@ -4,6 +4,7 @@ Set SLITHIR_FUZZ_SEEDS to fuzz with more generated programs per compiler version
 """
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -95,14 +96,30 @@ def test_constructors_match_evm(version: str, via_ir: bool, ssa: bool, solc_bina
         assert report.status == "ok", report
 
 
+# A divergence that another component must fix is expected to fail: its program states
+# "xfail: <component and reason>" on a comment line
+_XFAIL = re.compile(r"^(?://|#) xfail: (.+)$", re.MULTILINE)
+
+
+def _divergence(path: Path) -> object:
+    xfail = _XFAIL.search(path.read_text())
+    if xfail is None:
+        return pytest.param(path, id=path.name)
+    mark = pytest.mark.xfail(strict=True, reason=xfail.group(1))
+    return pytest.param(path, id=path.name, marks=mark)
+
+
 # Programs on which the interpreter once disagreed with the EVM, one per root cause
 @pytest.mark.parametrize(
-    "path", sorted((TEST_DATA / "divergences").glob("*.sol")), ids=lambda path: path.stem
+    "path",
+    [_divergence(p) for p in sorted((TEST_DATA / "divergences").glob("*.[sv][oy]*"))],
 )
 @pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
 def test_divergence_matches_evm(path: Path, ssa: bool, solc_binary_path) -> None:
-    solc_binary_path("0.8.28")
-    reports = run_file(path, "0.8.28", seed=3, transactions=40, via_ir=True, ssa=ssa)
+    version = "vyper" if path.suffix == ".vy" else "0.8.28"
+    if path.suffix == ".sol":
+        solc_binary_path(version)
+    reports = run_file(path, version, seed=3, transactions=40, via_ir=True, ssa=ssa)
     assert reports, path
     for report in reports:
         assert report.status == "ok", report
