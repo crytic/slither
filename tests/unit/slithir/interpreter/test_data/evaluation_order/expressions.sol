@@ -523,4 +523,26 @@ contract Expressions {
         two({b: v(2), a: v(1)});
         return t;
     }
+
+    // Tuple components are stored right to left in both pipelines: the first one wins
+
+    function pairOf() internal pure returns (uint, uint) {
+        return (1, 2);
+    }
+
+    function tupleSameTarget() public returns (uint) {
+        (q, q, q) = (1, 2, 3);
+        return q;
+    }
+
+    function unpackSameTarget() public returns (uint) {
+        (q, q) = pairOf();
+        return q;
+    }
+
+    function tupleSameElement() public returns (uint) {
+        uint i = 0;
+        (fa[i], fa[0]) = (1, 2);
+        return fa[0];
+    }
 }

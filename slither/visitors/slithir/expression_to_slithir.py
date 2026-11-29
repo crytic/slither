@@ -278,6 +278,17 @@ def _may_change(value: Any) -> bool:
     return _is_value_type(value.type)
 
 
+def _location(target: Any) -> Any:
+    return target.points_to_origin if isinstance(target, ReferenceVariable) else target
+
+
+def _targets_may_alias(targets: list[Any]) -> bool:
+    """Whether two targets of a tuple assignment may be the same location: the same variable,
+    or references into the same variable."""
+    locations = [_location(target) for target in targets if target is not None]
+    return any(a is b for i, a in enumerate(locations) for b in locations[i + 1 :])
+
+
 def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     """True if assigning earlier_targets may change value: the same variable, or a reference
     (which may point to what a target writes)"""
@@ -420,8 +431,14 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def _convert_unbox_assignment(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation
     ) -> None:
-        """`(a, (b, c)) = (x, (y, z))`: one assignment per component, nested ones included"""
+        """`(a, (b, c)) = (x, (y, z))`: one assignment per component, nested ones included.
+
+        solc stores the components right to left, which shows when targets alias: after
+        `(y, y) = (1, 2)`, y is 1.
+        """
         left, right = self._component_pairs(left, right, expression)
+        if _targets_may_alias(left):
+            left, right = left[::-1], right[::-1]
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
         if not expression.type or return_type is None or return_type == "":
@@ -442,7 +459,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 set_val(expression, None)
             else:
                 assert isinstance(right, TupleVariable)
-                for idx, _ in enumerate(left):
+                # Stored right to left (see _convert_unbox_assignment)
+                indices = list(range(len(left)))
+                if _targets_may_alias(left):
+                    indices.reverse()
+                for idx in indices:
                     if left[idx] is not None:
                         index = idx
                         operation = Unpack(left[idx], right, index)
