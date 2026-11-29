@@ -351,9 +351,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def _visit_tuple_expression(self, expression: TupleExpression) -> None:
         self._visit_operands(expression.expressions)
 
-    def _visit_call_expression(self, expression: CallExpression) -> None:
+    def _visit_vyper_call(self, expression: CallExpression) -> None:
         called = expression.called
-        if self._copies_operands and isinstance(called, MemberAccess):
+        if isinstance(called, MemberAccess):
             if called.member_name == "append":
                 # Vyper evaluates the appended value before the array when they may overlap
                 # (`rows[1].append(rows.pop()[0])` checks the index after the pop); the order
@@ -400,6 +400,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             super()._visit_binary_operation(expression)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
+        if self._copies_operands:
+            self._visit_vyper_call(expression)
+            return
         operands = call_operands(expression, self._legacy)
         if not self._visit_in_order(operands, expression.called):
             super()._visit_call_expression(expression)
