@@ -161,11 +161,77 @@ def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:
 
 def abi_decode(data: bytes, types: Sequence[Type]) -> list[Value]:
     """Decode `data`; malformed data reverts without data, as the decoder of solc does."""
+    _check_tuple(data, list(types), 0)
     try:
         decoded = decode([abi_type(t) for t in types], data, strict=False)
     except MALFORMED_DATA as error:
         raise Revert(b"", f"malformed ABI data ({error})") from error
     return [from_abi(v, t) for v, t in zip(decoded, types, strict=True)]
+
+
+# Bounds of the dynamic data: eth_abi, lenient about padding as solc is, also accepts a length
+# that runs past the end of the data, which solc's decoders reject
+
+
+def _is_dynamic(t: Type) -> bool:
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        return True
+    if isinstance(t, ArrayType):
+        return fixed_length(t) is None or _is_dynamic(t.type)
+    struct = struct_of(t)
+    return struct is not None and any(_is_dynamic(m) for _, m in struct_members(struct))
+
+
+def _static_size(t: Type) -> int:
+    t = unalias(t)
+    if isinstance(t, ArrayType):
+        return (fixed_length(t) or 0) * _static_size(t.type)
+    struct = struct_of(t)
+    if struct is not None:
+        return sum(_static_size(m) for _, m in struct_members(struct))
+    return 32
+
+
+def _word(data: bytes, at: int) -> int:
+    if at + 32 > len(data):
+        raise Revert(b"", f"ABI data too short: a word at {at} of {len(data)} bytes")
+    return int.from_bytes(data[at : at + 32], "big")
+
+
+def _check_tuple(data: bytes, types: list[Type], start: int) -> None:
+    """The heads of `types` start at `start`; each dynamic one points into the data."""
+    offset = start
+    for t in types:
+        if _is_dynamic(t):
+            _check_value(data, t, start + _word(data, offset))
+            offset += 32
+        else:
+            offset += _static_size(t)
+    if offset > len(data):
+        raise Revert(b"", "ABI data too short for its static part")
+
+
+def _check_value(data: bytes, t: Type, at: int) -> None:
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        if at + 32 + _word(data, at) > len(data):
+            raise Revert(b"", "ABI bytes run past the end of the data")
+        return
+    struct = struct_of(t)
+    if struct is not None:
+        _check_tuple(data, [m for _, m in struct_members(struct)], at)
+        return
+    if not isinstance(t, ArrayType):
+        return
+    length = fixed_length(t)
+    base = at
+    if length is None:
+        length, base = _word(data, at), at + 32
+    element = 32 if _is_dynamic(t.type) else _static_size(t.type)
+    if base + length * element > len(data):
+        raise Revert(b"", "ABI array runs past the end of the data")
+    _check_tuple(data, [t.type] * length, base)
 
 
 def signature(name: str, types: Sequence[Type]) -> str:
