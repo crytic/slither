@@ -1,5 +1,5 @@
 // Storage pointers: what each may point to and what writing through it writes.
-// The analysis is flow-insensitive and tracks whole state variables (pointer_analysis.py).
+// Points-to sets are the union over the versions of a pointer; writes are flow-sensitive.
 
 library Lists {
     struct List { uint256[] items; }
