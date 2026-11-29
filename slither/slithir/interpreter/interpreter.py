@@ -68,6 +68,7 @@ from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference import ReferenceVariable
 from slither.slithir.variables.state_variable import StateIRVariable
+from slither.slithir.variables.temporary import TemporaryVariable
 
 ENTRY = Function | StateVariable
 UINT256 = ElementaryType("uint256")
@@ -530,6 +531,10 @@ class Interpreter:
         if isinstance(var, LocalVariable) and var.is_storage:
             if not isinstance(value, StorageRef):
                 raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
+            return value
+        if isinstance(var, TemporaryVariable) and isinstance(value, StorageRef) and not self.vyper:
+            # A storage reference returned by a call: the temporary aliases it, a copy happens
+            # only once it is assigned to a memory variable
             return value
         if self.vyper:
             # Vyper has no references: assignments copy
