@@ -9,6 +9,7 @@ from abc import abstractmethod
 
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
+from slither.core.cfg.node import node_order_key
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import DETECTOR_INFO, AbstractDetector
 from slither.detectors.reentrancy.hazard_output import (
@@ -62,7 +63,9 @@ class AfterCallReentrancy(AbstractDetector):
         calls = group_calls(call_ids)
         eth_calls = group_calls(eth_call_ids)
         ordered_writes = sorted_accesses(writes)
-        ordered_events = sorted(events, key=lambda e: (e.event.name, [n.node_id for n in e.chain]))
+        ordered_events = sorted(
+            events, key=lambda e: (e.event.name, [node_order_key(n) for n in e.chain])
+        )
         info: DETECTOR_INFO = ["Reentrancy in ", function, ":\n"]
         add_calls(info, calls, eth_calls)
         if ordered_writes:
