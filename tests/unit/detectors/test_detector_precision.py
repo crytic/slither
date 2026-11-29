@@ -2,6 +2,7 @@
 
 import pytest
 
+from slither.detectors.reentrancy.reentrancy_balance import ReentrancyBalance
 from slither.detectors.reentrancy.reentrancy_benign import ReentrancyBenign
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.detectors.reentrancy.reentrancy_no_gas import ReentrancyNoGas
@@ -479,3 +480,35 @@ def test_controlled_delegatecall_ignores_deployment_arguments(
         slither.register_detector(ControlledDelegateCall)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert [d.split(" (")[0] for d in descriptions] == ["P.run(bytes)"]
+
+
+BALANCE_CHECKS = """
+pragma solidity 0.8.30;
+interface IERC20 { function balanceOf(address a) external view returns (uint256); }
+interface IPayer { function pay(uint256 amount) external; }
+contract B {
+    function mint(IERC20 tk) external {
+        uint256 before = tk.balanceOf(address(this));
+        IPayer(msg.sender).pay(100);
+        require(tk.balanceOf(address(this)) - before >= 100);
+    }
+    function loop(IERC20[] calldata tks, uint256[] calldata amounts) external {
+        for (uint256 i = 0; i < tks.length; i++) {
+            require(amounts[i] <= tks[i].balanceOf(address(this)));
+            IPayer(msg.sender).pay(amounts[i]);
+        }
+    }
+}
+"""
+
+
+def test_reentrancy_balance_reads_balance_again_each_iteration(
+    slither_from_solidity_source,
+) -> None:
+    """`loop` reads the balance again in each iteration: no value read before the call is
+    used after it. `mint` uses the balance it saved before the call."""
+    with slither_from_solidity_source(BALANCE_CHECKS, "0.8.30") as slither:
+        slither.register_detector(ReentrancyBalance)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in B.mint(IERC20)"]
+    assert "stale variable `before`" in descriptions[0]
