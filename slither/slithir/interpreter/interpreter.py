@@ -364,21 +364,28 @@ class Interpreter:
             frame.variables[ret] = self.initial_local(ret)
         return frame
 
-    def restart_body(self, frame: Frame) -> None:
-        """Before each run of a function body from a modifier's placeholder `_`.
+    def body_entry(self, frame: Frame) -> dict[object, Value]:
+        """The parameters and return variables when a modifier is entered, its arguments
+        evaluated (they may assign both): via-IR starts each run of `_` from them."""
+        function = frame.function
+        return {
+            var: frame.variables[var]
+            for var in [*function.parameters, *function.returns]
+            if var in frame.variables
+        }
 
-        via-IR calls the body as a function: each run gets the original parameters and zeroed
-        return variables, and returns its own values. The legacy code generator runs the body
-        on one set of parameters and return variables: a run sees what the previous one left,
-        and a `return` of a previous run only set the return variables.
+    def restart_body(self, frame: Frame, entry: dict[object, Value]) -> None:
+        """Before each run of the rest of a function from a modifier's placeholder `_`.
+
+        via-IR implements each modifier as a function that passes the parameters and return
+        variables it was entered with (`entry`) to every run of `_`, and returns the values of
+        the last run. The legacy code generator runs the body on one set of parameters and
+        return variables: a run sees what the previous one left, and a `return` of a previous
+        run only set the return variables.
         """
         returned, frame.returned = frame.returned, None
         if not self.legacy:
-            for param in frame.function.parameters:
-                if param in frame.arguments:
-                    frame.variables[param] = frame.arguments[param]
-            for ret in frame.function.returns:
-                frame.variables[ret] = self.initial_local(ret)
+            frame.variables.update(entry)
             return
         if returned is not None and len(returned) == len(frame.function.returns):
             for ret, value in zip(frame.function.returns, returned, strict=True):
