@@ -18,6 +18,7 @@ from slither.core.declarations import (
 )
 from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types.type import Type
+from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.source_mapping.source_mapping import SourceMapping
@@ -146,6 +147,7 @@ def is_tainted(
     context: Context_types_API,
     only_unprotected: bool = False,
     ignore_generic_taint: bool = False,
+    ignore_constructor_parameters: bool = False,
 ) -> bool:
     """
     If Node is provided as context, the context will be the broader context, either the
@@ -155,6 +157,8 @@ def is_tainted(
         variable
         context (Contract|Function)
         only_unprotected (bool): True only unprotected function are considered
+        ignore_constructor_parameters (bool): True to consider only what users control once
+            the contract is deployed (the deployer chooses the constructor arguments)
     Returns:
         bool
     """
@@ -167,11 +171,18 @@ def is_tainted(
         return False
     compilation_unit = context.compilation_unit
     taints = compilation_unit.context[KEY_INPUT]
+    if ignore_constructor_parameters:
+        taints = {t for t in taints if not _is_constructor_parameter(t)}
     if not ignore_generic_taint:
         taints = taints | GENERIC_TAINT
     return variable in taints or any(
         is_dependent(variable, t, context, only_unprotected) for t in taints
     )
+
+
+def _is_constructor_parameter(variable: object) -> bool:
+    function = variable.function if isinstance(variable, LocalVariable) else None
+    return function is not None and function.is_constructor
 
 
 def is_tainted_ssa(

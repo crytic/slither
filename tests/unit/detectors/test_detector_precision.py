@@ -10,6 +10,7 @@ from slither.detectors.reentrancy.transaction_order_dependence import (
     TransactionOrderDependence,
 )
 from slither.detectors.statements.boolean_constant_misuse import BooleanConstantMisuse
+from slither.detectors.statements.controlled_delegatecall import ControlledDelegateCall
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
@@ -444,3 +445,37 @@ def test_reentrancy_transient_lock_with_hashed_slots(slither_from_solidity_sourc
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
+
+
+DELEGATE_TO_DEPLOYMENT_ARGUMENT = """
+pragma solidity 0.8.30;
+contract P {
+    address internal immutable impl;
+    address internal admin;
+    constructor(address i) { impl = i; }
+    function setAdmin(address a) external { admin = a; }
+    function take(address to, uint256 amount) external {
+        _delegateCall(impl, abi.encodeWithSelector(this.take.selector, to, amount));
+    }
+    function run(bytes calldata data) external {
+        (bool ok, ) = admin.delegatecall(data);
+        require(ok);
+    }
+    function _delegateCall(address target, bytes memory data) internal returns (bytes memory) {
+        (bool ok, bytes memory r) = target.delegatecall(data);
+        require(ok);
+        return r;
+    }
+}
+"""
+
+
+def test_controlled_delegatecall_ignores_deployment_arguments(
+    slither_from_solidity_source,
+) -> None:
+    """The deployer chooses the constructor arguments: users cannot control `impl`, but
+    anyone can set `admin`"""
+    with slither_from_solidity_source(DELEGATE_TO_DEPLOYMENT_ARGUMENT, "0.8.30") as slither:
+        slither.register_detector(ControlledDelegateCall)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert [d.split(" (")[0] for d in descriptions] == ["P.run(bytes)"]
