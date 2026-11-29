@@ -21,6 +21,7 @@ from slither.detectors.statements.boolean_constant_misuse import BooleanConstant
 from slither.detectors.statements.controlled_delegatecall import ControlledDelegateCall
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
+from slither.detectors.statements.write_after_write import WriteAfterWrite
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
 
 SIGNED_RANGE = """
@@ -627,3 +628,24 @@ def test_ecrecover_vyper_empty_address_is_a_zero_check(tmp_path: Path) -> None:
     target = tmp_path / "signer.vy"
     target.write_text(ECRECOVER_VYPER)
     assert _descriptions(Slither(str(target)), Ecrecover) == []
+
+
+AUGMENTED_WITH_BUILTIN = """
+@external
+def f(a: uint256, b: uint256, c: uint256) -> uint256:
+    x: uint256 = a
+    x = unsafe_div(x, c)
+    y: uint256 = unsafe_add(unsafe_div(b, c), 1)
+    x |= unsafe_mul(b, y)
+    return x
+"""
+
+
+def test_write_after_write_vyper_augmented_assignment_reads(tmp_path: Path) -> None:
+    """`x |= unsafe_mul(...)` reads x: a builtin without side effects is evaluated in place
+    (snekmate's math._mul_div)."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    target = tmp_path / "aug.vy"
+    target.write_text(AUGMENTED_WITH_BUILTIN)
+    assert _descriptions(Slither(str(target)), WriteAfterWrite) == []

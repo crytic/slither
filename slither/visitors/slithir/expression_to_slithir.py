@@ -301,9 +301,19 @@ def may_change_state(expression: Expression | None) -> bool:
     """True if evaluating `expression` may write a variable: it makes a call or an assignment."""
     if expression is None:
         return False
-    if isinstance(expression, CallExpression | AssignmentOperation):
+    if isinstance(expression, AssignmentOperation):
         return True
+    if isinstance(expression, CallExpression):
+        called = expression.called
+        is_builtin = isinstance(called, Identifier) and isinstance(called.value, SolidityFunction)
+        if not is_builtin or called.value.name.startswith(_WRITING_BUILTINS):
+            return True
+        return any(may_change_state(argument) for argument in expression.arguments)
     return any(may_change_state(child) for child in _children(expression))
+
+
+# Builtins that may write state (directly, or through the code they call or create)
+_WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_", "call(")
 
 
 def _children(expression: Expression) -> list[Expression | None]:
