@@ -650,6 +650,21 @@ def _is_module(expression: n.Expression, caller_context: CallerContextExpression
     return isinstance(declaration, Import)
 
 
+def _is_super(expression: n.Expression, caller_context: CallerContextExpression) -> bool:
+    """True if expression is the builtin `super`, possibly parenthesized as in `(super).f`"""
+    while (
+        isinstance(expression, n.TupleExpression)
+        and not expression.is_inline_array
+        and len(expression.components) == 1
+        and expression.components[0] is not None
+    ):
+        expression = expression.components[0]
+    if not isinstance(expression, n.Identifier) or expression.name != "super":
+        return False
+    declarations = caller_context.slither_parser.declarations
+    return declarations.get(expression.referenced_declaration) is None
+
+
 @_parse.register
 def _parse_member_access(
     expression: n.MemberAccess, caller_context: CallerContextExpression
@@ -659,9 +674,9 @@ def _parse_member_access(
         return _identifier_from_declaration(
             expression.member_name, expression, expression.referenced_declaration, caller_context
         )
-    member_expression = parse_expression(expression.expression, caller_context)
-    if str(member_expression) == "super":
+    if _is_super(expression.expression, caller_context):
         return _parse_super_member(expression, caller_context)
+    member_expression = parse_expression(expression.expression, caller_context)
 
     member_access = MemberAccess(
         expression.member_name,
