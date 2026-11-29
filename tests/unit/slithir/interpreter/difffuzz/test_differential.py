@@ -22,24 +22,29 @@ TEST_DATA = Path(__file__).resolve().parent.parent / "test_data"
 
 # SlithIR follows the pipeline of the unit; via-IR exists from 0.8.13, so older versions are
 # compared against legacy bytecode.
-@pytest.mark.parametrize("version", ["0.8.28", "0.7.6", "0.6.12"])
+_GENERATED = [("0.8.28", True), ("0.8.28", False), ("0.7.6", False), ("0.6.12", False)]
+
+
+@pytest.mark.parametrize(("version", "via_ir"), _GENERATED)
 @pytest.mark.parametrize("seed", range(SEEDS))
-def test_generated_program_matches_evm(seed: int, version: str, solc_binary_path) -> None:
+def test_generated_program_matches_evm(
+    seed: int, version: str, via_ir: bool, solc_binary_path
+) -> None:
     solc_binary_path(version)
-    report, source = run_generated(seed, version, transactions=12, via_ir=True)
+    report, source = run_generated(seed, version, transactions=12, via_ir=via_ir)
     assert report.status == "ok", f"{report}\n{source}"
 
 
 # The SSA form must agree with the EVM too, on programs whose control flow and aliasing stress it
-@pytest.mark.parametrize("version", ["0.8.28", "0.7.6"])
+@pytest.mark.parametrize(("version", "via_ir"), _GENERATED[:3])
 @pytest.mark.parametrize("seed", range(SEEDS))
 def test_generated_program_matches_evm_in_ssa_mode(
-    seed: int, version: str, solc_binary_path
+    seed: int, version: str, via_ir: bool, solc_binary_path
 ) -> None:
     solc_binary_path(version)
     options = GeneratorOptions(ssa_stress=True)
     report, source = run_generated(
-        seed, version, transactions=12, options=options, via_ir=True, ssa=True
+        seed, version, transactions=12, options=options, via_ir=via_ir, ssa=True
     )
     assert report.status == "ok", f"{report}\n{source}"
 

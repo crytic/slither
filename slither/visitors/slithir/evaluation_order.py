@@ -91,19 +91,26 @@ def children(expression: Expression) -> list[Expression]:
     return []
 
 
-def has_side_effects(expression: Expression | None) -> bool:
+def has_side_effects(expression: Expression | None, cache: dict[int, bool] | None = None) -> bool:
     """Whether evaluating `expression` may change what another operand evaluates to, or what
     the execution observes: assignments, ++/--, delete, `new` contracts, events and calls of
-    functions that are neither pure nor view (reverts are not counted)."""
+    functions that are neither pure nor view (reverts are not counted). `cache` memoizes the
+    answer per expression across calls."""
     if expression is None:
         return False
+    if cache is not None and id(expression) in cache:
+        return cache[id(expression)]
     if isinstance(expression, AssignmentOperation | NewContract):
-        return True
-    if isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
-        return True
-    if isinstance(expression, CallExpression) and _callee_has_effects(expression.called):
-        return True
-    return any(has_side_effects(child) for child in children(expression))
+        result = True
+    elif isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
+        result = True
+    elif isinstance(expression, CallExpression) and _callee_has_effects(expression.called):
+        result = True
+    else:
+        result = any(has_side_effects(child, cache) for child in children(expression))
+    if cache is not None:
+        cache[id(expression)] = result
+    return result
 
 
 def binary_operands(expression: BinaryOperation, legacy: bool) -> list[Expression]:

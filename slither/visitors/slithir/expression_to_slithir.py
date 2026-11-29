@@ -297,6 +297,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         compilation_unit = node.function.compilation_unit
         self._ordered = compilation_unit.is_solidity and not node.is_yul
         self._legacy = compilation_unit.legacy_codegen
+        self._effects: dict[int, bool] = {}
         # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
         self._visit_expression(self.expression)
@@ -334,7 +335,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         """
         if not self._ordered:
             return False
-        effects = [has_side_effects(operand) for operand in operands]
+        effects = [has_side_effects(operand, self._effects) for operand in operands]
         if not any(effects):
             return False
         for index, operand in enumerate(operands):
