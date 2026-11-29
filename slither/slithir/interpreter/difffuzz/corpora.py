@@ -10,12 +10,15 @@ Nothing is vendored: `fetch` makes a shallow checkout of the pinned commit in a 
 """
 
 import ast
+import multiprocessing
 import os
 import random
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
+from multiprocessing.connection import Connection, wait
 from pathlib import Path
 
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
@@ -224,6 +227,8 @@ class RunOptions:
     match: str = ""
     # Directory of the vyper executable to use (a Vyper corpus needs its release)
     vyper_bin: str = ""
+    # Seconds after which a case is stopped (some programs loop or allocate without bound)
+    timeout: float = 300
 
 
 Case = tuple[str, str | Path]
@@ -243,7 +248,10 @@ def _cases(corpus: Corpus, root: Path, options: RunOptions) -> list[Case]:
     return _select(cases, options)
 
 
-def _run_case(task: tuple[str, Path, str, str | Path, RunOptions]) -> CaseResult:
+_Task = tuple[str, Path, str, str | Path, "RunOptions"]
+
+
+def _run_case(task: _Task) -> CaseResult:
     name, root, case, payload, options = task
     try:
         if isinstance(payload, Path):
@@ -259,19 +267,70 @@ def _use_vyper(vyper_bin: str) -> None:
 
 
 def run_corpus(name: str, cache: Path, options: RunOptions) -> Iterator[CaseResult]:
-    """Fetch the corpus `name` at its pinned commit and run each of its cases."""
-    from concurrent.futures import ProcessPoolExecutor
-
+    """Fetch the corpus `name` at its pinned commit and run each of its cases, each in a forked
+    process stopped after `options.timeout` seconds (results come in completion order)."""
     corpus = CORPORA[name]
     root = fetch(corpus.repo, cache)
-    tasks = [
+    _use_vyper(options.vyper_bin)
+    pending = [
         (name, root, case, payload, options) for case, payload in _cases(corpus, root, options)
     ]
-    _use_vyper(options.vyper_bin)
-    if options.jobs <= 1:
-        yield from map(_run_case, tasks)
-        return
-    with ProcessPoolExecutor(
-        options.jobs, initializer=_use_vyper, initargs=(options.vyper_bin,)
-    ) as pool:
-        yield from pool.map(_run_case, tasks, chunksize=4)
+    pending.reverse()
+    running: list[_Running] = []
+    while pending or running:
+        while pending and len(running) < max(options.jobs, 1):
+            running.append(_Running.start(pending.pop(), options.timeout))
+        finished = _wait_any(running)
+        running.remove(finished)
+        yield finished.result()
+
+
+@dataclass
+class _Running:
+    task: _Task
+    process: "multiprocessing.process.BaseProcess"
+    receiver: "Connection"
+    deadline: float
+
+    @staticmethod
+    def start(task: _Task, timeout: float) -> "_Running":
+        context = multiprocessing.get_context("fork")
+        receiver, sender = context.Pipe(duplex=False)
+        process = context.Process(target=_child, args=(task, sender), daemon=True)
+        process.start()
+        sender.close()
+        return _Running(task, process, receiver, time.monotonic() + timeout)
+
+    def result(self) -> CaseResult:
+        name, _, case, _, options = self.task
+        try:
+            if self.receiver.poll():
+                result = self.receiver.recv()
+                assert isinstance(result, CaseResult)
+                return result
+        except EOFError:
+            pass
+        finally:
+            self.process.kill()
+            self.process.join()
+            self.receiver.close()
+        if time.monotonic() >= self.deadline:
+            return CaseResult(name, case, SKIPPED, f"timeout after {options.timeout}s")
+        code = self.process.exitcode
+        return CaseResult(name, case, CRASH, f"harness: the process died (exit code {code})")
+
+
+def _child(task: _Task, sender: "Connection") -> None:
+    sender.send(_run_case(task))
+    sender.close()
+
+
+def _wait_any(running: list[_Running]) -> _Running:
+    """The first case to finish or to reach its deadline."""
+    while True:
+        now = time.monotonic()
+        for item in running:
+            if item.receiver.poll() or not item.process.is_alive() or now >= item.deadline:
+                return item
+        timeout = min(item.deadline for item in running) - now
+        wait([item.receiver for item in running], timeout=max(timeout, 0.01))

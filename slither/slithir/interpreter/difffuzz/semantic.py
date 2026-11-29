@@ -314,6 +314,7 @@ class Replay:
         self.run = DifferentialRun(self.contract, trace, modes, env)
         self.libraries: dict[str, int] = {}
         self.sender = isoltest_account(0)
+        self.exact_revert_data = settings.revert_strings == "default"
         self.report = SemanticReport(str(test.path))
 
     def replay(self) -> SemanticReport:
@@ -374,7 +375,7 @@ class Replay:
                 raise _Stop(SKIPPED, str(result))
             if isinstance(result, InterpreterError):
                 raise _Stop(DIVERGENCE, f"line {call.line}: interpreter error: {result}")
-            if result != evm.result:
+            if not self._agree(evm.result, result):
                 where = f"line {call.line} ({mode})"
                 raise _Stop(
                     DIVERGENCE,
@@ -383,6 +384,13 @@ class Replay:
         gap = expectation_mismatch(call, evm.result, self.run.address or address)
         if gap:
             self.report.oracle_gaps.append(f"line {call.line} ({call.signature}): {gap}")
+
+    def _agree(self, evm: TxResult, interpreter: TxResult) -> bool:
+        """The interpreter models solc's default revert strings: with other `revertStrings`
+        settings, only the status of reverting calls is compared."""
+        if not (self.exact_revert_data or evm.success or interpreter.success):
+            return True
+        return evm == interpreter
 
     def _compare_storage(self, after: str) -> None:
         mismatches = self.run.compare_storage(after)

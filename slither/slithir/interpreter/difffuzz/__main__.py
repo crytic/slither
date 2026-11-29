@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -85,7 +84,8 @@ def _add_corpus_parsers(sub: "argparse._SubParsersAction[argparse.ArgumentParser
     corpus.add_argument(
         "--cache", type=Path, help="checkout directory (default: $SLITHIR_CORPORA_DIR)"
     )
-    corpus.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    corpus.add_argument("--jobs", type=int, default=2, help="cases run at once")
+    corpus.add_argument("--timeout", type=float, default=300, help="seconds per case")
     corpus.add_argument("--limit", type=int, help="run at most this many cases")
     corpus.add_argument("--match", default="", help="only the cases whose name contains this")
     corpus.add_argument("--vyper-bin", default="", help="directory of the vyper executable")
@@ -117,7 +117,13 @@ def _run_corpora(args: argparse.Namespace) -> int:
         )
     else:
         options = RunOptions(
-            not args.no_ssa, args.txs, args.jobs, args.limit, args.match, args.vyper_bin
+            not args.no_ssa,
+            args.txs,
+            args.jobs,
+            args.limit,
+            args.match,
+            args.vyper_bin,
+            args.timeout,
         )
         results = run_corpus(args.name, args.cache or cache_directory(), options)
     for result in results:
