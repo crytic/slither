@@ -1195,41 +1195,23 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     def _explore_functions(self, f_new_values: Callable[["Function"], list[_T]]) -> list[_T]:
-        # Copy: f_new_values may return a cached internal list (ex: slithir_operations),
-        # which must not be extended in place
-        values = list(f_new_values(self))
-        explored: set[Function] = {self}
-        to_explore_set: set[Function] = set()
+        """The values of the function and of the functions it reaches through internal and
+        library calls and modifiers, without duplicates.
 
-        for ir in self.internal_calls:
-            if isinstance(ir.function, Function) and ir.function not in explored:
-                to_explore_set.add(ir.function)
-        for ir in self.library_calls:
-            if isinstance(ir.function, Function) and ir.function not in explored:
-                to_explore_set.add(ir.function)
-        for m in self.modifiers:
-            if m not in explored:
-                to_explore_set.add(m)
-
-        while to_explore_set:
-            f = to_explore_set.pop()
-            if f in explored:
-                continue
-            explored.add(f)
-
-            values += f_new_values(f)
-
-            for ir in f.internal_calls:
-                if isinstance(ir.function, Function) and ir.function not in explored:
-                    to_explore_set.add(ir.function)
-            for ir in f.library_calls:
-                if isinstance(ir.function, Function) and ir.function not in explored:
-                    to_explore_set.add(ir.function)
-            for m in f.modifiers:
-                if m not in explored:
-                    to_explore_set.add(m)
-
-        return list(set(values))
+        Functions are explored breadth-first in call order and the values keep their first
+        position, so the result does not depend on object hashes (it is the same in every run).
+        """
+        values: dict[_T, None] = {}
+        explored: dict[Function, None] = {self: None}
+        to_explore: list[Function] = [self]
+        for f in to_explore:
+            values.update(dict.fromkeys(f_new_values(f)))
+            callees = [ir.function for ir in f.internal_calls + f.library_calls]
+            for callee in [*callees, *f.modifiers]:
+                if isinstance(callee, Function) and callee not in explored:
+                    explored[callee] = None
+                    to_explore.append(callee)
+        return list(values)
 
     def all_variables_read(self) -> list[Union["Variable", SolidityVariable]]:
         """recursive version of variables_read"""
