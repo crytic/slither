@@ -84,6 +84,11 @@ def _length_expression(node: ASTNode, module: ContractVyper) -> Expression:
     return parse_expression(node, module.declaration_context())
 
 
+def constant_int(node: ASTNode, module: ContractVyper) -> int:
+    """The value of an integer literal or constant expression, such as a bound."""
+    return _constant_length(_length_expression(node, module), node.src)
+
+
 def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
     base = annotation.value
     if isinstance(base, Name) and base.id in ("String", "Bytes"):

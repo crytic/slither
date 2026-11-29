@@ -40,6 +40,8 @@ class CallExpression(Expression):
         # a call that returns no data
         self.skip_contract_check = False
         self.default_return_value: Expression | None = None
+        # Vyper's raw_call returns at most max_outsize bytes of the returned data
+        self.max_outsize: int | None = None
 
     @property
     def names(self) -> list[str] | None:

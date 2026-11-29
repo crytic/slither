@@ -51,7 +51,7 @@ from slither.vyper_parsing.expressions.expression_parsing import (
     uint_literal,
     value_type,
 )
-from slither.vyper_parsing.type_parsing import parse_annotation
+from slither.vyper_parsing.type_parsing import constant_int, parse_annotation
 
 _WEI_DENOMINATIONS = {
     "wei": 0,
@@ -377,6 +377,9 @@ def lower_raw_call(node: Call, ctx: ExpressionContext, returns: str) -> CallExpr
     gas = node.keyword("gas")
     call.call_value = parse_expression(value, ctx) if value is not None else None
     call.call_gas = parse_expression(gas, ctx) if gas is not None else None
+    outsize = node.keyword("max_outsize")
+    if outsize is not None:
+        call.max_outsize = constant_int(outsize, ctx.module)
     call.set_offset(node.src, ctx.compilation_unit)
     return call
 
