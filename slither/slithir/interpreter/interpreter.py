@@ -100,6 +100,8 @@ class Interpreter:
         self.block = block or BlockEnv()
         self.world = World()
         self.vyper = compilation_unit.is_vyper
+        # Constructors and modifiers follow solc's pipeline (see construct and restart_body)
+        self.legacy = compilation_unit.legacy_codegen
         # Vyper checks arithmetic and shifts like Solidity >= 0.8 (but reverts without data)
         self.version = (
             VYPER_SEMANTICS if self.vyper else parse_version(compilation_unit.solc_version)
@@ -362,6 +364,30 @@ class Interpreter:
             frame.variables[ret] = self.initial_local(ret)
         return frame
 
+    def restart_body(self, frame: Frame) -> None:
+        """Before each run of a function body from a modifier's placeholder `_`.
+
+        via-IR calls the body as a function: each run gets the original parameters and zeroed
+        return variables, and returns its own values. The legacy code generator runs the body
+        on one set of parameters and return variables: a run sees what the previous one left,
+        and a `return` of a previous run only set the return variables.
+        """
+        returned, frame.returned = frame.returned, None
+        if not self.legacy:
+            for param in frame.function.parameters:
+                if param in frame.arguments:
+                    frame.variables[param] = frame.arguments[param]
+            for ret in frame.function.returns:
+                frame.variables[ret] = self.initial_local(ret)
+            return
+        if returned is not None and len(returned) == len(frame.function.returns):
+            for ret, value in zip(frame.function.returns, returned, strict=True):
+                frame.variables[ret] = self.local_value(frame, ret, value)
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import continue_with_latest
+
+            continue_with_latest(self, frame)
+
     def results(self, frame: Frame) -> list[Value]:
         returns = frame.function.returns
         if frame.returned is None:
@@ -420,9 +446,23 @@ class Interpreter:
             if constructor is not None:
                 self.call(constructor, args, instance, message)
             return
-        started = self.start_constructors(instance, args, message)
         initializer = contract.get_function_from_signature("slitherConstructorVariables()")
-        for current in [*reversed(contract.inheritance), contract]:
+        hierarchy = [*reversed(contract.inheritance), contract]
+        if self.legacy:
+            # The legacy code generator initializes the state variables of the whole hierarchy,
+            # then evaluates the base constructor arguments and runs the constructors; via-IR
+            # evaluates the arguments first, then initializes each contract before its
+            # constructor runs
+            if initializer is not None:
+                for current in hierarchy:
+                    self.run_initializers(instance, initializer, current, message)
+            started = self.start_constructors(instance, args, message)
+            for current in hierarchy:
+                if current in started:
+                    self.finish_constructor(*started[current])
+            return
+        started = self.start_constructors(instance, args, message)
+        for current in hierarchy:
             if initializer is not None:
                 self.run_initializers(instance, initializer, current, message)
             if current in started:

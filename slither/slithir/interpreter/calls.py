@@ -99,6 +99,7 @@ def _modifier_call(
 
     def run_body() -> None:
         frame.stopped = False
+        interp.restart_body(frame)
         if frame.ssa:
             # The state versions after the modifier call (PhiCallback) start the body
             position = next(i for i, op in enumerate(node.irs_ssa) if op is ir)
