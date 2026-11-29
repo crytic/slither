@@ -122,6 +122,8 @@ class FunctionSolc(CallerContextExpression):
         self._analyze_type()
 
         self._node_to_nodesolc: dict[Node, NodeSolc] = {}
+        # Where a continue jumps, for each loop header that _find_if_loop returns
+        self._continue_targets: dict[Node, Node] = {}
         self._node_to_yulobject: dict[Node, YulBlock] = {}
 
         self._local_variables_parser: list[LocalVariableSolc | LocalVariableInitFromTupleSolc] = []
@@ -445,6 +447,10 @@ class FunctionSolc(CallerContextExpression):
         if post is not None:
             node_loopexpression = self._parse_statement(post, node_body, last_scope)
             link_underlying_nodes(node_loopexpression, node_beforeBody)
+            # A continue runs the loop expression, then the condition
+            self._continue_targets[node_beforeBody.underlying_node] = (
+                node_loopexpression.underlying_node
+            )
         else:
             link_underlying_nodes(node_body, node_beforeBody)
 
@@ -472,6 +478,8 @@ class FunctionSolc(CallerContextExpression):
         node_endDoWhile = self._new_node(NodeType.ENDLOOP, do_while_statement.src, body_scope)
 
         link_underlying_nodes(node, node_startDoWhile)
+        # The body is entered from the start: a continue found from there goes to the condition
+        self._continue_targets[node_startDoWhile.underlying_node] = node_condition.underlying_node
         # empty block, loop from the start to the condition
         if not node_condition.underlying_node.sons:
             link_underlying_nodes(node_startDoWhile, node_condition)
@@ -811,14 +819,10 @@ class FunctionSolc(CallerContextExpression):
 
         # If skip_if_loop is not 0 it means we are in a nested situation
         # and we have to skip the closer n loop headers.
-        # If in the fathers there is an EXPRESSION node it's a for loop
-        # and it's the index increment expression
+        # The loop header maps to the target of a continue: the loop expression of a for loop
         if node.type == NodeType.IFLOOP:
             if skip_if_loop == 0:
-                for father in node.fathers:
-                    if father.type == NodeType.EXPRESSION:
-                        return father
-                return node
+                return self._continue_targets.get(node, node)
 
         # skip_if_loop works as explained above.
         # This handle when a for loop doesn't have a condition
@@ -826,7 +830,7 @@ class FunctionSolc(CallerContextExpression):
         # and decrement skip_if_loop since we are out of the nested loop
         if node.type == NodeType.STARTLOOP:
             if skip_if_loop == 0:
-                return node
+                return self._continue_targets.get(node, node)
             skip_if_loop -= 1
 
         # If we find an ENDLOOP means we are in a nested loop
