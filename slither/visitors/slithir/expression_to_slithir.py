@@ -365,9 +365,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def result(self) -> list[Operation]:
         return self._result
 
-    def _visit_tuple_expression(self, expression: TupleExpression) -> None:
-        self._visit_operands(expression.expressions)
-
     def _visit_vyper_call(self, expression: CallExpression) -> None:
         called = expression.called
         if isinstance(called, MemberAccess):
@@ -425,6 +422,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
                     self._mark_target_tuples(component)
 
     def _visit_tuple_expression(self, expression: TupleExpression) -> None:
+        if self._copies_operands:
+            self._visit_operands(expression.expressions)
+            return
         components = [e for e in expression.expressions if e is not None]
         if id(expression) in self._target_tuples or not self._visit_in_order(components, None):
             super()._visit_tuple_expression(expression)
