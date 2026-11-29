@@ -447,9 +447,8 @@ def _parse_function_call_options(
     expression: n.FunctionCallOptions, caller_context: CallerContextExpression
 ) -> Expression:
     # call/gas info are handled in parse_call
-    called = parse_expression(expression.expression, caller_context)
-    assert isinstance(called, (MemberAccess, NewContract, Identifier, TupleExpression))
-    return called
+    # Any expression of an external function type takes options, as in `fs[0]{value: 1}()`
+    return parse_expression(expression.expression, caller_context)
 
 
 @_parse.register

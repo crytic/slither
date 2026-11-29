@@ -1205,6 +1205,9 @@ def _extract_internal_dynamic_call(ins: TmpCall, lvalue: LVALUE) -> InternalDyna
     call = InternalDynamicCall(lvalue, called, called_type)
     call.set_expression(ins.expression)
     call.call_id = ins.call_id
+    # The options of `fs[i]{value: v, gas: g}()`, an external function value
+    call.call_value = ins.call_value
+    call.call_gas = ins.call_gas
     return call
 
 
