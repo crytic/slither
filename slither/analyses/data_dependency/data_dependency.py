@@ -174,9 +174,16 @@ def is_tainted(
         taints = {t for t in taints if not _is_constructor_parameter(t)}
     if not ignore_generic_taint:
         taints = taints | GENERIC_TAINT
-    return variable in taints or any(
-        is_dependent(variable, t, context, only_unprotected) for t in taints
-    )
+    key = KEY_NON_SSA_UNPROTECTED if only_unprotected else KEY_NON_SSA
+    return variable in taints or _depends_on_any(variable, taints, context, key)
+
+
+def _depends_on_any(
+    variable: SUPPORTED_TYPES, sources: set[SUPPORTED_TYPES], context: Context_types, key: str
+) -> bool:
+    """is_dependent on some source, with one set intersection instead of a test per source."""
+    dependencies = _get_deps(context, key).get(variable)  # type: ignore[arg-type]
+    return dependencies is not None and not dependencies.isdisjoint(sources)
 
 
 def _is_constructor_parameter(variable: object) -> bool:
@@ -212,9 +219,8 @@ def is_tainted_ssa(
     taints = compilation_unit.context[KEY_INPUT_SSA]
     if not ignore_generic_taint:
         taints = taints | GENERIC_TAINT
-    return variable in taints or any(
-        is_dependent_ssa(variable, t, context, only_unprotected) for t in taints
-    )
+    key = KEY_SSA_UNPROTECTED if only_unprotected else KEY_SSA
+    return variable in taints or _depends_on_any(variable, taints, context, key)
 
 
 def get_dependencies(
