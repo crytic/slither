@@ -66,6 +66,7 @@ from slither.analyses.storage_pointer.storage_pointer import (
     node_state_variables_written_through_parameters,
 )
 from slither.core.cfg.node import Node, NodeType
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.local_variable import LocalVariable
@@ -196,7 +197,7 @@ class EffectSummaries:
 
     def __init__(self) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
-        self._slot_constants: dict[StateVariable, bool] = {}
+        self._written_constants: dict[SlitherCompilationUnit, frozenset[StateVariable]] = {}
         self._relative: dict[Node, RelativeUpdates] = {}
 
     # region InterproceduralAnalysis
@@ -262,14 +263,18 @@ class EffectSummaries:
             return False
         if not variable.is_constant:
             return True
-        if variable not in self._slot_constants:
-            unit = variable.contract.compilation_unit
-            self._slot_constants[variable] = any(
-                variable in node.state_variables_written
+        unit = variable.contract.compilation_unit
+        written = self._written_constants.get(unit)
+        if written is None:
+            written = frozenset(
+                written_variable
                 for function in unit.functions_and_modifiers
                 for node in function.nodes
+                for written_variable in node.state_variables_written
+                if written_variable.is_constant
             )
-        return self._slot_constants[variable]
+            self._written_constants[unit] = written
+        return variable in written
 
     def _compute(self, function: Function, entry: EffectEntry) -> EffectState:
         facts = dict(entry.facts)
