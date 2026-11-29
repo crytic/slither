@@ -859,7 +859,8 @@ class Parser:
         return contract
 
     def _header(self) -> FileSyntax:
-        """slithir.module {version = 1, language = solidity, compiler = "0.8.28", ssa}"""
+        """slithir.module {version = 1, language = solidity, compiler = "0.8.28", via_ir = true,
+        ssa}"""
         self._skip_newlines()
         if self._mnemonic() != "module":
             raise self._error("expected slithir.module")
@@ -873,6 +874,8 @@ class Parser:
                 header.language = self._expect_kind(TokenKind.IDENT, "a language").text
             elif key == "compiler":
                 header.compiler_version = self._expect_string("a compiler version")
+            elif key == "via_ir":
+                header.via_ir = self._expect_word({"true", "false"}, "a boolean") == "true"
             elif key == "flag:ssa":
                 header.ssa = True
             else:
