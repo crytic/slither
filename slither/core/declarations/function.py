@@ -123,17 +123,6 @@ class FunctionType(Enum):
     CONSTRUCTOR_CONSTANT_VARIABLES = 11  # Fake function to hold variable declaration statements
 
 
-def _filter_state_variables_written(expressions: list["Expression"]):
-    ret = []
-
-    for expression in expressions:
-        if isinstance(expression, (Identifier, UnaryOperation, MemberAccess)):
-            ret.append(expression.expression)
-        elif isinstance(expression, IndexAccess):
-            ret.append(expression.expression_left)
-    return ret
-
-
 def _variable_type(variable: "Variable") -> Type:
     """
     Type of a parameter/return variable, which is always a solidity Type once parsed

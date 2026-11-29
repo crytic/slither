@@ -111,7 +111,6 @@ def _is_unreachable(node: ASTNode | None) -> bool:
 
 class CFGBuilder:  # pylint: disable=too-many-public-methods
     def __init__(self, parser: FunctionVyper) -> None:
-        self._parser = parser
         self._function = parser.underlying_function
         self._ctx = parser.context
         self._module = parser.module
