@@ -14,6 +14,7 @@ revert.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import (
     ANY_PATH,
@@ -99,6 +100,9 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.variables.constant import Constant
+
+if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
 
 _GAS_STIPEND = 2300
 # Summaries computed at once (calls and modifier bodies nested in each other); deeper
@@ -196,7 +200,6 @@ class EffectSummaries:
 
     def __init__(self) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
-        self._slot_constants: dict[StateVariable, bool] = {}
         self._relative: dict[Node, RelativeUpdates] = {}
 
     # region InterproceduralAnalysis
@@ -262,14 +265,7 @@ class EffectSummaries:
             return False
         if not variable.is_constant:
             return True
-        if variable not in self._slot_constants:
-            unit = variable.contract.compilation_unit
-            self._slot_constants[variable] = any(
-                variable in node.state_variables_written
-                for function in unit.functions_and_modifiers
-                for node in function.nodes
-            )
-        return self._slot_constants[variable]
+        return variable in _written_constants(variable.contract.compilation_unit)
 
     def _compute(self, function: Function, entry: EffectEntry) -> EffectState:
         facts = dict(entry.facts)
@@ -379,6 +375,30 @@ def _self_call_closure(function: Function) -> list[Function]:
             if target is not None and target not in functions:
                 functions.append(target)
     return functions
+
+
+_WRITTEN_CONSTANTS_KEY = "ReentrancyWrittenConstants"
+
+
+@dataclass(frozen=True)
+class _WrittenConstants:
+    variables: frozenset[StateVariable]
+
+
+def _written_constants(unit: "SlitherCompilationUnit") -> frozenset[StateVariable]:
+    """Constants that inline assembly stores to (slot names), computed once per unit."""
+    cached = unit.context.get(_WRITTEN_CONSTANTS_KEY)
+    if isinstance(cached, _WrittenConstants):
+        return cached.variables
+    written = frozenset(
+        variable
+        for function in unit.functions_and_modifiers
+        for node in function.nodes
+        for variable in node.state_variables_written
+        if variable.is_constant
+    )
+    unit.context[_WRITTEN_CONSTANTS_KEY] = _WrittenConstants(written)
+    return written
 
 
 def conservative_summary(function: Function, facts: Facts) -> EffectState:
