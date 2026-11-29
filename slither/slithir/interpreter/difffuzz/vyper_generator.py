@@ -225,6 +225,10 @@ class VyperProgramGenerator:
 
     # Statements ---------------------------------------------------------------------------
 
+    def body_size(self, most: int) -> int:
+        """Statements in a block: sometimes none, which the block writes as `pass`"""
+        return 0 if self.rng.random() < 0.15 else self.rng.randint(1, most)
+
     def block(self, scope: Scope, depth: int, count: int) -> list[str]:
         inner = Scope(list(scope.variables), scope.iterating)
         lines: list[str] = []
@@ -251,16 +255,16 @@ class VyperProgramGenerator:
     def if_statement(self, scope: Scope, depth: int) -> list[str]:
         lines = [
             f"if {self.bool_expr(scope, 2)}:",
-            *self.block(scope, depth, self.rng.randint(1, 3)),
+            *self.block(scope, depth, self.body_size(3)),
         ]
         if self.rng.random() < 0.5:
-            lines += ["else:", *self.block(scope, depth, self.rng.randint(1, 2))]
+            lines += ["else:", *self.block(scope, depth, self.body_size(2))]
         return lines
 
     def range_loop(self, scope: Scope, depth: int) -> list[str]:
         index = self.fresh("i")
         inner = Scope([*scope.variables, (index, "uint256")], scope.iterating)
-        body = self.block(inner, depth, self.rng.randint(1, 3))
+        body = self.block(inner, depth, self.body_size(3))
         if self.rng.random() < 0.3:
             body.insert(0, f"{INDENT}if {index} == {self.rng.randint(0, 2)}:")
             body.insert(1, f"{INDENT * 2}{self.rng.choice(['break', 'continue'])}")
@@ -271,7 +275,7 @@ class VyperProgramGenerator:
         inner = Scope([*scope.variables, (item, "uint256")], True)
         return [
             f"for {item}: uint256 in self.items:",
-            *self.block(inner, depth, self.rng.randint(1, 2)),
+            *self.block(inner, depth, self.body_size(2)),
         ]
 
     def array_ops(self, scope: Scope, depth: int) -> list[str]:

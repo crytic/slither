@@ -338,6 +338,10 @@ class ProgramGenerator:
         scope.locals.append((name, t))
         return [line]
 
+    def body_size(self, most: int) -> int:
+        """Statements in a block: sometimes none, since an empty block adds no CFG node"""
+        return 0 if self.rng.random() < 0.15 else self.rng.randint(1, most)
+
     def nested(
         self, scope: Scope, depth: int, count: int, in_unchecked: bool | None = None
     ) -> list[str]:
@@ -350,9 +354,9 @@ class ProgramGenerator:
 
     def if_statement(self, scope: Scope, depth: int) -> list[str]:
         lines = [f"if {self.paren(self.bool_expr(scope, 2))} {{"]
-        lines += self.nested(scope, depth, self.rng.randint(1, 3))
+        lines += self.nested(scope, depth, self.body_size(3))
         if self.rng.random() < 0.5:
-            lines += ["} else {", *self.nested(scope, depth, self.rng.randint(1, 2))]
+            lines += ["} else {", *self.nested(scope, depth, self.body_size(2))]
         return [*lines, "}"]
 
     def paren(self, code: str) -> str:
@@ -363,7 +367,7 @@ class ProgramGenerator:
         bound = self.rng.randint(0, 4)
         lines = [f"for (uint256 {index} = 0; {index} < {bound}; {index}++) {{"]
         body_scope = Scope([*scope.locals, (index, "uint256")], scope.in_unchecked, True)
-        body = self.nested(body_scope, depth, self.rng.randint(1, 3))
+        body = self.nested(body_scope, depth, self.body_size(3))
         if self.rng.random() < 0.3:
             keyword = self.rng.choice(["break", "continue"])
             body.insert(0, f"    if ({index} == {self.rng.randint(0, 3)}) {{ {keyword}; }}")
@@ -439,7 +443,7 @@ class ProgramGenerator:
     def unchecked_block(self, scope: Scope, depth: int) -> list[str]:
         if not self.checked or scope.in_unchecked:
             return self.assignment(scope, depth)
-        body = self.nested(scope, depth, self.rng.randint(1, 3), in_unchecked=True)
+        body = self.nested(scope, depth, self.body_size(3), in_unchecked=True)
         return ["unchecked {", *body, "}"]
 
     def memory_array(self, scope: Scope, depth: int) -> list[str]:
@@ -489,7 +493,7 @@ class ProgramGenerator:
         counter = self.fresh("w")
         bound = self.rng.randint(0, 3)
         inner = Scope([*scope.locals], scope.in_unchecked, True)
-        body = self.nested(inner, depth, self.rng.randint(1, 2))
+        body = self.nested(inner, depth, self.body_size(2))
         if self.rng.random() < 0.5:
             return [
                 f"uint256 {counter} = {bound};",
