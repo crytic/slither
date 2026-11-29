@@ -305,3 +305,35 @@ def test_reentrancy_ignores_writes_in_the_called_contract(slither_from_solidity_
             slither.register_detector(detector)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert [d for d in descriptions if "User." in d] == []
+
+
+REREAD_CALL_TARGET = """
+pragma solidity 0.8.30;
+interface IToken { function mint(address to) external; function burn(address to) external; }
+contract User {
+    IToken token;
+    mapping(address => uint) shares;
+    function setToken(IToken t) external { token = t; }
+    function setShare(uint s) external { shares[msg.sender] = s; }
+    function run() external {
+        token.mint(address(this));
+        token.burn(address(this));
+    }
+    function pay(address payable other) external {
+        (bool ok, ) = payable(msg.sender).call{value: shares[msg.sender]}("");
+        require(ok);
+        (ok, ) = other.call{value: shares[msg.sender]}("");
+        require(ok);
+    }
+}
+"""
+
+
+def test_destructive_read_only_reported_for_payments(slither_from_solidity_source) -> None:
+    """A slot read again after a call is a hazard when it computes a payment (`pay`), not when
+    it is the target of a call that moves no ether (`run`)"""
+    with slither_from_solidity_source(REREAD_CALL_TARGET, "0.8.30") as slither:
+        for detector in (ReentrancyEth, ReentrancyReadBeforeWritten):
+            slither.register_detector(detector)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in User.pay(address)"]
