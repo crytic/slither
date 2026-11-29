@@ -10,7 +10,7 @@ from slither.analyses.reentrancy.hazards import (
     state_variable_of,
 )
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
-from slither.core.cfg.node import Node
+from slither.core.cfg.node import Node, node_order_key
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
@@ -43,8 +43,8 @@ def group_calls(call_ids: Iterable[CallSiteId]) -> CallGroups:
         outer = call_id[0].node
         groups.setdefault(outer, set()).add(call_id[-1].node)
     return [
-        (node, sorted(inner, key=lambda n: n.node_id))
-        for node, inner in sorted(groups.items(), key=lambda item: item[0].node_id)
+        (node, sorted(inner, key=node_order_key))
+        for node, inner in sorted(groups.items(), key=lambda item: node_order_key(item[0]))
     ]
 
 
@@ -69,19 +69,12 @@ def sorted_accesses(accesses: Iterable[Access]) -> list[Access]:
         unique.setdefault((variable_name(access.path), access.node, access.chain), access)
     return sorted(
         unique.values(),
-        key=lambda a: (variable_name(a.path), a.node.node_id, [n.node_id for n in a.chain]),
+        key=lambda a: (variable_name(a.path), [node_order_key(n) for n in a.chain]),
     )
 
 
 def sorted_targets(targets: Iterable[Target]) -> list[Target]:
-    """Ordered by name; overloads and same-named functions of other contracts by canonical
-    name and position, so the order does not depend on set iteration."""
-    return sorted(set(targets), key=_target_order)
-
-
-def _target_order(target: Target) -> tuple[str, str, int]:
-    start = target.source_mapping.start if target.source_mapping else 0
-    return (str(target), target.canonical_name, start)
+    return sorted(set(targets), key=lambda t: (str(t), t.canonical_name))
 
 
 def add_calls(info: DETECTOR_INFO, calls: CallGroups, eth_calls: CallGroups) -> None:
