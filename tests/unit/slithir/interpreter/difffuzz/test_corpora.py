@@ -7,6 +7,7 @@ divergence or a crash, and the other categories are summarised.
 """
 
 import os
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -47,7 +48,17 @@ def test_corpus_cases(tmp_path: Path) -> None:
     assert [case for case, _ in vyper_snippets(tmp_path)] == ["test_x:1"]
 
 
-@pytest.mark.parametrize("path", sorted(SEMANTIC.glob("*.sol")), ids=lambda path: path.stem)
+# A test that another component must fix states "xfail: <component and reason>" on a line
+_XFAIL = re.compile(r"^// xfail: (.+)$", re.MULTILINE)
+
+
+def _semantic_test(path: Path) -> object:
+    xfail = _XFAIL.search(path.read_text())
+    marks = [pytest.mark.xfail(strict=True, reason=xfail.group(1))] if xfail else []
+    return pytest.param(path, id=path.stem, marks=marks)
+
+
+@pytest.mark.parametrize("path", [_semantic_test(p) for p in sorted(SEMANTIC.glob("*.sol"))])
 def test_semantic_test_passes(path: Path, solc_binary_path) -> None:
     solc_binary_path(SOLC_VERSION)
     report = run_semantic_test(path, ssa=True, fuzz_transactions=10)
