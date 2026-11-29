@@ -26,7 +26,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     panic_data,
 )
-from slither.slithir.interpreter.frame import Frame, to_memory_value
+from slither.slithir.interpreter.frame import Frame, StorageLocation, to_memory_value
 from slither.slithir.interpreter.machine import (
     BlockEnv,
     ContractInstance,
@@ -608,28 +608,35 @@ class Interpreter:
             return frame.instance.immutables.get(var, default_value(type_of(var)))
         return frame.storage.load_ref(self.state_ref(frame.instance, var))
 
-    def write_state(self, frame: Frame, var: StateVariable, value: Value) -> None:
+    def write_state(
+        self, frame: Frame, var: StateVariable, value: Value, source: Type | None = None
+    ) -> None:
         if var.is_constant:
             self.constants[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
         elif var.is_immutable:
             frame.instance.immutables[var] = coerce(value, type_of(var))
         else:
-            frame.storage.assign(self.state_ref(frame.instance, var), value)
+            frame.storage.assign(self.state_ref(frame.instance, var), value, source)
 
     def read(self, frame: Frame, var: object) -> Value:
         from slither.slithir.interpreter.operations import read_variable
 
         return read_variable(self, frame, var)
 
-    def write(self, frame: Frame, var: object, value: Value) -> None:
+    def write(self, frame: Frame, var: object, value: Value, source: Type | None = None) -> None:
+        """`var = value`; `source` is the type of the assigned expression, when known."""
         if frame.ssa and isinstance(var, LocalIRVariable | StateIRVariable):
             from slither.slithir.interpreter.ssa import write_version
 
-            write_version(self, frame, var, value)
+            write_version(self, frame, var, value, source)
         elif isinstance(var, ReferenceVariable):
-            frame.location(var).store(value)
+            location = frame.location(var)
+            if isinstance(location, StorageLocation):
+                location.storage.assign(location.ref, value, source)
+            else:
+                location.store(value)
         elif isinstance(var, StateVariable):
-            self.write_state(frame, var, value)
+            self.write_state(frame, var, value, source)
         elif isinstance(var, Variable):
             self.write_local(frame, var, value)
         else:

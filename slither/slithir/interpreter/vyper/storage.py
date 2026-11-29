@@ -10,6 +10,13 @@
 
 Shrinking a DynArray (pop, or assigning a shorter array) leaves the words past its length as
 they are, like Vyper.
+
+Vyper copies Bytes and String into storage word by word (`make_byte_array_copier`): the length,
+then ceil(length / 32) data words, or always one data word when the bound of the copied
+expression is at most 32 bytes. The bytes past the length in the last data word are whatever
+followed the data in the source (stale memory, calldata): Vyper never reads them. The
+interpreter writes the same words, with zeros past the length, and records those bytes as
+unspecified.
 """
 
 from typing import cast
@@ -88,6 +95,11 @@ def slots_of(t: Type) -> int:
     raise Unsupported(f"the storage size of {t} in Vyper")
 
 
+def _bytes_bound(t: Type) -> int | None:
+    t = unalias(t)
+    return t.max_length if isinstance(t, ElementaryType) else None
+
+
 def mapping_key(key: Value, key_type: Type) -> bytes:
     key = coerce(key, key_type)
     if isinstance(key, BytesValue):
@@ -97,6 +109,29 @@ def mapping_key(key: Value, key_type: Type) -> bytes:
 
 class VyperStorage(Storage):
     """The storage words of a Vyper contract."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # The bits of words that Vyper leaves unspecified (see the module documentation)
+        self.unspecified: dict[int, int] = {}
+
+    def store(self, slot: int, word: int) -> None:
+        super().store(slot, word)
+        self.unspecified.pop(slot & WORD_MASK, None)
+
+    def assign(self, ref: StorageRef, value: Value, source: Type | None = None) -> None:
+        if not is_dynamic_bytes(unalias(ref.type)):
+            super().assign(ref, value, source)
+            return
+        if isinstance(value, StorageRef):
+            if value == ref:
+                return
+            source = value.type
+            value = self.to_memory(value)
+        if not isinstance(value, BytesValue):
+            raise Unsupported(f"cannot assign {value!r} to {ref.type}")
+        bound = _bytes_bound(source) if source is not None else None
+        self._copy_bytes(ref, bytes(value.data), bound or _bytes_bound(ref.type))
 
     def read_value(self, ref: StorageRef) -> Value:
         return decode_word(self.load(ref.slot), ref.type)
@@ -114,11 +149,20 @@ class VyperStorage(Storage):
         return b"".join(words)[:length]
 
     def write_bytes(self, ref: StorageRef, data: bytes) -> None:
+        self._copy_bytes(ref, data, _bytes_bound(ref.type))
+
+    def _copy_bytes(self, ref: StorageRef, data: bytes, bound: int | None) -> None:
+        """Store `data`, copied from an expression whose bound is `bound` bytes."""
         self.store(ref.slot, len(data))
-        for i in range(0, len(data), 32):
-            self.store(
-                ref.slot + 1 + i // 32, int.from_bytes(data[i : i + 32].ljust(32, b"\0"), "big")
-            )
+        words = (len(data) + 31) // 32
+        if bound is not None and 0 < bound <= 32:
+            words = 1
+        for index in range(words):
+            chunk = data[32 * index : 32 * (index + 1)]
+            slot = ref.slot + 1 + index
+            self.store(slot, int.from_bytes(chunk.ljust(32, b"\0"), "big"))
+            if len(chunk) < 32:
+                self.unspecified[slot & WORD_MASK] = (1 << (8 * (32 - len(chunk)))) - 1
 
     def length(self, ref: StorageRef) -> int:
         t = unalias(ref.type)

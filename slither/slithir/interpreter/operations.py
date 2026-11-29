@@ -259,7 +259,7 @@ def step_node(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
 
 def _assignment(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Assignment)
-    interp.write(frame, ir.lvalue, interp.read(frame, ir.rvalue))
+    interp.write(frame, ir.lvalue, interp.read(frame, ir.rvalue), _var_type(ir.rvalue))
 
 
 def _int_kind(*candidates: Type | None) -> tuple[int, bool]:
