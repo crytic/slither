@@ -27,6 +27,7 @@ from slither.core.expressions.literal import Literal
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -46,6 +47,7 @@ from slither.slithir.interpreter.types import (
     type_of,
     unalias,
 )
+from slither.slithir.variables.constant import Constant
 from slither.slithir.interpreter.values import (
     ArrayValue,
     BytesValue,
@@ -203,24 +205,15 @@ def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[T
         _check_bound(var.name, value, bounds[index] if index < len(bounds) else None)
 
 
-def _literal(literal: Literal, t: Type) -> Value:
-    text = str(literal.value)
-    if is_bool(t):
-        return text in ("True", "true")
-    if is_address(t) or text.startswith("0x"):
-        return coerce(int(text, 16), t)
-    try:
-        return coerce(convert_string_to_int(text), t)
-    except ValueError:
-        return coerce(text.encode(), t)
-
-
 def default_argument(interp: "Interpreter", frame: Frame, expression: Expression, t: Type) -> Value:
     """The value of a default argument: a literal, a constant or an environment variable."""
     from slither.slithir.interpreter.operations import environment
 
     if isinstance(expression, Literal):
-        return _literal(expression, t)
+        # The literal is read like the constant the IR makes of it
+        assert isinstance(expression.value, str) and isinstance(expression.type, ElementaryType)
+        constant = Constant(expression.value, expression.type, expression.subdenomination)
+        return coerce(interp.constant_value(constant), t)
     if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.MINUS_PRE:
         value = default_argument(interp, frame, expression.expression, t)
         if isinstance(value, int):
