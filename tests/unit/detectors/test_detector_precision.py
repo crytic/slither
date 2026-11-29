@@ -1,5 +1,6 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+from slither.detectors.attributes.locked_ether import LockedEther
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
@@ -193,3 +194,27 @@ def test_reentrancy_after_require_with_custom_error(slither_from_solidity_source
     with slither_from_solidity_source(REQUIRE_CUSTOM_ERROR, "0.8.28") as slither:
         descriptions = _descriptions(slither, ReentrancyEth)
     assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in Vault.withdraw()"]
+
+
+PAYABLE_CONSTRUCTOR = """
+pragma solidity 0.8.30;
+contract Deployed {
+    address owner;
+    constructor() payable { owner = msg.sender; }
+}
+contract Receiving {
+    constructor() payable {}
+    function deposit() external payable {}
+}
+"""
+
+
+def test_locked_ether_ignores_payable_constructor(slither_from_solidity_source) -> None:
+    """Only the deployer can send ether to a payable constructor, once: a contract whose only
+    payable function is its constructor does not lock ether that others send."""
+    with slither_from_solidity_source(PAYABLE_CONSTRUCTOR, "0.8.30") as slither:
+        descriptions = _descriptions(slither, LockedEther)
+    assert len(descriptions) == 1
+    assert "Contract Receiving" in descriptions[0]
+    assert "Receiving.deposit()" in descriptions[0]
+    assert "constructor" not in descriptions[0]
