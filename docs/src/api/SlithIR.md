@@ -45,9 +45,34 @@ oracle (solc 0.4.24 to 0.8.39, `tests/unit/slithir/interpreter/test_data/evaluat
 | other calls, tuples, array literals, `abi.encode*`, custom errors, `return (a, b)`, index bases | left to right | same |
 
 A value read before a later side effect is copied to a temporary, as in `t + f()` when `f`
-writes `t`. Which of two operands reverts first is not modelled. A ternary inside a larger
-expression is split into an `if` on its condition; the operands evaluated before it are first
-computed into `ternary_operand_N` variables (except in loop conditions). The interpreter follows the pipeline for what is not in the IR: the order of state
+writes `t`. With the legacy code generator, operands that can both revert are also evaluated
+in its order, since the first to revert gives the revert data.
+
+## Conditionals and short circuits
+
+`c ? a : b` (Vyper: `a if c else b`) evaluates one branch, and `a && b` / `a || b` (Vyper: `and`,
+`or`) evaluate `b` only when `a` does not decide. Once every declaration of a compilation unit is
+analyzed, each function's CFG is rewritten so that these operators are branches
+(`slither/utils/control_flow_lowering.py`):
+
+- in an `if` or loop condition they become jumps to the node's successors: `if (a && f()) S` is
+  `IF(a) -> IF(f()) -> S`, re-evaluated on each iteration of a loop;
+- in any other statement their value is computed into a variable by nodes before it: `x = a &&
+  f()` is `short_circuit_0 = a; IF(short_circuit_0) -> short_circuit_0 = f(); x =
+  short_circuit_0`, and `x = c ? a : b` is `IF(c) -> ternary_0 = a | ternary_0 = b; x =
+  ternary_0`;
+- the operands the pipeline evaluates before them are computed first, into `operand_N`
+  variables, when the order matters (side effects, or both can revert).
+
+`&&` and `||` stay operators when their right operand can neither have side effects nor revert:
+no call of any kind, assignment, `++`/`--`, `delete`, `new`, conditional, division or modulo by a
+value that can be zero, checked arithmetic, enum conversion, or index access other than into a
+mapping or a fixed array at a literal index in range. No Boolean literal is created. The generated
+nodes keep the statement's source mapping and carry `node.expression_control_flow`, which groups
+them with their statement: cyclomatic complexity counts them as the statement (with the decisions
+the statement's conditionals made in Slither's previous splitting).
+
+The interpreter follows the pipeline for what is not in the IR: the order of state
 variable initializers and base constructors, the parameters and return variables of a body run
 several times by a modifier, `delete` of a `bytes` element and the limit of the free memory
 pointer (see [Interpreter](Interpreter.md)).
