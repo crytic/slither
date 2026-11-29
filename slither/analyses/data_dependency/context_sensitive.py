@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import AccessPath, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
-from slither.analyses.dataflow.dependency import DependencyDriver
-from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Source
+from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
+from slither.analyses.dataflow.dependency_transfer import Dep, Source
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
 from slither.core.variables.variable import Variable
@@ -67,25 +67,37 @@ def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]
 def _function_tables(
     driver: DependencyDriver, functions: list[Function], formals: "_Formals"
 ) -> tuple[dict[Function, Table], dict[Function, Table]]:
-    raw: dict[Function, Table] = {f: {} for f in functions}
-    raw_unprotected: dict[Function, Table] = {f: {} for f in functions}
-    protected = {f: f.is_protected() for f in functions}
-    for root in functions:
-        for view in driver.views(root):
-            target = view.function
-            _merge(raw.setdefault(target, {}), view.table, formals)
-            if not protected[root] and not protected.get(target, target.is_protected()):
-                _merge(raw_unprotected.setdefault(target, {}), view.table, formals)
+    """Each function's table in all its contexts: from every root, and from unprotected roots.
+
+    A table from unprotected roots is kept only for unprotected functions.
+    """
+    unprotected = [f for f in functions if not f.is_protected()]
+    raw = _instantiate(driver, driver.context_bindings(functions), functions, formals)
+    raw_unprotected = _instantiate(
+        driver, driver.context_bindings(unprotected), unprotected, formals
+    )
+    for function in functions:
+        raw_unprotected.setdefault(function, {})
     return raw, raw_unprotected
 
 
-def _merge(table: Table, view: dict[Variable, Deps], formals: "_Formals") -> None:
-    for var, deps in view.items():
-        canonical = formals.canonical(deps)
-        if var in table:
-            table[var] |= canonical
-        else:
-            table[var] = set(canonical)
+def _instantiate(
+    driver: DependencyDriver,
+    bindings: dict[Function, Binding],
+    functions: list[Function],
+    formals: "_Formals",
+) -> dict[Function, Table]:
+    tables: dict[Function, Table] = {}
+    for function in functions:
+        binding = bindings.get(function)
+        if binding is None:
+            tables[function] = {}
+            continue
+        table = driver.analyze(function).table
+        tables[function] = {
+            var: formals.canonical(substitute(deps, binding)) for var, deps in table.items()
+        }
+    return tables
 
 
 class _Formals:
