@@ -412,13 +412,15 @@ slithir.contract @vyper_lowering {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %41 = slithir.call @vyper_lowering.h()() : uint256
-    %42 = slithir.call.builtin "vyper.contains()"([1:uint256, 2:uint256, 3:uint256], %41) : bool
-    slithir.return %42
+    %41 = slithir.init_array [1:uint256, 2:uint256, 3:uint256] : uint256[3]
+    %42 = slithir.call @vyper_lowering.h()() : uint256
+    %43 = slithir.call.builtin "vyper.contains()"(%41, %42) : bool
+    slithir.return %43
   ssa:
-    %41 = slithir.call @vyper_lowering.h()() : uint256
-    %42 = slithir.call.builtin "vyper.contains()"([1:uint256, 2:uint256, 3:uint256], %41) : bool
-    slithir.return %42
+    %41 = slithir.init_array [1:uint256, 2:uint256, 3:uint256] : uint256[3]
+    %42 = slithir.call @vyper_lowering.h()() : uint256
+    %43 = slithir.call.builtin "vyper.contains()"(%41, %42) : bool
+    slithir.return %43
   }
   slithir.func external @ternary_on_short_circuit(%c: bool, %x: uint256) -> (int128) attributes {language = vyper} {
     slithir.var %v: int128
@@ -433,11 +435,11 @@ slithir.contract @vyper_lowering {
   ssa:
     slithir.return %v#3
   ^bb4 expression:
-    %43 = slithir.div @vyper_lowering.s, @vyper_lowering.s : int128
-    %v = slithir.assign %43
+    %44 = slithir.div @vyper_lowering.s, @vyper_lowering.s : int128
+    %v = slithir.assign %44
   ssa:
-    %43 = slithir.div @vyper_lowering.s#1, @vyper_lowering.s#1 : int128
-    %v#1 = slithir.assign %43
+    %44 = slithir.div @vyper_lowering.s#1, @vyper_lowering.s#1 : int128
+    %v#1 = slithir.assign %44
     slithir.br ^bb6(%v#1)
   ^bb5 expression:
     %v = slithir.assign @vyper_lowering.s
@@ -452,11 +454,11 @@ slithir.contract @vyper_lowering {
   ssa:
     slithir.cond_br %c#0, ^bb8, ^bb9
   ^bb8 if:
-    %44 = slithir.call.builtin "vyper.contains()"(@vyper_lowering.items, %x) : bool
-    slithir.condition %44
+    %45 = slithir.call.builtin "vyper.contains()"(@vyper_lowering.items, %x) : bool
+    slithir.condition %45
   ssa:
-    %44 = slithir.call.builtin "vyper.contains()"(@vyper_lowering.items#1, %x#0) : bool
-    slithir.cond_br %44, ^bb4, ^bb5
+    %45 = slithir.call.builtin "vyper.contains()"(@vyper_lowering.items#1, %x#0) : bool
+    slithir.cond_br %45, ^bb4, ^bb5
   ^bb9 if:
     slithir.condition false:bool
   ssa:
@@ -507,13 +509,13 @@ slithir.contract @vyper_lowering {
     %c#1 = slithir.assign 0:uint256
     slithir.br ^bb6
   ^bb6 expression:
-    %45 = slithir.convert %x to Test : Test
-    %tuple.2 = slithir.call.external %45, "foo"() {target = func @Test.foo()} : (int128, uint256)
+    %46 = slithir.convert %x to Test : Test
+    %tuple.2 = slithir.call.external %46, "foo"() {target = func @Test.foo()} : (int128, uint256)
     %a = slithir.unpack %tuple.2[0]
     %c = slithir.unpack %tuple.2[1]
   ssa:
-    %45 = slithir.convert %x#1 to Test : Test
-    %tuple.2 = slithir.call.external %45, "foo"() {target = func @Test.foo()} : (int128, uint256)
+    %46 = slithir.convert %x#1 to Test : Test
+    %tuple.2 = slithir.call.external %46, "foo"() {target = func @Test.foo()} : (int128, uint256)
     %a#3 = slithir.unpack %tuple.2[0]
     %c#2 = slithir.unpack %tuple.2[1]
     slithir.exit

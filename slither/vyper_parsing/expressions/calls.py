@@ -73,7 +73,7 @@ _WEI_DENOMINATIONS = {
     "tether": 30,
 }
 
-# Builtins with the same semantics as a Solidity builtin
+# Builtins lowered to a Solidity builtin (Vyper's blockhash reverts on a block out of range)
 _SOLIDITY_EQUIVALENTS = {
     "keccak256": "keccak256(bytes)",
     "sha256": "sha256(bytes)",

@@ -50,10 +50,10 @@ slithir.contract @MemoryArray {
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
     %1 = slithir.new_array MemoryArray.A[](4:uint256) : MemoryArray.A[]
-    %a = slithir.init_array [%1]
+    %a = slithir.assign %1
   ssa:
     %1 = slithir.new_array MemoryArray.A[](4:uint256) : MemoryArray.A[]
-    %a#1 = slithir.init_array [%1]
+    %a#1 = slithir.assign %1
     slithir.br ^bb2
   ^bb2 expression:
     %ref.1 = slithir.index %a[2:uint256] {points_to = %a} : MemoryArray.A

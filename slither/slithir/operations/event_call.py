@@ -4,8 +4,8 @@ from slither.slithir.variables.constant import Constant
 
 
 class EventCall(Call):
-    def __init__(self, name: str | Constant) -> None:
-        super().__init__()
+    def __init__(self, name: str | Constant, names: list[str] | None = None) -> None:
+        super().__init__(names)
         # The IR conversion passes the event name either as a str or as a string Constant
         self._name: str = str(name.value) if isinstance(name, Constant) else name
         # todo add instance of the Event

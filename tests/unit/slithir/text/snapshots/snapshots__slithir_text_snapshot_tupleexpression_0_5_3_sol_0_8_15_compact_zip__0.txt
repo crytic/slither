@@ -13,6 +13,7 @@ slithir.contract @C {
   ^bb3 expression:
     slithir.br ^bb4
   ^bb4 expression:
+    %0 = slithir.init_array [%a, %b] : uint256[2]
     slithir.br ^bb5
   ^bb5 expression:
     slithir.exit
