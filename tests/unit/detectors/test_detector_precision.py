@@ -1,5 +1,6 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
@@ -168,3 +169,27 @@ def test_uninitialized_local_field_write_reading_the_struct(slither_from_solidit
         descriptions = _descriptions(slither, UninitializedLocalVars)
     reported = sorted(d.split(" ")[0] for d in descriptions)
     assert reported == ["U.compound().s", "U.element().a", "U.readOther().s"]
+
+
+REQUIRE_CUSTOM_ERROR = """
+pragma solidity 0.8.28;
+contract Vault {
+    error Empty(address user);
+    mapping(address => uint256) public balances;
+    function withdraw() external {
+        uint256 amount = balances[msg.sender];
+        require(amount > 0, Empty(msg.sender));
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok);
+        balances[msg.sender] = 0;
+    }
+}
+"""
+
+
+def test_reentrancy_after_require_with_custom_error(slither_from_solidity_source) -> None:
+    """crytic/slither#3163: `require(c, E())` does not end every path, so the write after the
+    call is reported"""
+    with slither_from_solidity_source(REQUIRE_CUSTOM_ERROR, "0.8.28") as slither:
+        descriptions = _descriptions(slither, ReentrancyEth)
+    assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in Vault.withdraw()"]

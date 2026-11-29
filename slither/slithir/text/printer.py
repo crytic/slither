@@ -31,7 +31,7 @@ from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.function import FunctionLanguage, FunctionType as FunctionKind
 from slither.core.declarations.function import ModifierStatements
 from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
-from slither.core.declarations.solidity_variables import SolidityCustomRevert
+from slither.core.declarations.solidity_variables import SolidityCustomError, SolidityCustomRevert
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.solidity_types import (
     ArrayType,
@@ -314,6 +314,8 @@ def _format_signature_operand(value: object) -> str | None:
         return "error " + _error_ref(value)
     if isinstance(value, SolidityCustomRevert):
         return "revert " + _error_ref(value.custom_error)
+    if isinstance(value, SolidityCustomError):
+        return "errorvalue " + _error_ref(value.custom_error)
     if isinstance(value, SolidityFunction):
         return f"solfn {json.dumps(value.name)}"
     return None
@@ -463,9 +465,9 @@ def _format_solidity_call(op: SolidityCall) -> str:
     text = f"SOLIDITY_CALL {format_operand(function)}{_format_arguments(op.arguments)}"
     text += _nargs(op.nbr_arguments, op.arguments)
     default = (
-        SolidityFunction(function.name).return_type
-        if not isinstance(function, SolidityCustomRevert)
-        else []
+        function.return_type
+        if isinstance(function, (SolidityCustomRevert, SolidityCustomError))
+        else SolidityFunction(function.name).return_type
     )
     if [str(t) for t in function.return_type] != [str(t) for t in default]:
         text += f" returns {format_type(list(function.return_type))}"

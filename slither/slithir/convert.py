@@ -21,7 +21,10 @@ from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.solidity_import_placeholder import (
     SolidityImportPlaceHolder,
 )
-from slither.core.declarations.solidity_variables import SolidityCustomRevert
+from slither.core.declarations.solidity_variables import (
+    SolidityCustomError,
+    SolidityCustomRevert,
+)
 from slither.core.expressions import Identifier, Literal
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types import (
@@ -2570,6 +2573,39 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
             _replace_in_operation(later, lvalue, temporary)
 
 
+def convert_require_errors(irs: list[Operation]) -> list[Operation]:
+    """
+    `require(c, E(x))` evaluates E(x) to an error value and reverts with it only if c is false:
+    the call building E(x) is a SolidityCustomError, not a SolidityCustomRevert
+    """
+    error_arguments = {
+        id(ir.arguments[1])
+        for ir in irs
+        if isinstance(ir, SolidityCall) and ir.function.name == "require(bool,error)"
+    }
+    return [
+        _as_error_value(ir)
+        if isinstance(ir, SolidityCall) and id(ir.lvalue) in error_arguments
+        else ir
+        for ir in irs
+    ]
+
+
+def _as_error_value(ir: SolidityCall) -> SolidityCall:
+    function = ir.function
+    lvalue = ir.lvalue
+    if not isinstance(function, SolidityCustomRevert) or not isinstance(lvalue, TemporaryVariable):
+        return ir
+    error = SolidityCall(
+        SolidityCustomError(function.custom_error), ir.nbr_arguments, lvalue, ir.type_call
+    )
+    error.arguments = ir.arguments
+    error.set_expression(ir.expression)
+    error.set_node(ir.node)
+    lvalue.set_type(ElementaryType("bytes"))
+    return error
+
+
 def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -> list[Operation]:
     """
     Apply a set of heuristic to improve slithIR
@@ -2578,6 +2614,7 @@ def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -
     irs = integrate_value_gas(irs)
 
     irs = propagate_type_and_convert_call(irs, node)
+    irs = convert_require_errors(irs)
     irs = remove_unused(irs)
     convert_value_references(irs, node)
     find_references_origin(irs)

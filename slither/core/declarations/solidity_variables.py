@@ -261,3 +261,30 @@ class SolidityCustomRevert(SolidityFunction):
 
     def __hash__(self) -> int:
         return hash(hash(self.name) + hash(self._custom_error))
+
+
+class SolidityCustomError(SolidityFunction):
+    """The error value of `require(condition, E(args))`: the ABI encoding of E(args).
+
+    Unlike SolidityCustomRevert it does not revert; the require reverts with it when the
+    condition is false.
+    """
+
+    def __init__(self, custom_error: CustomError) -> None:
+        self._name = "error " + custom_error.solidity_signature
+        self._custom_error = custom_error
+        self._return_type: list[Type] = [ElementaryType("bytes")]
+
+    @property
+    def custom_error(self) -> CustomError:
+        return self._custom_error
+
+    def __eq__(self, other: Any) -> bool:
+        return (
+            self.__class__ == other.__class__
+            and self.name == other.name
+            and self._custom_error == other._custom_error
+        )
+
+    def __hash__(self) -> int:
+        return hash(hash(self.name) + hash(self._custom_error))

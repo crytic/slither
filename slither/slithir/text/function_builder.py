@@ -22,6 +22,7 @@ from slither.core.declarations.function import ModifierStatements
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES,
     SOLIDITY_VARIABLES_COMPOSED,
+    SolidityCustomError,
     SolidityCustomRevert,
 )
 from slither.core.solidity_types import (
@@ -315,6 +316,9 @@ class FunctionBodyBuilder:
         if syntax.kind == "revert":
             assert isinstance(target, CustomError)
             return SolidityCustomRevert(target)
+        if syntax.kind == "errorvalue":
+            assert isinstance(target, CustomError)
+            return SolidityCustomError(target)
         return target
 
     def _named_operand(

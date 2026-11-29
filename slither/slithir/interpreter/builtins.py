@@ -6,7 +6,10 @@ from typing import TYPE_CHECKING
 
 from eth_utils.crypto import keccak
 
-from slither.core.declarations.solidity_variables import SolidityCustomRevert
+from slither.core.declarations.solidity_variables import (
+    SolidityCustomError,
+    SolidityCustomRevert,
+)
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import (
     abi_decode,
@@ -72,14 +75,27 @@ def _revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
     raise Revert(error_string_data(_bytes(args[0])), "revert")
 
 
+def _custom_error_data(
+    function: SolidityCustomRevert | SolidityCustomError, args: list[Value]
+) -> bytes:
+    error = function.custom_error
+    types = [type_of(param) for param in error.parameters]
+    return selector_of(error.name, types) + abi_encode(args, types)
+
+
 def _custom_revert(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> None:
     function = ir.function
     assert isinstance(function, SolidityCustomRevert)
-    error = function.custom_error
-    types = [type_of(param) for param in error.parameters]
-    raise Revert(selector_of(error.name, types) + abi_encode(args, types), f"error {error.name}")
+    raise Revert(_custom_error_data(function, args), f"error {function.custom_error.name}")
+
+
+def _require_error(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> None:
+    if not args[0]:
+        raise Revert(_bytes(args[1]), "require")
 
 
 def _hash_input(ir: SolidityCall, args: list[Value]) -> bytes:
@@ -235,6 +251,7 @@ def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
 BUILTINS: dict[str, Builtin] = {
     "require(bool)": _require,
     "require(bool,string)": _require,
+    "require(bool,error)": _require_error,
     "assert(bool)": _assert,
     "revert()": _revert,
     "revert(string)": _revert,
@@ -276,6 +293,10 @@ def solidity_call(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> None
     args = [interp.materialize(frame.storage, interp.read(frame, a)) for a in arguments]
     if isinstance(ir.function, SolidityCustomRevert):
         _custom_revert(interp, frame, ir, args)
+        return
+    if isinstance(ir.function, SolidityCustomError):
+        assert ir.lvalue is not None
+        interp.write(frame, ir.lvalue, BytesValue(bytearray(_custom_error_data(ir.function, args))))
         return
     builtin = BUILTINS.get(ir.function.name)
     if builtin is None and interp.vyper:

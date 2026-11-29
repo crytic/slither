@@ -315,7 +315,7 @@ class Parser:
             )
         if keyword == "func":
             return FunctionOperand(self.function_ref())
-        if keyword in ("event", "error", "revert"):
+        if keyword in ("event", "error", "revert", "errorvalue"):
             return SignatureOperand(keyword, self._signature_ref())
         if keyword == "type":
             return TypeOperand(self.parse_type())

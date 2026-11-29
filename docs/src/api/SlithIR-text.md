@@ -109,7 +109,7 @@ operand     := VAR [refers]
              | (NUMBER | STRING | "true" | "false") ":" ELEMENTARY ["orig" "(" STRING ["," UNIT] ")"]
              | "[" operand,* "]"
              | "contract" NAME | "struct" NAME | "enum" NAME | "type" type
-             | "func" funcref | ("event"|"error"|"revert") sigref | "solfn" STRING | "import" STRING
+             | "func" funcref | ("event"|"error"|"revert"|"errorvalue") sigref | "solfn" STRING | "import" STRING
              | IDENT                                     -- Solidity variable: this, msg.sender, ...
 refers      := "{" operand,* "}"                         -- SSA storage pointer aliases
 funcref     := [CONTRACT [":" DECLARER] "."] [SCOPE "."]* NAME "(" types ")"
@@ -158,7 +158,7 @@ real name in the header (`contract Lib$1 named "Lib"`).
 | InternalDynamicCall | `[LV =] INTERNAL_DYNAMIC_CALL v(args) ftype T [value v] [gas v]` |
 | HighLevelCall / LibraryCall | `[LV =] HIGH_LEVEL_CALL dest "name"(args) [target f] type_call T [value v] [gas v]`; `LIBRARY_CALL contract L ...` |
 | LowLevelCall | `LV = LOW_LEVEL_CALL dest "call"(args) type_call T [value v] [gas v]` |
-| SolidityCall | `[LV =] SOLIDITY_CALL solfn "require(bool)"(args) type_call T`; custom errors: `SOLIDITY_CALL revert C.Err(uint256)(args)` |
+| SolidityCall | `[LV =] SOLIDITY_CALL solfn "require(bool)"(args) type_call T`; custom errors: `SOLIDITY_CALL revert C.Err(uint256)(args)`; the error operand of `require(bool,error)`: `LV = SOLIDITY_CALL errorvalue C.Err(uint256)(args)` (its ABI encoding, no revert) |
 | Send / Transfer | `LV = SEND dest value v`, `TRANSFER dest value v` |
 | TypeConversion | `LV = CONVERT v to T` |
 | Unpack | `LV = UNPACK tuple index n` |
