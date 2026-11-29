@@ -59,3 +59,23 @@ def test_slices_are_index_range_operations(
             assert local is not None
             assert is_dependent(local, data, f) and is_dependent(local, end, f)
             assert verify_function_ssa(f) == []
+
+
+def test_slice_of_a_call_result_is_typed(slither_from_solidity_source: SlitherFromSource) -> None:
+    """The base of `_payload(data)[4:]` is typed only by type propagation, after lowering"""
+    source = """
+    contract D {
+        function _payload(bytes calldata data) internal pure returns (bytes calldata) {
+            return data[1:];
+        }
+        function g(bytes calldata data) external pure returns (bytes memory) {
+            return _payload(data)[4:];
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        function = slither.get_contract_from_name("D")[0].get_function_from_signature("g(bytes)")
+        assert function is not None
+        slices = [ir for ir in function.slithir_operations if isinstance(ir, IndexRange)]
+        assert len(slices) == 1
+        assert slices[0].lvalue.type == ElementaryType("bytes")

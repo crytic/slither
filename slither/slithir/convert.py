@@ -53,6 +53,7 @@ from slither.slithir.operations import (
     EventCall,
     HighLevelCall,
     Index,
+    IndexRange,
     InitArray,
     InternalCall,
     InternalDynamicCall,
@@ -841,6 +842,9 @@ def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
             lvalue.set_type(left_type.type_to)
         elif isinstance(left_type, ArrayType):
             lvalue.set_type(left_type.type)
+    elif isinstance(ir, IndexRange):
+        # A slice has the type of its base, typed only now when the base is a call result
+        lvalue.set_type(ir.base.type)
     elif isinstance(ir, (TypeConversion, Unary, Unpack, SolidityCall)):
         _propagate_typed_operation_types(ir, lvalue)
     else:
