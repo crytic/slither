@@ -283,6 +283,8 @@ class FunctionSyntax:
     ssa_parameters: list[VariableRef] | None = None
     ssa_returns: list[VariableRef] | None = None
     entry: int | None = None
+    # Without an entry attribute, the first block is the entry
+    explicit_entry: bool = False
     nodes: list[NodeSyntax] = field(default_factory=list)
 
 

@@ -32,22 +32,21 @@ def test_identifiers_starting_with_dollar_round_trip(
         unit = slither.compilation_units[0]
         for ssa in (False, True):
             text = print_compilation_unit(unit, ssa=ssa)
-            assert "contract $C {" in text and "INTERNAL_CALL $C.$f($S)" in text
+            assert "slithir.contract @$C {" in text and "slithir.call @$C.$f($S)" in text
             rebuilt = build_compilation_unit(text)
             assert compare_compilation_units(unit, rebuilt, ssa=True) == []
             assert print_compilation_unit(rebuilt, ssa=ssa) == text
 
 
-QUOTED = """slithir 1
-compiler solidity "0.8.28"
+QUOTED = """slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
 
-contract C {
-    enum E { "a b", c }
-    state "x y": uint256 internal
-    function "f g"() public {
-        entry 0
-        node 0 ENTRYPOINT
-    }
+slithir.contract @C {
+  slithir.enum @E("a b", c)
+  slithir.state @"x y" : uint256 {visibility = internal}
+  slithir.func public @"f g"() {
+  ^bb0 entry_point:
+    slithir.exit
+  }
 }
 """
 

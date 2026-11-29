@@ -316,7 +316,7 @@ class FunctionBodyBuilder:
         if syntax.kind == "revert":
             assert isinstance(target, CustomError)
             return SolidityCustomRevert(target)
-        if syntax.kind == "errorvalue":
+        if syntax.kind == "error_value":
             assert isinstance(target, CustomError)
             return SolidityCustomError(target)
         return target

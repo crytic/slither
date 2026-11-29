@@ -1,26 +1,33 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract C {
-    function f() public {
-        var %go: bool default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %go -> 2
-            %go = ASSIGN true:bool
-        node 2 STARTLOOP -> 3
-        node 3 IFLOOP -> 4, 5
-            CONDITION %go
-        node 4 EXPRESSION -> 3
-            %go = ASSIGN false:bool rtype "bool"
-        node 5 ENDLOOP -> 6
-        node 6 EXPRESSION -> 7
-            %go = ASSIGN true:bool rtype "bool"
-        node 7 STARTLOOP -> 8
-        node 8 IFLOOP -> 9, 10
-            CONDITION %go
-        node 9 EXPRESSION -> 8
-            %go = ASSIGN false:bool rtype "bool"
-        node 10 ENDLOOP
-    }
+slithir.contract @C {
+  slithir.func public @f() {
+    slithir.var %go: bool
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %go}:
+    %go = slithir.assign true:bool
+    slithir.br ^bb2
+  ^bb2 start_loop:
+    slithir.br ^bb3
+  ^bb3 if_loop:
+    slithir.cond_br %go, ^bb4, ^bb5
+  ^bb4 expression:
+    %go = slithir.assign false:bool {rtype = "bool"}
+    slithir.br ^bb3
+  ^bb5 end_loop:
+    slithir.br ^bb6
+  ^bb6 expression:
+    %go = slithir.assign true:bool {rtype = "bool"}
+    slithir.br ^bb7
+  ^bb7 start_loop:
+    slithir.br ^bb8
+  ^bb8 if_loop:
+    slithir.cond_br %go, ^bb9, ^bb10
+  ^bb9 expression:
+    %go = slithir.assign false:bool {rtype = "bool"}
+    slithir.br ^bb8
+  ^bb10 end_loop:
+    slithir.exit
+  }
 }

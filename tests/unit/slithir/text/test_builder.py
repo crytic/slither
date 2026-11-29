@@ -119,23 +119,22 @@ def _subclasses(module: ModuleType, base: type[T]) -> list[type[T]]:
 
 
 def test_getter_call_targets_are_typed() -> None:
-    text = """slithir 1
-compiler solidity "0.8.28"
+    text = """slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
 
-contract A {
-    state x: uint256 public
-    function f() public returns (uint256 memory) {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            $TMP_0: uint256 = HIGH_LEVEL_CALL this "x"() target @A.x type_call "uint256"
-            $TMP_1: uint256 = HIGH_LEVEL_CALL this "g"() target func A.g() type_call "uint256"
-            RETURN $TMP_0
-    }
-    function g() external returns (uint256 memory) {
-        entry 0
-        node 0 ENTRYPOINT
-    }
+slithir.contract @A {
+  slithir.state @x : uint256 {visibility = public}
+  slithir.func public @f() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %0 = slithir.call.external this, "x"() {target = @A.x} : uint256
+    %1 = slithir.call.external this, "g"() {target = func @A.g()} : uint256
+    slithir.return %0
+  }
+  slithir.func external @g() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.exit
+  }
 }
 """
     f = build_compilation_unit(text).contracts[0].functions[0]
@@ -147,17 +146,17 @@ contract A {
     assert function_call.called_function is not None and function_call.called_function.name == "g"
 
 
-MINIMAL = """slithir 1
-compiler solidity "0.8.28"
+MINIMAL = """slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
 
-contract C {
-    state x: uint256 internal
-    function f(%a: uint256 memory) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            @C.x = %a + 1:uint256
-    }
+slithir.contract @C {
+  slithir.state @x : uint256 {visibility = internal}
+  slithir.func public @f(%a: uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @C.x = slithir.add %a, 1:uint256
+    slithir.exit
+  }
 }
 """
 
@@ -172,37 +171,35 @@ def test_minimal_text_round_trips() -> None:
 @pytest.mark.parametrize(
     "broken, message",
     [
-        (MINIMAL.replace("%a + 1", "%b + 1"), "line 10: unknown local variable %b"),
-        (MINIMAL.replace("@C.x =", "@C.y ="), "line 10: unknown state variable @C.y"),
-        (MINIMAL.replace("-> 1", "-> 7"), "unknown node 7"),
-        (MINIMAL.replace("%a + 1", "%a#1 + 1"), "line 10: %a#1 is only valid in SSA code"),
-        (MINIMAL.replace("x: uint256", "x: uint257"), "unknown type uint257"),
+        (MINIMAL.replace("%a, 1", "%b, 1"), "line 9: unknown local variable %b"),
+        (MINIMAL.replace("@C.x =", "@C.y ="), "line 9: unknown state variable @C.y"),
+        (MINIMAL.replace("br ^bb1", "br ^bb7"), "unknown node 7"),
+        (MINIMAL.replace("%a, 1", "%a#1, 1"), "line 9: %a#1 is only valid in SSA code"),
+        (MINIMAL.replace("@x : uint256", "@x : uint257"), "unknown type uint257"),
+        (
+            MINIMAL.replace("  ^bb1 expression:\n", "  ^bb1 expression:\n  ssa:\n"),
+            "add ssa to the slithir.module attributes",
+        ),
+        (MINIMAL.replace("1:uint256", "1:uint257"), "line 9: unknown elementary type uint257"),
+        (MINIMAL.replace("func public @f", "func @f"), "line 5: C.f needs a visibility"),
+        (MINIMAL.replace("@C.x =", "@C.x#1 ="), "line 9: @C.x#1 is only valid in SSA code"),
         (
             MINIMAL.replace(
-                "        node 1 EXPRESSION\n", "        node 1 EXPRESSION\n        ssa\n"
-            ),
-            "start the file with 'slithir 1 ssa'",
-        ),
-        (MINIMAL.replace("1:uint256", "1:uint257"), "line 10: unknown elementary type uint257"),
-        (MINIMAL.replace(") public {", ") {"), "line 6: C.f needs a visibility"),
-        (MINIMAL.replace("@C.x =", "@C.x#1 ="), "line 10: @C.x#1 is only valid in SSA code"),
-        (
-            MINIMAL.replace("contract C {", "const K: uint256\ncontract C {").replace(
-                "1:uint256", "@K#1"
-            ),
-            "line 11: top level variable @K has no SSA version",
+                "slithir.contract @C {", "slithir.const @K : uint256\nslithir.contract @C {"
+            ).replace("1:uint256", "@K#1"),
+            "line 10: top level variable @K has no SSA version",
         ),
         (
             COUNTER_SSA.replace(
-                "@Counter.count#2 = @Counter.count#1 + %step#0",
-                "@Counter.count#2 = PHI_CALLBACK(@Counter.count#1) nodes() callee 7"
-                " base @Counter.count#1",
+                "@Counter.count#2 = slithir.add @Counter.count#1, %step#0",
+                "@Counter.count#2 = slithir.phi_callback(@Counter.count#1)"
+                " {nodes = [], callee = 7, base = @Counter.count#1}",
             ),
-            "line 23: PHI_CALLBACK: callee 7 is not an SSA operation",
+            "line 22: PHI_CALLBACK: callee 7 is not an SSA operation",
         ),
         (
-            COUNTER_SSA.replace("RETURN @Counter.count#3", "RETURN @Counter.count"),
-            "line 29: @Counter.count needs an SSA index in SSA code",
+            COUNTER_SSA.replace("slithir.return @Counter.count#3", "slithir.return @Counter.count"),
+            "line 30: @Counter.count needs an SSA index in SSA code",
         ),
     ],
 )
@@ -212,5 +209,5 @@ def test_build_errors_name_the_line(broken: str, message: str) -> None:
 
 
 def test_syntax_errors_name_the_line_and_column() -> None:
-    with pytest.raises(IRTextSyntaxError, match="line 10, column 25: expected an operand"):
-        build_compilation_unit(MINIMAL.replace("%a + 1:uint256", "%a + )"))
+    with pytest.raises(IRTextSyntaxError, match="line 9, column 28: expected an operand"):
+        build_compilation_unit(MINIMAL.replace("%a, 1:uint256", "%a, )"))

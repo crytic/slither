@@ -43,7 +43,7 @@ def test_require_error_operand_does_not_revert(slither_from_solidity_source) -> 
         assert [type(f) for f in _builtins(unit, "fail(uint256)")] == [SolidityCustomRevert]
 
         text = print_compilation_unit(unit)
-        assert "SOLIDITY_CALL errorvalue C.TooSmall(uint256)" in text
+        assert "slithir.error_value @C.TooSmall(uint256)(%value)" in text
         rebuilt = build_compilation_unit(text)
         assert compare_compilation_units(unit, rebuilt, ssa=True) == []
         assert [type(f) for f in _builtins(rebuilt, "add(uint256)")][0] is SolidityCustomError
