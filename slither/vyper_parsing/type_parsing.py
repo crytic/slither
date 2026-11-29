@@ -26,6 +26,7 @@ from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,
     Call,
+    EllipsisNode,
     Int,
     Name,
     Subscript,
@@ -86,10 +87,11 @@ def _length_expression(node: ASTNode, module: ContractVyper) -> Expression:
 def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
     base = annotation.value
     if isinstance(base, Name) and base.id in ("String", "Bytes"):
+        name = _RENAMED_ELEMENTARY[base.id]
+        if isinstance(annotation.slice, EllipsisNode):
+            return ElementaryType(name)
         expression = _length_expression(annotation.slice, module)
-        return ElementaryType(
-            _RENAMED_ELEMENTARY[base.id], _constant_length(expression, annotation.slice.src)
-        )
+        return ElementaryType(name, _constant_length(expression, annotation.slice.src))
     if isinstance(base, Name) and base.id in ("HashMap", "DynArray"):
         if not isinstance(annotation.slice, Tuple) or len(annotation.slice.elements) != 2:
             raise ParsingError(f"Malformed {base.id} annotation at {annotation.src}")
@@ -102,6 +104,9 @@ def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
 
 
 def _dynamic_array(element_type: Type, bound: ASTNode, module: ContractVyper) -> Type:
+    if isinstance(bound, EllipsisNode):
+        # Interfaces leave the bound of their arguments and results open (Vyper >= 0.5)
+        return ArrayType(element_type, None)
     if isinstance(bound, Int):
         return BoundedArrayType(element_type, bound.value)
     # The bound is lowered once: lowering adds a reference to the constants it reads
