@@ -32,7 +32,7 @@ def parse_version(version: str) -> tuple[int, int, int]:
     return major, minor, patch
 
 
-def _deployable(contract: Contract, path: Path) -> bool:
+def deployable(contract: Contract, path: Path) -> bool:
     if contract.compilation_unit.is_vyper:
         # Modules are compiled into the contract of the file
         return contract.name == path.stem
@@ -98,7 +98,7 @@ def run_file(
         return [ProgramReport(path.name, "compile-error", reason=slither)]
     reports: list[ProgramReport] = []
     for contract in slither.contracts_derived:
-        if _deployable(contract, path):
+        if deployable(contract, path):
             rng = random.Random(f"{seed}:{contract.name}")
             reports.append(run_contract(contract, rng, transactions, trace, ssa))
     return reports
