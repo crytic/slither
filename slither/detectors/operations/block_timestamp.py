@@ -16,28 +16,40 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import Binary, BinaryType
+from slither.slithir.operations import Binary, BinaryType, SolidityCall
 from slither.utils.output import Output
 
 
+_CHECKS = ("require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)")
+
+
+def _compared(node: Node) -> list[object]:
+    """The values a node decides on: the operands of its Boolean comparisons and the condition
+    of its require or assert (not every variable the node reads, such as the mapping a
+    compared field is read from)."""
+    values: list[object] = []
+    for ir in node.irs:
+        if isinstance(ir, Binary) and BinaryType.return_bool(ir.type):
+            values += ir.read
+        elif isinstance(ir, SolidityCall) and ir.function.name in _CHECKS and ir.arguments:
+            values.append(ir.arguments[0])
+    return values
+
+
+def _depends_on_timestamp(value: object, node: Node) -> bool:
+    if not isinstance(value, (Variable, SolidityVariable)):
+        return False
+    return is_dependent(value, SolidityVariableComposed("block.timestamp"), node) or is_dependent(
+        value, SolidityVariable("now"), node
+    )
+
+
 def _timestamp(func: Function) -> list[Node]:
-    ret = set()
-    for node in func.nodes:
-        if node.contains_require_or_assert():
-            for var in node.variables_read:
-                if is_dependent(var, SolidityVariableComposed("block.timestamp"), node):
-                    ret.add(node)
-                if is_dependent(var, SolidityVariable("now"), node):
-                    ret.add(node)
-        for ir in node.irs:
-            if isinstance(ir, Binary) and BinaryType.return_bool(ir.type):
-                for var_read in ir.read:
-                    if not isinstance(var_read, (Variable, SolidityVariable)):
-                        continue
-                    if is_dependent(var_read, SolidityVariableComposed("block.timestamp"), node):
-                        ret.add(node)
-                    if is_dependent(var_read, SolidityVariable("now"), node):
-                        ret.add(node)
+    ret = {
+        node
+        for node in func.nodes
+        if any(_depends_on_timestamp(value, node) for value in _compared(node))
+    }
     return sorted(ret, key=lambda x: x.node_id)
 
 
