@@ -467,9 +467,16 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             end = Identifier(end_variable)
         bound = iterator.keyword("bound")
         if bound is not None:
+            # The start is evaluated once, before the end: the checks read the loop variable
+            # unless the start is a literal or a variable
             implicit_start = len(arguments) == 1
+            start_value: Expression | None = start
+            if implicit_start:
+                start_value = None
+            elif not isinstance(start, Literal | Identifier):
+                start_value = Identifier(loop_variable)
             current_node = self._range_bound_checks(
-                current_node, None if implicit_start else start, end, bound, iterator.src
+                current_node, start_value, end, bound, iterator.src
             )
         condition = self._less_than(Identifier(loop_variable), end, iterator.src)
         return self._loop(
