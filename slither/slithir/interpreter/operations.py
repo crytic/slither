@@ -541,11 +541,24 @@ def _deleted(ir: Delete) -> object:
     return ir.variable
 
 
+def _keep_pointer_version(
+    interp: "Interpreter", frame: Frame, ir: Delete, reference: ReferenceVariable
+) -> None:
+    """`delete p.f` defines a new SSA version of the storage pointer p: it points where p did."""
+    lvalue = ir.lvalue
+    if not frame.ssa or not isinstance(lvalue, LocalIRVariable) or not lvalue.is_storage:
+        return
+    origin = reference.points_to_origin
+    if origin is not None and origin is not lvalue:
+        interp.write(frame, lvalue, interp.read(frame, origin))
+
+
 def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Delete)
     var = _deleted(ir)
     if isinstance(var, ReferenceVariable):
         frame.location(var).delete()
+        _keep_pointer_version(interp, frame, ir, var)
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
