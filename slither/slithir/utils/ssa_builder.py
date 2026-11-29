@@ -8,8 +8,11 @@ operations at the start of node.irs_ssa (BlockArgumentPhi) are a derived view
 of these parameters, kept for the analyses written against phi nodes.
 
 Construction follows Cytron et al.: parameters are placed on the iterated
-dominance frontier of the definitions of each variable (pruned by liveness for
-local variables), then variables are renamed along the dominator tree.
+dominance frontier of the definitions of each variable where the variable is
+live (pruned SSA), then variables are renamed along the dominator tree. A state
+variable is live where the function may read it: its value at the exit of the
+function is storage, not an SSA use. On structured (reducible) control flow this
+places the same parameters as Braun et al. 2013 with trivial phi removal.
 
 Definitions taken into account:
 - direct writes (strong updates);
@@ -17,7 +20,9 @@ Definitions taken into account:
   the variable the reference points to, and of every state variable (or
   storage parameter) a storage pointer may alias at that point;
 - calls that may modify state variables, and the placeholder of a modifier
-  (PhiCallback, refined by fix_phi);
+  (PhiCallback, refined by fix_phi). A call never changes a constant, nor an
+  immutable outside a constructor (base constructors) or a modifier (which may
+  modify a constructor);
 - declarations without initial value, which reset a local to its zero value
   (version 0).
 
@@ -28,10 +33,13 @@ the state variables keep the versions they had before the try call, so a catch
 clause counts as a definition of the state variables the try call defines.
 """
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 
 from slither.core.cfg.node import Node, NodeType
+from slither.core.dominators.utils import compute_dominance
 from slither.core.declarations.function import Function
+from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
@@ -86,6 +94,13 @@ def _flatten(values: Iterable[object]) -> Iterator[object]:
             yield from _flatten(value)
         else:
             yield value
+
+
+def _enqueue(worklist: deque[Node], queued: set[Node], nodes: Iterable[Node]) -> None:
+    for node in nodes:
+        if node not in queued:
+            queued.add(node)
+            worklist.append(node)
 
 
 def _dedup(nodes: Iterable[Node]) -> list[Node]:
@@ -148,15 +163,16 @@ class _Graph:
             self.preds[node] = _dedup(f for f in node.fathers if same(f))
             self.succs[node] = _dedup(s for s in node.sons if same(s))
         self.roots = [entry, *self._dead_roots()]
-        self.order = self._reverse_postorder()
-        self.idom = self._immediate_dominators()
+        dominance = compute_dominance(self.roots, self.succs.__getitem__)
+        self.order = dominance.order
+        self.idom = dominance.idom
+        self.frontier = dominance.frontier
         self.children: dict[Node, list[Node]] = {node: [] for node in self.nodes}
         for node, dominator in self.idom.items():
             if dominator is not None:
                 self.children[dominator].append(node)
         for children in self.children.values():
             children.sort(key=lambda n: n.node_id)
-        self.frontier = self._dominance_frontier()
 
     def _same_region(self, node: Node, members: set[Node]) -> Callable[[Node], bool]:
         in_live = node in self.live
@@ -193,77 +209,6 @@ class _Graph:
                     worklist.append(son)
         return seen
 
-    def _reverse_postorder(self) -> list[Node]:
-        postorder: list[Node] = []
-        visited: set[Node] = set()
-        for root in self.roots:
-            if root in visited:
-                continue
-            visited.add(root)
-            stack: list[tuple[Node, Iterator[Node]]] = [(root, iter(self.succs[root]))]
-            while stack:
-                node, sons = stack[-1]
-                son = next((s for s in sons if s not in visited), None)
-                if son is None:
-                    postorder.append(node)
-                    stack.pop()
-                else:
-                    visited.add(son)
-                    stack.append((son, iter(self.succs[son])))
-        postorder.reverse()
-        return postorder
-
-    def _immediate_dominators(self) -> dict[Node, Node | None]:
-        """Cooper, Harvey and Kennedy; None stands for a virtual root above all roots"""
-        number = {node: i for i, node in enumerate(self.order)}
-        roots = set(self.roots)
-        idom: dict[Node, Node | None] = {}
-        for root in self.roots:
-            idom[root] = None
-        changed = True
-        while changed:
-            changed = False
-            for node in self.order:
-                if node in roots:
-                    continue
-                processed = [p for p in self.preds[node] if p in idom]
-                new: Node | None = processed[0]
-                for pred in processed[1:]:
-                    new = _intersect(pred, new, number, idom)
-                if node not in idom or idom[node] is not new:
-                    idom[node] = new
-                    changed = True
-        return idom
-
-    def _dominance_frontier(self) -> dict[Node, set[Node]]:
-        frontier: dict[Node, set[Node]] = {node: set() for node in self.nodes}
-        for node in self.order:
-            if len(self.preds[node]) < 2:
-                continue
-            for pred in self.preds[node]:
-                runner: Node | None = pred
-                while runner is not None and runner is not self.idom[node]:
-                    frontier[runner].add(node)
-                    runner = self.idom[runner]
-        return frontier
-
-
-def _intersect(
-    left: Node | None,
-    right: Node | None,
-    number: dict[Node, int],
-    idom: dict[Node, Node | None],
-) -> Node | None:
-    """Nearest common dominator of two nodes, given their reverse postorder numbers"""
-    while left is not right:
-        if left is None or right is None:
-            return None
-        if number[left] > number[right]:
-            left = idom[left]
-        else:
-            right = idom[right]
-    return left
-
 
 class SSABuilder:
     """Builds node.irs_ssa, block parameters and jump arguments for one function"""
@@ -288,10 +233,20 @@ class SSABuilder:
         self._store_aliases: dict[tuple[Node, int], frozenset[Family]] = {}
         self._live_in: dict[Node, set[Family]] = {}
         self._live_after_call: dict[tuple[Node, int], set[str]] = {}
+        self._call_defined = self._states_calls_may_define()
         self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
         # For each TRY node: the state versions before the try call, and its temporaries
         self._before_try: dict[Node, dict[str, StateIRVariable]] = {}
         self._try_temporaries: dict[Node, Temporaries] = {}
+
+    def _states_calls_may_define(self) -> set[str]:
+        function = self._function
+        immutables_may_change = function.is_constructor or isinstance(function, Modifier)
+        return {
+            name
+            for name, variable in self._all_state.items()
+            if not variable.is_constant and (immutables_may_change or not variable.is_immutable)
+        }
 
     def run(self) -> None:
         self._create_initial_versions()
@@ -497,9 +452,11 @@ class SSABuilder:
         graph = self._graph
         alias_in: dict[Node, AliasState] = {}
         alias_out: dict[Node, AliasState] = {}
-        worklist = list(graph.order)
+        worklist = deque(graph.order)
+        queued = set(worklist)
         while worklist:
-            node = worklist.pop(0)
+            node = worklist.popleft()
+            queued.discard(node)
             preds = [alias_out[p] for p in graph.preds[node] if p in alias_out]
             state = self._merge_aliases([self._initial_aliases(node), *preds])
             alias_in[node] = state
@@ -508,7 +465,7 @@ class SSABuilder:
                 self._alias_transfer(ir, out)
             if alias_out.get(node) != out:
                 alias_out[node] = out
-                worklist += [s for s in graph.succs[node] if s not in worklist]
+                _enqueue(worklist, queued, graph.succs[node])
         for node in graph.order:
             self._events[node] = self._node_events(node, dict(alias_in[node]))
 
@@ -532,26 +489,30 @@ class SSABuilder:
         killed: dict[Node, set[Family]] = {}
         for node in graph.order:
             upward[node], killed[node] = self._local_liveness(node)
-        live_out: dict[Node, set[Family]] = {node: set() for node in graph.order}
+        live_out: dict[Node, set[Family]] = {}
         self._live_in = {node: set(upward[node]) for node in graph.order}
-        changed = True
-        while changed:
-            changed = False
-            for node in reversed(graph.order):
-                out: set[Family] = set()
-                for son in graph.succs[node]:
-                    out |= self._live_in[son]
-                live = upward[node] | (out - killed[node])
-                if out != live_out[node] or live != self._live_in[node]:
-                    live_out[node], self._live_in[node] = out, live
-                    changed = True
+        worklist = deque(reversed(graph.order))
+        queued = set(worklist)
+        while worklist:
+            node = worklist.popleft()
+            queued.discard(node)
+            out: set[Family] = set()
+            for son in graph.succs[node]:
+                out |= self._live_in[son]
+            live_out[node] = out
+            live = upward[node] | (out - killed[node])
+            if live != self._live_in[node]:
+                self._live_in[node] = live
+                _enqueue(worklist, queued, graph.preds[node])
         for node in graph.order:
             self._record_live_after_calls(node, set(live_out[node]))
 
     def _record_live_after_calls(self, node: Node, live: set[Family]) -> None:
         for kind, family, position in reversed(self._events[node]):
             if kind == "call":
-                self._live_after_call[(node, position)] = {f for f in live if isinstance(f, str)}
+                self._live_after_call[(node, position)] = {
+                    f for f in live if isinstance(f, str) and f in self._call_defined
+                }
             elif kind in ("kill", "decl"):
                 live.discard(family)
             elif kind in ("use", "weak"):
@@ -588,7 +549,7 @@ class SSABuilder:
                 for join in frontier[worklist.pop()]:
                     if join in placed:
                         continue
-                    if not isinstance(family, str) and family not in self._live_in[join]:
+                    if family not in self._live_in[join]:
                         continue
                     placed.add(join)
                     self._params[join].append(family)

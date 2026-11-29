@@ -1,112 +1,177 @@
-from typing import TYPE_CHECKING
+"""
+Dominator trees and dominance frontiers.
 
-from slither.core.cfg.node import NodeType
+Immediate dominators follow Cooper, Harvey and Kennedy, "A Simple, Fast Dominance
+Algorithm" (2001): nodes are numbered in reverse postorder and the idom array is refined
+by walking two fingers up the current tree (intersect) until a fixpoint, which a reducible
+CFG reaches in two passes. Dominance frontiers use the runner algorithm of the same paper.
+
+Several roots are supported: they hang below a virtual root, so the nodes of distinct
+roots only share the virtual root as a dominator (idom None).
+"""
+
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
+N = TypeVar("N", bound=Hashable)
 
-def intersection_predecessor(node: "Node") -> set["Node"]:
-    if not node.fathers:
-        return set()
-
-    ret = node.fathers[0].dominators
-    for pred in node.fathers[1:]:
-        ret = ret.intersection(pred.dominators)
-    if not any(father.is_reachable for father in node.fathers):
-        return set()
-
-    ret = set()
-    for pred in node.fathers:
-        ret = ret.union(pred.dominators)
-
-    for pred in node.fathers:
-        if pred.is_reachable:
-            ret = ret.intersection(pred.dominators)
-    return ret
+# idom index of a root (the virtual root above all roots), and of a node not yet reached
+_VIRTUAL_ROOT = -1
+_UNDEFINED = -2
 
 
-def _compute_dominators(nodes: list["Node"]) -> None:
+@dataclass
+class Dominance(Generic[N]):
+    """Dominator tree and frontiers of the nodes reachable from the roots"""
+
+    # Reverse postorder: a node comes after its immediate dominator
+    order: list[N]
+    # Immediate dominator of each node; None for the roots
+    idom: dict[N, N | None]
+    frontier: dict[N, set[N]]
+
+
+def reverse_postorder(roots: Sequence[N], successors: Callable[[N], Iterable[N]]) -> list[N]:
+    """Nodes reachable from the roots, in reverse postorder of a depth-first search"""
+    postorder: list[N] = []
+    visited: set[N] = set()
+    for root in roots:
+        if root in visited:
+            continue
+        visited.add(root)
+        stack = [(root, iter(successors(root)))]
+        while stack:
+            node, sons = stack[-1]
+            for son in sons:
+                if son not in visited:
+                    visited.add(son)
+                    stack.append((son, iter(successors(son))))
+                    break
+            else:
+                postorder.append(node)
+                stack.pop()
+    postorder.reverse()
+    return postorder
+
+
+def _intersect(left: int, right: int, idom: list[int]) -> int:
+    """Nearest common dominator, walking up the tree from the later node in reverse postorder"""
+    fingers = [left, right]
+    while fingers[0] != fingers[1]:
+        later = 0 if fingers[0] > fingers[1] else 1
+        fingers[later] = idom[fingers[later]]
+    return fingers[0]
+
+
+def _immediate_dominators(preds: list[list[int]], is_root: list[bool]) -> list[int]:
+    idom = [_VIRTUAL_ROOT if root else _UNDEFINED for root in is_root]
     changed = True
-
     while changed:
         changed = False
-
-        for node in nodes:
-            new_set = intersection_predecessor(node).union({node})
-            if new_set != node.dominators:
-                node.dominators = new_set
-                changed = True
-
-
-def _compute_immediate_dominators(nodes: list["Node"]) -> None:
-    for node in nodes:
-        idom_candidates = set(node.dominators)
-        idom_candidates.remove(node)
-
-        if len(idom_candidates) == 1:
-            idom = idom_candidates.pop()
-            node.immediate_dominator = idom
-            idom.dominator_successors.add(node)
-            continue
-
-        # all_dominators contain all the dominators of all the node's dominators
-        # But self inclusion is removed
-        # The idom is then the only node that in idom_candidate that is not in all_dominators
-        all_dominators = set()
-        for d in idom_candidates:
-            # optimization: if a node is already in all_dominators, then
-            # its dominators are already in too
-            if d in all_dominators:
+        for node, node_preds in enumerate(preds):
+            if is_root[node]:
                 continue
-            all_dominators |= d.dominators - {d}
+            new = _UNDEFINED
+            for pred in node_preds:
+                if idom[pred] == _UNDEFINED:
+                    continue
+                new = pred if new == _UNDEFINED else _intersect(pred, new, idom)
+            if idom[node] != new:
+                idom[node] = new
+                changed = True
+    return idom
 
-        idom_candidates = all_dominators.symmetric_difference(idom_candidates)
-        assert len(idom_candidates) <= 1
-        if idom_candidates:
-            idom = idom_candidates.pop()
-            node.immediate_dominator = idom
-            idom.dominator_successors.add(node)
+
+def _frontiers(preds: list[list[int]], idom: list[int]) -> list[set[int]]:
+    frontier: list[set[int]] = [set() for _ in preds]
+    for node, node_preds in enumerate(preds):
+        # A node with one predecessor is a join only if it is a root (below the virtual root)
+        for pred in node_preds:
+            runner = pred
+            while runner != idom[node]:
+                frontier[runner].add(node)
+                runner = idom[runner]
+    return frontier
+
+
+def compute_dominance(roots: Sequence[N], successors: Callable[[N], Iterable[N]]) -> Dominance[N]:
+    """Dominator tree and frontiers of the graph reachable from roots
+
+    Repeated edges count once. A node is a join if it has two distinct predecessors, or is a
+    root with a predecessor (the virtual root is the other one).
+    """
+    distinct: dict[N, list[N]] = {}
+
+    def distinct_successors(node: N) -> list[N]:
+        distinct[node] = list(dict.fromkeys(successors(node)))
+        return distinct[node]
+
+    order = reverse_postorder(roots, distinct_successors)
+    number = {node: i for i, node in enumerate(order)}
+    preds: list[list[int]] = [[] for _ in order]
+    for i, node in enumerate(order):
+        for son in distinct[node]:
+            preds[number[son]].append(i)
+    root_set = set(roots)
+    idom = _immediate_dominators(preds, [node in root_set for node in order])
+    frontier = _frontiers(preds, idom)
+    return Dominance(
+        order=order,
+        idom={node: None if idom[i] < 0 else order[idom[i]] for i, node in enumerate(order)},
+        frontier={node: {order[j] for j in frontier[i]} for i, node in enumerate(order)},
+    )
+
+
+def _entry(nodes: list["Node"]) -> "Node":
+    """The entry point of the function of the nodes (the first node without one)"""
+    function = nodes[0].function
+    entry = function.entry_point
+    return entry if entry is not None and entry in nodes else nodes[0]
 
 
 def compute_dominators(nodes: list["Node"]) -> None:
+    """Set the immediate dominator and dominator tree successors of nodes
+
+    Only the nodes reachable from the entry point have an immediate dominator; the
+    others are dominated by themselves only.
     """
-    Naive implementation of Cooper, Harvey, Kennedy algo
-    See 'A Simple,Fast Dominance Algorithm'
-
-    Compute strict domniators
-    """
-
-    for n in nodes:
-        n.dominators = set(nodes)
-
-    _compute_dominators(nodes)
-
-    _compute_immediate_dominators(nodes)
+    for node in nodes:
+        node.immediate_dominator = None
+        node.dominator_successors.clear()
+    if not nodes:
+        return
+    members = set(nodes)
+    dominance = compute_dominance(
+        [_entry(nodes)], lambda node: [son for son in node.sons if son in members]
+    )
+    for node, idom in dominance.idom.items():
+        node.immediate_dominator = idom
+        if idom is not None:
+            idom.dominator_successors.add(node)
 
 
 def compute_dominance_frontier(nodes: list["Node"]) -> None:
-    """
-    Naive implementation of Cooper, Harvey, Kennedy algo
-    See 'A Simple,Fast Dominance Algorithm'
+    """Set the dominance frontier of nodes, from the immediate dominators
 
-    Compute dominance frontier
+    Runner algorithm of Cooper, Harvey and Kennedy. A node is in the dominator tree if it
+    has an immediate dominator or dominates a node; nodes out of the tree are ignored.
     """
     for node in nodes:
-        if len(node.fathers) >= 2:
-            for father in node.fathers:
-                if not father.is_reachable:
-                    continue
-                runner = father
-                # Corner case: if there is a if without else
-                # we need to add update the conditional node
-                if (
-                    runner == node.immediate_dominator
-                    and runner.type == NodeType.IF
-                    and node.type == NodeType.ENDIF
-                ):
-                    runner.dominance_frontier = runner.dominance_frontier.union({node})
-                while runner != node.immediate_dominator:
-                    runner.dominance_frontier = runner.dominance_frontier.union({node})
-                    assert runner.immediate_dominator
-                    runner = runner.immediate_dominator
+        node.dominance_frontier = set()
+    in_tree = {
+        node for node in nodes if node.immediate_dominator is not None or node.dominator_successors
+    }
+    for node in nodes:
+        if node not in in_tree:
+            continue
+        for pred in dict.fromkeys(node.fathers):
+            if pred not in in_tree:
+                continue
+            runner: Node | None = pred
+            while runner is not None and runner is not node.immediate_dominator:
+                runner.dominance_frontier.add(node)
+                runner = runner.immediate_dominator
