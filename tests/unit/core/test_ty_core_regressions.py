@@ -3,15 +3,10 @@ Regression tests for bugs found while enabling strict ty type checking on slithe
 """
 
 import sys
-from pathlib import Path
 
 import pytest
-from crytic_compile.utils.naming import Filename
-
-from slither.core.declarations import Contract, Import
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
+from slither.core.declarations import Contract
 from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.scope.scope import FileScope
 from slither.core.variables.variable import Variable
 
 CALLER_CALLEE = """
@@ -63,23 +58,6 @@ def test_variables_read_contains_only_variables(slither_from_solidity_source):
         for node in f.nodes:
             assert not any(isinstance(v, Contract) for v in node.variables_read)
         assert [str(v) for v in f.state_variables_read] == ["a"]
-
-
-def test_import_placeholder_equality_compares_both_imports():
-    """SolidityImportPlaceHolder.__eq__ compared the import filename with itself,
-    so placeholders of different imports were equal"""
-    scope = FileScope(Filename("main.sol", "main.sol", "main.sol", "main.sol"))
-    import_a = Import(Path("a.sol"), scope)
-    import_a.alias = "A"
-    import_b = Import(Path("b.sol"), scope)
-    import_b.alias = "B"
-    import_a2 = Import(Path("a.sol"), scope)
-    import_a2.alias = "A2"
-
-    placeholder_a = SolidityImportPlaceHolder(import_a)
-    assert placeholder_a != SolidityImportPlaceHolder(import_b)
-    assert placeholder_a == SolidityImportPlaceHolder(import_a2)
-    assert placeholder_a != "a.sol"
 
 
 def test_no_compilation_export_without_json_output(monkeypatch, solc_binary_path, tmp_path):

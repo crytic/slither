@@ -1,0 +1,102 @@
+slithir.module {version = 1, language = solidity, compiler = "0.7.6", ssa}
+
+slithir.contract @VariableArgumentsKeepTheirType {
+  slithir.struct @S(%v: int16)
+  slithir.func internal @g(%a: int16) -> (int16) attributes {view, pure} {
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %a#1 = slithir.phi(%1: int16) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %a
+  ssa:
+    slithir.return %a#1
+  }
+  slithir.func external @f(%x: uint8) -> (int16) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.convert %x to int16 : int16
+    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) : int16
+    slithir.return %0
+  ssa:
+    %1 = slithir.convert %x#0 to int16 : int16
+    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) : int16
+    slithir.return %0
+  }
+  slithir.func external @h(%y: uint8) -> (int16) attributes {view, pure} {
+    slithir.var %s: VariableArgumentsKeepTheirType.S memory
+    slithir.ssa_signature(%y#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    %3 = slithir.convert %y to int16 : int16
+    %2 = slithir.new_struct @VariableArgumentsKeepTheirType.S(%3) : VariableArgumentsKeepTheirType.S
+    %s = slithir.assign %2
+  ssa:
+    %3 = slithir.convert %y#0 to int16 : int16
+    %2 = slithir.new_struct @VariableArgumentsKeepTheirType.S(%3) : VariableArgumentsKeepTheirType.S
+    %s#1 = slithir.assign %2
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.0 = slithir.member %s, "v":string {points_to = %s} : int16
+    slithir.return %ref.0
+  ssa:
+    %ref.0 = slithir.member %s#1, "v":string {points_to = %s#1} : int16
+    slithir.return %ref.0
+  }
+  slithir.func external @k() -> (int16) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %5 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
+    %ref.1 = slithir.member %5, "v":string {points_to = %5} : int16
+    %6 = slithir.add %4, %ref.1 : int16
+    slithir.return %6
+  ssa:
+    %4 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %5 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
+    %ref.1 = slithir.member %5, "v":string {points_to = %5} : int16
+    %6 = slithir.add %4, %ref.1 : int16
+    slithir.return %6
+  }
+}
+
+slithir.contract @Slices {
+  slithir.func external @f(%data: bytes calldata, %end: uint256, %values: uint256[] calldata) -> (bytes memory, bytes memory, uint256[] memory) attributes {view, pure} {
+    slithir.var %head: bytes calldata
+    slithir.var %whole: bytes memory
+    slithir.var %items: uint256[] memory
+    slithir.ssa_signature(%data#0, %end#0, %values#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %head}:
+    %7 = slithir.index_range %data {end = %end} : bytes
+    %head = slithir.assign %7
+  ssa:
+    %7 = slithir.index_range %data#0 {end = %end#0} : bytes
+    %head#1 = slithir.assign %7
+    slithir.br ^bb2
+  ^bb2 variable {decl = %whole}:
+    %8 = slithir.index_range msg.data {start = 4:uint256} : bytes
+    %whole = slithir.assign %8
+  ssa:
+    %8 = slithir.index_range msg.data {start = 4:uint256} : bytes
+    %whole#1 = slithir.assign %8
+    slithir.br ^bb3
+  ^bb3 variable {decl = %items}:
+    %9 = slithir.index_range %values {start = 1:uint256, end = %end} : uint256[]
+    %items = slithir.assign %9
+  ssa:
+    %9 = slithir.index_range %values#0 {start = 1:uint256, end = %end#0} : uint256[]
+    %items#1 = slithir.assign %9
+    slithir.br ^bb4
+  ^bb4 return:
+    slithir.return %head, %whole, %items
+  ssa:
+    slithir.return %head#1, %whole#1, %items#1
+  }
+}

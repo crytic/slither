@@ -13,8 +13,6 @@ class Import(SourceMapping):
         self._filename: Path = filename
         self.scope: FileScope = scope
         self._alias: str | None = None
-        # Map local name -> original name
-        self.renaming: dict[str, str] = {}
 
         self._pattern = "import"
 

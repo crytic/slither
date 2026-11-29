@@ -1,49 +1,53 @@
-slithir 1
-compiler solidity "0.8.19"
-struct Z { %x: int256, %y: int256 }
+slithir.module {version = 1, language = solidity, compiler = "0.8.19"}
 
-contract OtherTest {
-    struct Z { %x: int256, %y: int256 }
-    function myfunc() external {
-        var %z1: OtherTest.Z memory
-        var %z2: DeleteTest.Z default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %z1 -> 2
-            $TMP_0: OtherTest.Z = NEW_STRUCT OtherTest.Z(2:int256, 3:int256)
-            %z1 = ASSIGN $TMP_0
-        node 2 VARIABLE decl %z2
-            $TMP_1: DeleteTest.Z = CONVERT 1:uint256 to DeleteTest.Z
-            %z2 = ASSIGN $TMP_1
-    }
+slithir.struct @Z(%x: int256, %y: int256)
+
+slithir.contract @OtherTest {
+  slithir.struct @Z(%x: int256, %y: int256)
+  slithir.func external @myfunc() {
+    slithir.var %z1: OtherTest.Z memory
+    slithir.var %z2: DeleteTest.Z
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %z1}:
+    %0 = slithir.new_struct @OtherTest.Z(2:int256, 3:int256) : OtherTest.Z
+    %z1 = slithir.assign %0
+    slithir.br ^bb2
+  ^bb2 variable {decl = %z2}:
+    %1 = slithir.convert 1:uint256 to DeleteTest.Z : DeleteTest.Z
+    %z2 = slithir.assign %1
+    slithir.exit
+  }
 }
 
-contract DeleteTest {
-    type Z is int256
+slithir.contract @DeleteTest {
+  slithir.alias @Z = int256
 }
 
-contract A {
-    type MyU is uint256
-    function q() returns (A.MyU memory) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_2: A.MyU = CONVERT 1:uint256 to A.MyU
-    }
+slithir.contract @A {
+  slithir.alias @MyU = uint256
+  slithir.func public @q() -> (A.MyU) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.convert 1:uint256 to A.MyU : A.MyU
+    slithir.exit
+  }
 }
 
-contract B is A {
-    function q() returns (A.MyU memory) public from A {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_3: A.MyU = CONVERT 1:uint256 to A.MyU
-    }
-    function y() returns (A.MyU memory) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            $TMP_4: A.MyU = CONVERT 343:uint256 to A.MyU
-            RETURN $TMP_4
-    }
+slithir.contract @B {bases = [@A]} {
+  slithir.func public @q() -> (A.MyU) attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %3 = slithir.convert 1:uint256 to A.MyU : A.MyU
+    slithir.exit
+  }
+  slithir.func public @y() -> (A.MyU) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.convert 343:uint256 to A.MyU : A.MyU
+    slithir.return %4
+  }
 }

@@ -1,0 +1,97 @@
+slithir.module {version = 1, language = solidity, compiler = "0.6.12", ssa}
+
+slithir.library @LibA {
+  slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %0 = slithir.add %v, 1:uint256 : uint256
+    slithir.return %0
+  ssa:
+    %0 = slithir.add %v#0, 1:uint256 : uint256
+    slithir.return %0
+  }
+}
+
+slithir.library @LibB {
+  slithir.func internal @pong(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.add %v, 2:uint256 : uint256
+    slithir.return %1
+  ssa:
+    %1 = slithir.add %v#0, 2:uint256 : uint256
+    slithir.return %1
+  }
+}
+
+slithir.contract @BaseA {abstract} {
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %2 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %2
+  ssa:
+    %2 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %2
+  }
+}
+
+slithir.contract @BaseB {abstract} {
+  slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %3 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %3
+  ssa:
+    %3 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %3
+  }
+}
+
+slithir.contract @Derived {bases = [@BaseA, @BaseB], linearized = [@BaseB, @BaseA]} {
+  slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure, from = @BaseB} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %4
+  ssa:
+    %4 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %4
+  }
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @BaseA} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %5 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %5
+  ssa:
+    %5 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %5
+  }
+  slithir.func public @c(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %6 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %7 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %8 = slithir.add %6, %7 : uint256
+    slithir.return %8
+  ssa:
+    %6 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %7 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %8 = slithir.add %6, %7 : uint256
+    slithir.return %8
+  }
+}

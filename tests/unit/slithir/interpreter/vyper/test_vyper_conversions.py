@@ -16,6 +16,7 @@ from slither.slithir.interpreter.types import DECIMAL, DECIMAL_SCALE
 from slither.slithir.interpreter.values import BytesValue, Value
 from slither.slithir.interpreter.vyper.conversions import vyper_convert
 
+
 DECIMAL_T = ElementaryType(DECIMAL)
 BYTES20 = bytes.fromhex("89c40716147e3d2355c71600000000879300009a")
 

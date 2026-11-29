@@ -1,216 +1,284 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract C {
-    function normalLoopBlockBody() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IFLOOP -> 6, 3
-            $TMP_0: bool = %i < 10:uint256
-            CONDITION $TMP_0
-        node 6 EXPRESSION -> 7
-            $TMP_1: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 7 EXPRESSION -> 5
-            $TMP_2: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function normalLoopExprBody() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IFLOOP -> 6, 3
-            $TMP_3: bool = %i < 10:uint256
-            CONDITION $TMP_3
-        node 6 EXPRESSION -> 7
-            $TMP_4: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 7 EXPRESSION -> 5
-            $TMP_5: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function normalLoopNoBody() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IFLOOP -> 6, 3
-            $TMP_6: bool = %i < 10:uint256
-            CONDITION $TMP_6
-        node 6 EXPRESSION -> 5
-            $TMP_7: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPre() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 2
-        node 2 VARIABLE decl %i -> 3
-            %i = ASSIGN 0:uint256
-        node 3 STARTLOOP -> 5
-        node 4 ENDLOOP
-        node 5 IFLOOP -> 6, 4
-            $TMP_8: bool = %i < 10:uint256
-            CONDITION $TMP_8
-        node 6 EXPRESSION -> 7
-            $TMP_9: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 7 EXPRESSION -> 5
-            $TMP_10: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoCond() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IF -> 6, 7
-            $TMP_11: bool = %i >= 10:uint256
-            CONDITION $TMP_11
-        node 6 BREAK -> 3
-        node 7 ENDIF -> 8
-        node 8 EXPRESSION -> 9
-            $TMP_12: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 9 EXPRESSION -> 2
-            $TMP_13: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPost() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IFLOOP -> 6, 3
-            $TMP_14: bool = %i < 10:uint256
-            CONDITION $TMP_14
-        node 6 EXPRESSION -> 7
-            $TMP_15: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 7 EXPRESSION -> 5
-            $TMP_16: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPreCond() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 2
-        node 2 VARIABLE decl %i -> 3
-            %i = ASSIGN 0:uint256
-        node 3 STARTLOOP -> 5
-        node 4 ENDLOOP
-        node 5 IF -> 6, 7
-            $TMP_17: bool = %i >= 10:uint256
-            CONDITION $TMP_17
-        node 6 BREAK -> 4
-        node 7 ENDIF -> 8
-        node 8 EXPRESSION -> 9
-            $TMP_18: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 9 EXPRESSION -> 3
-            $TMP_19: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPrePost() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 2
-        node 2 VARIABLE decl %i -> 3
-            %i = ASSIGN 0:uint256
-        node 3 STARTLOOP -> 5
-        node 4 ENDLOOP
-        node 5 IFLOOP -> 6, 4
-            $TMP_20: bool = %i < 10:uint256
-            CONDITION $TMP_20
-        node 6 EXPRESSION -> 7
-            $TMP_21: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 7 EXPRESSION -> 5
-            $TMP_22: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoCondPost() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 4
-        node 2 STARTLOOP -> 5
-        node 3 ENDLOOP
-        node 4 VARIABLE decl %i -> 2
-            %i = ASSIGN 0:uint256
-        node 5 IF -> 6, 7
-            $TMP_23: bool = %i >= 10:uint256
-            CONDITION $TMP_23
-        node 6 BREAK -> 3
-        node 7 ENDIF -> 8
-        node 8 EXPRESSION -> 9
-            $TMP_24: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 9 EXPRESSION -> 2
-            $TMP_25: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPreCondPost() public {
-        var %c: uint256 default
-        var %i: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %c -> 2
-        node 2 VARIABLE decl %i -> 3
-            %i = ASSIGN 0:uint256
-        node 3 STARTLOOP -> 5
-        node 4 ENDLOOP
-        node 5 IF -> 6, 7
-            $TMP_26: bool = %i >= 10:uint256
-            CONDITION $TMP_26
-        node 6 BREAK -> 4
-        node 7 ENDIF -> 8
-        node 8 EXPRESSION -> 9
-            $TMP_27: uint256 = ASSIGN %c
-            %c = %c + 1:uint256
-        node 9 EXPRESSION -> 3
-            $TMP_28: uint256 = ASSIGN %i
-            %i = %i + 1:uint256
-    }
-    function loopNoPreCondPostBody() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 STARTLOOP -> 1, 2
-        node 2 ENDLOOP
-    }
+slithir.contract @C {
+  slithir.func public @normalLoopBlockBody() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if_loop:
+    %0 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %0, ^bb6, ^bb3
+  ^bb6 expression:
+    %1 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb7
+  ^bb7 expression:
+    %2 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @normalLoopExprBody() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if_loop:
+    %3 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %3, ^bb6, ^bb3
+  ^bb6 expression:
+    %4 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb7
+  ^bb7 expression:
+    %5 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @normalLoopNoBody() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if_loop:
+    %6 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %6, ^bb6, ^bb3
+  ^bb6 expression:
+    %7 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @loopNoPre() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 start_loop:
+    slithir.br ^bb5
+  ^bb4 end_loop:
+    slithir.exit
+  ^bb5 if_loop:
+    %8 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %8, ^bb6, ^bb4
+  ^bb6 expression:
+    %9 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb7
+  ^bb7 expression:
+    %10 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @loopNoCond() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if:
+    %11 = slithir.ge %i, 10:uint256 : bool
+    slithir.cond_br %11, ^bb6, ^bb7
+  ^bb6 break:
+    slithir.br ^bb3
+  ^bb7 end_if:
+    slithir.br ^bb8
+  ^bb8 expression:
+    %12 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb9
+  ^bb9 expression:
+    %13 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb2
+  }
+  slithir.func public @loopNoPost() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if_loop:
+    %14 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %14, ^bb6, ^bb3
+  ^bb6 expression:
+    %15 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb7
+  ^bb7 expression:
+    %16 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @loopNoPreCond() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 start_loop:
+    slithir.br ^bb5
+  ^bb4 end_loop:
+    slithir.exit
+  ^bb5 if:
+    %17 = slithir.ge %i, 10:uint256 : bool
+    slithir.cond_br %17, ^bb6, ^bb7
+  ^bb6 break:
+    slithir.br ^bb4
+  ^bb7 end_if:
+    slithir.br ^bb8
+  ^bb8 expression:
+    %18 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb9
+  ^bb9 expression:
+    %19 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb3
+  }
+  slithir.func public @loopNoPrePost() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 start_loop:
+    slithir.br ^bb5
+  ^bb4 end_loop:
+    slithir.exit
+  ^bb5 if_loop:
+    %20 = slithir.lt %i, 10:uint256 : bool
+    slithir.cond_br %20, ^bb6, ^bb4
+  ^bb6 expression:
+    %21 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb7
+  ^bb7 expression:
+    %22 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb5
+  }
+  slithir.func public @loopNoCondPost() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5 if:
+    %23 = slithir.ge %i, 10:uint256 : bool
+    slithir.cond_br %23, ^bb6, ^bb7
+  ^bb6 break:
+    slithir.br ^bb3
+  ^bb7 end_if:
+    slithir.br ^bb8
+  ^bb8 expression:
+    %24 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb9
+  ^bb9 expression:
+    %25 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb2
+  }
+  slithir.func public @loopNoPreCondPost() {
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %c}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 start_loop:
+    slithir.br ^bb5
+  ^bb4 end_loop:
+    slithir.exit
+  ^bb5 if:
+    %26 = slithir.ge %i, 10:uint256 : bool
+    slithir.cond_br %26, ^bb6, ^bb7
+  ^bb6 break:
+    slithir.br ^bb4
+  ^bb7 end_if:
+    slithir.br ^bb8
+  ^bb8 expression:
+    %27 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb9
+  ^bb9 expression:
+    %28 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb3
+  }
+  slithir.func public @loopNoPreCondPostBody() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 start_loop:
+    slithir.br ^bb1, ^bb2
+  ^bb2 end_loop:
+    slithir.exit
+  }
 }

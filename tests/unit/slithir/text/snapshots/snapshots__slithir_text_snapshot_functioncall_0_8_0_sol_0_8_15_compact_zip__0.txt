@@ -1,68 +1,87 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract I {
-    function constructor() public payable kind constructor {
-        entry 0
-        node 0 ENTRYPOINT
-    }
+slithir.contract @I {
+  slithir.func public @constructor() attributes {payable, kind = constructor} {
+  ^bb0 entry_point:
+    slithir.exit
+  }
 }
 
-contract C {
-    struct S { %a: uint256, %b: uint256 }
-    struct T { %s1: C.S, %s2: C.S }
-    function f() public payable {
-        var %ptr: function(uint256) external default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION -> 2
-            INTERNAL_CALL C.publicTarget()() type_call "tuple()"
-        node 2 EXPRESSION -> 3
-            HIGH_LEVEL_CALL this "publicTarget"() target func C.publicTarget() type_call "tuple()"
-        node 3 EXPRESSION -> 4
-            HIGH_LEVEL_CALL this "publicTarget"() target func C.publicTarget() type_call "tuple()" value 1000000000000000000:uint256 orig("1", ether)
-        node 4 EXPRESSION -> 5
-            $REF_2: func C.publicTarget() -> this = MEMBER this, "publicTarget":string
-        node 5 EXPRESSION -> 6
-            HIGH_LEVEL_CALL this "publicTarget"() target func C.publicTarget() type_call "tuple()" gas 10000:uint256
-        node 6 EXPRESSION -> 7
-            HIGH_LEVEL_CALL this "publicTarget"() target func C.publicTarget() type_call "tuple()" value 2000000000000000000:uint256 orig("2", ether) gas 20000:uint256
-        node 7 EXPRESSION -> 8
-            INTERNAL_CALL C.internalTarget(uint256,uint256)(1:uint256, 2:uint256) type_call "tuple()"
-        node 8 EXPRESSION -> 9
-            $TMP_6: C.S = NEW_STRUCT C.S(5:uint256, 6:uint256) names("a", "b")
-        node 9 EXPRESSION -> 10
-            $TMP_7: C.S = NEW_STRUCT C.S(1:uint256, 2:uint256) names("a", "b")
-            $TMP_8: C.S = NEW_STRUCT C.S(3:uint256, 4:uint256) names("a", "b")
-            $TMP_9: C.T = NEW_STRUCT C.T($TMP_7, $TMP_8) names("s1", "s2")
-        node 10 VARIABLE decl %ptr -> 11
-        node 11 EXPRESSION -> 12
-            INTERNAL_DYNAMIC_CALL %ptr(1:uint256) ftype function(uint256) external
-        node 12 EXPRESSION -> 13
-            $TMP_11: I = CONVERT msg.sender to I
-        node 13 EXPRESSION -> 14
-            $TMP_13: I = NEW_CONTRACT I()
-        node 14 EXPRESSION -> 15
-            $TMP_15: I = NEW_CONTRACT I() value 1000000000000000000:uint256 orig("1", ether)
-        node 15 EXPRESSION -> 16
-            $TMP_17: I = NEW_CONTRACT I() value 1000000000000000000:uint256 orig("1", ether) salt "\n":string
-        node 16 EXPRESSION -> 17
-            $TMP_18: type(I) = SOLIDITY_CALL solfn "type()"(contract I) returns (type(I)) type_call "type(contract I)"
-        node 17 EXPRESSION -> 18
-        node 18 EXPRESSION -> 19
-            $TMP_20: bytes = SOLIDITY_CALL solfn "abi.encode()"(1:uint256, 2:uint256, 3:uint256) type_call "bytes memory"
-        node 19 EXPRESSION -> 20
-            $TUPLE_0: (uint256, uint256[], I) = SOLIDITY_CALL solfn "abi.decode()"(msg.data, [type uint256, type uint256[], contract I]) type_call "tuple(uint256,uint256[] memory,contract I)"
-        node 20 EXPRESSION
-            $TMP_21: address = CONVERT 1:uint256 to address
-            $TMP_22: address = CONVERT $TMP_21 to address
-    }
-    function publicTarget() public payable {
-        entry 0
-        node 0 ENTRYPOINT
-    }
-    function internalTarget(%a: uint256 memory, %b: uint256 memory) public {
-        entry 0
-        node 0 ENTRYPOINT
-    }
+slithir.contract @C {
+  slithir.struct @S(%a: uint256, %b: uint256)
+  slithir.struct @T(%s1: C.S, %s2: C.S)
+  slithir.func public @f() attributes {payable} {
+    slithir.var %ptr: function(uint256) external
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @C.publicTarget()()
+    slithir.br ^bb2
+  ^bb2 expression:
+    slithir.call.external this, "publicTarget"() {target = func @C.publicTarget()}
+    slithir.br ^bb3
+  ^bb3 expression:
+    slithir.call.external this, "publicTarget"() {target = func @C.publicTarget(), value = 1000000000000000000:uint256 orig("1", ether)}
+    slithir.br ^bb4
+  ^bb4 expression:
+    %ref.2 = slithir.member this, "publicTarget":string {points_to = this} : func @C.publicTarget()
+    slithir.br ^bb5
+  ^bb5 expression:
+    slithir.call.external this, "publicTarget"() {target = func @C.publicTarget(), gas = 10000:uint256}
+    slithir.br ^bb6
+  ^bb6 expression:
+    slithir.call.external this, "publicTarget"() {target = func @C.publicTarget(), value = 2000000000000000000:uint256 orig("2", ether), gas = 20000:uint256}
+    slithir.br ^bb7
+  ^bb7 expression:
+    slithir.call @C.internalTarget(uint256, uint256)(1:uint256, 2:uint256)
+    slithir.br ^bb8
+  ^bb8 expression:
+    %6 = slithir.new_struct @C.S(5:uint256, 6:uint256) {names = ["a", "b"]} : C.S
+    slithir.br ^bb9
+  ^bb9 expression:
+    %7 = slithir.new_struct @C.S(1:uint256, 2:uint256) {names = ["a", "b"]} : C.S
+    %8 = slithir.new_struct @C.S(3:uint256, 4:uint256) {names = ["a", "b"]} : C.S
+    %9 = slithir.new_struct @C.T(%7, %8) {names = ["s1", "s2"]} : C.T
+    slithir.br ^bb10
+  ^bb10 variable {decl = %ptr}:
+    slithir.br ^bb11
+  ^bb11 expression:
+    slithir.call.indirect %ptr(1:uint256) {ftype = function(uint256) external}
+    slithir.br ^bb12
+  ^bb12 expression:
+    %11 = slithir.convert msg.sender to I : I
+    slithir.br ^bb13
+  ^bb13 expression:
+    %13 = slithir.new_contract @I() : I
+    slithir.br ^bb14
+  ^bb14 expression:
+    %15 = slithir.new_contract @I() {value = 1000000000000000000:uint256 orig("1", ether)} : I
+    slithir.br ^bb15
+  ^bb15 expression:
+    %17 = slithir.new_contract @I() {value = 1000000000000000000:uint256 orig("1", ether), salt = "\n":string} : I
+    slithir.br ^bb16
+  ^bb16 expression:
+    %18 = slithir.call.builtin "type()"(contract @I) {returns = (type<I>)} : type<I>
+    slithir.br ^bb17
+  ^bb17 expression:
+    slithir.br ^bb18
+  ^bb18 expression:
+    %20 = slithir.call.builtin "abi.encode()"(1:uint256, 2:uint256, 3:uint256) : bytes
+    slithir.br ^bb19
+  ^bb19 expression:
+    %tuple.0 = slithir.call.builtin "abi.decode()"(msg.data, [type uint256, type uint256[], contract @I]) : (uint256, uint256[], I)
+    slithir.br ^bb20
+  ^bb20 expression:
+    %21 = slithir.convert 1:uint256 to address : address
+    %22 = slithir.convert %21 to address : address
+    slithir.exit
+  }
+  slithir.func public @publicTarget() attributes {payable} {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @internalTarget(%a: uint256, %b: uint256) {
+  ^bb0 entry_point:
+    slithir.exit
+  }
 }

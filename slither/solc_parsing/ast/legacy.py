@@ -322,6 +322,7 @@ def _member_access(raw: JsonDict) -> n.MemberAccess:
         type_string=_type_string(raw),
         expression=convert_expression(_child(raw, 0)),
         member_name=get_str(_attributes(raw), "member_name"),
+        referenced_declaration=opt_int(_attributes(raw), "referencedDeclaration"),
     )
 
 

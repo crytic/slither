@@ -13,6 +13,7 @@ from slither.slithir.text import (
     print_compilation_unit,
 )
 
+
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
 SOURCE = """
@@ -39,11 +40,17 @@ def test_ir_gaps_round_trip(slither_from_solidity_source: SlitherFromSource) -> 
         unit = slither.compilation_units[0]
         for ssa in (False, True):
             text = print_compilation_unit(unit, ssa=ssa)
-            assert "event Raw(%x: uint256 indexed) anonymous" in text
-            assert "state pointer: function() external returns(uint256) internal" in text
-            assert "INDEX_RANGE %data start 1:uint256" in text
-            assert "function constructor() public implicit kind constructor" in text
-            assert "base_constructor_call contract A" in text
+            assert "slithir.event @Raw(%x: uint256 {indexed}) {anonymous}" in text
+            assert (
+                "slithir.state @pointer : function() external -> (uint256) {visibility = internal}"
+                in text
+            )
+            assert "slithir.index_range %data {start = 1:uint256" in text
+            assert (
+                "slithir.func public @constructor() attributes {implicit, kind = constructor"
+                in text
+            )
+            assert "slithir.base_constructor_call contract @A" in text
             rebuilt = build_compilation_unit(text)
             assert compare_compilation_units(unit, rebuilt, ssa=True) == []
             assert print_compilation_unit(rebuilt, ssa=ssa) == text

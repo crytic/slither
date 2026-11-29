@@ -41,7 +41,8 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.structure_variable import StructureVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.text.function_builder import FunctionBodyBuilder, StateSSATable
-from slither.slithir.text.parser import parse_text
+from slither.slithir.text.parser import NO_LOCATION, parse_text
+from slither.slithir.text.printer import implied_location
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable
 from slither.slithir.text.syntax import (
     AliasSyntax,
@@ -221,7 +222,15 @@ class CompilationUnitBuilder:
                 key = self._key(contract, struct.name)
                 self._fill_structure(self.symbols.structures[key], struct)
 
-    def _local_variable(self, declaration: VariableDeclaration) -> LocalVariable:
+    def _language(self, syntax: FunctionSyntax | None) -> str:
+        """The language that decides implied locations (see printer.implied_location)."""
+        if syntax is not None and syntax.language is not None:
+            return syntax.language
+        return "solidity" if self.compilation_unit.is_solidity else "vyper"
+
+    def _local_variable(
+        self, declaration: VariableDeclaration, role: str, language: str
+    ) -> LocalVariable:
         variable = LocalVariable()
         if declaration.from_tuple:
             variable = LocalVariableInitFromTuple()
@@ -229,8 +238,11 @@ class CompilationUnitBuilder:
                 variable.tuple_index = declaration.tuple_index
         variable.name = declaration.name
         variable.set_type(self.symbols.solidity_type(declaration.type))
-        if declaration.location is not None:
-            variable.set_location(declaration.location)
+        location = declaration.location
+        if location is None:
+            location = implied_location(variable.type, role, language)
+        if location is not None and location != NO_LOCATION:
+            variable.set_location(location)
         self._locate(variable, declaration.line)
         return variable
 
@@ -252,7 +264,7 @@ class CompilationUnitBuilder:
         error.name = name
         self._locate(error, line)
         for param in params:
-            error.add_parameters(self._local_variable(param))
+            error.add_parameters(self._local_variable(param, "parameter", "solidity"))
         error.set_solidity_sig()
 
     def _declare_events_and_errors(self) -> None:
@@ -368,8 +380,9 @@ class CompilationUnitBuilder:
         self._locate(function, syntax.line)
         roles = [(d, "parameter") for d in syntax.parameters]
         roles += [(d, "return") for d in syntax.returns] + [(d, "local") for d in syntax.variables]
+        language = self._language(syntax)
         for declaration, role in roles:
-            variable = self._local_variable(declaration)
+            variable = self._local_variable(declaration, role, language)
             variable.set_function(function)
             if role == "parameter":
                 function.add_parameters(variable)
@@ -433,7 +446,7 @@ class CompilationUnitBuilder:
         for name, variable in builder.function.variables_as_dict.items():
             builder.locals[name] = variable
         for declaration in builder.syntax.unlisted_variables:
-            variable = self._local_variable(declaration)
+            variable = self._local_variable(declaration, "local", self._language(builder.syntax))
             variable.set_function(builder.function)
             builder.locals[declaration.name] = variable
         builder.create_nodes()
@@ -443,7 +456,7 @@ class CompilationUnitBuilder:
         for function, syntax, _ in self._bodies:
             if _has_ssa_section(syntax):
                 raise IRTextBuildError(
-                    f"{function.name} has SSA code: start the file with 'slithir 1 ssa'",
+                    f"{function.name} has SSA code: add ssa to the slithir.module attributes",
                     syntax.line,
                 )
 

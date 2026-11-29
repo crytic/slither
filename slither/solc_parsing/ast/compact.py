@@ -223,6 +223,7 @@ def _member_access(raw: JsonDict) -> n.MemberAccess:
         type_string=_type_string(raw),
         expression=convert_expression(get_dict(raw, "expression")),
         member_name=get_str(raw, "memberName"),
+        referenced_declaration=opt_int(raw, "referencedDeclaration"),
     )
 
 

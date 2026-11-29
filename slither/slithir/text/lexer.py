@@ -1,6 +1,6 @@
 """Tokenizer for the SlithIR textual format.
 
-The format is line oriented: NEWLINE tokens separate declarations, node headers and
+The format is line oriented: NEWLINE tokens separate declarations, block labels and
 operations. Comments start with "//" and run to the end of the line.
 """
 
@@ -16,6 +16,7 @@ class TokenKind(Enum):
     NEWLINE = "newline"
     IDENT = "identifier"
     VAR = "variable"
+    BLOCK = "block"
     NUMBER = "number"
     STRING = "string"
     PUNCT = "punctuation"
@@ -28,7 +29,7 @@ class Token:
     text: str
     line: int
     column: int
-    # Only for VAR tokens: the sigil ("%", "@" or "$") and the SSA index, if any
+    # Only for VAR tokens: the sigil ("%", "@", or "$" for IR variables) and the SSA index
     sigil: str = ""
     index: int | None = None
 
@@ -44,49 +45,19 @@ _IDENT = r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*"
 _STRING = r'"(?:[^"\\\n]|\\.)*"'
 _INDEX = r"(?:#(?P<index>[0-9]+))?"
 _VAR_RE = re.compile(rf"(?P<sigil>[%@])(?:(?P<name>{_IDENT})|(?P<quoted>{_STRING})){_INDEX}")
-# "$" is the sigil of IR variables only: Solidity identifiers can also start with "$"
+# IR variables: %3 is TMP_3, %ref.3 is REF_3 and %tuple.3 is TUPLE_3. Solidity names cannot
+# start with a digit, and a local named "ref.3" is quoted (%"ref.3")
 _IR_VAR_RE = re.compile(
-    rf"(?P<sigil>\$)(?P<name>(?:TMP|REF|TUPLE)_[0-9]+)(?![A-Za-z0-9_$.]){_INDEX}"
+    rf"%(?:(?P<tmp>[0-9]+)|(?P<kind>ref|tuple)\.(?P<number>[0-9]+))(?![A-Za-z0-9_$.]){_INDEX}"
 )
+_IR_VAR_PREFIX = {"ref": "REF_", "tuple": "TUPLE_"}
+_BLOCK_RE = re.compile(r"\^bb(?P<id>[0-9]+)")
 _IDENT_RE = re.compile(_IDENT)
 _NUMBER_RE = re.compile(r"-?[0-9]+")
 _STRING_RE = re.compile(_STRING)
 _SPACE_RE = re.compile(r"[ \t\r]+|//[^\n]*")
-# Longest operators first
-_PUNCTUATION = [
-    "**",
-    "<<",
-    ">>",
-    "<=",
-    ">=",
-    "==",
-    "!=",
-    "&&",
-    "||",
-    "->",
-    "=>",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "&",
-    "^",
-    "|",
-    "<",
-    ">",
-    "!",
-    "~",
-    "(",
-    ")",
-    "[",
-    "]",
-    "{",
-    "}",
-    ",",
-    ":",
-    "=",
-]
+# Longest first; operations are named (slithir.add), so there are no operators
+_PUNCTUATION = ["->", "::", "(", ")", "[", "]", "{", "}", "<", ">", ",", ":", "="]
 
 
 def _decode_string(literal: str, line: int, column: int) -> str:
@@ -137,6 +108,27 @@ class Lexer:
         self._pos = match.end()
         return token
 
+    def _lex_ir_var(self) -> Token | None:
+        match = _IR_VAR_RE.match(self._text, self._pos)
+        if not match:
+            return None
+        if match.group("tmp") is not None:
+            name = "TMP_" + match.group("tmp")
+        else:
+            name = _IR_VAR_PREFIX[match.group("kind")] + match.group("number")
+        index = match.group("index")
+        token = self._token(TokenKind.VAR, name, "$", None if index is None else int(index))
+        self._pos = match.end()
+        return token
+
+    def _lex_block(self) -> Token | None:
+        match = _BLOCK_RE.match(self._text, self._pos)
+        if not match:
+            return None
+        token = self._token(TokenKind.BLOCK, match.group("id"))
+        self._pos = match.end()
+        return token
+
     def _lex_regex(self, regex: re.Pattern[str], kind: TokenKind) -> Token | None:
         match = regex.match(self._text, self._pos)
         if not match:
@@ -165,10 +157,14 @@ class Lexer:
 
     def _lex_word(self, char: str) -> Token | None:
         """The variable, number, string or identifier starting with char, if any."""
-        if char in "%@":
+        if char == "%":
+            return self._lex_ir_var() or self._lex_var(_VAR_RE)
+        if char == "@":
             return self._lex_var(_VAR_RE)
+        if char == "^":
+            return self._lex_block()
         if char == "$":
-            return self._lex_var(_IR_VAR_RE) or self._lex_regex(_IDENT_RE, TokenKind.IDENT)
+            return self._lex_regex(_IDENT_RE, TokenKind.IDENT)
         if char.isdigit() or (char == "-" and self._text[self._pos + 1 : self._pos + 2].isdigit()):
             return self._lex_regex(_NUMBER_RE, TokenKind.NUMBER)
         if char == '"':

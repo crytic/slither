@@ -11,6 +11,7 @@ from slither import Slither
 from slither.slithir.text import print_compilation_unit
 from tests.unit.slithir.text.corpus import CORPUS, latest_corpus_zips
 
+
 SNAPSHOT_SOURCES = {
     "assembly-functions.sol",
     "conditional-all.sol",
