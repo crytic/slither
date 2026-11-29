@@ -8,8 +8,11 @@ operations at the start of node.irs_ssa (BlockArgumentPhi) are a derived view
 of these parameters, kept for the analyses written against phi nodes.
 
 Construction follows Cytron et al.: parameters are placed on the iterated
-dominance frontier of the definitions of each variable (pruned by liveness for
-local variables), then variables are renamed along the dominator tree.
+dominance frontier of the definitions of each variable where the variable is
+live (pruned SSA), then variables are renamed along the dominator tree. A state
+variable is live where the function may read it: its value at the exit of the
+function is storage, not an SSA use. On structured (reducible) control flow this
+places the same parameters as Braun et al. 2013 with trivial phi removal.
 
 Definitions taken into account:
 - direct writes (strong updates);
@@ -531,7 +534,7 @@ class SSABuilder:
                 for join in frontier[worklist.pop()]:
                     if join in placed:
                         continue
-                    if not isinstance(family, str) and family not in self._live_in[join]:
+                    if family not in self._live_in[join]:
                         continue
                     placed.add(join)
                     self._params[join].append(family)

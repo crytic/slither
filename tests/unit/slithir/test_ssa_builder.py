@@ -80,3 +80,22 @@ def test_delete_through_storage_pointer_updates_the_pointed_state(
         [read] = [ir for ir in f.nodes[-1].irs_ssa if isinstance(ir, Member)]
         assert isinstance(read.variable_left, StateIRVariable)
         assert read.variable_left is by_store.lvalue
+
+
+def test_state_variable_merged_only_where_it_is_read(slither_from_solidity_source) -> None:
+    """A state variable gets a block parameter at a join only if the function reads it later"""
+    source = """
+    contract C {
+        uint s;
+        uint t;
+        function f(bool c) public returns (uint) {
+            if (c) { s = 1; t = 1; }
+            return t;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        f = _function(slither, "f(bool)")
+        assert verify_function_ssa(f) == []
+        params = [param.name for node in f.nodes for param in node.ssa_block_params]
+        assert params == ["t"]
