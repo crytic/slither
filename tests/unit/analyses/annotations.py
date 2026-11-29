@@ -235,12 +235,16 @@ class Site:
         return self.function
 
     def nodes(self) -> list[Node]:
+        """The statements at the line: the narrowest nodes covering it, so the END_IF of an
+        if statement spanning the line is not one of them"""
         function = self.require_function()
-        return [
+        covering = [
             node
             for node in function.nodes
             if node.type is not NodeType.ENTRYPOINT and self.line in node.source_mapping.lines
         ]
+        narrowest = min((len(node.source_mapping.lines) for node in covering), default=0)
+        return [node for node in covering if len(node.source_mapping.lines) == narrowest]
 
 
 def _innermost(candidates: Iterable[Contract | Function], line: int) -> Contract | Function | None:
