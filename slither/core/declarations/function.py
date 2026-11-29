@@ -404,12 +404,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @property
     def is_checked(self) -> bool:
         """
-        Return true if the overflow are enabled by default
-
-
-        :return:
+        Return true if the overflow are enabled by default (always in Vyper)
         """
-
+        if not self.compilation_unit.is_solidity:
+            return True
         return self.compilation_unit.solc_version >= "0.8.0"
 
     @property
