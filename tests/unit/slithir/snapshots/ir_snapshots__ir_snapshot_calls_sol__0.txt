@@ -283,3 +283,233 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.exit
   }
 }
+
+slithir.library @SafeCastLib {
+  slithir.func internal @safeCastTo128(%x: uint256) -> (uint128) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %22 = slithir.convert %x to uint128 : uint128
+    slithir.return %22
+  ssa:
+    %22 = slithir.convert %x#0 to uint128 : uint128
+    slithir.return %22
+  }
+}
+
+slithir.contract @MixedWidthSum {
+  slithir.func external @left(%a: uint128, %d: uint256) -> (uint128) attributes {view, pure} {
+    slithir.ssa_signature(%a#0, %d#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %25 = slithir.convert %a to uint256 : uint256
+    %23 = slithir.add %25, %d : uint256
+    %24 = slithir.call.library contract @SafeCastLib, "safeCastTo128"(%23) {nargs = 0, target = func @SafeCastLib.safeCastTo128(uint256)} : uint128
+    slithir.return %24
+  ssa:
+    %25 = slithir.convert %a#0 to uint256 : uint256
+    %23 = slithir.add %25, %d#0 : uint256
+    %24 = slithir.call.library contract @SafeCastLib, "safeCastTo128"(%23) {nargs = 0, target = func @SafeCastLib.safeCastTo128(uint256)} : uint128
+    slithir.return %24
+  }
+  slithir.func external @right(%a: uint128, %d: uint256) -> (uint128) attributes {view, pure} {
+    slithir.ssa_signature(%a#0, %d#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %28 = slithir.convert %a to uint256 : uint256
+    %26 = slithir.add %d, %28 : uint256
+    %27 = slithir.call.library contract @SafeCastLib, "safeCastTo128"(%26) {nargs = 0, target = func @SafeCastLib.safeCastTo128(uint256)} : uint128
+    slithir.return %27
+  ssa:
+    %28 = slithir.convert %a#0 to uint256 : uint256
+    %26 = slithir.add %d#0, %28 : uint256
+    %27 = slithir.call.library contract @SafeCastLib, "safeCastTo128"(%26) {nargs = 0, target = func @SafeCastLib.safeCastTo128(uint256)} : uint128
+    slithir.return %27
+  }
+}
+
+slithir.contract @YulShadowState {
+  slithir.func public @f() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 end_assembly:
+    slithir.br ^bb3
+  ^bb3 return:
+    slithir.return 0:uint256
+  ssa:
+    slithir.return 0:uint256
+  }
+  slithir.func private @f() attributes {kind = none, language = yul, scope = ["f", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul, dead}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul, dead}:
+    slithir.exit
+  }
+}
+
+slithir.contract @YulShadowCaller {
+  slithir.state @y : uint256 {visibility = internal}
+  slithir.state @s : YulShadowState {visibility = internal}
+  slithir.func public @g() {
+  ^bb0 entry_point:
+  ssa:
+    @YulShadowCaller.s#1 = slithir.phi(@YulShadowCaller.s#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %29 = slithir.call.external @YulShadowCaller.s, "f"() {target = func @YulShadowState.f()} : uint256
+    @YulShadowCaller.y = slithir.assign %29 {rtype = "uint256"}
+  ssa:
+    %29 = slithir.call.external @YulShadowCaller.s#1, "f"() {target = func @YulShadowState.f()} : uint256
+    @YulShadowCaller.y#1 = slithir.assign %29 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.library @InheritedBodyLibA {
+  slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %30 = slithir.add %v, 1:uint256 : uint256
+    slithir.return %30
+  ssa:
+    %30 = slithir.add %v#0, 1:uint256 : uint256
+    slithir.return %30
+  }
+}
+
+slithir.contract @InheritedBodyBase {abstract} {
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %31 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %31
+  ssa:
+    %31 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v#0) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %31
+  }
+}
+
+slithir.library @InheritedBodyLibB {
+  slithir.func internal @other(%v: bytes32) -> (bytes32) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %v
+  ssa:
+    slithir.return %v#0
+  }
+}
+
+slithir.contract @InheritedBodyDerived {bases = [@InheritedBodyBase]} {
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @InheritedBodyBase} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %32 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %32
+  ssa:
+    %32 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v#0) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %32
+  }
+}
+
+slithir.library @EachBaseLibA {
+  slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %33 = slithir.add %v, 1:uint256 : uint256
+    slithir.return %33
+  ssa:
+    %33 = slithir.add %v#0, 1:uint256 : uint256
+    slithir.return %33
+  }
+}
+
+slithir.library @EachBaseLibB {
+  slithir.func internal @pong(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %34 = slithir.add %v, 2:uint256 : uint256
+    slithir.return %34
+  ssa:
+    %34 = slithir.add %v#0, 2:uint256 : uint256
+    slithir.return %34
+  }
+}
+
+slithir.contract @EachBaseA {abstract} {
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
+  ssa:
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
+  }
+}
+
+slithir.contract @EachBaseB {abstract} {
+  slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
+  ssa:
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
+  }
+}
+
+slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized = [@EachBaseB, @EachBaseA]} {
+  slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure, from = @EachBaseB} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %37 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %37
+  ssa:
+    %37 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %37
+  }
+  slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @EachBaseA} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %38 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %38
+  ssa:
+    %38 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %38
+  }
+  slithir.func public @c(%v: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 0:uint256
+  ssa:
+    slithir.return 0:uint256
+  }
+}
