@@ -705,14 +705,19 @@ class NodeTransfer:
 
     def remote_accesses(self, ir: HighLevelCall) -> None:
         """Storage of another contract of the codebase read or written by the call, when the
-        destination runs that contract's code: a getter, or a function analyzed from scratch."""
+        destination runs that contract's code: a getter, or a function analyzed from scratch.
+
+        Only the reads of getters and views are the caller's: they return the stored value."""
         instance = self.value(ir.destination)
         target = ir.function
         if isinstance(target, StateVariable):
             accesses = [Access(state_path(target), (self.node,), AccessKind.READ)]
         elif isinstance(target, Function) and target.entry_point is not None:
             summary = self.summaries.remote_summary(target)
-            accesses = [a.prefixed(self.node) for a in summary.reads | summary.writes]
+            # A state-changing function's reads are checks of its own consistency; the caller
+            # observes the storage it reads through views and getters
+            observed = summary.reads if target.view or target.pure else frozenset()
+            accesses = [a.prefixed(self.node) for a in observed | summary.writes]
         else:
             return
         remote = frozenset(

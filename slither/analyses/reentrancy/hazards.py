@@ -25,7 +25,13 @@ state-based guards are proven by analysis rather than recognized by name.
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from slither.analyses.access_path import CALLER, OTHER_CALLER, AccessPath, StateRoot
+from slither.analyses.access_path import (
+    CALLER,
+    OTHER_CALLER,
+    AccessPath,
+    RemoteRoot,
+    StateRoot,
+)
 from slither.analyses.reentrancy.effects import OUTER, EffectSummaries, Frame
 from slither.analyses.reentrancy.state import (
     Access,
@@ -235,7 +241,9 @@ class ContractReentrancy:
             reentrant = any(r.changes_state for r in reentries)
             if info.flags.limited_gas:
                 if reentrant:
-                    hazards.limited_gas_writes = set(after.writes)
+                    hazards.limited_gas_writes = {
+                        w for w in after.writes if not isinstance(w.path.root, RemoteRoot)
+                    }
                     hazards.events = set(after.events)
             else:
                 self._writes_after(hazards, after, reentries)
@@ -288,7 +296,9 @@ class ContractReentrancy:
         for write in after.writes:
             pre = [r for r in hazards.info.reads_before if r.path.may_alias(write.path)]
             if not pre:
-                hazards.benign_writes.add(write)
+                # Another contract's write the analyzed code never read is that contract's own
+                if not isinstance(write.path.root, RemoteRoot):
+                    hazards.benign_writes.add(write)
                 continue
             post = [w for w in after.writes if w.path.may_alias(write.path)]
             exploiting = [

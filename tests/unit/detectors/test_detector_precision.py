@@ -1,6 +1,9 @@
 """Regression tests for false positives and false negatives of detectors."""
 
+from slither.detectors.reentrancy.reentrancy_benign import ReentrancyBenign
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
+from slither.detectors.reentrancy.reentrancy_no_gas import ReentrancyNoGas
+from slither.detectors.reentrancy.reentrancy_read_before_write import ReentrancyReadBeforeWritten
 from slither.detectors.reentrancy.transaction_order_dependence import (
     TransactionOrderDependence,
 )
@@ -268,3 +271,37 @@ def test_tod_ignores_slot_written_before_the_transfer(slither_from_solidity_sour
         "Transaction order dependence in T.pay()",
         "Transaction order dependence in T.payOld()",
     ]
+
+
+REMOTE_WRITE = """
+pragma solidity 0.8.30;
+contract Vault {
+    mapping(address => uint) public bal;
+    function deposit() external payable { bal[msg.sender] += msg.value; }
+    function withdraw(uint a) external { bal[msg.sender] -= a; payable(msg.sender).transfer(a); }
+}
+contract User {
+    Vault immutable vault;
+    constructor(Vault v) { vault = v; }
+    function run() external {
+        vault.deposit{value: 1}();
+        vault.withdraw(1);
+    }
+    receive() external payable {}
+}
+"""
+
+
+def test_reentrancy_ignores_writes_in_the_called_contract(slither_from_solidity_source) -> None:
+    """`vault.withdraw` writes the vault's storage, not User's: User holds no stale state,
+    and the vault's own reentrancy is reported on the vault"""
+    with slither_from_solidity_source(REMOTE_WRITE, "0.8.30") as slither:
+        for detector in (
+            ReentrancyEth,
+            ReentrancyReadBeforeWritten,
+            ReentrancyBenign,
+            ReentrancyNoGas,
+        ):
+            slither.register_detector(detector)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert [d for d in descriptions if "User." in d] == []
