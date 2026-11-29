@@ -20,7 +20,9 @@ Definitions taken into account:
   the variable the reference points to, and of every state variable (or
   storage parameter) a storage pointer may alias at that point;
 - calls that may modify state variables, and the placeholder of a modifier
-  (PhiCallback, refined by fix_phi);
+  (PhiCallback, refined by fix_phi). A call never changes a constant, nor an
+  immutable outside a constructor (base constructors) or a modifier (which may
+  modify a constructor);
 - declarations without initial value, which reset a local to its zero value
   (version 0).
 
@@ -37,6 +39,7 @@ from collections.abc import Callable, Iterable, Iterator
 from slither.core.cfg.node import Node, NodeType
 from slither.core.dominators.utils import compute_dominance
 from slither.core.declarations.function import Function
+from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
@@ -230,10 +233,20 @@ class SSABuilder:
         self._store_aliases: dict[tuple[Node, int], frozenset[Family]] = {}
         self._live_in: dict[Node, set[Family]] = {}
         self._live_after_call: dict[tuple[Node, int], set[str]] = {}
+        self._call_defined = self._states_calls_may_define()
         self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
         # For each TRY node: the state versions before the try call, and its temporaries
         self._before_try: dict[Node, dict[str, StateIRVariable]] = {}
         self._try_temporaries: dict[Node, Temporaries] = {}
+
+    def _states_calls_may_define(self) -> set[str]:
+        function = self._function
+        immutables_may_change = function.is_constructor or isinstance(function, Modifier)
+        return {
+            name
+            for name, variable in self._all_state.items()
+            if not variable.is_constant and (immutables_may_change or not variable.is_immutable)
+        }
 
     def run(self) -> None:
         self._create_initial_versions()
@@ -497,7 +510,9 @@ class SSABuilder:
     def _record_live_after_calls(self, node: Node, live: set[Family]) -> None:
         for kind, family, position in reversed(self._events[node]):
             if kind == "call":
-                self._live_after_call[(node, position)] = {f for f in live if isinstance(f, str)}
+                self._live_after_call[(node, position)] = {
+                    f for f in live if isinstance(f, str) and f in self._call_defined
+                }
             elif kind in ("kill", "decl"):
                 live.discard(family)
             elif kind in ("use", "weak"):

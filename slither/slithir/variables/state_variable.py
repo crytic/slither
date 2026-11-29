@@ -18,6 +18,7 @@ class StateIRVariable(StateVariable, SlithIRVariable):
         self._initialized = state_variable.initialized
         self._visibility = state_variable.visibility
         self._is_constant = state_variable.is_constant
+        self._is_immutable = state_variable.is_immutable
 
         self._index = 0
 

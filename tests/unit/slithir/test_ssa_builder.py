@@ -99,3 +99,31 @@ def test_state_variable_merged_only_where_it_is_read(slither_from_solidity_sourc
         assert verify_function_ssa(f) == []
         params = [param.name for node in f.nodes for param in node.ssa_block_params]
         assert params == ["t"]
+
+
+def test_calls_do_not_version_constants_nor_immutables(slither_from_solidity_source) -> None:
+    """A call can change neither a constant nor, outside a constructor, an immutable"""
+    source = """
+    contract B {
+        uint immutable i;
+        constructor(uint v) { i = v; }
+    }
+    contract C is B {
+        uint constant K = 3;
+        uint immutable j;
+        uint s;
+        constructor() B(4) { j = i + 1; }
+        function g() internal { s += 1; }
+        function f() public returns (uint) {
+            g();
+            return K + i + j + s;
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        f = _function(slither, "f()")
+        assert verify_function_ssa(f) == []
+        callbacks = [ir for node in f.nodes for ir in node.irs_ssa if isinstance(ir, PhiCallback)]
+        assert [callback.lvalue.name for callback in callbacks] == ["s"]
+        constructor = _function(slither, "constructor()")
+        assert verify_function_ssa(constructor) == []
