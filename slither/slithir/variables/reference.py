@@ -47,8 +47,9 @@ class ReferenceVariable(Variable):
 
         from slither.slithir.utils.utils import is_valid_lvalue
 
+        # A function for a member of a function, as in `f.selector`
         assert is_valid_lvalue(points_to) or isinstance(
-            points_to, (SolidityVariable, Contract, Enum, TopLevelVariable)
+            points_to, (SolidityVariable, Contract, Enum, TopLevelVariable, Function)
         )
 
         self._points_to = points_to

@@ -18,6 +18,7 @@ from slither.solc_parsing.ast.fields import (
     get_common_type,
     get_dict,
     get_dicts,
+    get_external_references,
     get_documentation,
     get_exported_symbols,
     get_ints,
@@ -720,6 +721,7 @@ def _inline_assembly(raw: JsonDict) -> n.InlineAssembly:
         id=opt_int(raw, "id"),
         yul=None,
         operations=opt_str(_attributes(raw), "operations"),
+        external_references=get_external_references(_attributes(raw)),
     )
 
 
