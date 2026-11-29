@@ -3,6 +3,7 @@ Conversion of the JSON annotated AST emitted by ``vyper -f annotated_ast`` into 
 """
 
 from collections.abc import Callable
+from functools import partial
 
 from slither.vyper_parsing.ast.types import (
     AnnAssign,
@@ -201,34 +202,10 @@ def parse_directive(raw: JsonDict) -> ModuleDirective:
     )
 
 
-def parse_event_def(raw: JsonDict) -> EventDef:
-    return EventDef(
-        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
-    )
-
-
-def parse_error_def(raw: JsonDict) -> ErrorDef:
-    return ErrorDef(
-        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
-    )
-
-
-def parse_struct_def(raw: JsonDict) -> StructDef:
-    return StructDef(
-        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
-    )
-
-
 def parse_flag_def(raw: JsonDict) -> FlagDef:
     members = [str(item["value"]["id"]) for item in raw["body"] if item["ast_type"] == "Expr"]
     return FlagDef(
         name=str(raw["name"]), doc_string=_doc_string(raw), members=members, **_base(raw)
-    )
-
-
-def parse_interface_def(raw: JsonDict) -> InterfaceDef:
-    return InterfaceDef(
-        name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
     )
 
 
@@ -312,18 +289,6 @@ def parse_for(raw: JsonDict) -> For:
     return For(target=target, iter=parse(raw["iter"]), body=_body(raw), **_base(raw))
 
 
-def parse_break(raw: JsonDict) -> Break:
-    return Break(**_base(raw))
-
-
-def parse_continue(raw: JsonDict) -> Continue:
-    return Continue(**_base(raw))
-
-
-def parse_pass(raw: JsonDict) -> Pass:
-    return Pass(**_base(raw))
-
-
 def parse_assert(raw: JsonDict) -> Assert:
     return Assert(test=parse(raw["test"]), msg=_optional(raw, "msg"), **_base(raw))
 
@@ -372,14 +337,6 @@ def _parse_ext_call(raw: JsonDict, is_static: bool) -> ExtCall:
     if not isinstance(call, Call):
         raise ParsingError(f"Expected a call after extcall/staticcall at {raw['src']}")
     return ExtCall(call=call, is_static=is_static, **_base(raw))
-
-
-def parse_ext_call(raw: JsonDict) -> ExtCall:
-    return _parse_ext_call(raw, is_static=False)
-
-
-def parse_static_call(raw: JsonDict) -> ExtCall:
-    return _parse_ext_call(raw, is_static=True)
 
 
 def parse_subscript(raw: JsonDict) -> Subscript:
@@ -433,22 +390,6 @@ def parse_int(raw: JsonDict) -> Int:
     return Int(value=int(raw["value"]), **_base(raw))
 
 
-def parse_decimal(raw: JsonDict) -> Decimal:
-    return Decimal(value=str(raw["value"]), **_base(raw))
-
-
-def parse_hex(raw: JsonDict) -> Hex:
-    return Hex(value=str(raw["value"]), **_base(raw))
-
-
-def parse_str(raw: JsonDict) -> Str:
-    return Str(value=str(raw["value"]), **_base(raw))
-
-
-def parse_bytes(raw: JsonDict) -> Bytes:
-    return Bytes(value=str(raw["value"]), **_base(raw))
-
-
 def parse_name_constant(raw: JsonDict) -> NameConstant:
     return NameConstant(value=bool(raw["value"]), **_base(raw))
 
@@ -457,8 +398,27 @@ def parse_named_expr(raw: JsonDict) -> NamedExpr:
     return NamedExpr(target=parse(raw["target"]), value=parse(raw["value"]), **_base(raw))
 
 
-def parse_ellipsis(raw: JsonDict) -> EllipsisNode:
-    return EllipsisNode(**_base(raw))
+def _named_body(
+    cls: type[EventDef | ErrorDef | StructDef | InterfaceDef],
+) -> Callable[[JsonDict], ASTNode]:
+    """Parser of a named declaration with a body (event, error, struct, interface)."""
+
+    def parse_named(raw: JsonDict) -> ASTNode:
+        return cls(
+            name=str(raw["name"]), doc_string=_doc_string(raw), body=_body(raw), **_base(raw)
+        )
+
+    return parse_named
+
+
+def _leaf(cls: type[ASTNode]) -> Callable[[JsonDict], ASTNode]:
+    """Parser of a node without fields (break, continue, pass, ...)."""
+    return lambda raw: cls(**_base(raw))
+
+
+def _str_value(cls: type[Decimal | Hex | Str | Bytes]) -> Callable[[JsonDict], ASTNode]:
+    """Parser of a literal kept as its source string (decimal, hex, string, bytes)."""
+    return lambda raw: cls(value=str(raw["value"]), **_base(raw))
 
 
 def parse(raw: JsonDict) -> ASTNode:
@@ -475,11 +435,11 @@ PARSERS: dict[str, Callable[[JsonDict], ASTNode]] = {
     "InitializesDecl": parse_directive,
     "UsesDecl": parse_directive,
     "ExportsDecl": parse_directive,
-    "EventDef": parse_event_def,
-    "ErrorDef": parse_error_def,
-    "StructDef": parse_struct_def,
+    "EventDef": _named_body(EventDef),
+    "ErrorDef": _named_body(ErrorDef),
+    "StructDef": _named_body(StructDef),
     "FlagDef": parse_flag_def,
-    "InterfaceDef": parse_interface_def,
+    "InterfaceDef": _named_body(InterfaceDef),
     "VariableDecl": parse_variable_decl,
     "FunctionDef": parse_function_def,
     "arguments": parse_arguments,
@@ -492,17 +452,17 @@ PARSERS: dict[str, Callable[[JsonDict], ASTNode]] = {
     "Return": parse_return,
     "If": parse_if,
     "For": parse_for,
-    "Break": parse_break,
-    "Continue": parse_continue,
-    "Pass": parse_pass,
+    "Break": _leaf(Break),
+    "Continue": _leaf(Continue),
+    "Pass": _leaf(Pass),
     "Assert": parse_assert,
     "Raise": parse_raise,
     "Name": parse_name,
     "Attribute": parse_attribute,
     "keyword": parse_keyword,
     "Call": parse_call,
-    "ExtCall": parse_ext_call,
-    "StaticCall": parse_static_call,
+    "ExtCall": partial(_parse_ext_call, is_static=False),
+    "StaticCall": partial(_parse_ext_call, is_static=True),
     "Subscript": parse_subscript,
     "Tuple": parse_tuple,
     "List": parse_list,
@@ -512,12 +472,12 @@ PARSERS: dict[str, Callable[[JsonDict], ASTNode]] = {
     "UnaryOp": parse_unary_op,
     "IfExp": parse_if_exp,
     "Int": parse_int,
-    "Decimal": parse_decimal,
-    "Hex": parse_hex,
-    "Str": parse_str,
-    "Bytes": parse_bytes,
-    "HexBytes": parse_bytes,
+    "Decimal": _str_value(Decimal),
+    "Hex": _str_value(Hex),
+    "Str": _str_value(Str),
+    "Bytes": _str_value(Bytes),
+    "HexBytes": _str_value(Bytes),
     "NameConstant": parse_name_constant,
-    "Ellipsis": parse_ellipsis,
+    "Ellipsis": _leaf(EllipsisNode),
     "NamedExpr": parse_named_expr,
 }

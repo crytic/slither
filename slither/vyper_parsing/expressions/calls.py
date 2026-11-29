@@ -208,15 +208,6 @@ def parse_external_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
     return expression
 
 
-def _is_true(node: ASTNode | None) -> bool:
-    """The value of a boolean keyword argument, which Vyper requires to be a literal."""
-    if node is None:
-        return False
-    if isinstance(node, NameConstant):
-        return bool(node.value)
-    raise ParsingError(f"Unsupported value of a boolean keyword at {node.src}")
-
-
 def _member_call(node: Call, ctx: ExpressionContext) -> Expression:
     """``array.append(x)`` and ``array.pop()``."""
     func = node.func
