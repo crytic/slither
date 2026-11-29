@@ -1549,12 +1549,47 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     return ret
 
 
+def _same_declaration(param_type: Type, receiver_type: Type) -> bool:
+    """True if both types refer to the very same declaration.
+
+    Type equality compares names, so two structs, enums or user defined value
+    types with the same name in different files compare equal. That is not
+    enough to pick the right library when several are attached to such names.
+    """
+    if isinstance(param_type, UserDefinedType) and isinstance(receiver_type, UserDefinedType):
+        return param_type.type is receiver_type.type
+    if isinstance(param_type, TypeAlias) and isinstance(receiver_type, TypeAlias):
+        return param_type is receiver_type
+    return False
+
+
+def _attached_to_exact_type(destination, function_name: str, t) -> bool:
+    """Does the using-for destination define `function_name` for the exact type `t`?"""
+    if isinstance(destination, Function):
+        functions = [destination]
+    elif isinstance(destination, UserDefinedType) and isinstance(destination.type, Contract):
+        functions = destination.type.functions
+    else:
+        return False
+    return any(
+        f.name == function_name and f.parameters and _same_declaration(f.parameters[0].type, t)
+        for f in functions
+    )
+
+
 def look_for_library_or_top_level(
     ir: HighLevelCall,
     using_for,
     t: UserDefinedType | ElementaryType | str | TypeAliasTopLevel,
 ) -> LibraryCall | InternalCall | None:
-    for destination in using_for[t]:
+    # Libraries attached to a same-named type declared in another file (e.g. two
+    # copies of a project in one compilation) are merged under the same using-for
+    # key. Try the destinations declared for this exact type first; the sort is
+    # stable, so the order is unchanged when names are unique.
+    destinations = sorted(
+        using_for[t], key=lambda d: not _attached_to_exact_type(d, ir.function_name, t)
+    )
+    for destination in destinations:
         if isinstance(destination, FunctionTopLevel) and destination.name == ir.function_name:
             arguments = [ir.destination] + ir.arguments
             if (
