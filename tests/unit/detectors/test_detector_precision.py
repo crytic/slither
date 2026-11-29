@@ -609,3 +609,21 @@ def test_dead_code_keeps_vyper_module_functions(tmp_path: Path) -> None:
     main.write_text(IMPORTING_CONTRACT)
     descriptions = _descriptions(Slither(str(main)), DeadCode)
     assert [d.split("(")[0] for d in descriptions] == ["main.unused"]
+
+
+ECRECOVER_VYPER = """
+@external
+def check(h: bytes32, v: uint256, r: uint256, s: uint256) -> address:
+    signer: address = ecrecover(h, v, r, s)
+    assert signer != empty(address), "invalid signature"
+    return signer
+"""
+
+
+def test_ecrecover_vyper_empty_address_is_a_zero_check(tmp_path: Path) -> None:
+    """`empty(address)` is the zero address: comparing the signer with it is a zero check."""
+    if shutil.which("vyper") is None:
+        pytest.skip("vyper is not installed")
+    target = tmp_path / "signer.vy"
+    target.write_text(ECRECOVER_VYPER)
+    assert _descriptions(Slither(str(target)), Ecrecover) == []

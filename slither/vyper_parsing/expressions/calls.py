@@ -292,7 +292,15 @@ def _builtin_convert(node: Call, ctx: ExpressionContext) -> Expression:
 
 
 def _builtin_empty(node: Call, ctx: ExpressionContext) -> Expression:
+    """``empty(T)``: the zero value of T, a literal for integers, addresses and booleans."""
     target = _type_argument(node, 0, ctx)
+    if isinstance(target, ElementaryType):
+        if target.name == "bool":
+            return Literal("false", target)
+        if target.name == "address":
+            return Literal("0x0000000000000000000000000000000000000000", target)
+        if target.name in MinValues:
+            return Literal("0", target)
     return CallExpression(builtin("empty()", [target]), [], str(target))
 
 
