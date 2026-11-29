@@ -28,6 +28,14 @@ Vyper source --vyper >= 0.4--> annotated AST + storage layout --------------+
   converts both JSON flavors (compact, solc >= 0.4.12, and legacy, solc < 0.8) into one set of
   dataclasses (`slither/solc_parsing/ast/nodes.py`). The parser builds the core model from these
   dataclasses only and never reads raw JSON, so it doesn't need to know which flavor solc emitted.
+  Names are resolved once, before any declaration is analyzed (`slither/solc_parsing/resolution`):
+  a scope graph of the source units (import edges, contract scopes over solc's linearization,
+  function and block scopes) binds every identifier, type name and module member to the AST id
+  of its declaration, keeping solc's `referencedDeclaration` and computing it where legacy ASTs
+  of solc < 0.4.12 omit it. The parser then maps ids to core objects; virtual dispatch and
+  `super` are a separate rebinding in the contract an inherited body is analyzed in. The tests
+  under `tests/unit/solc_parsing/resolution` use solc as the oracle, on tests of solc's own suite
+  and on the ASTs of the parsing tests for every solc version.
 - **Vyper** (`slither/vyper_parsing`). Requires Vyper >= 0.4.0. The frontend reads the
   compiler's annotated (typed) AST of the target and of every module it imports, plus the storage
   layout the compiler reports (`vyper -f layout`). Each module and interface becomes a
