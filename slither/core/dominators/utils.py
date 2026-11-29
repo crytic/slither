@@ -46,13 +46,14 @@ def reverse_postorder(roots: Sequence[N], successors: Callable[[N], Iterable[N]]
         stack = [(root, iter(successors(root)))]
         while stack:
             node, sons = stack[-1]
-            son = next((s for s in sons if s not in visited), None)
-            if son is None:
+            for son in sons:
+                if son not in visited:
+                    visited.add(son)
+                    stack.append((son, iter(successors(son))))
+                    break
+            else:
                 postorder.append(node)
                 stack.pop()
-            else:
-                visited.add(son)
-                stack.append((son, iter(successors(son))))
     postorder.reverse()
     return postorder
 
@@ -103,11 +104,17 @@ def compute_dominance(roots: Sequence[N], successors: Callable[[N], Iterable[N]]
     Repeated edges count once. A node is a join if it has two distinct predecessors, or is a
     root with a predecessor (the virtual root is the other one).
     """
-    order = reverse_postorder(roots, successors)
+    distinct: dict[N, list[N]] = {}
+
+    def distinct_successors(node: N) -> list[N]:
+        distinct[node] = list(dict.fromkeys(successors(node)))
+        return distinct[node]
+
+    order = reverse_postorder(roots, distinct_successors)
     number = {node: i for i, node in enumerate(order)}
     preds: list[list[int]] = [[] for _ in order]
     for i, node in enumerate(order):
-        for son in dict.fromkeys(successors(node)):
+        for son in distinct[node]:
             preds[number[son]].append(i)
     root_set = set(roots)
     idom = _immediate_dominators(preds, [node in root_set for node in order])
