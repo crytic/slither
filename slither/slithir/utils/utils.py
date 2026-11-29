@@ -49,28 +49,8 @@ CallArgumentValue = Variable | SolidityVariable | Function | Contract | Enum | S
 
 
 def is_valid_rvalue(v: object) -> bool:
-    return isinstance(
-        v,
-        (
-            StateVariable,
-            LocalVariable,
-            TopLevelVariable,
-            TemporaryVariable,
-            Constant,
-            SolidityVariable,
-            ReferenceVariable,
-        ),
-    )
+    return isinstance(v, RVALUE)
 
 
 def is_valid_lvalue(v: object) -> bool:
-    return isinstance(
-        v,
-        (
-            StateVariable,
-            LocalVariable,
-            TemporaryVariable,
-            ReferenceVariable,
-            TupleVariable,
-        ),
-    )
+    return isinstance(v, LVALUE)

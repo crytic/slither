@@ -1,10 +1,11 @@
 import abc
+from collections.abc import Iterator
 import logging
 from pathlib import Path
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.formatters.utils.patches import apply_patch, create_diff
-from slither.tools.mutator.utils.patch import MutationResult
+from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
 from slither.tools.mutator.utils.testing_generated_mutant import test_patch
 from slither.core.declarations import Contract, Function
 from slither.utils.colors import red
@@ -97,6 +98,25 @@ class AbstractMutator(metaclass=abc.ABCMeta):
             return func_selector in self.target_selectors
         except Exception:  # pylint: disable=broad-except
             return False
+
+    def _mutable_nodes(self) -> Iterator[Node]:
+        """The nodes of the contract's functions and modifiers that may be mutated"""
+        for function in self.contract.functions_and_modifiers_declared:
+            if self.should_mutate_function(function):
+                yield from (node for node in function.nodes if self.should_mutate_node(node))
+
+    def _replace_node(self, result: MutationResult, node: Node, new_str: str) -> None:
+        """Add a patch replacing the source of node with new_str"""
+        source = source_of(node)
+        create_patch_with_line(
+            result,
+            self.in_file,
+            source.start,
+            source.start + source.length,
+            source.content,
+            new_str,
+            source.lines[0],
+        )
 
     @abc.abstractmethod
     def _mutate(self) -> MutationResult:

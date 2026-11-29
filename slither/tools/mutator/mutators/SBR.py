@@ -1,9 +1,8 @@
 import re
 from slither.core.cfg.node import NodeType
-from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
+from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
 from slither.utils.source_mapping import source_of
-from slither.core.variables.variable import Variable
 
 solidity_rules = [
     "abi\\.encode\\( ==> abi.encodePacked(",
@@ -50,58 +49,22 @@ class SBR(AbstractMutator):
 
     def _mutate(self) -> MutationResult:
         result: MutationResult = {}
-        variable: Variable
-
-        for function in self.contract.functions_and_modifiers_declared:
-            if not self.should_mutate_function(function):
-                continue
-            for node in function.nodes:
-                if not self.should_mutate_node(node):
-                    continue
-                if node.type not in (
-                    NodeType.ENTRYPOINT,
-                    NodeType.ENDIF,
-                    NodeType.ENDLOOP,
-                ):
-                    # Get the string
-                    start = source_of(node).start
-                    stop = start + source_of(node).length
-                    old_str = source_of(node).content
-                    line_no = source_of(node).lines
-                    for value in solidity_rules:
-                        left_value = value.split(" ==> ", maxsplit=1)[0]
-                        right_value = value.split(" ==> ")[1]
-                        if re.search(re.compile(left_value), old_str) is not None:
-                            new_str = re.sub(re.compile(left_value), right_value, old_str)
-                            create_patch_with_line(
-                                result,
-                                self.in_file,
-                                start,
-                                stop,
-                                old_str,
-                                new_str,
-                                line_no[0],
-                            )
-
-        for variable in self.contract.state_variables_declared:
-            node = variable.node_initialization
-            if node:
-                start = source_of(node).start
-                stop = start + source_of(node).length
-                old_str = source_of(node).content
-                line_no = source_of(node).lines
-                for value in solidity_rules:
-                    left_value = value.split(" ==> ", maxsplit=1)[0]
-                    right_value = value.split(" ==> ")[1]
-                    if re.search(re.compile(left_value), old_str) is not None:
-                        new_str = re.sub(re.compile(left_value), right_value, old_str)
-                        create_patch_with_line(
-                            result,
-                            self.in_file,
-                            start,
-                            stop,
-                            old_str,
-                            new_str,
-                            line_no[0],
-                        )
+        nodes = [
+            node
+            for node in self._mutable_nodes()
+            if node.type not in (NodeType.ENTRYPOINT, NodeType.ENDIF, NodeType.ENDLOOP)
+        ]
+        nodes += [
+            variable.node_initialization
+            for variable in self.contract.state_variables_declared
+            if variable.node_initialization
+        ]
+        for node in nodes:
+            old_str = source_of(node).content
+            for value in solidity_rules:
+                left_value = value.split(" ==> ", maxsplit=1)[0]
+                right_value = value.split(" ==> ")[1]
+                if re.search(re.compile(left_value), old_str) is not None:
+                    new_str = re.sub(re.compile(left_value), right_value, old_str)
+                    self._replace_node(result, node, new_str)
         return result

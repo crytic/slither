@@ -26,10 +26,6 @@ def _get_pattern_func(func):
     return pattern % func_name
 
 
-def _get_port_id(var, contract):
-    return f"{var.name}{contract.name}"
-
-
 class PrinterInheritanceGraph(AbstractPrinter):
     ARGUMENT = "inheritance-graph"
     HELP = "Export the inheritance graph of each contract to a dot file"

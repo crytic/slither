@@ -20,7 +20,6 @@ from slither.solc_parsing.ast.fields import (
     get_exported_symbols,
     get_int,
     get_ints,
-    get_list,
     get_optional_dicts,
     get_str,
     get_strs,

@@ -13,7 +13,6 @@ from slither.core.declarations.function import (
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.expressions import Identifier
-from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
@@ -28,7 +27,6 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.core.expressions.tuple_expression import TupleExpression
 from slither.visitors.expression.export_values import ExportValues
 
 if TYPE_CHECKING:

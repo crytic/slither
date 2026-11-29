@@ -235,14 +235,6 @@ class ContractSolc(CallerContextExpression):
     def modifiers_parser(self) -> list["ModifierSolc"]:
         return self._modifiers_parser
 
-    @property
-    def structures_not_parsed(self) -> list[n.StructDefinition]:
-        return self._structuresNotParsed
-
-    @property
-    def enums_not_parsed(self) -> list[n.EnumDefinition]:
-        return self._enumsNotParsed
-
     ###################################################################################
     ###################################################################################
     # region AST

@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
+from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -40,10 +41,6 @@ from slither.solc_parsing.yul.evm_functions import (
     unary_ops,
     binary_ops,
 )
-from slither.visitors.expression.call_classification import classify_calls
-from slither.visitors.expression.find_calls import FindCalls
-from slither.visitors.expression.read_var import ReadVar
-from slither.visitors.expression.write_var import WriteVar
 
 
 EXTERNAL_YUL_FUNCTIONS = {"call", "callcode", "delegatecall", "staticcall"}
@@ -82,7 +79,7 @@ class YulNode:
             # Update the expression to be an assignement to the variable
             expression = self._assignment_to_variable(variable_declaration, expression)
             self._node.add_expression(expression, bypass_verif_empty=True)
-        self._analyze_expression_uses(expression)
+        analyze_node_expression(self._node, _is_external_yul_identifier)
 
     def _add_expression(self) -> None:
         """Give the node the initial value of its variable, or its parsed expression"""
@@ -108,22 +105,6 @@ class YulNode:
         if value.source_mapping is not None:
             assignment.set_offset(value.source_mapping, self._node.compilation_unit)
         return assignment
-
-    def _analyze_expression_uses(self, expression: Expression) -> None:
-        read_var = ReadVar(expression)
-        self._node.variables_read_as_expression = read_var.result()
-
-        write_var = WriteVar(expression)
-        self._node.variables_written_as_expression = write_var.result()
-
-        find_call = FindCalls(expression)
-        self._node.calls_as_expression = find_call.result()
-        internal, external = classify_calls(
-            self._node.calls_as_expression,
-            is_external_identifier=_is_external_yul_identifier,
-        )
-        self._node.internal_calls_as_expressions = internal
-        self._node.external_calls_as_expressions = external
 
 
 def link_underlying_nodes(node1: YulNode, node2: YulNode) -> None:
