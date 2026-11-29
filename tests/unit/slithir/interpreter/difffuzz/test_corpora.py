@@ -17,6 +17,8 @@ from slither.slithir.interpreter.difffuzz.corpora import (
     RunOptions,
     cache_directory,
     run_corpus,
+    semantic_files,
+    vyper_snippets,
 )
 from slither.slithir.interpreter.difffuzz.semantic import (
     CRASH,
@@ -30,6 +32,19 @@ pytest.importorskip("pyrevm")
 
 SEMANTIC = Path(__file__).resolve().parent.parent / "test_data" / "semantic"
 SELECTED = [name for name in os.environ.get("SLITHIR_CORPORA", "").split(",") if name]
+
+
+def test_corpus_cases(tmp_path: Path) -> None:
+    (tmp_path / "_support").mkdir()
+    (tmp_path / "_support" / "lib.sol").write_text("contract L {}")
+    (tmp_path / "a.sol").write_text("contract A {}\n// ----\n// f() ->\n")
+    assert semantic_files(tmp_path) == [tmp_path / "a.sol"]
+    (tmp_path / "test_x.py").write_text(
+        'code = """\n@external\ndef f() -> uint256:\n    return 1\n"""\n'
+        'templated = f"""\n@external\ndef g() -> {1}:\n    pass\n"""\n'
+        'other = "not a contract"\n'
+    )
+    assert [case for case, _ in vyper_snippets(tmp_path)] == ["test_x:1"]
 
 
 @pytest.mark.parametrize("path", sorted(SEMANTIC.glob("*.sol")), ids=lambda path: path.stem)

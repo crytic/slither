@@ -13,6 +13,7 @@ import ast
 import multiprocessing
 import os
 import random
+import shutil
 import subprocess
 import tempfile
 import time
@@ -104,7 +105,12 @@ def cache_directory() -> Path:
 
 
 def _git(directory: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
+    process = subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True)
+    if process.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(args)} failed in {directory}: {process.stderr.strip()} "
+            f"(a private repository needs git credentials; or place the corpus in {CACHE_ENV})"
+        )
 
 
 def fetch(repo: PinnedRepo, cache: Path) -> Path:
@@ -114,7 +120,9 @@ def fetch(repo: PinnedRepo, cache: Path) -> Path:
     corpus = checkout / repo.subdir
     if corpus.is_dir():
         return corpus
-    checkout.mkdir(parents=True, exist_ok=True)
+    # What an interrupted fetch left
+    shutil.rmtree(checkout, ignore_errors=True)
+    checkout.mkdir(parents=True)
     _git(checkout, "init", "-q")
     _git(checkout, "remote", "add", "origin", repo.url)
     _git(checkout, "sparse-checkout", "set", repo.subdir)
@@ -148,8 +156,17 @@ def vyper_snippets(root: Path) -> Iterator[tuple[str, str]]:
     for path in sorted(root.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         relative = path.relative_to(root).with_suffix("").as_posix()
+        # The literal parts of an f-string are constants too, but not whole contracts
+        templated = {
+            id(part)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.JoinedStr)
+            for part in node.values
+        }
         for node in ast.walk(tree):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if id(node) in templated:
                 continue
             if _is_contract(node.value) and "{" not in node.value:
                 yield f"{relative}:{node.lineno}", node.value
