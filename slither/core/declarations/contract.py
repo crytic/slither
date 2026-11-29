@@ -682,6 +682,7 @@ class Contract(SourceMapping):
         :return:
         """
         self._functions = functions
+        self._available_functions_as_dict = None
 
     @property
     def functions_inherited(self) -> list["FunctionContract"]:

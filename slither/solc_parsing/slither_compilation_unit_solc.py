@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from typing import Any
+from collections.abc import Callable
 from pathlib import Path
 
 from slither.analyses.data_dependency.data_dependency import compute_dependency
@@ -31,6 +32,9 @@ from slither.solc_parsing.declarations.event_top_level import EventTopLevelSolc
 from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
 from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
+from slither.solc_parsing.resolution.binding import DeclarationTable
+from slither.solc_parsing.resolution.resolver import Resolver
+from slither.solc_parsing.resolution.scope_graph import ScopeGraph
 from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
 logging.basicConfig()
@@ -42,35 +46,32 @@ class InheritanceResolutionError(SlitherException):
     pass
 
 
-def _handle_import_aliases(
-    symbol_aliases: list[n.SymbolAlias], import_directive: Import, scope: FileScope
-) -> None:
-    """
-    Handle the parsing of import aliases
+def _add_to_file_scope(scope: FileScope, name: str, declaration: object) -> None:
+    match declaration:
+        case Contract():
+            scope.contracts[name] = declaration
+        case FunctionTopLevel():
+            scope.functions.add(declaration)
+        case Import():
+            scope.imports.add(declaration)
+        case TopLevelVariable():
+            scope.variables[name] = declaration
+        case EventTopLevel():
+            scope.events.add(declaration)
+        case StructureTopLevel():
+            scope.structures[name] = declaration
+        case TypeAliasTopLevel():
+            scope.type_aliases[name] = declaration
+        case EnumTopLevel():
+            scope.enums[name] = declaration
+        case CustomErrorTopLevel():
+            scope.custom_errors.add(declaration)
 
-    Args:
-        symbol_aliases: imported symbols
-        import_directive (Import): current import directive
-        scope (FileScope): current file scape
 
-    Returns:
-
-    """
-    for symbol_alias in symbol_aliases:
-        if symbol_alias.local is None:
-            # The symbol is imported under its own name
-            continue
-        if symbol_alias.foreign is not None:
-            import_directive.renaming[symbol_alias.local] = symbol_alias.foreign
-            # Assuming that two imports cannot collide in renaming
-            scope.renaming[symbol_alias.local] = symbol_alias.foreign
-        else:
-            # This path should only be hit for the malformed AST of solc 0.5.12 where
-            # the foreign identifier cannot be found but is required to resolve the alias.
-            # see https://github.com/crytic/slither/issues/1319
-            raise SlitherException(
-                "Cannot resolve local alias for import directive due to malformed AST. Please upgrade to solc 0.6.0 or higher."
-            )
+def _describe_contracts(contracts: list[ContractSolc]) -> list[str]:
+    return [
+        f"{c.underlying_contract.name} ({c.underlying_contract.source_mapping})" for c in contracts
+    ]
 
 
 class SlitherCompilationUnitSolc(CallerContextExpression):
@@ -83,13 +84,11 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         # For top level functions, there should only be one `Function` since they can't be virtual and therefore can't be overridden.
         # Keyed by AST id, None for a function whose AST has no id
         self._functions_by_id: dict[int | None, list[Function]] = defaultdict(list)
-        self.imports_by_id: dict[int, Import] = {}
-        self.top_level_events_by_id: dict[int, EventTopLevel] = {}
-        self.top_level_errors_by_id: dict[int, CustomErrorTopLevel] = {}
-        self.top_level_structures_by_id: dict[int, StructureTopLevel] = {}
-        self.top_level_variables_by_id: dict[int, TopLevelVariable] = {}
-        self.top_level_type_aliases_by_id: dict[int, TypeAliasTopLevel] = {}
-        self.top_level_enums_by_id: dict[int, EnumTopLevel] = {}
+        self._declarations = DeclarationTable()
+        self._scope_graph = ScopeGraph()
+        # Typed AST and file scope of each source unit, by absolute path
+        self._source_units: dict[str, n.SourceUnit] = {}
+        self._file_scopes: dict[str, FileScope] = {}
 
         self._parsed = False
         self._analyzed = False
@@ -133,6 +132,10 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     @property
     def functions_by_id(self) -> dict[int | None, list[Function]]:
         return self._functions_by_id
+
+    @property
+    def declarations(self) -> DeclarationTable:
+        return self._declarations
 
     ###################################################################################
     ###################################################################################
@@ -186,8 +189,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         enum.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.enums_top_level.append(enum)
         scope.enums[name] = enum
-        if top_level_data.id is not None:
-            self.top_level_enums_by_id[top_level_data.id] = enum
+        self._declarations.register(top_level_data.id, enum)
 
     def parse_top_level_items(self, data_loaded: dict[str, Any], filename: str) -> None:
         if not data_loaded:
@@ -216,10 +218,10 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._parse_source_unit(source_unit, filename)
 
         scope = self.compilation_unit.get_scope(filename)
-        # Exported symbols includes a reference ID to all top-level definitions the file exports,
-        # including def's brought in by imports (even transitively) and def's local to the file.
-        for refId in source_unit.exported_symbols.values():
-            scope.exported_symbols |= set(refId)
+        path = source_unit.absolute_path or filename
+        self._scope_graph.add_source_unit(path, source_unit)
+        self._source_units[path] = source_unit
+        self._file_scopes[path] = scope
 
         for top_level_data in source_unit.nodes:
             self._parse_top_level_item(top_level_data, scope)
@@ -276,6 +278,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         contract_parser = ContractSolc(self, contract, top_level_data)
         scope.contracts[contract.name] = contract
         contract.set_offset(top_level_data.src, self._compilation_unit)
+        self._declarations.register(top_level_data.id, contract)
 
         self._underlying_contract_to_parser[contract] = contract_parser
 
@@ -291,14 +294,11 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     def _parse_import(self, top_level_data: n.ImportDirective, scope: FileScope) -> None:
         import_directive = Import(Path(top_level_data.absolute_path), scope)
         scope.imports.add(import_directive)
-        # TODO investigate unitAlias in version < 0.7 and legacy ast
         if top_level_data.unit_alias is not None:
             import_directive.alias = top_level_data.unit_alias
-        _handle_import_aliases(top_level_data.symbol_aliases, import_directive, scope)
         import_directive.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.import_directives.append(import_directive)
-        if top_level_data.id is not None:
-            self.imports_by_id[top_level_data.id] = import_directive
+        self._declarations.register(top_level_data.id, import_directive)
 
         get_imported_scope = self.compilation_unit.get_scope(import_directive.filename)
         scope.accessible_scopes.append(get_imported_scope)
@@ -311,8 +311,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         self._compilation_unit.structures_top_level.append(st)
         self._structures_top_level_parser.append(st_parser)
-        if top_level_data.id is not None:
-            self.top_level_structures_by_id[top_level_data.id] = st
+        self._declarations.register(top_level_data.id, st)
 
     def _parse_variable(self, top_level_data: n.VariableDeclaration, scope: FileScope) -> None:
         var = TopLevelVariable(scope)
@@ -324,8 +323,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         if var.name is None:
             raise ParsingError(f"Top level variable without a name at {top_level_data.src}")
         scope.variables[var.name] = var
-        if top_level_data.id is not None:
-            self.top_level_variables_by_id[top_level_data.id] = var
+        self._declarations.register(top_level_data.id, var)
 
     def _parse_function(self, top_level_data: n.FunctionDefinition, scope: FileScope) -> None:
         func = FunctionTopLevel(self._compilation_unit, scope)
@@ -336,6 +334,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._compilation_unit.functions_top_level.append(func)
         self._functions_top_level_parser.append(func_parser)
         self.add_function_or_modifier_parser(func_parser)
+        self._declarations.register(top_level_data.id, func)
 
     def _parse_custom_error(self, top_level_data: n.ErrorDefinition, scope: FileScope) -> None:
         custom_error = CustomErrorTopLevel(self._compilation_unit, scope)
@@ -345,8 +344,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         scope.custom_errors.add(custom_error)
         self._compilation_unit.custom_errors.append(custom_error)
         self._custom_error_parser.append(custom_error_parser)
-        if top_level_data.id is not None:
-            self.top_level_errors_by_id[top_level_data.id] = custom_error
+        self._declarations.register(top_level_data.id, custom_error)
 
     def _parse_type_alias(
         self, top_level_data: n.UserDefinedValueTypeDefinition, scope: FileScope
@@ -358,8 +356,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         type_alias.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.type_aliases[alias] = type_alias
         scope.type_aliases[alias] = type_alias
-        if top_level_data.id is not None:
-            self.top_level_type_aliases_by_id[top_level_data.id] = type_alias
+        self._declarations.register(top_level_data.id, type_alias)
 
     def _parse_event(self, top_level_data: n.EventDefinition, scope: FileScope) -> None:
         event = EventTopLevel(scope)
@@ -369,8 +366,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._events_top_level_parser.append(event_parser)
         scope.events.add(event)
         self._compilation_unit.events_top_level.append(event)
-        if top_level_data.id is not None:
-            self.top_level_events_by_id[top_level_data.id] = event
+        self._declarations.register(top_level_data.id, event)
 
     def _parse_source_unit(self, data: n.SourceUnit, filename: str) -> None:
         # match any char for filename
@@ -404,6 +400,36 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
             if os.path.isfile(lib_name) and name not in self._compilation_unit.core.source_code:
                 self._compilation_unit.core.add_source_code(lib_name)
 
+    def resolve_names(self) -> None:
+        """
+        Bind every name of the source units to its declaration, see
+        slither.solc_parsing.resolution. Run once all the source units are parsed.
+        """
+        resolver = Resolver(self._scope_graph, self._is_block_scoped())
+        unknown = resolver.resolve(self._source_units)
+        if unknown:
+            message = "Unresolved references:\n" + "\n".join(unknown)
+            if self._compilation_unit.core.disallow_partial:
+                raise ParsingError(message)
+            logger.error(message)
+        for path, scope in self._file_scopes.items():
+            self._add_visible_declarations(path, scope)
+
+    def _is_block_scoped(self) -> bool:
+        """Local variables are scoped by block since solc 0.5.0, by function before"""
+        version = self._compilation_unit.compiler_version.version
+        if version is None or version == "":
+            return True
+        major, minor = (int(part) for part in version.split(".")[:2])
+        return (major, minor) >= (0, 5)
+
+    def _add_visible_declarations(self, path: str, scope: FileScope) -> None:
+        """Fill scope with the top level declarations visible in it, under their local name"""
+        graph = self._scope_graph
+        for name in graph.top_level_names(path):
+            for declaration in graph.lookup_top_level(path, name):
+                _add_to_file_scope(scope, name, self._declarations.get(declaration.id))
+
     # endregion
     ###################################################################################
     ###################################################################################
@@ -427,126 +453,99 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         if self._parsed:
             raise Exception("Contract analysis can be run only once!")
 
-        def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: int) -> Contract:
-            contract_name = contract_parser.remapping[want]
-            target = None
-            # For contracts that are imported and aliased e.g. 'import {A as B} from "./C.sol"',
-            # we look through the imports's (`Import`) renaming to find the original contract name
-            # and then look up the original contract in the import path's scope (`FileScope`).
-            for import_ in contract_parser.underlying_contract.file_scope.imports:
-                if contract_name in import_.renaming:
-                    target = self.compilation_unit.get_scope(
-                        import_.filename
-                    ).get_contract_from_name(import_.renaming[contract_name])
-
-            # Fallback to the current file scope if the contract is not found in the import path's scope.
-            # It is assumed that it isn't possible to defined a contract with the same name as "aliased" names.
-            if target is None:
-                target = contract_parser.underlying_contract.file_scope.get_contract_from_name(
-                    contract_name
-                )
-
-            assert target, f"Contract {contract_name} not found"
-            if target == contract_parser.underlying_contract:
-                raise InheritanceResolutionError(
-                    "Could not resolve contract inheritance. This is likely caused by an import renaming that collides with existing names (see https://github.com/crytic/slither/issues/1758)."
-                    f"\n Try changing `contract {target}` ({target.source_mapping}) to a unique name as a workaround."
-                    "\n Please share the source code that caused this error here: https://github.com/crytic/slither/issues/"
-                )
-            return target
-
-        # Update of the inheritance
         for contract_parser in self._underlying_contract_to_parser.values():
-            ancestors = []
-            fathers = []
-            father_constructors = []
-            missing_inheritance = None
+            self._resolve_inheritance(contract_parser)
 
-            # Resolve linearized base contracts.
-            # Remove the first elem in linearizedBaseContracts as it is the contract itself.
-            for i in contract_parser.linearized_base_contracts[1:]:
-                if i in contract_parser.remapping:
-                    target = resolve_remapping_and_renaming(contract_parser, i)
-                    ancestors.append(target)
-                elif i in self._contracts_by_id:
-                    ancestors.append(self._contracts_by_id[i])
-                else:
-                    missing_inheritance = i
-
-            # Resolve immediate base contracts and attach references.
-            for i, src in contract_parser.baseContracts:
-                if i in contract_parser.remapping:
-                    target = resolve_remapping_and_renaming(contract_parser, i)
-                    fathers.append(target)
-                    target.add_reference_from_raw_source(src, self.compilation_unit)
-                elif i in self._contracts_by_id:
-                    target = self._contracts_by_id[i]
-                    fathers.append(target)
-                    target.add_reference_from_raw_source(src, self.compilation_unit)
-                else:
-                    missing_inheritance = i
-
-            # Resolve immediate base constructor calls.
-            for i in contract_parser.baseConstructorContractsCalled:
-                if i in contract_parser.remapping:
-                    target = resolve_remapping_and_renaming(contract_parser, i)
-                    father_constructors.append(target)
-                elif i in self._contracts_by_id:
-                    father_constructors.append(self._contracts_by_id[i])
-                else:
-                    missing_inheritance = i
-
-            contract_parser.underlying_contract.set_inheritance(
-                ancestors, fathers, father_constructors
-            )
-
-            if missing_inheritance is not None:
-                self._compilation_unit.contracts_with_missing_inheritance.add(
-                    contract_parser.underlying_contract
-                )
-                txt = f"Missing inheritance {contract_parser.underlying_contract} ({contract_parser.compilation_unit.crytic_compile_compilation_unit.unique_id})\n"
-                txt += f"Missing inheritance ID: {missing_inheritance}\n"
-                if contract_parser.underlying_contract.inheritance:
-                    txt += "Inheritance found:\n"
-                    for contract_inherited in contract_parser.underlying_contract.inheritance:
-                        txt += f"\t - {contract_inherited} (ID {contract_inherited.id})\n"
-                contract_parser.log_incorrect_parsing(txt)
-
-                contract_parser.set_is_analyzed(True)
-                contract_parser.delete_content()
-
-        contracts_to_be_analyzed = list(self._underlying_contract_to_parser.values())
+        contracts = list(self._underlying_contract_to_parser.values())
+        libraries = [c for c in contracts if c.underlying_contract.contract_kind == "library"]
+        others = [c for c in contracts if c.underlying_contract.contract_kind != "library"]
 
         # Any contract can refer another contract enum without need for inheritance
-        self._analyze_all_enums(contracts_to_be_analyzed)
+        self._in_inheritance_order(contracts, ContractSolc.analyze_enums)
+        # Structures, variables, modifiers and functions; then a contract can refer in its
+        # variables to a structure or an event of any contract (without inheritance link)
+        self._in_inheritance_order(libraries + others, self._parse_struct_var_modifiers_functions)
+        self._analyze_top_level_variables()
+        self._analyze_top_level_structures()
+        self._analyze_top_level_events()
+        self._in_inheritance_order(libraries + others, self._analyze_struct_events)
+        # Then state variables, functions and modifiers
+        self._in_inheritance_order(libraries + others, self._analyze_variables_modifiers_functions)
+        # Top level functions and errors are also analyzed with each contract above, so that they
+        # are available to the contracts' functions. A file without contracts still needs them.
+        self._analyze_params_top_level_function()
+        self._analyze_params_custom_error()
+        self._analyze_content_top_level_function()
 
-        [c.set_is_analyzed(False) for c in self._underlying_contract_to_parser.values()]
-
-        libraries = [
-            c for c in contracts_to_be_analyzed if c.underlying_contract.contract_kind == "library"
-        ]
-        contracts_to_be_analyzed = [
-            c for c in contracts_to_be_analyzed if c.underlying_contract.contract_kind != "library"
-        ]
-
-        # We first parse the struct/variables/functions/contract
-        self._analyze_first_part(contracts_to_be_analyzed, libraries)
-
-        [c.set_is_analyzed(False) for c in self._underlying_contract_to_parser.values()]
-
-        # We analyze the struct and parse and analyze the events
-        # A contract can refer in the variables a struct or a event from any contract
-        # (without inheritance link)
-        self._analyze_second_part(contracts_to_be_analyzed, libraries)
-        [c.set_is_analyzed(False) for c in self._underlying_contract_to_parser.values()]
-
-        # Then we analyse state variables, functions and modifiers
-        self._analyze_third_part(contracts_to_be_analyzed, libraries)
-        [c.set_is_analyzed(False) for c in self._underlying_contract_to_parser.values()]
-
-        self._analyze_using_for(contracts_to_be_analyzed, libraries)
+        self._analyze_top_level_using_for()
+        self._in_inheritance_order(libraries + others, ContractSolc.analyze_using_for)
 
         self._parsed = True
+
+    def _resolve_inheritance(self, contract_parser: ContractSolc) -> None:
+        """Bind the bases of a contract by their AST id"""
+        contract = contract_parser.underlying_contract
+        by_id = self._contracts_by_id
+        base_ids = (
+            contract_parser.linearized_base_contracts[1:]
+            + [i for i, _ in contract_parser.baseContracts]
+            + contract_parser.baseConstructorContractsCalled
+        )
+        missing = [i for i in base_ids if i not in by_id]
+        ancestors = [by_id[i] for i in contract_parser.linearized_base_contracts[1:] if i in by_id]
+        fathers = []
+        for i, src in contract_parser.baseContracts:
+            if i in by_id:
+                fathers.append(by_id[i])
+                by_id[i].add_reference_from_raw_source(src, self.compilation_unit)
+        father_constructors = [
+            by_id[i] for i in contract_parser.baseConstructorContractsCalled if i in by_id
+        ]
+        contract.set_inheritance(ancestors, fathers, father_constructors)
+        if missing:
+            self._missing_inheritance(contract_parser, missing[0])
+
+    def _missing_inheritance(self, contract_parser: ContractSolc, missing: int) -> None:
+        contract = contract_parser.underlying_contract
+        self._compilation_unit.contracts_with_missing_inheritance.add(contract)
+        unique_id = contract_parser.compilation_unit.crytic_compile_compilation_unit.unique_id
+        txt = f"Missing inheritance {contract} ({unique_id})\n"
+        txt += f"Missing inheritance ID: {missing}\n"
+        if contract.inheritance:
+            txt += "Inheritance found:\n"
+            for contract_inherited in contract.inheritance:
+                txt += f"\t - {contract_inherited} (ID {contract_inherited.id})\n"
+        contract_parser.log_incorrect_parsing(txt)
+        contract_parser.set_is_analyzed(True)
+        contract_parser.delete_content()
+
+    def _in_inheritance_order(
+        self, contracts: list[ContractSolc], step: Callable[[ContractSolc], None]
+    ) -> None:
+        """
+        Apply step to each contract once step was applied to all its bases, in the order of
+        contracts otherwise. Fail if the bases of some contracts are never done.
+        """
+        for contract in self._underlying_contract_to_parser.values():
+            contract.set_is_analyzed(False)
+        pending = contracts
+        while pending:
+            waiting = []
+            for contract in pending:
+                if all(
+                    self._underlying_contract_to_parser[base].is_analyzed
+                    for base in contract.underlying_contract.inheritance
+                ):
+                    step(contract)
+                    contract.set_is_analyzed(True)
+                else:
+                    waiting.append(contract)
+            if len(waiting) == len(pending):
+                raise SlitherException(
+                    "The bases of these contracts can never be analyzed before them (cyclic "
+                    f"inheritance?): {', '.join(_describe_contracts(waiting))}"
+                )
+            pending = waiting
 
     def analyze_contracts(self) -> None:
         from slither.utils.timing import PhaseTimer
@@ -568,137 +567,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         self._analyzed = True
 
-    def _analyze_all_enums(self, contracts_to_be_analyzed: list[ContractSolc]) -> None:
-        while contracts_to_be_analyzed:
-            contract = contracts_to_be_analyzed[0]
-
-            contracts_to_be_analyzed = contracts_to_be_analyzed[1:]
-            all_father_analyzed = all(
-                self._underlying_contract_to_parser[father].is_analyzed
-                for father in contract.underlying_contract.inheritance
-            )
-
-            if not contract.underlying_contract.inheritance or all_father_analyzed:
-                self._analyze_enums(contract)
-            else:
-                contracts_to_be_analyzed += [contract]
-
-    def _analyze_first_part(
-        self,
-        contracts_to_be_analyzed: list[ContractSolc],
-        libraries: list[ContractSolc],
-    ) -> None:
-        for lib in libraries:
-            self._parse_struct_var_modifiers_functions(lib)
-
-        # Start with the contracts without inheritance
-        # Analyze a contract only if all its fathers
-        # Were analyzed
-        while contracts_to_be_analyzed:
-            contract = contracts_to_be_analyzed[0]
-
-            contracts_to_be_analyzed = contracts_to_be_analyzed[1:]
-            all_father_analyzed = all(
-                self._underlying_contract_to_parser[father].is_analyzed
-                for father in contract.underlying_contract.inheritance
-            )
-
-            if not contract.underlying_contract.inheritance or all_father_analyzed:
-                self._parse_struct_var_modifiers_functions(contract)
-
-            else:
-                contracts_to_be_analyzed += [contract]
-
-    def _analyze_second_part(
-        self,
-        contracts_to_be_analyzed: list[ContractSolc],
-        libraries: list[ContractSolc],
-    ) -> None:
-        for lib in libraries:
-            self._analyze_struct_events(lib)
-
-        self._analyze_top_level_variables()
-        self._analyze_top_level_structures()
-        self._analyze_top_level_events()
-
-        # Start with the contracts without inheritance
-        # Analyze a contract only if all its fathers
-        # Were analyzed
-        while contracts_to_be_analyzed:
-            contract = contracts_to_be_analyzed[0]
-
-            contracts_to_be_analyzed = contracts_to_be_analyzed[1:]
-            all_father_analyzed = all(
-                self._underlying_contract_to_parser[father].is_analyzed
-                for father in contract.underlying_contract.inheritance
-            )
-
-            if not contract.underlying_contract.inheritance or all_father_analyzed:
-                self._analyze_struct_events(contract)
-
-            else:
-                contracts_to_be_analyzed += [contract]
-
-    def _analyze_third_part(
-        self,
-        contracts_to_be_analyzed: list[ContractSolc],
-        libraries: list[ContractSolc],
-    ) -> None:
-        for lib in libraries:
-            self._analyze_variables_modifiers_functions(lib)
-
-        # Start with the contracts without inheritance
-        # Analyze a contract only if all its fathers
-        # Were analyzed
-        while contracts_to_be_analyzed:
-            contract = contracts_to_be_analyzed[0]
-
-            contracts_to_be_analyzed = contracts_to_be_analyzed[1:]
-            all_father_analyzed = all(
-                self._underlying_contract_to_parser[father].is_analyzed
-                for father in contract.underlying_contract.inheritance
-            )
-
-            if not contract.underlying_contract.inheritance or all_father_analyzed:
-                self._analyze_variables_modifiers_functions(contract)
-
-            else:
-                contracts_to_be_analyzed += [contract]
-
-        # Top level functions and errors are also analyzed with each contract above, so that they
-        # are available to the contracts' functions. A file without contracts still needs them.
-        self._analyze_params_top_level_function()
-        self._analyze_params_custom_error()
-        self._analyze_content_top_level_function()
-
-    def _analyze_using_for(
-        self, contracts_to_be_analyzed: list[ContractSolc], libraries: list[ContractSolc]
-    ) -> None:
-        self._analyze_top_level_using_for()
-
-        for lib in libraries:
-            lib.analyze_using_for()
-
-        while contracts_to_be_analyzed:
-            contract = contracts_to_be_analyzed[0]
-
-            contracts_to_be_analyzed = contracts_to_be_analyzed[1:]
-            all_father_analyzed = all(
-                self._underlying_contract_to_parser[father].is_analyzed
-                for father in contract.underlying_contract.inheritance
-            )
-
-            if not contract.underlying_contract.inheritance or all_father_analyzed:
-                contract.analyze_using_for()
-                contract.set_is_analyzed(True)
-            else:
-                contracts_to_be_analyzed += [contract]
-
-    def _analyze_enums(self, contract: ContractSolc) -> None:
-        # Enum must be analyzed first
-        contract.analyze_enums()
-        contract.set_is_analyzed(True)
-
     def _parse_struct_var_modifiers_functions(self, contract: ContractSolc) -> None:
         contract.parse_structs()  # struct can refer another struct
         contract.parse_state_variables()
@@ -706,7 +574,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         contract.parse_functions()
         contract.parse_custom_errors()
         contract.parse_type_alias()
-        contract.set_is_analyzed(True)
 
     def _analyze_struct_events(self, contract: ContractSolc) -> None:
         contract.analyze_constant_state_variables()
@@ -720,8 +587,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         # Must be here since it can use top level variables hence they must be analyzed
         contract.analyze_storage_layout()
-
-        contract.set_is_analyzed(True)
 
     def _analyze_top_level_structures(self) -> None:
         try:
@@ -777,8 +642,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         contract.analyze_content_modifiers()
         contract.analyze_content_functions()
         self._analyze_content_top_level_function()
-
-        contract.set_is_analyzed(True)
 
     def _convert_to_slithir(self) -> None:
         for contract in self._compilation_unit.contracts:

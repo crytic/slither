@@ -1,0 +1,177 @@
+"""
+Binding of resolved names to slither's declarations.
+
+The resolver (slither.solc_parsing.resolution.resolver) gives every name the AST id of the
+declaration it denotes. Binding maps that id to the slither object created for the declaration
+(DeclarationTable), then applies the two rules that depend on the contract a body is analyzed in,
+and that are not name resolution:
+
+- Virtual dispatch. slither analyzes an inherited function once per contract inheriting it. solc
+  binds a call to "f" to the most derived "f" visible from the contract declaring the body, while
+  in a derived contract the call reaches the most derived override in that contract's
+  linearization. A function or modifier that is not private is rebound to its override in the
+  contract the body is analyzed in; a private one to its copy in that contract.
+- super. "super.f" reaches the next "f" after the contract declaring the body, in the
+  linearization of the contract the body is analyzed in.
+
+Local variables are bound through the function parser, as each copy of an inherited function
+has its own local variables.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from slither.core.declarations.contract import Contract
+from slither.core.declarations.contract_level import ContractLevel
+from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.modifier import Modifier
+from slither.core.declarations.solidity_variables import (
+    SOLIDITY_FUNCTIONS,
+    SOLIDITY_VARIABLES,
+    SolidityFunction,
+    SolidityVariable,
+)
+from slither.core.declarations.top_level import TopLevel
+from slither.core.variables.variable import Variable
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.exceptions import VariableNotFound
+
+if TYPE_CHECKING:
+    from slither.core.declarations import Function
+    from slither.solc_parsing.declarations.caller_context import CallerContextExpression
+
+# What a name can denote: a declaration, or a builtin
+Bound = Variable | TopLevel | ContractLevel | Contract | SolidityVariable | SolidityFunction
+
+
+class DeclarationTable:
+    """The slither object of each declaration, by AST id."""
+
+    def __init__(self) -> None:
+        self._objects: dict[int, object] = {}
+
+    def register(self, ast_id: int | None, declaration: object) -> None:
+        if ast_id is not None:
+            self._objects[ast_id] = declaration
+
+    def get(self, ast_id: int | None) -> object | None:
+        if ast_id is None:
+            return None
+        return self._objects.get(ast_id)
+
+
+def bind(reference: int | None, name: str | None, caller_context: CallerContextExpression) -> Bound:
+    """
+    The declaration a resolved name denotes, in the context it is analyzed in.
+    name is only used for builtins, which have no declaration.
+    """
+    local = _local_variable(reference, caller_context)
+    if local is not None:
+        return local
+    declaration = caller_context.slither_parser.declarations.get(reference)
+    if declaration is not None:
+        return dispatch(declaration, caller_context)
+    if name is not None:
+        builtin = builtin_of(name)
+        if builtin is not None:
+            return builtin
+    raise VariableNotFound(
+        f"{name} (declaration {reference}) is not declared in the context of "
+        f"{_describe(caller_context)}"
+    )
+
+
+def bind_function(path: n.IdentifierPath, caller_context: CallerContextExpression) -> Function:
+    """The free or library function a path of "using {f} for T" names."""
+    from slither.core.declarations import Function
+
+    function = caller_context.slither_parser.declarations.get(path.referenced_declaration)
+    if not isinstance(function, Function):
+        raise VariableNotFound(
+            f"{path.name} at {path.src} does not name a function (declaration "
+            f"{path.referenced_declaration}) in the context of {_describe(caller_context)}"
+        )
+    return function
+
+
+def _local_variable(
+    reference: int | None, caller_context: CallerContextExpression
+) -> Variable | None:
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    if reference is None or not isinstance(caller_context, FunctionSolc):
+        return None
+    local = caller_context.variables_renamed.get(reference)
+    return None if local is None else local.underlying_variable
+
+
+def builtin_of(name: str) -> SolidityVariable | SolidityFunction | None:
+    """A builtin; functions are named with their parameter types, as in "require(bool)"."""
+    if name in SOLIDITY_VARIABLES:
+        return SolidityVariable(name)
+    if name in SOLIDITY_FUNCTIONS:
+        return SolidityFunction(name)
+    return None
+
+
+def analyzed_contract(caller_context: CallerContextExpression) -> Contract | None:
+    """The contract a body is analyzed in: the most derived contract for an inherited body."""
+    from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    if isinstance(caller_context, ContractSolc):
+        return caller_context.underlying_contract
+    if isinstance(caller_context, FunctionSolc):
+        function = caller_context.underlying_function
+        if isinstance(function, FunctionContract):
+            return function.contract
+    return None
+
+
+def dispatch(declaration: object, caller_context: CallerContextExpression) -> Bound:
+    """Rebind a function or modifier to its implementation in the analyzed contract."""
+    if not isinstance(declaration, (Variable, TopLevel, ContractLevel, Contract)):
+        # An imported module, which only qualifies a name (M.X)
+        raise VariableNotFound(
+            f"{declaration} is not a value in the context of {_describe(caller_context)}"
+        )
+    if not isinstance(declaration, FunctionContract):
+        return declaration
+    contract = analyzed_contract(caller_context)
+    if contract is None or declaration.contract_declarer not in contract.inheritance:
+        # Not inherited: the body is analyzed in the contract declaring the function
+        return declaration
+    if declaration.visibility == "private":
+        copies = contract.modifiers if isinstance(declaration, Modifier) else contract.functions
+        return next((f for f in copies if f.id == declaration.id), declaration)
+    if isinstance(declaration, Modifier):
+        overrides: dict[str, Function] = dict(contract.available_modifiers_as_dict())
+    else:
+        overrides = contract.available_functions_as_dict()
+    override = overrides.get(declaration.full_name)
+    return override if isinstance(override, FunctionContract) else declaration
+
+
+def bind_super(full_name: str, caller_context: CallerContextExpression) -> FunctionContract | None:
+    """The function or modifier "super.<full_name>" reaches in the analyzed contract."""
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    assert isinstance(caller_context, FunctionSolc)
+    function = caller_context.underlying_function
+    assert isinstance(function, FunctionContract)
+    linearization = function.contract.inheritance
+    declarer = function.contract_declarer
+    start = linearization.index(declarer) + 1 if declarer in linearization else 0
+    for base in linearization[start:]:
+        for candidate in base.functions_declared + base.modifiers_declared:
+            if candidate.full_name == full_name:
+                return candidate
+    return None
+
+
+def _describe(caller_context: CallerContextExpression) -> str:
+    contract = analyzed_contract(caller_context)
+    if contract is not None and contract.source_mapping is not None:
+        return f"{contract.name} ({contract.source_mapping.to_detailed_str()})"
+    return type(caller_context).__name__

@@ -2,6 +2,8 @@ import logging
 import re
 from functools import singledispatch
 
+from slither.core.declarations.function import Function
+from slither.core.declarations.import_directive import Import
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
     SolidityVariableComposed,
@@ -46,8 +48,12 @@ from slither.solc_parsing.ast import nodes as n
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.solc_parsing.expressions.find_variable import find_variable
-from slither.solc_parsing.solidity_types.type_parsing import UnknownType, parse_type
+from slither.solc_parsing.resolution.binding import bind, bind_super
+from slither.solc_parsing.solidity_types.type_parsing import (
+    UnknownType,
+    parse_type,
+    type_of_declaration,
+)
 
 logger = logging.getLogger("ExpressionParsing")
 
@@ -134,7 +140,13 @@ def _call_options(
 def _parse_type_conversion(
     expression: n.FunctionCall, caller_context: CallerContextExpression
 ) -> TypeConversion:
-    type_call = parse_type(UnknownType(_type_string(expression)), caller_context)
+    callee = expression.expression
+    type_call = None
+    if isinstance(callee, (n.Identifier, n.MemberAccess)):
+        type_call = type_of_declaration(callee.referenced_declaration, caller_context)
+    if type_call is None:
+        # An elementary type, as in "uint8(x)" or "address payable(x)"
+        type_call = parse_type(UnknownType(_type_string(expression)), caller_context)
     if len(expression.arguments) != 1:
         raise ParsingError(f"Type conversion with several arguments at {expression.src}")
     converted = parse_expression(expression.arguments[0], caller_context)
@@ -192,11 +204,7 @@ def _user_defined_op_call(
     function_id: int,
     args: list[Expression],
 ) -> CallExpression:
-    var, was_created = find_variable(None, caller_context, function_id)
-
-    if was_created:
-        var.set_offset(node.src, caller_context.compilation_unit)
-
+    var = bind(function_id, None, caller_context)
     identifier = Identifier(var)
     identifier.set_offset(node.src, caller_context.compilation_unit)
 
@@ -212,14 +220,8 @@ def _identifier_from_declaration(
     node: n.ASTNode,
     referenced_declaration: int | None,
     caller_context: CallerContextExpression,
-    is_identifier_path: bool = False,
 ) -> Identifier:
-    var, was_created = find_variable(
-        name, caller_context, referenced_declaration, is_identifier_path=is_identifier_path
-    )
-    if was_created:
-        var.set_offset(node.src, caller_context.compilation_unit)
-
+    var = bind(referenced_declaration, name, caller_context)
     identifier = Identifier(var)
     identifier.set_offset(node.src, caller_context.compilation_unit)
     _add_reference(var, identifier)
@@ -233,7 +235,7 @@ def parse_modifier_invocation(
     if isinstance(name, n.IdentifierPath):
         # Introduced with solc 0.8
         called: Expression = _identifier_from_declaration(
-            name.name, name, name.referenced_declaration, caller_context, is_identifier_path=True
+            name.name, name, name.referenced_declaration, caller_context
         )
     else:
         called = parse_expression(name, caller_context)
@@ -566,22 +568,36 @@ def _parse_index_access(
 def _parse_super_member(
     expression: n.MemberAccess, caller_context: CallerContextExpression
 ) -> SuperIdentifier:
-    super_name = parse_super_name(expression)
-    var, was_created = find_variable(super_name, caller_context, is_super=True)
+    # solc binds the member in the linearization of the contract declaring the body, which is
+    # not the one the body is analyzed in for an inherited function
+    static = caller_context.slither_parser.declarations.get(expression.referenced_declaration)
+    super_name = static.full_name if isinstance(static, Function) else parse_super_name(expression)
+    var = bind_super(super_name, caller_context)
     if var is None:
-        raise VariableNotFound(f"Variable not found: {super_name}")
-    if was_created:
-        var.set_offset(expression.src, caller_context.compilation_unit)
+        raise VariableNotFound(f"super.{super_name} is not declared at {expression.src}")
     sup = SuperIdentifier(var)
     sup.set_offset(expression.src, caller_context.compilation_unit)
     _add_reference(var, sup)
     return sup
 
 
+def _is_module(expression: n.Expression, caller_context: CallerContextExpression) -> bool:
+    """True if expression names a source unit imported with "import 'f' as M" """
+    if not isinstance(expression, (n.Identifier, n.MemberAccess)):
+        return False
+    declaration = caller_context.slither_parser.declarations.get(expression.referenced_declaration)
+    return isinstance(declaration, Import)
+
+
 @_parse.register
 def _parse_member_access(
     expression: n.MemberAccess, caller_context: CallerContextExpression
 ) -> Expression:
+    if _is_module(expression.expression, caller_context):
+        # "M.X" where M is an imported source unit denotes the declaration X
+        return _identifier_from_declaration(
+            expression.member_name, expression, expression.referenced_declaration, caller_context
+        )
     member_expression = parse_expression(expression.expression, caller_context)
     if str(member_expression) == "super":
         return _parse_super_member(expression, caller_context)

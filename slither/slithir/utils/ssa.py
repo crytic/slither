@@ -12,7 +12,6 @@ from slither.core.declarations import (
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.modifier import Modifier
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -179,7 +178,6 @@ def get(variable, instances: SSAInstances):
             Structure,
             Function,
             Type,
-            SolidityImportPlaceHolder,
             TopLevelVariable,
         ),
     )  # type for abi.decode(.., t)

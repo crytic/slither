@@ -48,7 +48,6 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.function import Function
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
 from slither.core.variables.local_variable import LocalVariable
@@ -85,15 +84,7 @@ if TYPE_CHECKING:
     from slither.analyses.dataflow.dependency import DependencyDriver
 
 Source = (
-    Variable
-    | SolidityVariable
-    | SolidityFunction
-    | Contract
-    | Enum
-    | Structure
-    | Function
-    | Type
-    | SolidityImportPlaceHolder
+    Variable | SolidityVariable | SolidityFunction | Contract | Enum | Structure | Function | Type
 )
 SOURCE_TYPES = (
     Variable,
@@ -104,7 +95,6 @@ SOURCE_TYPES = (
     Structure,
     Function,
     Type,
-    SolidityImportPlaceHolder,
 )
 Dep = Source | Formal | StorageRead
 Deps = frozenset[Dep]
