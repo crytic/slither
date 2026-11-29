@@ -189,7 +189,14 @@ def _common_type(ir: Binary) -> tuple[Type | None, bool]:
 def _convert_binary(ir: Binary, converter: _Converter) -> Operation:
     # The right operand of a shift or an exponentiation keeps its own type
     lvalue = ir.lvalue
-    if BinaryType.keeps_left_type(ir.type) or lvalue is None:
+    if lvalue is None:
+        return ir
+    if BinaryType.keeps_left_type(ir.type):
+        # The left operand may have been retyped since ir was built, as in `(-2 % x32) ** 1`
+        left = ir.variable_left
+        if isinstance(lvalue, TemporaryVariable) and isinstance(left, Variable):
+            if not isinstance(left, Constant) and isinstance(left.type, Type):
+                lvalue.set_type(left.type)
         return ir
     target, trusted = _common_type(ir)
     if target is None:

@@ -7,7 +7,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, LVALUE, RVALUE
-from slither.slithir.variables import ReferenceVariable
+from slither.slithir.variables import ReferenceVariable, TemporaryVariable
 from slither.slithir.variables.constant import Constant
 
 logger = logging.getLogger("BinaryOperationIR")
@@ -100,6 +100,9 @@ class Binary(OperationWithLValue):
         self._variables: list[RVALUE | Function] = [left_variable, right_variable]
         self._type = operation_type
         self._lvalue = result
+        # A declared variable keeps its declared type, as in `s &= x` with s an int32
+        if result.type is not None and not isinstance(result, TemporaryVariable):
+            return
         if BinaryType.return_bool(operation_type):
             result.set_type(ElementaryType("bool"))
         else:

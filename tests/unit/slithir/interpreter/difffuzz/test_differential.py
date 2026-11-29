@@ -93,3 +93,16 @@ def test_constructors_match_evm(version: str, via_ir: bool, ssa: bool, solc_bina
     assert {r.contract for r in reports} == {"Plain", "Small", "Guarded", "Outer"}
     for report in reports:
         assert report.status == "ok", report
+
+
+# Programs on which the interpreter once disagreed with the EVM, one per root cause
+@pytest.mark.parametrize(
+    "path", sorted((TEST_DATA / "divergences").glob("*.sol")), ids=lambda path: path.stem
+)
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_divergence_matches_evm(path: Path, ssa: bool, solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    reports = run_file(path, "0.8.28", seed=3, transactions=40, via_ir=True, ssa=ssa)
+    assert reports, path
+    for report in reports:
+        assert report.status == "ok", report
