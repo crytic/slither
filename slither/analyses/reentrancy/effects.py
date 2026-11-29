@@ -13,7 +13,7 @@ revert.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import (
@@ -26,6 +26,7 @@ from slither.analyses.access_path import (
     Element,
     Field,
     GhostRoot,
+    Hashed,
     RemoteRoot,
     Root,
     SlotRoot,
@@ -743,6 +744,8 @@ class NodeTransfer:
             access = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
             self.state.add_accesses(frozenset({access}), frozenset())
             self.define(ir.lvalue, self.state.facts.get(path, TOP))
+        elif name.startswith("keccak256("):
+            self.define(ir.lvalue, Hashed(ir))
         else:
             self.define(ir.lvalue, TOP)
 

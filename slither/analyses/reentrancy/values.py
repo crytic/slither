@@ -13,6 +13,7 @@ from slither.analyses.access_path import (
     CALLER,
     OTHER_CALLER,
     TOP,
+    Hashed,
     AccessPath,
     Const,
     Key,
@@ -83,7 +84,7 @@ class Derived:
         return "f(" + ", ".join(sorted(str(p) for p in self.paths)) + ")"
 
 
-SymValue = Const | Sym | Top | CallSuccess | Stored | Unchanged | Derived
+SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived
 
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
@@ -101,7 +102,7 @@ def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
 
 def key_of(value: SymValue) -> Key:
     """The key of an index or slot computed as value."""
-    if isinstance(value, (Const, Sym, Top)):
+    if isinstance(value, (Const, Sym, Top, Hashed)):
         return value
     return Opaque(value)
 
