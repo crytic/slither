@@ -1,7 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
-from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
+from slither.core.cfg.node import Node, NodeType, ShortCircuitGroup, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
 from slither.core.declarations.contract import Contract
@@ -1114,11 +1114,30 @@ class FunctionSolc(CallerContextExpression):
                         )
                     true_expr = fold_short_circuit_constants(st.true_expression)
                     false_expr = fold_short_circuit_constants(st.false_expression)
+                    before = set(self._node_to_nodesolc)
+                    group, sons = self._short_circuit_group(node, st.short_circuit)
                     self._split_ternary_node(node, condition, true_expr, false_expr)
+                    for new_node in set(self._node_to_nodesolc) - before:
+                        new_node.short_circuit_group = group
+                    if group is not None:
+                        group.offset = sons - ShortCircuitGroup.exits(group, self._function.nodes)
                     ternary_found = True
                     updated = True
                     break
         return updated
+
+    def _short_circuit_group(
+        self, node: Node, short_circuit: bool
+    ) -> tuple[ShortCircuitGroup | None, int]:
+        """The group of the nodes a split of node creates, and the number of successors of
+        the source node. A conditional written in the source makes its own decisions: only a
+        short-circuit split, or a split of a node already lowered from one, is grouped."""
+        group = node.short_circuit_group
+        if group is not None:
+            return group, group.sons(self._function.nodes)
+        if short_circuit:
+            return ShortCircuitGroup(), len(node.sons)
+        return None, 0
 
     def _split_ternary_node(
         self,
