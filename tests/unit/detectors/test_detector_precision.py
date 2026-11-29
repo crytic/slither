@@ -512,3 +512,39 @@ def test_reentrancy_balance_reads_balance_again_each_iteration(
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in B.mint(IERC20)"]
     assert "stale variable `before`" in descriptions[0]
+
+
+BATCH_OF_CEI_TRANSFERS = """
+pragma solidity 0.8.30;
+interface ICompliance { function transferred(address from, address to, uint256 value) external; }
+contract T {
+    ICompliance immutable compliance;
+    mapping(address => uint256) balances;
+    constructor(ICompliance c) { compliance = c; }
+    function transfer(address to, uint256 value) public {
+        uint256 fromBalance = balances[msg.sender];
+        require(fromBalance >= value);
+        unchecked { balances[msg.sender] = fromBalance - value; }
+        balances[to] += value;
+        compliance.transferred(msg.sender, to, value);
+    }
+    function batchTransfer(address[] calldata tos, uint256[] calldata values) external {
+        for (uint256 i = 0; i < tos.length; i++) {
+            transfer(tos[i], values[i]);
+        }
+    }
+}
+"""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="reentrancy engine: the next iteration reads and checks the balance again after "
+    "the call, but a write after a call is stale whenever the slot was read before it "
+    "(OpenZeppelin ERC3643.batch*)",
+)
+def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(BATCH_OF_CEI_TRANSFERS, "0.8.30") as slither:
+        slither.register_detector(ReentrancyReadBeforeWritten)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []
