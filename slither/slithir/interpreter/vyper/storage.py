@@ -187,6 +187,9 @@ class VyperStorage(Storage):
         t = unalias(ref.type)
         if not isinstance(t, MappingType):
             raise Unsupported(f"not a mapping: {t}")
+        if isinstance(key, StorageRef):
+            # A Bytes or String key read from storage
+            key = self.to_memory(key)
         data = ref.slot.to_bytes(32, "big") + mapping_key(key, t.type_from)
         return StorageRef(t.type_to, keccak_int(data), 0)
 

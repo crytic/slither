@@ -815,6 +815,14 @@ class ExpressionToSlithIR(ExpressionVisitor):
             t = ArrayType(left, int(right.value))
             set_val(expression, t)
             return
+        if isinstance(left, TupleVariable) and isinstance(right, Constant):
+            # Vyper indexes the tuple a call returns: `self.f()[0]`
+            component = TemporaryVariable(self._node)
+            unpack = Unpack(component, left, int(str(right.value)))
+            unpack.set_expression(expression)
+            self._result.append(unpack)
+            set_val(expression, component)
+            return
         val = ReferenceVariable(self._node)
 
         if (
