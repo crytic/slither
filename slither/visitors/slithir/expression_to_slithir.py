@@ -195,6 +195,21 @@ def _foldable_operands(expression: Expression) -> list[Expression | None] | None
     return None
 
 
+def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> None:
+    """Type an arithmetic or bitwise result with the operand type solc reports.
+
+    The operand types alone are ambiguous before type propagation: `a + d` with a uint128 and
+    d a uint256 is a uint256, which `using L for uint256` lookups on the result rely on.
+    """
+    common_type = expression.common_type
+    lvalue = operation.lvalue
+    if common_type is None or lvalue is None:
+        return
+    if BinaryType.return_bool(operation.type) or BinaryType.keeps_left_type(operation.type):
+        return
+    lvalue.set_type(common_type)
+
+
 def _is_literal_expression(expression: Expression) -> bool:
     """True for a Solidity rational constant: number literals combined only by the folded
     operations (an operand such as `-5 % 3` or `~5` is computed by the IR instead)."""
@@ -438,6 +453,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._result.append(conv_final)
         else:
             operation = Binary(val, left, right, _binary_to_binary[expression.type])
+            _type_from_common_type(operation, expression)
             operation.set_expression(expression)
             self._result.append(operation)
 
