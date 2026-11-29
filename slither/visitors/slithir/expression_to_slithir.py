@@ -70,6 +70,11 @@ from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
 from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
+from slither.visitors.slithir.evaluation_order import (
+    binary_operands,
+    call_operands,
+    has_side_effects,
+)
 from slither.slithir.variables import (
     Constant,
     ReferenceVariable,
@@ -256,6 +261,23 @@ def _literal_text(expression: Expression) -> str:
     return str(expression)
 
 
+def _is_value_type(t: Any) -> bool:
+    if isinstance(t, ElementaryType):
+        return t.name not in ("string", "bytes")
+    if isinstance(t, UserDefinedType):
+        return isinstance(t.type, (Contract, Enum))
+    return isinstance(t, TypeAlias)
+
+
+def _may_change(value: Any) -> bool:
+    """Whether a later side effect may change what reading `value` gives (a value type)."""
+    if isinstance(value, StateVariable) and (value.is_constant or value.is_immutable):
+        return False
+    if not isinstance(value, (LocalVariable, StateVariable, ReferenceVariable)):
+        return False
+    return _is_value_type(value.type)
+
+
 def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     """True if assigning earlier_targets may change value: the same variable, or a reference
     (which may point to what a target writes)"""
@@ -271,6 +293,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._expression = expression
         self._node = node
         self._result: list[Operation] = []
+        # Solidity operands are evaluated in the order of solc's pipeline (Yul has its own)
+        compilation_unit = node.function.compilation_unit
+        self._ordered = compilation_unit.is_solidity and not node.is_yul
+        self._legacy = compilation_unit.legacy_codegen
         # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
         self._visit_expression(self.expression)
@@ -289,6 +315,52 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # in `a[i()] = v()`, `v()` runs before `i()`
         self._visit_expression(expression.expression_right)
         self._visit_expression(expression.expression_left)
+
+    def _visit_binary_operation(self, expression: BinaryOperation) -> None:
+        operands = binary_operands(expression, self._legacy)
+        if not self._visit_in_order(operands, None):
+            super()._visit_binary_operation(expression)
+
+    def _visit_call_expression(self, expression: CallExpression) -> None:
+        operands = call_operands(expression, self._legacy)
+        if not self._visit_in_order(operands, expression.called):
+            super()._visit_call_expression(expression)
+
+    def _visit_in_order(self, operands: list[Expression], callee: Expression | None) -> bool:
+        """Visit the operands in evaluation order when one has side effects (and return True).
+
+        A value read before a side effect is copied, as in `x + f()` where f writes x; for the
+        callee, the base of a member access is, as in `c.g(f())` where f writes c.
+        """
+        if not self._ordered:
+            return False
+        effects = [has_side_effects(operand) for operand in operands]
+        if not any(effects):
+            return False
+        for index, operand in enumerate(operands):
+            later_effects = any(effects[index + 1 :])
+            if operand is callee and isinstance(operand, MemberAccess) and later_effects:
+                self._pre_member_access(operand)
+                self._visit_expression(operand.expression)
+                self._snapshot(operand.expression)
+                self._post_member_access(operand)
+                continue
+            self._visit_expression(operand)
+            if later_effects and operand is not callee:
+                self._snapshot(operand)
+        return True
+
+    def _snapshot(self, expression: Expression) -> None:
+        value = get(expression)
+        if not _may_change(value):
+            set_val(expression, value)
+            return
+        snapshot = TemporaryVariable(self._node)
+        snapshot.set_type(value.type)
+        operation = Assignment(snapshot, value, value.type)
+        operation.set_expression(expression)
+        self._result.append(operation)
+        set_val(expression, snapshot)
 
     def _snapshot_tuple_components(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation

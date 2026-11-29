@@ -57,6 +57,7 @@ def _is_external_yul_identifier(identifier: Identifier) -> bool:
 class YulNode:
     def __init__(self, node: Node, scope: "YulScope") -> None:
         self._node = node
+        node.is_yul = True
         self._scope = scope
         self._unparsed_expression: dict[str, Any] | None = None
 

@@ -193,6 +193,8 @@ class Node(SourceMapping):
         self._can_send_eth: bool | None = None
 
         self._asm_source_code: str | dict[str, Any] | None = None
+        # The node comes from Yul (inline assembly), whose evaluation order is Yul's own
+        self.is_yul = False
 
         self.scope: Scope | Function = scope
         self.file_scope: FileScope = file_scope
