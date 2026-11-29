@@ -61,3 +61,11 @@ class PanicCodes:
     OUT_OF_BOUNDS = 0x32
     ALLOCATION = 0x41
     ZERO_FUNCTION = 0x51
+
+
+class YulReturn(Exception):
+    """`return(p, n)` in inline assembly ended the message call successfully with `data`."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(f"return: 0x{data.hex()}")
+        self.data = data

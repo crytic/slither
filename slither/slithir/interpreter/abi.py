@@ -358,3 +358,26 @@ def event_topic(value: Value, t: Type) -> bytes:
     if isinstance(t, ArrayType) or struct_of(t) is not None:
         return keccak(_in_place(value, t))
     return abi_encode([value], [t])
+
+
+def calldata_offsets(
+    params: Sequence[object], types: Sequence[Type], data: bytes
+) -> dict[object, int]:
+    """Where the calldata parameters of a called function are in the calldata (`data`, selector
+    included), as assembly sees them: the offset of the items of a dynamic array or `bytes`,
+    the offset of other values."""
+    offsets: dict[object, int] = {}
+    head = 4
+    for param, t in zip(params, types, strict=True):
+        if getattr(param, "location", None) == "calldata" and not _is_word(t):
+            offsets[param] = _calldata_offset(data, unalias(t), head)
+        head += 32 if _is_dynamic(t) else _static_size(t)
+    return offsets
+
+
+def _calldata_offset(data: bytes, t: Type, head: int) -> int:
+    if not _is_dynamic(t):
+        return head
+    start = 4 + _word(data, head)
+    has_length = is_dynamic_bytes(t) or (isinstance(t, ArrayType) and fixed_length(t) is None)
+    return start + 32 if has_length else start

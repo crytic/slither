@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
-// xfail: interpreter: inline assembly is not interpreted
 // `x.offset` of a storage pointer and `fp.address` / `fp.selector` of an external function variable
 // were unresolved references in inline assembly (solc semantic tests
 // inlineAssembly/inline_assembly_storage_access_local_var.sol and

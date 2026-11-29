@@ -232,11 +232,14 @@ def test_calls_modifiers_and_constructors(slither_from_solidity_source) -> None:
         )
 
 
-def test_inline_assembly_is_unsupported(slither_from_solidity_source) -> None:
+def test_inline_assembly(slither_from_solidity_source) -> None:
     source = (
         "contract Asm { function f() external pure returns (uint256 r) { assembly { r := 1 } } }"
     )
     with slither_from_solidity_source(source, "0.8.19") as slither:
+        assert Deployed(slither, "Asm").returns("f()", [], [], ["uint256"]) == (1,)
+    # Before solc 0.6, the AST has the assembly as text, which Slither does not parse
+    with slither_from_solidity_source(source, "0.5.17") as slither:
         c = Deployed(slither, "Asm")
         with pytest.raises(Unsupported):
             c.call("f()")

@@ -360,18 +360,19 @@ def _send(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _new_contract(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, NewContract)
-    from slither.slithir.interpreter.machine import create_address
-
-    if ir.call_salt is not None:
-        raise Unsupported("CREATE2 (salted contract creation)")
     contract = ir.contract_created
     params = _types(contract.constructor.parameters) if contract.constructor else []
     args = [interp.materialize(frame.storage, a) for a in _arguments(interp, frame, ir)]
-    args = abi_decode(abi_encode(args, params), params)
+    encoded = abi_encode(args, params)
+    args = abi_decode(encoded, params)
     creator = frame.instance.address
-    nonce = interp.world.nonces.get(creator, 1)
-    interp.world.nonces[creator] = nonce + 1
-    address = create_address(creator, nonce)
+    if ir.call_salt is None:
+        address = interp.new_address(creator, None, b"")
+    else:
+        salt = interp.read(frame, ir.call_salt)
+        if not isinstance(salt, bytes) or len(salt) != 32:
+            raise Unsupported(f"salt {salt!r}")
+        address = interp.new_address(creator, salt, interp.init_code(contract) + encoded)
     value = _value_of(interp, frame, ir.call_value)
     success, output = interp.create(
         contract, args, Message(creator, value, b"", frame.message.origin), address

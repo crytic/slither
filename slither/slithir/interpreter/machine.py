@@ -6,6 +6,7 @@ from eth_utils.crypto import keccak
 
 from slither.core.declarations.contract import Contract
 from slither.core.variables.state_variable import StateVariable
+from slither.slithir.interpreter.memory import Memory
 from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.values import Value
 
@@ -54,6 +55,14 @@ class ContractInstance:
     deployed: bool = True
 
 
+@dataclass
+class CallContext:
+    """What a message call has of its own: its memory and the data its last call returned."""
+
+    memory: Memory = field(default_factory=Memory)
+    returndata: bytes = b""
+
+
 @dataclass(frozen=True)
 class TxResult:
     success: bool
@@ -85,6 +94,12 @@ def create_address(sender: int, nonce: int) -> int:
     payload = _rlp_bytes(sender.to_bytes(20, "big")) + _rlp_bytes(nonce_bytes)
     encoded = bytes([0xC0 + len(payload)]) + payload
     return int.from_bytes(keccak(encoded)[12:], "big")
+
+
+def create2_address(sender: int, salt: bytes, init_code: bytes) -> int:
+    """Address of a contract created with CREATE2 by `sender`."""
+    data = b"\xff" + sender.to_bytes(20, "big") + salt + keccak(init_code)
+    return int.from_bytes(keccak(data)[12:], "big")
 
 
 class World:
