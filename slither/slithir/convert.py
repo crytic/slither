@@ -2208,6 +2208,14 @@ def _internal_call_candidates(ir: InternalCall, contract: Contract) -> list[Func
     return candidates
 
 
+def _is_member_callable(function: Function, contract: Contract) -> bool:
+    """Whether `contract.function(...)` can reach function: the external interface of a
+    contract, or the non-private functions of a library (internal ones are inlined)"""
+    if contract.is_library:
+        return function.visibility != "private"
+    return function.visibility in ("public", "external")
+
+
 def _find_high_level_call_target(
     ir: HighLevelCall, contract: Contract
 ) -> Function | StateVariable | None:
@@ -2217,6 +2225,7 @@ def _find_high_level_call_target(
         if f.name == ir.function_name
         and not f.is_shadowed
         and len(f.parameters) == len(ir.arguments)
+        and _is_member_callable(f, contract)
     ]
     if len(candidates) == 1:
         return candidates[0]
