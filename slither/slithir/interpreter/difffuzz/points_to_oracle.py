@@ -15,12 +15,8 @@ run, with their concrete key. Symbolic keys denote the value they stand for in t
 location and everything below it.
 """
 
-import random
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 from pathlib import Path
-
-from eth_abi.abi import encode
 
 from slither.analyses.access_path import (
     CALLER,
@@ -40,18 +36,12 @@ from slither.analyses.storage_pointer import may_alias, points_to_paths
 from slither.analyses.storage_pointer.domain import argument_key
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
-from slither.slithir.interpreter.abi import abi_type
-from slither.slithir.interpreter.difffuzz.harness import (
-    BLOCK,
-    SENDERS,
-    callable_entries,
-    random_abi_value,
-    random_calldata,
-)
+from slither.slithir.interpreter.difffuzz import oracle
+from slither.slithir.interpreter.difffuzz.harness import BLOCK
+from slither.slithir.interpreter.difffuzz.oracle import OracleReport, Violation
 from slither.slithir.interpreter.errors import InterpreterError
 from slither.slithir.interpreter.frame import Frame, StorageLocation
 from slither.slithir.interpreter.interpreter import Interpreter
-from slither.slithir.interpreter.types import type_of
 from slither.slithir.interpreter.values import ArrayValue, BytesValue, StorageRef, StructValue
 from slither.slithir.operations import Index, Length, Member, Operation, OperationWithLValue
 from slither.slithir.variables import LocalIRVariable, ReferenceVariable, TemporaryVariable
@@ -78,30 +68,6 @@ def _key_value(value: object) -> object:
     return value
 
 
-@dataclass(frozen=True)
-class Violation:
-    """A concrete storage location, or a memory alias, the analysis misses."""
-
-    function: str
-    variable: str
-    detail: str
-
-    def __str__(self) -> str:
-        return f"{self.function}: {self.variable} {self.detail}"
-
-
-@dataclass
-class OracleReport:
-    contract: str
-    checked: int = 0
-    violations: list[Violation] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-
-    def add(self, violation: Violation) -> None:
-        if violation not in self.violations:
-            self.violations.append(violation)
-
-
 class PointsToOracle(Interpreter):
     """An SSA interpreter checking the points-to sets of the references it defines."""
 
@@ -111,6 +77,9 @@ class PointsToOracle(Interpreter):
         self._children: dict[Location, set[tuple[Edge, Location]]] = {}
         # Per frame: the memory references defined so far, with the object each held
         self._memory: dict[int, tuple[Frame, list[tuple[object, MemoryObject]]]] = {}
+
+    def finish(self) -> None:
+        """Locations are checked as the program runs."""
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         super().execute(frame, ir)
@@ -284,47 +253,6 @@ class PointsToOracle(Interpreter):
     # endregion
 
 
-def _deploy_args(rng: random.Random, contract: Contract) -> bytes:
-    constructor = contract.constructor
-    if constructor is None or not constructor.parameters:
-        return b""
-    types = [type_of(p) for p in constructor.parameters]
-    values = [random_abi_value(rng, t, list(SENDERS)) for t in types]
-    return encode([abi_type(t) for t in types], values)
-
-
-def check_contract(contract: Contract, rng: random.Random, transactions: int) -> OracleReport:
-    """Deploy contract in the oracle and send it random transactions."""
-    oracle = PointsToOracle(contract)
-    try:
-        result, address = oracle.deploy(contract, SENDERS[0], args_data=_deploy_args(rng, contract))
-    except InterpreterError as error:
-        oracle.report.errors.append(f"constructor: {error}")
-        return oracle.report
-    entries = callable_entries(contract)
-    if not result.success or not entries:
-        return oracle.report
-    addresses = [*SENDERS, address, 0]
-    for _ in range(transactions):
-        name, types, payable = rng.choice(entries)
-        data = random_calldata(rng, name, types, addresses)
-        try:
-            oracle.transact(rng.choice(SENDERS), address, data, 1000 if payable else 0)
-        except InterpreterError as error:
-            oracle.report.errors.append(f"{name}: {error}")
-    return oracle.report
-
-
 def check_file(path: Path, version: str, seed: int, transactions: int) -> list[OracleReport]:
     """Check every deployable contract of a Solidity file."""
-    from slither.slithir.interpreter.difffuzz.fuzz import compile_file, deployable
-
-    slither = compile_file(path, version)
-    if isinstance(slither, str):
-        raise InterpreterError(f"{path}: {slither}")
-    rng = random.Random(seed)
-    return [
-        check_contract(contract, rng, transactions)
-        for contract in slither.contracts_derived
-        if deployable(contract, path)
-    ]
+    return oracle.check_file(PointsToOracle, path, version, seed, transactions)
