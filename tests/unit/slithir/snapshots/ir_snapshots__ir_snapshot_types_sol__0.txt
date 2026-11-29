@@ -1,0 +1,174 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+
+slithir.contract @EnumMemberNamedLikeBuiltinMember {
+  slithir.enum @E(length, balance)
+  slithir.func public @g() -> (EnumMemberNamedLikeBuiltinMember.E) {
+    slithir.var %a: EnumMemberNamedLikeBuiltinMember.E
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    %ref.0 = slithir.member enum @EnumMemberNamedLikeBuiltinMember.E, "length":string {points_to = enum @EnumMemberNamedLikeBuiltinMember.E} : EnumMemberNamedLikeBuiltinMember.E
+    %a = slithir.assign %ref.0
+  ssa:
+    %ref.0 = slithir.member enum @EnumMemberNamedLikeBuiltinMember.E, "length":string {points_to = enum @EnumMemberNamedLikeBuiltinMember.E} : EnumMemberNamedLikeBuiltinMember.E
+    %a#1 = slithir.assign %ref.0
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.1 = slithir.member enum @EnumMemberNamedLikeBuiltinMember.E, "balance":string {points_to = enum @EnumMemberNamedLikeBuiltinMember.E} : EnumMemberNamedLikeBuiltinMember.E
+    slithir.return %ref.1
+  ssa:
+    %ref.1 = slithir.member enum @EnumMemberNamedLikeBuiltinMember.E, "balance":string {points_to = enum @EnumMemberNamedLikeBuiltinMember.E} : EnumMemberNamedLikeBuiltinMember.E
+    slithir.return %ref.1
+  }
+}
+
+slithir.contract @BytesPushElementIsBytes1 {
+  slithir.state @b : bytes {visibility = internal}
+  slithir.func public @g() {
+  ^bb0 entry_point:
+  ssa:
+    @BytesPushElementIsBytes1.b#1 = slithir.phi(@BytesPushElementIsBytes1.b#0, @BytesPushElementIsBytes1.b#6) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.3 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %1 = slithir.assign %ref.3 : uint256
+    %2 = slithir.add %1, 1:uint256 : uint256
+    %ref.3 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %ref.4 = slithir.index @BytesPushElementIsBytes1.b[%1] {points_to = @BytesPushElementIsBytes1.b} : bytes1
+    %ref.4 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b} : bytes1
+  ssa:
+    %ref.3 = slithir.length @BytesPushElementIsBytes1.b#1 {points_to = @BytesPushElementIsBytes1.b#2} : uint256
+    %1 = slithir.assign %ref.3 : uint256
+    %2 = slithir.add %1, 1:uint256 : uint256
+    @BytesPushElementIsBytes1.b#2 = slithir.phi(@BytesPushElementIsBytes1.b#1) {nodes = [^bb1]}
+    %ref.3 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b#2} : uint256
+    %ref.4 = slithir.index @BytesPushElementIsBytes1.b#2[%1] {points_to = @BytesPushElementIsBytes1.b#3} : bytes1
+    @BytesPushElementIsBytes1.b#3 = slithir.phi(@BytesPushElementIsBytes1.b#2) {nodes = [^bb1]}
+    %ref.4 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b#3} : bytes1
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.6 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %4 = slithir.assign %ref.6 : uint256
+    %5 = slithir.add %4, 1:uint256 : uint256
+    %ref.6 = slithir.assign %5 {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %ref.7 = slithir.index @BytesPushElementIsBytes1.b[%4] {points_to = @BytesPushElementIsBytes1.b} : bytes1
+  ssa:
+    %ref.6 = slithir.length @BytesPushElementIsBytes1.b#3 {points_to = @BytesPushElementIsBytes1.b#4} : uint256
+    %4 = slithir.assign %ref.6 : uint256
+    %5 = slithir.add %4, 1:uint256 : uint256
+    @BytesPushElementIsBytes1.b#4 = slithir.phi(@BytesPushElementIsBytes1.b#3) {nodes = [^bb2]}
+    %ref.6 = slithir.assign %5 {points_to = @BytesPushElementIsBytes1.b#4} : uint256
+    %ref.7 = slithir.index @BytesPushElementIsBytes1.b#4[%4] {points_to = @BytesPushElementIsBytes1.b#4} : bytes1
+    slithir.br ^bb3
+  ^bb3 expression:
+    %ref.9 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %7 = slithir.sub %ref.9, 1:uint256 : uint256
+    %ref.10 = slithir.index @BytesPushElementIsBytes1.b[%7] {points_to = @BytesPushElementIsBytes1.b} : bytes1
+    @BytesPushElementIsBytes1.b = slithir.delete %ref.10
+    %ref.11 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
+    %ref.11 = slithir.assign %7 {points_to = @BytesPushElementIsBytes1.b} : uint256
+  ssa:
+    %ref.9 = slithir.length @BytesPushElementIsBytes1.b#4 {points_to = @BytesPushElementIsBytes1.b#4} : uint256
+    %7 = slithir.sub %ref.9, 1:uint256 : uint256
+    %ref.10 = slithir.index @BytesPushElementIsBytes1.b#4[%7] {points_to = @BytesPushElementIsBytes1.b#4} : bytes1
+    @BytesPushElementIsBytes1.b#5 = slithir.delete %ref.10
+    %ref.11 = slithir.length @BytesPushElementIsBytes1.b#5 {points_to = @BytesPushElementIsBytes1.b#6} : uint256
+    @BytesPushElementIsBytes1.b#6 = slithir.phi(@BytesPushElementIsBytes1.b#5) {nodes = [^bb3]}
+    %ref.11 = slithir.assign %7 {points_to = @BytesPushElementIsBytes1.b#6} : uint256
+    slithir.exit
+  }
+}
+
+slithir.contract @TupleSwapReadsComponentsBeforeAssigning {
+  slithir.state @m : mapping<uint256, uint256> {visibility = internal}
+  slithir.func external @f(%a: uint256, %k: uint256) -> (uint256) {
+    slithir.ssa_signature(%a#0, %k#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @TupleSwapReadsComponentsBeforeAssigning.m#1 = slithir.phi(@TupleSwapReadsComponentsBeforeAssigning.m#0, @TupleSwapReadsComponentsBeforeAssigning.m#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
+    %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
+    %8 = slithir.assign %a : uint256
+    %a = slithir.assign %ref.12 {rtype = "tuple()"}
+    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
+  ssa:
+    %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#1} : uint256
+    %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
+    %8 = slithir.assign %a#0 : uint256
+    %a#1 = slithir.assign %ref.12 {rtype = "tuple()"}
+    @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.phi(@TupleSwapReadsComponentsBeforeAssigning.m#1) {nodes = [^bb1]}
+    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %a
+  ssa:
+    slithir.return %a#1
+  }
+}
+
+slithir.contract @Slices {
+  slithir.func external @f(%data: bytes calldata, %end: uint256, %values: uint256[] calldata) -> (bytes memory, bytes memory, uint256[] memory) attributes {view, pure} {
+    slithir.var %head: bytes calldata
+    slithir.var %whole: bytes memory
+    slithir.var %items: uint256[] memory
+    slithir.ssa_signature(%data#0, %end#0, %values#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %head}:
+    %9 = slithir.index_range %data {end = %end} : bytes
+    %head = slithir.assign %9
+  ssa:
+    %9 = slithir.index_range %data#0 {end = %end#0} : bytes
+    %head#1 = slithir.assign %9
+    slithir.br ^bb2
+  ^bb2 variable {decl = %whole}:
+    %10 = slithir.index_range msg.data {start = 4:uint256} : bytes
+    %whole = slithir.assign %10
+  ssa:
+    %10 = slithir.index_range msg.data {start = 4:uint256} : bytes
+    %whole#1 = slithir.assign %10
+    slithir.br ^bb3
+  ^bb3 variable {decl = %items}:
+    %11 = slithir.index_range %values {start = 1:uint256, end = %end} : uint256[]
+    %items = slithir.assign %11
+  ssa:
+    %11 = slithir.index_range %values#0 {start = 1:uint256, end = %end#0} : uint256[]
+    %items#1 = slithir.assign %11
+    slithir.br ^bb4
+  ^bb4 return:
+    slithir.return %head, %whole, %items
+  ssa:
+    slithir.return %head#1, %whole#1, %items#1
+  }
+}
+
+slithir.contract @SliceOfACallResult {
+  slithir.func internal @_payload(%data: bytes calldata) -> (bytes calldata) attributes {view, pure} {
+    slithir.ssa_signature(%data#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %data#1 = slithir.phi(%data#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 return:
+    %12 = slithir.index_range %data {start = 1:uint256} : bytes
+    slithir.return %12
+  ssa:
+    %12 = slithir.index_range %data#1 {start = 1:uint256} : bytes
+    slithir.return %12
+  }
+  slithir.func external @g(%data: bytes calldata) -> (bytes memory) attributes {view, pure} {
+    slithir.ssa_signature(%data#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data) : bytes
+    %14 = slithir.index_range %13 {start = 4:uint256} : bytes
+    slithir.return %14
+  ssa:
+    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data#0) : bytes
+    %14 = slithir.index_range %13 {start = 4:uint256} : bytes
+    slithir.return %14
+  }
+}

@@ -1,0 +1,398 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+
+slithir.contract @StorageRefersTo {
+  slithir.struct @St(%v: int256)
+  slithir.state @state0 : StorageRefersTo.St {visibility = internal}
+  slithir.state @state1 : StorageRefersTo.St {visibility = internal}
+  slithir.func public @f() {
+    slithir.var %s: StorageRefersTo.St storage
+  ^bb0 entry_point:
+  ssa:
+    @StorageRefersTo.state0#1 = slithir.phi(@StorageRefersTo.state0#0, @StorageRefersTo.state0#2) {nodes = []}
+    @StorageRefersTo.state1#1 = slithir.phi(@StorageRefersTo.state1#0, @StorageRefersTo.state1#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    %s = slithir.assign @StorageRefersTo.state0
+  ssa:
+    %s#1{@StorageRefersTo.state0#1} = slithir.assign @StorageRefersTo.state0#1
+    slithir.br ^bb2
+  ^bb2 if:
+    slithir.condition true:bool
+  ssa:
+    slithir.cond_br true:bool, ^bb3, ^bb4(%s#1{@StorageRefersTo.state0#1})
+  ^bb3 expression:
+    %s = slithir.assign @StorageRefersTo.state1 {rtype = "struct StorageRefersTo.St storage pointer"}
+  ssa:
+    %s#2{@StorageRefersTo.state1#1} = slithir.assign @StorageRefersTo.state1#1 {rtype = "struct StorageRefersTo.St storage pointer"}
+    slithir.br ^bb4(%s#2{@StorageRefersTo.state1#1})
+  ^bb4(%s#3{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}) end_if:
+  ssa:
+    slithir.br ^bb5
+  ^bb5 expression:
+    %ref.0 = slithir.member %s, "v":string {points_to = %s} : int256
+    %ref.0 = slithir.assign 10:int256 {rtype = "int256", points_to = %s} : int256
+  ssa:
+    %ref.0 = slithir.member %s#3{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}, "v":string {points_to = %s#4{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}} : int256
+    %s#4{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1} = slithir.phi(%s#3{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}) {nodes = [^bb5]}
+    %ref.0 = slithir.assign 10:int256 {rtype = "int256", points_to = %s#4{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}} : int256
+    @StorageRefersTo.state0#2 = slithir.phi(%s#4{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}, @StorageRefersTo.state0#1) {nodes = [^bb5]}
+    @StorageRefersTo.state1#2 = slithir.phi(%s#4{@StorageRefersTo.state0#1, @StorageRefersTo.state1#1}, @StorageRefersTo.state1#1) {nodes = [^bb5]}
+    slithir.exit
+  }
+}
+
+slithir.contract @MemoryArray {
+  slithir.struct @A(%val1: uint256, %val2: uint256)
+  slithir.func internal @test_array() {
+    slithir.var %a: MemoryArray.A[] memory
+    slithir.var %alocal: MemoryArray.A memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    %1 = slithir.new_array MemoryArray.A[](4:uint256) : MemoryArray.A[]
+    %a = slithir.init_array [%1]
+  ssa:
+    %1 = slithir.new_array MemoryArray.A[](4:uint256) : MemoryArray.A[]
+    %a#1 = slithir.init_array [%1]
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.1 = slithir.index %a[2:uint256] {points_to = %a} : MemoryArray.A
+    %2 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%ref.1) : uint256
+  ssa:
+    %ref.1 = slithir.index %a#1[2:uint256] {points_to = %a#1} : MemoryArray.A
+    %2 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%ref.1) : uint256
+    slithir.br ^bb3
+  ^bb3 expression:
+    %ref.2 = slithir.index %a[3:uint256] {points_to = %a} : MemoryArray.A
+    %3 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%ref.2) : uint256
+  ssa:
+    %ref.2 = slithir.index %a#1[3:uint256] {points_to = %a#1} : MemoryArray.A
+    %3 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%ref.2) : uint256
+    slithir.br ^bb4
+  ^bb4 variable {decl = %alocal}:
+    slithir.br ^bb5
+  ^bb5 expression:
+    %4 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%alocal) : uint256
+  ssa:
+    %4 = slithir.call @MemoryArray.accept_array_entry(MemoryArray.A)(%alocal#0) : uint256
+    slithir.exit
+  }
+  slithir.func public @accept_array_entry(%val: MemoryArray.A memory) -> (uint256) {
+    slithir.var %zero: uint256
+    slithir.local %a: MemoryArray.A[] memory
+    slithir.local %alocal: MemoryArray.A memory
+    slithir.ssa_signature(%val#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %val#1 = slithir.phi(%alocal#0, %ref.1: MemoryArray.A {points_to = %a#1}, %ref.2: MemoryArray.A {points_to = %a#1}, %val#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %zero}:
+    %zero = slithir.assign 0:uint256
+  ssa:
+    %zero#1 = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 expression:
+    %5 = slithir.call @MemoryArray.b(uint256)(%zero) : uint256
+  ssa:
+    %5 = slithir.call @MemoryArray.b(uint256)(%zero#1) : uint256
+    slithir.br ^bb3
+  ^bb3 return:
+    %ref.3 = slithir.member %val, "val1":string {points_to = %val} : uint256
+    %6 = slithir.call @MemoryArray.b(uint256)(%ref.3) : uint256
+    slithir.return %6
+  ssa:
+    %ref.3 = slithir.member %val#1, "val1":string {points_to = %val#1} : uint256
+    %6 = slithir.call @MemoryArray.b(uint256)(%ref.3) : uint256
+    slithir.return %6
+  }
+  slithir.func public @b(%arg: uint256) -> (uint256) {
+    slithir.local %val: MemoryArray.A memory
+    slithir.local %zero: uint256
+    slithir.ssa_signature(%arg#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %arg#1 = slithir.phi(%arg#0, %ref.3: uint256 {points_to = %val#1}, %zero#1) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 return:
+    %7 = slithir.add %arg, 1:uint256 : uint256
+    slithir.return %7
+  ssa:
+    %7 = slithir.add %arg#1, 1:uint256 : uint256
+    slithir.return %7
+  }
+}
+
+slithir.contract @StorageArray {
+  slithir.struct @A(%val1: uint256, %val2: uint256)
+  slithir.state @a : StorageArray.A[] {visibility = internal}
+  slithir.state @astorage : StorageArray.A {visibility = internal}
+  slithir.func internal @test_array() {
+  ^bb0 entry_point:
+  ssa:
+    @StorageArray.a#1 = slithir.phi(@StorageArray.a#0, @StorageArray.a#2) {nodes = []}
+    @StorageArray.astorage#1 = slithir.phi(@StorageArray.astorage#0, @StorageArray.astorage#3) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.4 = slithir.index @StorageArray.a[2:uint256] {points_to = @StorageArray.a} : StorageArray.A
+    %8 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(%ref.4) : uint256
+  ssa:
+    %ref.4 = slithir.index @StorageArray.a#1[2:uint256] {points_to = @StorageArray.a#1} : StorageArray.A
+    %8 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(%ref.4) : uint256
+    @StorageArray.a#2 = slithir.phi_callback(@StorageArray.a#1) {nodes = [^bb1], callee = 1, base = @StorageArray.a#1}
+    @StorageArray.astorage#2 = slithir.phi_callback(@StorageArray.astorage#1) {nodes = [^bb1], callee = 1, base = @StorageArray.astorage#1}
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.5 = slithir.index @StorageArray.a[3:uint256] {points_to = @StorageArray.a} : StorageArray.A
+    %9 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(%ref.5) : uint256
+  ssa:
+    %ref.5 = slithir.index @StorageArray.a#2[3:uint256] {points_to = @StorageArray.a#2} : StorageArray.A
+    %9 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(%ref.5) : uint256
+    @StorageArray.astorage#3 = slithir.phi_callback(@StorageArray.astorage#2) {nodes = [^bb2], callee = 1, base = @StorageArray.astorage#2}
+    slithir.br ^bb3
+  ^bb3 expression:
+    %10 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(@StorageArray.astorage) : uint256
+  ssa:
+    %10 = slithir.call @StorageArray.accept_array_entry(StorageArray.A)(@StorageArray.astorage#3) : uint256
+    slithir.exit
+  }
+  slithir.func internal @accept_array_entry(%val: StorageArray.A storage) -> (uint256) {
+    slithir.var %five: uint256
+    slithir.ssa_signature(%val#0{%STORAGE_val#0}) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %val#1{%STORAGE_val#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3} = slithir.phi(%ref.4: StorageArray.A {points_to = @StorageArray.a#1}, %ref.5: StorageArray.A {points_to = @StorageArray.a#2}, @StorageArray.astorage#3) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %five}:
+    %five = slithir.assign 5:uint256
+  ssa:
+    %five#1 = slithir.assign 5:uint256
+    slithir.br ^bb2
+  ^bb2 expression:
+    %11 = slithir.call @StorageArray.b(uint256)(%five) : uint256
+  ssa:
+    %11 = slithir.call @StorageArray.b(uint256)(%five#1) : uint256
+    slithir.br ^bb3
+  ^bb3 return:
+    %ref.6 = slithir.member %val, "val1":string {points_to = %val} : uint256
+    %12 = slithir.call @StorageArray.b(uint256)(%ref.6) : uint256
+    slithir.return %12
+  ssa:
+    %ref.6 = slithir.member %val#1{%STORAGE_val#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3}, "val1":string {points_to = %val#1{%STORAGE_val#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3}} : uint256
+    %12 = slithir.call @StorageArray.b(uint256)(%ref.6) : uint256
+    slithir.return %12
+  }
+  slithir.func public @b(%value: uint256) -> (uint256) {
+    slithir.local %val: StorageArray.A storage
+    slithir.local %five: uint256
+    slithir.ssa_signature(%value#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %value#1 = slithir.phi(%five#1, %ref.6: uint256 {points_to = %val#1{%STORAGE_val#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3}}, %value#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 return:
+    %13 = slithir.add %value, 1:uint256 : uint256
+    slithir.return %13
+  ssa:
+    %13 = slithir.add %value#1, 1:uint256 : uint256
+    slithir.return %13
+  }
+}
+
+slithir.contract @WriteThroughStoragePointerVersionsAliasedState {
+  slithir.struct @St(%v: uint256)
+  slithir.state @s0 : WriteThroughStoragePointerVersionsAliasedState.St {visibility = internal}
+  slithir.state @s1 : WriteThroughStoragePointerVersionsAliasedState.St {visibility = internal}
+  slithir.func public @f(%c: bool) -> (uint256) {
+    slithir.var %p: WriteThroughStoragePointerVersionsAliasedState.St storage
+    slithir.ssa_signature(%c#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @WriteThroughStoragePointerVersionsAliasedState.s0#1 = slithir.phi(@WriteThroughStoragePointerVersionsAliasedState.s0#0, @WriteThroughStoragePointerVersionsAliasedState.s0#2) {nodes = []}
+    @WriteThroughStoragePointerVersionsAliasedState.s1#1 = slithir.phi(@WriteThroughStoragePointerVersionsAliasedState.s1#0, @WriteThroughStoragePointerVersionsAliasedState.s1#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %p = slithir.assign @WriteThroughStoragePointerVersionsAliasedState.s0
+  ssa:
+    %p#1{@WriteThroughStoragePointerVersionsAliasedState.s0#1} = slithir.assign @WriteThroughStoragePointerVersionsAliasedState.s0#1
+    slithir.br ^bb2
+  ^bb2 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb3, ^bb4(%p#1{@WriteThroughStoragePointerVersionsAliasedState.s0#1})
+  ^bb3 expression:
+    %p = slithir.assign @WriteThroughStoragePointerVersionsAliasedState.s1 {rtype = "struct WriteThroughStoragePointerVersionsAliasedState.St storage pointer"}
+  ssa:
+    %p#2{@WriteThroughStoragePointerVersionsAliasedState.s1#1} = slithir.assign @WriteThroughStoragePointerVersionsAliasedState.s1#1 {rtype = "struct WriteThroughStoragePointerVersionsAliasedState.St storage pointer"}
+    slithir.br ^bb4(%p#2{@WriteThroughStoragePointerVersionsAliasedState.s1#1})
+  ^bb4(%p#3{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}) end_if:
+  ssa:
+    slithir.br ^bb5
+  ^bb5 expression:
+    %ref.7 = slithir.member %p, "v":string {points_to = %p} : uint256
+    %ref.7 = slithir.assign 10:uint256 {rtype = "uint256", points_to = %p} : uint256
+  ssa:
+    %ref.7 = slithir.member %p#3{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}, "v":string {points_to = %p#4{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}} : uint256
+    %p#4{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1} = slithir.phi(%p#3{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}) {nodes = [^bb5]}
+    %ref.7 = slithir.assign 10:uint256 {rtype = "uint256", points_to = %p#4{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}} : uint256
+    @WriteThroughStoragePointerVersionsAliasedState.s0#2 = slithir.phi(%p#4{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}, @WriteThroughStoragePointerVersionsAliasedState.s0#1) {nodes = [^bb5]}
+    @WriteThroughStoragePointerVersionsAliasedState.s1#2 = slithir.phi(%p#4{@WriteThroughStoragePointerVersionsAliasedState.s0#1, @WriteThroughStoragePointerVersionsAliasedState.s1#1}, @WriteThroughStoragePointerVersionsAliasedState.s1#1) {nodes = [^bb5]}
+    slithir.br ^bb6
+  ^bb6 return:
+    %ref.8 = slithir.member @WriteThroughStoragePointerVersionsAliasedState.s0, "v":string {points_to = @WriteThroughStoragePointerVersionsAliasedState.s0} : uint256
+    %ref.9 = slithir.member @WriteThroughStoragePointerVersionsAliasedState.s1, "v":string {points_to = @WriteThroughStoragePointerVersionsAliasedState.s1} : uint256
+    %14 = slithir.add %ref.8, %ref.9 : uint256
+    slithir.return %14
+  ssa:
+    %ref.8 = slithir.member @WriteThroughStoragePointerVersionsAliasedState.s0#2, "v":string {points_to = @WriteThroughStoragePointerVersionsAliasedState.s0#2} : uint256
+    %ref.9 = slithir.member @WriteThroughStoragePointerVersionsAliasedState.s1#2, "v":string {points_to = @WriteThroughStoragePointerVersionsAliasedState.s1#2} : uint256
+    %14 = slithir.add %ref.8, %ref.9 : uint256
+    slithir.return %14
+  }
+}
+
+slithir.contract @StoragePointerRefersToThroughLoop {
+  slithir.struct @St(%v: uint256)
+  slithir.state @s0 : StoragePointerRefersToThroughLoop.St {visibility = internal}
+  slithir.state @s1 : StoragePointerRefersToThroughLoop.St {visibility = internal}
+  slithir.func public @f(%n: uint256) {
+    slithir.var %p: StoragePointerRefersToThroughLoop.St storage
+    slithir.var %i: uint256
+    slithir.ssa_signature(%n#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @StoragePointerRefersToThroughLoop.s0#1 = slithir.phi(@StoragePointerRefersToThroughLoop.s0#0, @StoragePointerRefersToThroughLoop.s0#2) {nodes = []}
+    @StoragePointerRefersToThroughLoop.s1#1 = slithir.phi(@StoragePointerRefersToThroughLoop.s1#0, @StoragePointerRefersToThroughLoop.s1#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %p = slithir.assign @StoragePointerRefersToThroughLoop.s0
+  ssa:
+    %p#1{@StoragePointerRefersToThroughLoop.s0#1} = slithir.assign @StoragePointerRefersToThroughLoop.s0#1
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5(@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#1, %p#1{@StoragePointerRefersToThroughLoop.s0#1}, %i#1)
+  ^bb3 end_loop:
+    slithir.exit
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+  ssa:
+    %i#1 = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5(@StoragePointerRefersToThroughLoop.s0#2, @StoragePointerRefersToThroughLoop.s1#2, %p#2{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}, %i#2) if_loop:
+    %15 = slithir.lt %i, %n : bool
+    slithir.condition %15
+  ssa:
+    %15 = slithir.lt %i#2, %n#0 : bool
+    slithir.cond_br %15, ^bb6, ^bb3
+  ^bb6 expression:
+    %ref.10 = slithir.member %p, "v":string {points_to = %p} : uint256
+    %ref.10 = slithir.assign %i {rtype = "uint256", points_to = %p} : uint256
+  ssa:
+    %ref.10 = slithir.member %p#2{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}, "v":string {points_to = %p#3{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}} : uint256
+    %p#3{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3} = slithir.phi(%p#2{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}) {nodes = [^bb6]}
+    %ref.10 = slithir.assign %i#2 {rtype = "uint256", points_to = %p#3{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}} : uint256
+    @StoragePointerRefersToThroughLoop.s0#3 = slithir.phi(%p#3{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}, @StoragePointerRefersToThroughLoop.s0#2) {nodes = [^bb6]}
+    @StoragePointerRefersToThroughLoop.s1#3 = slithir.phi(%p#3{@StoragePointerRefersToThroughLoop.s0#1, @StoragePointerRefersToThroughLoop.s1#3}, @StoragePointerRefersToThroughLoop.s1#2) {nodes = [^bb6]}
+    slithir.br ^bb7
+  ^bb7 expression:
+    %p = slithir.assign @StoragePointerRefersToThroughLoop.s1 {rtype = "struct StoragePointerRefersToThroughLoop.St storage pointer"}
+  ssa:
+    %p#4{@StoragePointerRefersToThroughLoop.s1#3} = slithir.assign @StoragePointerRefersToThroughLoop.s1#3 {rtype = "struct StoragePointerRefersToThroughLoop.St storage pointer"}
+    slithir.br ^bb8
+  ^bb8 expression:
+    %16 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+  ssa:
+    %16 = slithir.assign %i#2 : uint256
+    %i#3 = slithir.add %i#2, 1:uint256
+    slithir.br ^bb5(@StoragePointerRefersToThroughLoop.s0#3, @StoragePointerRefersToThroughLoop.s1#3, %p#4{@StoragePointerRefersToThroughLoop.s1#3}, %i#3)
+  }
+}
+
+slithir.contract @StoreMergesTheVersionLeftByACallInTheIndex {
+  slithir.struct @S(%x: uint256, %arr: uint256[])
+  slithir.state @s : StoreMergesTheVersionLeftByACallInTheIndex.S {visibility = internal}
+  slithir.func internal @g() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @StoreMergesTheVersionLeftByACallInTheIndex.s#1 = slithir.phi(@StoreMergesTheVersionLeftByACallInTheIndex.s#0, @StoreMergesTheVersionLeftByACallInTheIndex.s#2, @StoreMergesTheVersionLeftByACallInTheIndex.s#5) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.11 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s, "x":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s} : uint256
+    %ref.11 = slithir.assign 2:uint256 {rtype = "uint256", points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s} : uint256
+  ssa:
+    %ref.11 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s#1, "x":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s#2} : uint256
+    @StoreMergesTheVersionLeftByACallInTheIndex.s#2 = slithir.phi(@StoreMergesTheVersionLeftByACallInTheIndex.s#1) {nodes = [^bb1]}
+    %ref.11 = slithir.assign 2:uint256 {rtype = "uint256", points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s#2} : uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return 0:uint256
+  ssa:
+    slithir.return 0:uint256
+  }
+  slithir.func public @f() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @StoreMergesTheVersionLeftByACallInTheIndex.s#3 = slithir.phi(@StoreMergesTheVersionLeftByACallInTheIndex.s#0, @StoreMergesTheVersionLeftByACallInTheIndex.s#2, @StoreMergesTheVersionLeftByACallInTheIndex.s#5) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.12 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s, "arr":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s} : uint256[]
+    %17 = slithir.call @StoreMergesTheVersionLeftByACallInTheIndex.g()() : uint256
+    %ref.13 = slithir.index %ref.12[%17] {points_to = %ref.12} : uint256
+    %ref.13 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %ref.12} : uint256
+  ssa:
+    %ref.12 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s#3, "arr":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s#5} : uint256[]
+    %17 = slithir.call @StoreMergesTheVersionLeftByACallInTheIndex.g()() : uint256
+    @StoreMergesTheVersionLeftByACallInTheIndex.s#4 = slithir.phi_callback(@StoreMergesTheVersionLeftByACallInTheIndex.s#2, @StoreMergesTheVersionLeftByACallInTheIndex.s#3) {nodes = [^bb1], callee = 1, base = @StoreMergesTheVersionLeftByACallInTheIndex.s#3}
+    %ref.13 = slithir.index %ref.12[%17] {points_to = %ref.12} : uint256
+    @StoreMergesTheVersionLeftByACallInTheIndex.s#5 = slithir.phi(@StoreMergesTheVersionLeftByACallInTheIndex.s#4) {nodes = [^bb1]}
+    %ref.13 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %ref.12} : uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.14 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s, "x":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s} : uint256
+    slithir.return %ref.14
+  ssa:
+    %ref.14 = slithir.member @StoreMergesTheVersionLeftByACallInTheIndex.s#5, "x":string {points_to = @StoreMergesTheVersionLeftByACallInTheIndex.s#5} : uint256
+    slithir.return %ref.14
+  }
+}
+
+slithir.contract @DeleteThroughStoragePointerUpdatesThePointedState {
+  slithir.struct @S(%x: uint256, %arr: uint256[])
+  slithir.state @a : DeleteThroughStoragePointerUpdatesThePointedState.S {visibility = internal}
+  slithir.func public @f(%v: uint256) -> (uint256) {
+    slithir.var %p: DeleteThroughStoragePointerUpdatesThePointedState.S storage
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @DeleteThroughStoragePointerUpdatesThePointedState.a#1 = slithir.phi(@DeleteThroughStoragePointerUpdatesThePointedState.a#0, @DeleteThroughStoragePointerUpdatesThePointedState.a#3) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %p = slithir.assign @DeleteThroughStoragePointerUpdatesThePointedState.a
+  ssa:
+    %p#1{@DeleteThroughStoragePointerUpdatesThePointedState.a#1} = slithir.assign @DeleteThroughStoragePointerUpdatesThePointedState.a#1
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.15 = slithir.member %p, "arr":string {points_to = %p} : uint256[]
+    %p = slithir.delete %ref.15
+  ssa:
+    %ref.15 = slithir.member %p#1{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}, "arr":string {points_to = %p#1{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}} : uint256[]
+    %p#2{@DeleteThroughStoragePointerUpdatesThePointedState.a#1} = slithir.delete %ref.15
+    @DeleteThroughStoragePointerUpdatesThePointedState.a#2 = slithir.phi(%p#2{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}, @DeleteThroughStoragePointerUpdatesThePointedState.a#1) {nodes = [^bb2]}
+    slithir.br ^bb3
+  ^bb3 expression:
+    %ref.16 = slithir.member %p, "x":string {points_to = %p} : uint256
+    %ref.16 = slithir.assign %v {rtype = "uint256", points_to = %p} : uint256
+  ssa:
+    %ref.16 = slithir.member %p#2{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}, "x":string {points_to = %p#3{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}} : uint256
+    %p#3{@DeleteThroughStoragePointerUpdatesThePointedState.a#1} = slithir.phi(%p#2{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}) {nodes = [^bb3]}
+    %ref.16 = slithir.assign %v#0 {rtype = "uint256", points_to = %p#3{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}} : uint256
+    @DeleteThroughStoragePointerUpdatesThePointedState.a#3 = slithir.phi(%p#3{@DeleteThroughStoragePointerUpdatesThePointedState.a#1}, @DeleteThroughStoragePointerUpdatesThePointedState.a#2) {nodes = [^bb3]}
+    slithir.br ^bb4
+  ^bb4 return:
+    %ref.17 = slithir.member @DeleteThroughStoragePointerUpdatesThePointedState.a, "x":string {points_to = @DeleteThroughStoragePointerUpdatesThePointedState.a} : uint256
+    slithir.return %ref.17
+  ssa:
+    %ref.17 = slithir.member @DeleteThroughStoragePointerUpdatesThePointedState.a#3, "x":string {points_to = @DeleteThroughStoragePointerUpdatesThePointedState.a#3} : uint256
+    slithir.return %ref.17
+  }
+}

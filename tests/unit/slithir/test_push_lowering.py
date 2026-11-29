@@ -6,6 +6,7 @@ from eth_utils.crypto import keccak
 
 from slither.slithir.interpreter import Interpreter
 
+
 PUSH = """
 contract P {
     uint256[] public items;

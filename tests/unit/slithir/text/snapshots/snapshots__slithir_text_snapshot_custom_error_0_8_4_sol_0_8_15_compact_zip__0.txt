@@ -1,135 +1,151 @@
-slithir 1
-compiler solidity "0.8.15"
-struct St { %v: uint256 }
-error ErrorSimple()
-error ErrorWithArgs(uint256 memory, uint256 memory)
-error ErrorWithStruct(%s: St memory)
-error ErrorWithConst(uint256[5] memory)
-const MAX: uint256
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-interface I {
-    enum SomeEnum { ONE, TWO, THREE }
-    error ErrorWithEnum(%e: I.SomeEnum memory)
+slithir.struct @St(%v: uint256)
+slithir.error @ErrorSimple()
+slithir.error @ErrorWithArgs(uint256, uint256)
+slithir.error @ErrorWithStruct(%s: St memory)
+slithir.error @ErrorWithConst(uint256[5] memory)
+slithir.const @MAX : uint256
+
+slithir.interface @I {
+  slithir.enum @SomeEnum(ONE, TWO, THREE)
+  slithir.error @ErrorWithEnum(%e: I.SomeEnum)
 }
 
-contract VendingMachine is I {
-    error CErrorWithConst(uint256[10] memory)
-    state CMAX: uint256 internal constant
-    function err0() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_0: none = SOLIDITY_CALL revert ErrorSimple()() type_call "tuple()"
-    }
-    function err1() public {
-        var %s: St memory
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %s -> 2
-        node 2 EXPRESSION
-            $TMP_1: none = SOLIDITY_CALL revert ErrorWithStruct(St)(%s) type_call "tuple()"
-    }
-    function err2() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION -> 2
-            $TMP_2: none = SOLIDITY_CALL revert ErrorWithArgs(uint256,uint256)(20:uint256 orig("10 + 10"), 10:uint256) type_call "tuple()"
-        node 2 EXPRESSION
-            $REF_0: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
-            $TMP_3: uint256 = CONVERT $REF_0 to uint256
-            $REF_1: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
-            $TMP_4: uint256 = CONVERT $REF_1 to uint256
-            $TMP_5: none = SOLIDITY_CALL revert ErrorWithArgs(uint256,uint256)($TMP_3, $TMP_4) type_call "tuple()"
-    }
-    function err3() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_6: none = SOLIDITY_CALL solfn "revert(string)"("test":string) type_call "tuple()"
-    }
-    function err4() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $REF_2: I.SomeEnum -> enum I.SomeEnum = MEMBER enum I.SomeEnum, "ONE":string
-            $TMP_7: none = SOLIDITY_CALL revert I.ErrorWithEnum(I.SomeEnum)($REF_2) type_call "tuple()"
-    }
-    function err5(%a: uint256[5] calldata) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_8: none = SOLIDITY_CALL revert ErrorWithConst(uint256[5])(%a) type_call "tuple()"
-    }
-    function err6(%a: uint256[10] calldata) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_9: none = SOLIDITY_CALL revert VendingMachine.CErrorWithConst(uint256[10])(%a) type_call "tuple()"
-    }
-    function slitherConstructorConstantVariables() internal unimplemented kind constructor_constant_variables {
-        entry 0
-        node 0 OTHER_ENTRYPOINT dead
-            @VendingMachine.CMAX = ASSIGN 10:uint256
-    }
+slithir.contract @VendingMachine {bases = [@I]} {
+  slithir.error @CErrorWithConst(uint256[10] memory)
+  slithir.state @CMAX : uint256 {visibility = internal, constant}
+  slithir.func public @err0() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.revert_error @ErrorSimple()() : none
+    slithir.exit
+  }
+  slithir.func public @err1() {
+    slithir.var %s: St memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    slithir.br ^bb2
+  ^bb2 expression:
+    %1 = slithir.revert_error @ErrorWithStruct(St)(%s) : none
+    slithir.exit
+  }
+  slithir.func public @err2() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.revert_error @ErrorWithArgs(uint256, uint256)(20:uint256 orig("10 + 10"), 10:uint256) : none
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.0 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %3 = slithir.convert %ref.0 to uint256 : uint256
+    %ref.1 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %4 = slithir.convert %ref.1 to uint256 : uint256
+    %5 = slithir.revert_error @ErrorWithArgs(uint256, uint256)(%3, %4) : none
+    slithir.exit
+  }
+  slithir.func public @err3() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %6 = slithir.call.builtin "revert(string)"("test":string) : none
+    slithir.exit
+  }
+  slithir.func public @err4() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.2 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %7 = slithir.revert_error @I.ErrorWithEnum(I.SomeEnum)(%ref.2) : none
+    slithir.exit
+  }
+  slithir.func public @err5(%a: uint256[5] calldata) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %8 = slithir.revert_error @ErrorWithConst(uint256[5])(%a) : none
+    slithir.exit
+  }
+  slithir.func public @err6(%a: uint256[10] calldata) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %9 = slithir.revert_error @VendingMachine.CErrorWithConst(uint256[10])(%a) : none
+    slithir.exit
+  }
+  slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
+  ^bb0 other_entry_point {dead}:
+    @VendingMachine.CMAX = slithir.assign 10:uint256
+    slithir.exit
+  }
 }
 
-contract A {
-    error MyError(uint256 memory)
-    function f() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_10: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
-    }
+slithir.contract @A {
+  slithir.error @MyError(uint256)
+  slithir.func public @f() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %10 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
 }
 
-contract B is A {
-    function f() public from A {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_11: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
-    }
-    function g() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_12: none = SOLIDITY_CALL revert A.MyError(uint256)(2:uint256) type_call "tuple()"
-    }
-    function h() returns (bytes4 memory) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            $TMP_13: bytes4 = ASSIGN "0x30b1b565":bytes4
-            RETURN $TMP_13
-    }
+slithir.contract @B {bases = [@A]} {
+  slithir.func public @f() attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %11 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
+  slithir.func public @g() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %12 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
+  slithir.func public @h() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %13 = slithir.assign "0x30b1b565":bytes4 : bytes4
+    slithir.return %13
+  }
 }
 
-contract ContractArgCustomError {
-    error E(%a: ContractArgCustomError memory)
-    function f() external payable {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            INTERNAL_CALL ContractArgCustomError.g()() type_call "tuple()"
-    }
-    function g() private {
-        var %something: bool default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %something -> 2
-            $TMP_15: bool = INTERNAL_CALL ContractArgCustomError.h()() type_call "bool"
-            %something = ASSIGN $TMP_15
-        node 2 IF -> 3, 4
-            CONDITION %something
-        node 3 EXPRESSION -> 4
-            $TMP_16: none = SOLIDITY_CALL revert ContractArgCustomError.E(ContractArgCustomError)(this) type_call "tuple()"
-        node 4 ENDIF
-    }
-    function h() returns (%something: bool memory) private {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            RETURN %something
-    }
+slithir.contract @ContractArgCustomError {
+  slithir.error @E(%a: ContractArgCustomError)
+  slithir.func external @f() attributes {payable} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @ContractArgCustomError.g()()
+    slithir.exit
+  }
+  slithir.func private @g() {
+    slithir.var %something: bool
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %something}:
+    %15 = slithir.call @ContractArgCustomError.h()() : bool
+    %something = slithir.assign %15
+    slithir.br ^bb2
+  ^bb2 if:
+    slithir.cond_br %something, ^bb3, ^bb4
+  ^bb3 expression:
+    %16 = slithir.revert_error @ContractArgCustomError.E(ContractArgCustomError)(this) : none
+    slithir.br ^bb4
+  ^bb4 end_if:
+    slithir.exit
+  }
+  slithir.func private @h() -> (%something: bool) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %something
+  }
 }

@@ -26,10 +26,9 @@ Slither allows printing contracts information through its printers.
 | 22  | `not-pausable`      | Print functions that do not use whenNotPaused                                                                    |
 | 23  | `require`           | [Print the require and assert calls of each function](#require)                                                  |
 | 24  | `slithir`           | [Print the slithIR representation of the functions](#slithir)                                                    |
-| 25  | `slithir-ssa`       | [Print the slithIR representation of the functions](#slithir-ssa)                                                |
-| 26  | `slithir-text`      | [Print the SlithIR in the text format that Slither loads back](#slithir-text)                                    |
-| 27  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
-| 28  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
+| 25  | `slithir-ssa`       | [Print the SSA form of the slithIR representation of the functions](#slithir-ssa)                                |
+| 26  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
+| 27  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
 
 Several printers require xdot installed for visualization:
 
@@ -437,54 +436,51 @@ Contract C
 
 Print the slithIR representation of the functions
 
+The output is the [SlithIR text format](../api/SlithIR-text.md), which `slither file.slithir`
+analyzes without a compiler. The text is in the printer's log message, and in its `description`
+in the JSON output:
+
+```
+slither file.sol --print slithir --json - | jq -r '.results.printers[0].description' > file.slithir
+```
+
 ### Example
 
 ```
 $ slither examples/printers/slihtir.sol --print slithir
-Contract UnsafeMath
- Function add(uint256,uint256)
-  Expression: a + b
-  IRs:
-   TMP_0(uint256) = a + b
-   RETURN TMP_0
- Function min(uint256,uint256)
-  Expression: a - b
-  IRs:
-   TMP_0(uint256) = a - b
-   RETURN TMP_0
-Contract MyContract
- Function transfer(address,uint256)
-  Expression: balances[msg.sender] = balances[msg.sender].min(val)
-  IRs:
-   REF_3(uint256) -> balances[msg.sender]
-   REF_1(uint256) -> balances[msg.sender]
-   TMP_1(uint256) = LIBRARY_CALL, dest:UnsafeMath, function:min, arguments:['REF_1', 'val']
-   REF_3 := TMP_1
-  Expression: balances[to] = balances[to].add(val)
-  IRs:
-   REF_3(uint256) -> balances[to]
-   REF_1(uint256) -> balances[to]
-   TMP_1(uint256) = LIBRARY_CALL, dest:UnsafeMath, function:add, arguments:['REF_1', 'val']
-   REF_3 := TMP_1
+slithir.module {version = 1, language = solidity, compiler = "0.4.24"}
+
+slithir.library @UnsafeMath {
+  slithir.func public @add(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %0 = slithir.add %a, %b : uint256
+    slithir.return %0
+  }
+  ...
+}
+
+slithir.contract @MyContract {
+  slithir.state @balances : mapping<address, uint256> {visibility = internal}
+  slithir.func public @transfer(%to: address, %val: uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.0 = slithir.index @MyContract.balances[msg.sender] {points_to = @MyContract.balances} : uint256
+    %2 = slithir.call.library contract @UnsafeMath, "min"(%ref.0, %val) {nargs = 1, target = func @UnsafeMath.min(uint256, uint256)} : uint256
+    ...
+  }
+}
 ```
 
 ## SlithIR-SSA
 
 `slither file.sol --print slithir-ssa`
 
-Print the slithIR representation of the functions (SSA version)
-
-## SlithIR text
-
-`slither file.sol --print slithir-text`
-
-Print the SlithIR of the compilation units in the [SlithIR text format](../api/SlithIR-text.md),
-which `slither file.slithir` analyzes without a compiler. The text is in the printer's log
-message, and in its `description` in the JSON output:
-
-```
-slither file.sol --print slithir-text --json - | jq -r '.results.printers[0].description' > file.slithir
-```
+Print the SSA form of the SlithIR, in the same format: SSA versions are written `%x#1`, and the
+variables merged at a join are the parameters of its block (`^bb4(%x#3):`), which each
+predecessor passes (`slithir.br ^bb4(%x#2)`).
 
 ## Variable order
 

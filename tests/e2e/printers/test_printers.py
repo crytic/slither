@@ -233,8 +233,7 @@ def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
     output = printer.output("")
 
     description = output.data["description"]
-    assert "Top level functions" in description
-    assert "Function square(uint256)" in description
+    assert "slithir.func internal @square(%val: uint256)" in description
     # The parameter of square receives the argument of its caller
-    assert "val_1(uint256) := \u03d5(['x_0'])" in description
-    assert "= val_1 (c)* val_1" in description
+    assert "%val#1 = slithir.phi(%x#0)" in description
+    assert "slithir.mul %val#1, %val#1" in description

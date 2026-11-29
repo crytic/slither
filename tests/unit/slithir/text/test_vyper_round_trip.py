@@ -12,6 +12,7 @@ from slither.slithir.text import (
     print_compilation_unit,
 )
 
+
 VYPER_DATA = Path(__file__).parents[3] / "e2e" / "vyper_parsing" / "test_data"
 VYPER_FILES = sorted(VYPER_DATA.glob("*.vy")) + [VYPER_DATA / "modules" / "main.vy"]
 

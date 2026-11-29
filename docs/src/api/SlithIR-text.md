@@ -1,10 +1,13 @@
 # SlithIR text format
 
-SlithIR can be printed as text, parsed back, and loaded into Slither without a compiler:
+SlithIR is printed as text in an MLIR-like syntax, which Slither parses back and loads without
+a compiler:
 
 ```bash
-# dump the IR (the printer writes to the log, so take its text from the JSON output)
-slither contract.sol --print slithir-text --json - \
+slither contract.sol --print slithir        # the IR
+slither contract.sol --print slithir-ssa    # its SSA form
+# the printer writes to the log, so take its text from the JSON output
+slither contract.sol --print slithir --json - \
   | jq -r '.results.printers[0].description' > contract.slithir
 slither contract.slithir   # analyze the IR, no compiler involved
 ```
@@ -21,7 +24,8 @@ The pipeline has explicit stages (see [Architecture](./Architecture.md)): source
 stage: the builder creates the contracts, state variables, functions, CFG nodes and operations the
 text describes, then runs the same passes as the Solidity frontend (read/write sets, dominators,
 SSA unless the text provides it, data dependency). Objects get source mappings into the text, so
-detector results point at lines of the `.slithir` file. Nodes built from text have no expression (`node.expression` is `None`).
+detector results point at lines of the `.slithir` file. Nodes built from text have no expression
+(`node.expression` is `None`).
 
 Printing and parsing are inverses: for every unit of the solc parsing test corpus,
 `print(build(print(unit))) == print(unit)` and the rebuilt IR is structurally equal to the
@@ -31,162 +35,179 @@ original (`slither.slithir.text.compare`), for the IR and for the SSA form
 ## Example
 
 ```
-slithir 1
-compiler solidity "0.8.28"
+slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
 
-contract Vault {
-    state balances: mapping(address => uint256) internal
-    function withdraw(%amount: uint256 memory) public {
-        var %ok: bool default from_tuple 0
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %ok -> 2
-            $TUPLE_0: (bool, bytes) = LOW_LEVEL_CALL msg.sender "call"("":string) type_call "tuple(bool,bytes memory)" value %amount
-            %ok = UNPACK $TUPLE_0 index 0
-        node 2 EXPRESSION
-            $REF_0: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
-            $REF_0: uint256 -> @Vault.balances = $REF_0 - %amount
-    }
+slithir.contract @Vault {
+  slithir.state @balances : mapping<address, uint256> {visibility = internal}
+  slithir.func public @withdraw(%amount: uint256) {
+    slithir.var %ok: bool {from_tuple = 0}
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 if:
+    %ref.0 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %0 = slithir.ge %ref.0, %amount : bool
+    slithir.cond_br %0, ^bb2, ^bb3
+  ^bb2 variable {decl = %ok}:
+    %tuple.0 = slithir.call.low_level msg.sender, "call"("":string) {value = %amount} : (bool, bytes)
+    %ok = slithir.unpack %tuple.0[0]
+    slithir.br ^bb3
+  ^bb3 end_if:
+    slithir.exit
+  }
 }
 ```
 
+## Structure
+
+- A file is a `slithir.module` header followed by top level declarations, contracts and top
+  level functions.
+- A function is a list of blocks. Block `^bbN` is CFG node `N`; its label names the node kind
+  (`if`, `if_loop`, `expression`, `return`, `try`, `catch_error`, ...). The first block is the
+  entry, unless the function's attributes say otherwise (`entry = ^bb3`, `entry = none`).
+- Every block ends with a terminator: `slithir.br` to its successors, `slithir.cond_br` for an
+  `if` or a loop condition (true successor first), `slithir.return`, or `slithir.exit` when
+  control leaves the function otherwise (end of the body, revert, throw). `cond_br` is the
+  node's `Condition` operation.
+- An operation is `[lvalue =] slithir.<mnemonic> operands [{attributes}] [: type]`. The result
+  type is written for IR variables (temporaries, references, tuples); named variables have their
+  declared type.
+- Attributes are MLIR attribute dictionaries: `{key = value, flag}`.
+
 ## Lexical structure
 
-The format is line oriented: a newline ends a declaration, a node header or an operation.
+The format is line oriented: a newline ends a declaration, a block label or an operation.
 `//` starts a comment. Blank lines and indentation are not significant.
 
 | Token | Form | Example |
 |---|---|---|
-| identifier | `[A-Za-z_$][A-Za-z0-9_$]*`, possibly dotted | `uint256`, `C.S`, `msg.sender` |
-| variable | sigil + identifier or JSON string, optional `#`index | `%a`, `%a#2`, `@C.x#1`, `$TMP_3`, `%"a.b"` |
+| identifier | `[A-Za-z_$][A-Za-z0-9_$]*`, possibly dotted | `uint256`, `C.S`, `msg.sender`, `slithir.add` |
+| variable | sigil + identifier or JSON string, optional `#`index | `%a`, `%a#2`, `@C.x#1`, `%"a.b"` |
+| IR variable | `%`n, `%ref.`n, `%tuple.`n | `%3`, `%ref.0`, `%tuple.1` |
+| block | `^bb`n | `^bb4` |
 | number | `-?[0-9]+` | `-5` |
 | string | JSON string | `"transfer"` |
 
 ## Grammar
 
 ```
-file        := "slithir" "1" ["ssa"] NL "compiler" ("solidity"|"vyper") STRING NL item*
-item        := alias | struct | enum | event | error | "const" NAME ":" type NL | function | contract
+file        := "slithir.module" attrs NL item*      -- version, language, compiler, ssa
+item        := alias | struct | enum | event | error | const | function | contract
+attrs       := "{" (KEY ["=" value]),* "}"
 
-contract    := ["abstract"] ("contract"|"interface"|"library") NAME ["named" STRING]
-               ["is" NAMES] ["linearized" NAMES] ["calls" "(" NAMES ")"] "{" NL member* "}" NL
-member      := alias | struct | enum | event | error | "layout" NUMBER NL
-             | "state" NAME ":" type VISIBILITY ["constant"] ["immutable"] [LOCATION] NL | function
-alias       := "type" NAME "is" type NL
-struct      := "struct" NAME "{" decl ("," decl)* "}" NL
-enum        := "enum" NAME "{" NAME ("," NAME)* "}" NL
-event       := "event" NAME "(" [decl ["indexed"] ("," ...)*] ")" ["anonymous"] NL
-error       := "error" NAME "(" decls ")" NL
-decl        := [VAR ":"] type [LOCATION] ["from_tuple" (NUMBER|"none")]
+contract    := ("slithir.contract"|"slithir.interface"|"slithir.library") SYMBOL [attrs] "{" NL
+               member* "}" NL                       -- abstract, name, bases, linearized, calls, layout
+member      := alias | struct | enum | event | error | function
+             | "slithir.state" SYMBOL ":" type [attrs] NL   -- visibility, constant, immutable, location
+alias       := "slithir.alias" SYMBOL "=" type NL
+struct      := "slithir.struct" SYMBOL "(" decl,* ")" NL
+enum        := "slithir.enum" SYMBOL "(" NAME,* ")" NL
+event       := "slithir.event" SYMBOL "(" decl,* ")" [attrs] NL           -- anonymous
+error       := "slithir.error" SYMBOL "(" decl,* ")" NL
+const       := "slithir.const" SYMBOL ":" type NL
+decl        := [VAR ":"] type [LOCATION | "none"] [attrs]                 -- from_tuple, indexed
 
-function    := ("function"|"modifier") NAME "(" decls ")" ["returns" "(" decls ")"] attribute* "{" NL
-               body* "}" NL
-attribute   := VISIBILITY | "view" | "pure" | "payable" | "virtual" | "shadowed" | "shadows"
-             | "unimplemented" | "unlisted" | "implicit" | "kind" KIND | "language" ("solidity"|"vyper"|"yul")
-             | "scope" "(" STRING,* ")" | "from" CONTRACT
-body        := "var" decl NL                  -- a local listed by the function
-             | "local" decl NL                -- a local the IR uses but the function does not list (Yul)
-             | ("modifier_call"|"base_constructor_call") operand "entry" N "nodes" "(" N,* ")"
-               ["inheritance_list"] NL      -- base constructor arguments of the inheritance list
-             | "ssa_params" "(" VAR,* ")" "returns" "(" VAR,* ")" NL
-             | "entry" N NL
-             | node
-node        := "node" N NODE_TYPE ["checked"|"unchecked"] ["yul"] ["dead"] ["decl" VAR]
-               ["asm" STRING] [clause] ["params" "(" VAR,* ")"] ["->" son ("," son)*] NL
-               operation* ["ssa" NL operation*]
-clause      := "clause" ("success"|"error"|"panic"|"any") "(" (VAR|"none"),* ")"
-son         := N ["args" "(" VAR,* ")"]                -- SSA: arguments of the son's params
+function    := ("slithir.func"|"slithir.modifier") [VISIBILITY] SYMBOL "(" decl,* ")"
+               ["->" "(" decl,* ")"] ["attributes" attrs] ["{" NL body* block* "}"] NL
+               -- attributes: view, pure, payable, virtual, shadowed, shadows, unimplemented,
+               --   implicit, unlisted, kind, language, scope, from, entry
+body        := "slithir.var" decl NL                -- a local listed by the function
+             | "slithir.local" decl NL              -- a local the IR uses but the function does not list
+             | ("slithir.modifier_call"|"slithir.base_constructor_call") operand attrs NL
+                                                    -- entry, nodes, inheritance_list
+             | "slithir.ssa_signature" "(" VAR,* ")" "->" "(" VAR,* ")" NL
+block       := BLOCK ["(" VAR,* ")"] KIND [attrs] ":" NL operation* ["ssa:" NL operation*]
+               terminator                           -- checked, unchecked, yul, dead, decl, asm, clause
+terminator  := "slithir.br" successor,* NL | "slithir.cond_br" operand "," successor "," successor NL
+             | "slithir.exit" NL | (a slithir.return operation)
+successor   := BLOCK ["(" VAR,* ")"]                -- SSA: arguments of the successor's parameters
 
-type        := base ("[" [NUMBER] "]")*
-base        := ELEMENTARY | NAME                         -- contract, struct, enum or alias: C, C.S, S
-             | "mapping" "(" type "=>" type ")"
-             | "function" "(" types ")" ["external"] ["returns" "(" types ")"]  -- internal by default
-             | "type" "(" type ")" | "(" types ")"       -- tuple
-             | "none" | STRING                           -- unknown / the compiler's raw type string
-             | "func" funcref                            -- a function used as a type (selectors)
+type        := base ("[" [NUMBER | "max" NUMBER] "]")*
+base        := ELEMENTARY | NAME                    -- contract, struct, enum or alias: C, C.S, S
+             | "mapping" "<" type "," type ">"
+             | "function" "(" type,* ")" ["external"] ["->" "(" type,* ")"]
+             | "type" "<" type ">" | "(" type,* ")"  -- type information, tuple
+             | "none" | STRING                      -- unknown / the compiler's raw type string
+             | "func" funcref                       -- a function used as a type (selectors)
 
 operand     := VAR [refers]
              | (NUMBER | STRING | "true" | "false") ":" ELEMENTARY ["orig" "(" STRING ["," UNIT] ")"]
              | "[" operand,* "]"
-             | "contract" NAME | "struct" NAME | "enum" NAME | "type" type
-             | "func" funcref | ("event"|"error"|"revert"|"errorvalue") sigref | "solfn" STRING | "import" STRING
-             | IDENT                                     -- Solidity variable: this, msg.sender, ...
-refers      := "{" operand,* "}"                         -- SSA storage pointer aliases
-funcref     := [CONTRACT [":" DECLARER] "."] [SCOPE "."]* NAME "(" types ")"
-sigref      := [CONTRACT "."] NAME "(" types ")"
-
-operation   := [lvalue "="] rhs NL
-lvalue      := VAR [":" type] ["->" operand]             -- type and points-to of $ variables
+             | "contract" SYMBOL | "struct" SYMBOL | "enum" SYMBOL | "type" type
+             | "func" funcref | ("event"|"error"|"revert"|"error_value") sigref | "solfn" STRING
+             | IDENT                                -- Solidity variable: this, msg.sender, ...
+refers      := "{" operand,* "}"                    -- SSA storage pointer aliases
+funcref     := "@" [CONTRACT ["::" DECLARER] "."] [SCOPE "."]* NAME "(" type,* ")"
+sigref      := "@" [CONTRACT "."] NAME "(" type,* ")"
+operation   := [VAR "="] "slithir." MNEMONIC ... [attrs] [":" type] NL
 ```
 
 ## Variables
 
-| Sigil | Meaning |
+| Form | Meaning |
 |---|---|
 | `%name` | local variable (parameter, return value or `var`/`local`); `%name#i` is its SSA version *i* |
+| `%n`, `%ref.n`, `%tuple.n` | IR temporaries (`TMP_n`), references (`REF_n`) and tuples (`TUPLE_n`); a reference's target is its `points_to` attribute |
 | `@C.name` | state variable declared by contract `C`; `@C.name#i` is its SSA version (shared by the functions of the contract) |
 | `@name` | top level constant |
-| `$TMP_n`, `$REF_n`, `$TUPLE_n` | IR temporaries, references and tuples; a reference's target is written after `->` where it is assigned. The `$` sigil is used only for these three forms |
 | `msg.sender`, `this`, … | Solidity variables |
 
 Constants carry their type (`1:uint256`, `"abc":string`, `true:bool`); `orig(...)` keeps the
 literal as written (`1000000000000000000:uint256 orig("1", ether)`).
 
-The names in a dotted reference (`@C.x`, `C.f(...)`) must be plain identifiers.
+In Solidity functions, value type parameters and return values are in `memory` and value type
+locals in the `default` location: the text writes a location only when it differs (`none` when
+there is none). The names in a dotted reference (`@C.x`, `@C.f(...)`) must be plain identifiers.
 
-Functions are referenced by contract, declaring contract (for inherited copies: every contract has
-its own copy of the functions it inherits), Yul scope, name and parameter types:
-`func C.f(uint256)`, `func C:A.g()`, `func f(uint256)` (top level).
-Contracts that share a name in one compilation unit get a `$n` suffix in the text and keep their
-real name in the header (`contract Lib$1 named "Lib"`).
+Functions are referenced by contract, declaring contract (for inherited copies: every contract
+has its own copy of the functions it inherits), Yul scope, name and parameter types:
+`@C.f(uint256)`, `@C::A.g()`, `@f(uint256)` (top level). Contracts that share a name in one
+compilation unit get a `$n` suffix in the text and keep their real name in the `name` attribute.
 
 ## Operations
 
 | Operation | Text |
 |---|---|
-| Assignment | `LV = ASSIGN v [rtype T]` |
-| Binary | `LV = a OP b` (`+ - * / % ** << >> & ^ \| < > <= >= == != && \|\|`); checked arithmetic follows the node (`checked`/`unchecked`) |
-| Unary | `LV = ! v`, `LV = ~ v` |
-| Index / Member | `LV = INDEX base, index`, `LV = MEMBER base, "name":string` |
-| Length / CodeSize | `LV = LENGTH v`, `LV = CODESIZE v` |
-| IndexRange | `LV = INDEX_RANGE base [start v] [end v]`: the calldata slice `base[start:end]` (bounds default to 0 and the length; reverts if start > end or end > length) |
-| Delete | `LV = DELETE v` |
-| Condition / Return | `CONDITION v`, `RETURN [v, ...]` |
-| EventCall | `EMIT "Name"(args)` (an anonymous event logs no signature topic) |
-| InitArray | `LV = INIT_ARRAY [v, ...]` |
-| InternalCall | `[LV =] INTERNAL_CALL funcref(args) type_call T [names(...)]` |
-| InternalDynamicCall | `[LV =] INTERNAL_DYNAMIC_CALL v(args) ftype T [value v] [gas v]` |
-| HighLevelCall / LibraryCall | `[LV =] HIGH_LEVEL_CALL dest "name"(args) [target f] type_call T [value v] [gas v]`; `LIBRARY_CALL contract L ...` |
-| LowLevelCall | `LV = LOW_LEVEL_CALL dest "call"(args) type_call T [value v] [gas v]` |
-| SolidityCall | `[LV =] SOLIDITY_CALL solfn "require(bool)"(args) type_call T`; custom errors: `SOLIDITY_CALL revert C.Err(uint256)(args)`; the error operand of `require(bool,error)`: `LV = SOLIDITY_CALL errorvalue C.Err(uint256)(args)` (its ABI encoding, no revert) |
-| Send / Transfer | `LV = SEND dest value v`, `TRANSFER dest value v` |
-| TypeConversion | `LV = CONVERT v to T` |
-| Unpack | `LV = UNPACK tuple index n` |
-| NewArray / NewContract / NewStructure / NewElementaryType | `LV = NEW_ARRAY T[](args)`, `NEW_CONTRACT C(args) [value v] [salt v]`, `NEW_STRUCT C.S(args)`, `NEW_ELEMENTARY bytes(args)` |
-| Phi / PhiCallback | `LV = PHI(v, ...) nodes(n, ...)`, `LV = PHI_CALLBACK(v, ...) nodes(n) callee k base v` (`k`: index of the call in the node's SSA operations, `none` for a modifier's placeholder); a temporary among the operands (a caller's argument) carries its type: `$TMP_1: uint256` |
-| Catch | `[LV =] CATCH Error`, `CATCH Panic`, `CATCH any`: entry of a catch clause, LV receives the decoded revert data |
-| Nop | `NOP` |
-
-Optional fields (`nargs` when the argument count differs from the arguments, `names(...)` for
-named arguments) are printed only when set.
+| Assignment | `LV = slithir.assign v [{rtype = T}]` |
+| Binary | `LV = slithir.OP a, b`, OP in `add sub mul div mod pow shl shr and or xor lt gt le ge eq ne land lor`; checked arithmetic follows the block (`checked`/`unchecked`) |
+| Unary | `LV = slithir.not v` (`!`), `LV = slithir.bnot v` (`~`) |
+| Index / Member | `LV = slithir.index base[index]`, `LV = slithir.member base, "name":string` |
+| Length / CodeSize / Delete | `LV = slithir.length v`, `slithir.codesize v`, `slithir.delete v` |
+| IndexRange | `LV = slithir.index_range base {start = v, end = v}`: the calldata slice `base[start:end]` |
+| Condition / Return | `slithir.condition v` (folded into `cond_br` when it ends an `if`), `slithir.return [v, ...]` |
+| EventCall | `slithir.emit "Name"(args)` |
+| InitArray | `LV = slithir.init_array [v, ...]` |
+| InternalCall | `[LV =] slithir.call funcref(args) [{nargs, names}]` |
+| InternalDynamicCall | `[LV =] slithir.call.indirect v(args) {ftype = T, value, gas}` |
+| HighLevelCall / LibraryCall | `[LV =] slithir.call.external dest, "name"(args) {target, value, gas, call_id, names}`; `slithir.call.library contract @L, ...` |
+| LowLevelCall | `LV = slithir.call.low_level dest, "call"(args) {value, gas}` |
+| SolidityCall | `[LV =] slithir.call.builtin "require(bool)"(args) [{returns = (T, ...)}]`; `slithir.revert_error @C.Err(uint256)(args)` reverts with a custom error; `LV = slithir.error_value @C.Err(uint256)(args)` is the ABI encoding of the error (the error of `require(bool, error)`), which does not revert |
+| Send / Transfer | `LV = slithir.send dest {value = v}`, `slithir.transfer dest {value = v}` |
+| TypeConversion / Unpack | `LV = slithir.convert v to T`, `LV = slithir.unpack tuple[n]` |
+| New | `slithir.new_array T[](args)`, `slithir.new_contract @C(args) {value, salt}`, `slithir.new_struct @C.S(args)`, `slithir.new_elementary bytes(args)` |
+| Phi / PhiCallback | `LV = slithir.phi(v, ...) {nodes = [^bb1, ...]}`, `LV = slithir.phi_callback(v, ...) {nodes, callee = k, base = v}` (`k`: index of the call in the block's SSA operations, `none` for a modifier's placeholder); an IR variable among the operands (a caller's argument) carries its type, and a reference its target: `%1: uint256`, `%ref.1: S {points_to = %a#1}` |
+| Catch | `[LV =] slithir.catch Error`, `Panic`, `any`: entry of a catch clause |
+| Nop | `slithir.nop` |
 
 ## SSA
 
-With `slithir 1 ssa`, each node may end with an `ssa` section holding its SSA operations, and
-functions list their SSA parameters with `ssa_params`. The builder then keeps this SSA as written.
-Merges at control-flow joins are block parameters: `params(...)` on the node header declares
-them and each predecessor passes their values after the son's id (`-> 3 args(%x#1, @C.s#2)`).
-The phi view of the parameters (`BlockArgumentPhi`) is not printed: the builder recreates it at
-the start of the node's SSA operations.
+`print_compilation_unit(unit, ssa=True)` writes `ssa` in the module attributes and, in each
+block, the SSA operations after an `ssa:` line; functions list their SSA parameters with
+`slithir.ssa_signature`. The builder then keeps this SSA as written. Merges at control-flow
+joins are block parameters: `^bb3(%x#1, @C.s#2) end_if:` declares them and each predecessor
+passes their values (`slithir.br ^bb3(%x#0, @C.s#1)`). The phi view of the parameters
+(`BlockArgumentPhi`) is not printed: the builder recreates it at the start of the block's SSA
+operations. `--print slithir-ssa` writes the SSA operations alone.
 
-Try/catch: the TRY node holds the call, its sons are the CATCH_NORMAL node (`clause success(...)`,
-one entry per returned value, `none` when unnamed) and the CATCH_ERROR nodes (`clause error(%reason)`,
-`clause panic(%code)`, `clause any(%data)` or `clause any()`), which all join at ENDTRY.
-Without the `ssa` header the builder computes the SSA form itself, like the Solidity frontend.
+Try/catch: the `try` block holds the call, its successors are the `catch_normal` block
+(`clause = success(...)`, one entry per returned value, `none` when unnamed) and the
+`catch_error` blocks (`clause = error(%reason)`, `panic(%code)`, `any(%data)` or `any()`), which
+all join at `end_try`. Without `ssa` the builder computes the SSA form itself, like the Solidity
+frontend.
 
 ## Known limits
 
 - Expressions, using-for directives, imports and pragmas are not part of the format: the IR is
   already lowered.
+- The compiler's type string of a call (`type_call`) is not kept.
 - Function overrides (`overrides`/`overridden_by`) and import placeholders
   (`import "alias"` operands) are not represented.

@@ -282,7 +282,7 @@ For more information, see
 * `function-summary`: [Print a summary of the functions](https://github.com/crytic/slither/wiki/Printer-documentation#function-summary)
 * `vars-and-auth`: [Print the state variables written and the authorization of the functions](https://github.com/crytic/slither/wiki/Printer-documentation#variables-written-and-authorization)
 * `not-pausable`: [Print functions that do not use `whenNotPaused` modifier](https://github.com/crytic/slither/wiki/Printer-documentation#when-not-paused).
-* `slithir-text`: [Print the SlithIR in a text format that Slither can load back](./docs/src/api/SlithIR-text.md)
+* `slithir`: [Print the SlithIR in a text format that Slither can load back](./docs/src/api/SlithIR-text.md)
 
 To run a printer, use `--print` and a comma-separated list of printers.
 

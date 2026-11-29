@@ -135,7 +135,6 @@ def solidity_function_signature(name: str) -> str:
     """
         Return the function signature (containing the return value)
         It is useful if a solidity function is used as a pointer
-        (see exoressionParsing.find_variable documentation)
     Args:
         name(str):
     Returns:

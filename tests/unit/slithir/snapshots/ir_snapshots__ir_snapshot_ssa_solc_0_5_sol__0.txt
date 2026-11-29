@@ -1,0 +1,26 @@
+slithir.module {version = 1, language = solidity, compiler = "0.5.0", ssa}
+
+slithir.contract @ShadowLocal {
+  slithir.func internal @shadowing_local() {
+    slithir.var %local: uint256
+    slithir.var %local_scope_0: uint256
+    slithir.var %local_scope_1: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %local}:
+    %local = slithir.assign 0:uint256
+  ssa:
+    %local#1 = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 variable {decl = %local_scope_0}:
+    %local_scope_0 = slithir.assign 1:uint256
+  ssa:
+    %local_scope_0#1 = slithir.assign 1:uint256
+    slithir.br ^bb3
+  ^bb3 variable {decl = %local_scope_1}:
+    %local_scope_1 = slithir.assign 2:uint256
+  ssa:
+    %local_scope_1#1 = slithir.assign 2:uint256
+    slithir.exit
+  }
+}

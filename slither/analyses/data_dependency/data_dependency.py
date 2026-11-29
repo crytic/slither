@@ -16,7 +16,6 @@ from slither.core.declarations import (
     Structure,
     FunctionContract,
 )
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
@@ -545,7 +544,6 @@ def convert_variable_to_non_ssa(v: SUPPORTED_TYPES) -> SUPPORTED_TYPES:
             Structure,
             Function,
             Type,
-            SolidityImportPlaceHolder,
             TopLevelVariable,
             # Added by _add_storage_call_dependencies
             StateVariable,

@@ -1,42 +1,58 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract C {
-    function f() public {
-        entry 0
-        node 0 ENTRYPOINT -> 6
-        node 6 IF -> 7, 8
-            CONDITION false:bool
-        node 7 EXPRESSION -> 9
-        node 8 EXPRESSION -> 9
-        node 9 ENDIF -> 10
-        node 10 IF -> 11, 12
-            $TMP_0: bool = 5:uint8 == 6:uint8
-            CONDITION $TMP_0
-        node 11 EXPRESSION -> 13
-        node 12 EXPRESSION -> 13
-        node 13 ENDIF -> 14
-        node 14 IF -> 26, 16
-            $TMP_1: bool = 3:uint8 orig("1 + 2") == 3:uint8
-            CONDITION $TMP_1
-        node 16 EXPRESSION -> 17
-        node 17 ENDIF -> 18
-        node 18 IF -> 19, 20
-            CONDITION true:bool
-        node 19 EXPRESSION -> 21
-        node 20 EXPRESSION -> 21
-        node 21 ENDIF -> 22
-        node 22 IF -> 23, 24
-            CONDITION false:bool
-        node 23 EXPRESSION -> 25
-        node 24 EXPRESSION -> 25
-        node 25 ENDIF
-        node 26 IF -> 27, 28
-            $TMP_2: bool = 9:uint8 orig("4 + 5") == 6:uint8
-            CONDITION $TMP_2
-        node 27 EXPRESSION -> 29
-            $TMP_3: int8 = CONVERT 0:uint256 to int8
-        node 28 EXPRESSION -> 29
-        node 29 ENDIF -> 17
-    }
+slithir.contract @C {
+  slithir.func public @f() {
+  ^bb0 entry_point:
+    slithir.br ^bb6
+  ^bb6 if:
+    slithir.cond_br false:bool, ^bb7, ^bb8
+  ^bb7 expression:
+    slithir.br ^bb9
+  ^bb8 expression:
+    slithir.br ^bb9
+  ^bb9 end_if:
+    slithir.br ^bb10
+  ^bb10 if:
+    %0 = slithir.eq 5:uint8, 6:uint8 : bool
+    slithir.cond_br %0, ^bb11, ^bb12
+  ^bb11 expression:
+    slithir.br ^bb13
+  ^bb12 expression:
+    slithir.br ^bb13
+  ^bb13 end_if:
+    slithir.br ^bb14
+  ^bb14 if:
+    %1 = slithir.eq 3:uint8 orig("1 + 2"), 3:uint8 : bool
+    slithir.cond_br %1, ^bb26, ^bb16
+  ^bb16 expression:
+    slithir.br ^bb17
+  ^bb17 end_if:
+    slithir.br ^bb18
+  ^bb18 if:
+    slithir.cond_br true:bool, ^bb19, ^bb20
+  ^bb19 expression:
+    slithir.br ^bb21
+  ^bb20 expression:
+    slithir.br ^bb21
+  ^bb21 end_if:
+    slithir.br ^bb22
+  ^bb22 if:
+    slithir.cond_br false:bool, ^bb23, ^bb24
+  ^bb23 expression:
+    slithir.br ^bb25
+  ^bb24 expression:
+    slithir.br ^bb25
+  ^bb25 end_if:
+    slithir.exit
+  ^bb26 if:
+    %2 = slithir.eq 9:uint8 orig("4 + 5"), 6:uint8 : bool
+    slithir.cond_br %2, ^bb27, ^bb28
+  ^bb27 expression:
+    %3 = slithir.convert 0:uint256 to int8 : int8
+    slithir.br ^bb29
+  ^bb28 expression:
+    slithir.br ^bb29
+  ^bb29 end_if:
+    slithir.br ^bb17
+  }
 }

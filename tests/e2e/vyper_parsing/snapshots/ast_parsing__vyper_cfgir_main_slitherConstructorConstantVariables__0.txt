@@ -5,6 +5,6 @@ EXPRESSION:
 SCALE = 10 ** 18
 
 IRs:
-TMP_19(uint256) = 10 ** 18
+TMP_19(uint256) = 10 (c)** 18
 SCALE(uint256) := TMP_19(uint256)"];
 }

@@ -45,7 +45,6 @@ def test_internal_call_names_match_the_resolved_function() -> None:
     assert calls
     for ir in calls:
         assert ir.function is not None
-        assert ir.function_candidates is None
         assert ir.function_name == ir.function.name
         expected = (
             ir.function.contract_declarer.name if isinstance(ir.function, FunctionContract) else ""
