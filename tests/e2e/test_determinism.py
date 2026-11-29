@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SOURCE = """
 pragma solidity 0.8.30;
 interface IHook { function hook(uint256 amount) external; }
@@ -69,6 +71,31 @@ contract Vault is Base {
 }
 """
 
+# One node calls several functions, whose nodes have the same ids: ordering the report's
+# node chains by node id alone left them in the order of a set of accesses, whose hash
+# includes the field names (str hashes change with the seed). The function is reported once
+# per inheriting contract; identical findings are merged, so the order also decided how many
+# findings were printed (Aave Pool.flashLoan).
+TIED_NODE_IDS = """
+pragma solidity 0.8.30;
+interface IHook { function hook() external; }
+contract Base {
+    struct S { uint256 a; uint256 b; uint256 c; uint256 d; }
+    S internal s;
+    function _a() internal returns (uint256) { s.a = s.a + 1; return 1; }
+    function _b() internal returns (uint256) { s.b = s.b + 1; return 1; }
+    function _c() internal returns (uint256) { s.c = s.c + 1; return 1; }
+    function _d() internal returns (uint256) { s.d = s.d + 1; return 1; }
+    function run(IHook h) external returns (uint256) {
+        uint256 before = s.a + s.b + s.c + s.d;
+        h.hook();
+        return before + _a() + _b() + _c() + _d();
+    }
+}
+contract Left is Base {}
+contract Right is Base {}
+"""
+
 DETECTORS = ",".join(
     [
         "reentrancy-eth",
@@ -91,11 +118,13 @@ def _run(target: Path, solc: str, seed: str, out: Path) -> bytes:
     return out.read_bytes()
 
 
-def test_json_output_is_independent_of_hash_seed(tmp_path: Path, solc_binary_path) -> None:
-    target = tmp_path / "vault.sol"
-    target.write_text(SOURCE)
+@pytest.mark.parametrize("source", [SOURCE, TIED_NODE_IDS], ids=["vault", "tied-node-ids"])
+def test_json_output_is_independent_of_hash_seed(
+    tmp_path: Path, solc_binary_path, source: str
+) -> None:
+    target = tmp_path / "target.sol"
+    target.write_text(source)
     solc = solc_binary_path("0.8.30")
-    first = _run(target, solc, "1", tmp_path / "first.json")
-    second = _run(target, solc, "2", tmp_path / "second.json")
-    assert b'"success": true' in first
-    assert first == second
+    outputs = {_run(target, solc, seed, tmp_path / f"{seed}.json") for seed in ("1", "2", "3", "4")}
+    assert all(b'"success": true' in output for output in outputs)
+    assert len(outputs) == 1
