@@ -1,3 +1,5 @@
+//@ revisions: evm via-ir
+//@[via-ir] compile-flags: --via-ir
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
@@ -33,7 +35,7 @@ contract EIP712Like {
     bytes32 private immutable _name;
     string private _nameFallback;
 
-    constructor(string memory name) {
+    constructor(string memory name) { //~ writes: _name, _nameFallback
         _name = name.toShortStringWithFallback(_nameFallback);
     }
 }

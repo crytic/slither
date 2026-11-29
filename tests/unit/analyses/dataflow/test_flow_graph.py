@@ -4,7 +4,15 @@ from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow.flow_graph import data_flow_graph, non_ssa
 from slither.slithir.operations import Assignment
 
-from tests.unit.analyses.dataflow.test_dependency import ISSUE_1742
+ISSUE_1742 = """
+contract A {
+    uint a;
+    uint b;
+    function f(uint x) internal returns (uint) { return x; }
+    function test1(uint paramA) public { a = f(paramA); }
+    function test2(uint paramB) public { b = f(paramB); }
+}
+"""
 
 
 def test_explain_matches_calls_and_returns(slither_from_solidity_source) -> None:

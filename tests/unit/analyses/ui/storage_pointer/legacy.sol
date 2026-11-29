@@ -1,3 +1,4 @@
+//@ solc: 0.4.24
 pragma solidity ^0.4.24;
 
 library Set {
@@ -27,15 +28,15 @@ contract Legacy {
     Set.Data otherValues;
     Info info;
 
-    function register(uint256 value) public {
+    function register(uint256 value) public { //~ writes: knownValues
         knownValues.insert(value);
     }
 
-    function reset() public {
+    function reset() public { //~ writes: otherValues
         otherValues.clear();
     }
 
-    function bump() public {
+    function bump() public { //~ writes: info
         // Local structs default to storage pointers before 0.5
         Info p = info;
         p.count += 1;
