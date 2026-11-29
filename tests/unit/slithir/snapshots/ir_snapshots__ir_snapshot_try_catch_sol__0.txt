@@ -170,7 +170,7 @@ slithir.contract @T {
     %6 = slithir.convert %5 to uint160 : uint160
     %7 = slithir.convert %6 to uint256 : uint256
     @T.s#1 = slithir.assign %7 {rtype = "uint256"}
-    slithir.br ^bb6(@T.s#1)
+    slithir.br ^bb6
   ^bb4 catch_error {clause = any()}:
     slithir.catch any
   ssa:
@@ -180,9 +180,8 @@ slithir.contract @T {
     @T.s = slithir.assign 2:uint256 {rtype = "uint256"}
   ssa:
     @T.s#2 = slithir.assign 2:uint256 {rtype = "uint256"}
-    slithir.br ^bb6(@T.s#2)
-  ^bb6(@T.s#3) end_try:
-  ssa:
+    slithir.br ^bb6
+  ^bb6 end_try:
     slithir.exit
   }
   slithir.func external @nested(%i: I) -> (%v: uint256) {
@@ -339,13 +338,13 @@ slithir.contract @T {
   ^bb1 expression:
     @T.s = slithir.assign 1:uint256 {rtype = "uint256"}
   ssa:
-    @T.s#4 = slithir.assign 1:uint256 {rtype = "uint256"}
+    @T.s#3 = slithir.assign 1:uint256 {rtype = "uint256"}
     slithir.br ^bb2
   ^bb2 try:
     %13 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
   ssa:
     %13 = slithir.call.external %i#0, "g"() {target = func @I.g()} : uint256
-    @T.s#5 = slithir.phi_callback(@T.s#3, @T.s#4, @T.s#6) {nodes = [^bb2], callee = 0, base = @T.s#4}
+    @T.s#4 = slithir.phi_callback(@T.s#1, @T.s#2, @T.s#3, @T.s#5) {nodes = [^bb2], callee = 0, base = @T.s#3}
     slithir.br ^bb3, ^bb5
   ^bb3 catch_normal {clause = success(%x)}:
     %x = slithir.assign %13
@@ -356,7 +355,7 @@ slithir.contract @T {
     %v = slithir.assign %x {rtype = "uint256"}
   ssa:
     %v#1 = slithir.assign %x#1 {rtype = "uint256"}
-    slithir.br ^bb7(%v#1, @T.s#5)
+    slithir.br ^bb7(%v#1, @T.s#4)
   ^bb5 catch_error {clause = any()}:
     slithir.catch any
   ssa:
@@ -365,15 +364,15 @@ slithir.contract @T {
   ^bb6 expression:
     %v = slithir.assign @T.s {rtype = "uint256"}
   ssa:
-    %v#2 = slithir.assign @T.s#4 {rtype = "uint256"}
-    slithir.br ^bb7(%v#2, @T.s#4)
-  ^bb7(%v#3, @T.s#6) end_try:
+    %v#2 = slithir.assign @T.s#3 {rtype = "uint256"}
+    slithir.br ^bb7(%v#2, @T.s#3)
+  ^bb7(%v#3, @T.s#5) end_try:
   ssa:
     slithir.br ^bb8
   ^bb8 expression:
     %v = slithir.add %v, @T.s
   ssa:
-    %v#4 = slithir.add %v#3, @T.s#6
+    %v#4 = slithir.add %v#3, @T.s#5
     slithir.br ^bb9
   ^bb9 return:
     slithir.return %v
