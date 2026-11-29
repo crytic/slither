@@ -1,4 +1,5 @@
 import itertools
+import math
 from typing import Any
 
 from slither.core.solidity_types.type import Type
@@ -158,10 +159,21 @@ class NonElementaryType(Exception):
 
 
 class ElementaryType(Type):
-    def __init__(self, t: str) -> None:
+    """
+    A value type, or Solidity's ``bytes`` and ``string``.
+
+    ``max_length`` is the bound N of Vyper's ``Bytes[N]`` and ``String[N]`` (None in Solidity):
+    a longer value reverts where Vyper checks it. The bound does not take part in equality:
+    Vyper converts a value to a type with a larger bound implicitly.
+    """
+
+    def __init__(self, t: str, max_length: int | None = None) -> None:
         if t not in ElementaryTypeName:
             raise NonElementaryType
+        if max_length is not None and t not in ("bytes", "string"):
+            raise SlitherException(f"Only bytes and string have a maximum length, not {t}")
         super().__init__()
+        self._max_length = max_length
         if t == "uint":
             t = "uint256"
         elif t == "int":
@@ -177,6 +189,10 @@ class ElementaryType(Type):
     @property
     def type(self) -> str:
         return self._type
+
+    @property
+    def max_length(self) -> int | None:
+        return self._max_length
 
     @property
     def name(self) -> str:
@@ -206,6 +222,9 @@ class ElementaryType(Type):
     @property
     def storage_size(self) -> tuple[int, bool]:
         if self._type in ["string", "bytes"]:
+            if self._max_length is not None:
+                # Vyper stores the length followed by the data, in place
+                return 32 + math.ceil(self._max_length / 32) * 32, True
             return 32, True
         return int(self.size / 8), False
 

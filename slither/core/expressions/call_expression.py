@@ -43,6 +43,12 @@ class CallExpression(Expression):
         self.calls_function_value = False
         self.attached_function: Function | None = None
         self.declared_names: list[str] | None = None
+        # Options of Vyper's external calls: no check that the callee has code, and the value of
+        # a call that returns no data
+        self.skip_contract_check = False
+        self.default_return_value: Expression | None = None
+        # Vyper's raw_call returns at most max_outsize bytes of the returned data
+        self.max_outsize: int | None = None
 
     @property
     def names(self) -> list[str] | None:

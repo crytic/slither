@@ -10,7 +10,7 @@ from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
-from slither.slithir.interpreter.errors import Revert, Unsupported
+from slither.slithir.interpreter.errors import Panic, PanicCodes, Revert, Unsupported
 from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
@@ -159,13 +159,143 @@ def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:
     return encode(abi_types, [to_abi(v, t) for v, t in zip(values, types, strict=True)])
 
 
-def abi_decode(data: bytes, types: Sequence[Type]) -> list[Value]:
-    """Decode `data`; malformed data reverts without data, as the decoder of solc does."""
+def abi_decode(
+    data: bytes, types: Sequence[Type], coder_v1: bool = False, check_enums: bool = True
+) -> list[Value]:
+    """Decode `data`; malformed data reverts without data, as the decoder of solc does.
+
+    solc's ABI coder v1 (`pragma abicoder v1`, the default before 0.8.0) does not validate
+    value types: it cleans them (see _cleaned_v1). `check_enums` False is v1's getters, which
+    take an enum key as it is.
+    """
+    abi_types = [_raw_abi_type(t) if coder_v1 else abi_type(t) for t in types]
+    _check_tuple(data, list(types), 0)
     try:
-        decoded = decode([abi_type(t) for t in types], data, strict=False)
+        decoded = decode(abi_types, data, strict=False)
     except MALFORMED_DATA as error:
         raise Revert(b"", f"malformed ABI data ({error})") from error
+    if coder_v1:
+        return [_cleaned_v1(v, t, check_enums) for v, t in zip(decoded, types, strict=True)]
     return [from_abi(v, t) for v, t in zip(decoded, types, strict=True)]
+
+
+# Bounds of the dynamic data: eth_abi, lenient about padding as solc is, also accepts a length
+# that runs past the end of the data, which solc's decoders reject
+
+
+def _is_dynamic(t: Type) -> bool:
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        return True
+    if isinstance(t, ArrayType):
+        return fixed_length(t) is None or _is_dynamic(t.type)
+    struct = struct_of(t)
+    return struct is not None and any(_is_dynamic(m) for _, m in struct_members(struct))
+
+
+def _static_size(t: Type) -> int:
+    t = unalias(t)
+    if isinstance(t, ArrayType):
+        return (fixed_length(t) or 0) * _static_size(t.type)
+    struct = struct_of(t)
+    if struct is not None:
+        return sum(_static_size(m) for _, m in struct_members(struct))
+    return 32
+
+
+def _word(data: bytes, at: int) -> int:
+    if at + 32 > len(data):
+        raise Revert(b"", f"ABI data too short: a word at {at} of {len(data)} bytes")
+    return int.from_bytes(data[at : at + 32], "big")
+
+
+def _check_tuple(data: bytes, types: list[Type], start: int) -> None:
+    """The heads of `types` start at `start`; each dynamic one points into the data."""
+    offset = start
+    for t in types:
+        if _is_dynamic(t):
+            _check_value(data, t, start + _word(data, offset))
+            offset += 32
+        else:
+            offset += _static_size(t)
+    if offset > len(data):
+        raise Revert(b"", "ABI data too short for its static part")
+
+
+def _check_value(data: bytes, t: Type, at: int) -> None:
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        if at + 32 + _word(data, at) > len(data):
+            raise Revert(b"", "ABI bytes run past the end of the data")
+        return
+    struct = struct_of(t)
+    if struct is not None:
+        _check_tuple(data, [m for _, m in struct_members(struct)], at)
+        return
+    if not isinstance(t, ArrayType):
+        return
+    length = fixed_length(t)
+    base = at
+    if length is None:
+        length, base = _word(data, at), at + 32
+    element = 32 if _is_dynamic(t.type) else _static_size(t.type)
+    if base + length * element > len(data):
+        raise Revert(b"", "ABI array runs past the end of the data")
+    _check_tuple(data, [t.type] * length, base)
+
+
+def _is_word(t: Type) -> bool:
+    """A value type decoded from one 32-byte word."""
+    return (
+        int_info(t) is not None
+        or enum_of(t) is not None
+        or is_bool(t)
+        or is_address(t)
+        or bytes_n(t) is not None
+        or isinstance(t, FunctionType)
+    )
+
+
+def _raw_abi_type(t: Type) -> str:
+    """The ABI type that reads the words of `t` as they are: uint256 for numbers, booleans,
+    addresses and enums, bytes32 for fixed bytes and external functions."""
+    t = unalias(t)
+    if _is_word(t):
+        return "bytes32" if bytes_n(t) is not None or isinstance(t, FunctionType) else "uint256"
+    if isinstance(t, ArrayType) and not is_dynamic_bytes(t):
+        length = fixed_length(t)
+        return _raw_abi_type(t.type) + (f"[{length}]" if length is not None else "[]")
+    return abi_type(t)
+
+
+def _cleaned_v1(value: object, t: Type, check_enums: bool) -> Value:
+    """A value decoded by ABI coder v1: integers are truncated (sign extended when signed),
+    booleans are their word being non zero, addresses and fixed bytes keep their bytes, and an
+    enum out of range is a panic (an invalid opcode before 0.8.0)."""
+    t = unalias(t)
+    enum = enum_of(t)
+    if isinstance(value, int) and enum is not None:
+        limit = flag_limit(t) if is_flag(t) else len(enum.values)
+        if check_enums and value >= limit:
+            raise Panic(PanicCodes.ENUM_CONVERSION)
+        return value & 0xFF if not check_enums else value
+    if isinstance(value, int) and is_bool(t):
+        return value != 0
+    if isinstance(value, int) and is_address(t):
+        return value & ((1 << 160) - 1)
+    info = int_info(t)
+    if isinstance(value, int) and info is not None:
+        bits, signed = info
+        value &= (1 << bits) - 1
+        return value - (1 << bits) if signed and value >> (bits - 1) else value
+    if isinstance(value, bytes) and isinstance(t, FunctionType):
+        return external_function_value(value[:24])
+    size = bytes_n(t)
+    if isinstance(value, bytes) and size is not None:
+        return value[:size]
+    if isinstance(value, list | tuple) and isinstance(t, ArrayType):
+        return ArrayValue(t.type, [_cleaned_v1(item, t.type, check_enums) for item in value])
+    return from_abi(value, t)
 
 
 def signature(name: str, types: Sequence[Type]) -> str:

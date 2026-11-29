@@ -2,7 +2,8 @@
 Module detecting dead code
 """
 
-from slither.core.declarations import Function, FunctionContract
+from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations import Contract, Function, FunctionContract
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -10,6 +11,19 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+
+
+def _imported_vyper_modules(compilation_unit: SlitherCompilationUnit) -> set[Contract]:
+    """The Vyper modules that another module of the compilation imports: an importer gets its
+    own copy of their functions, declared by the imported module."""
+    if not compilation_unit.is_vyper:
+        return set()
+    return {
+        function.contract_declarer
+        for function in compilation_unit.functions
+        if isinstance(function, FunctionContract)
+        and function.contract_declarer != function.contract
+    }
 
 
 class DeadCode(AbstractDetector):
@@ -25,7 +39,11 @@ class DeadCode(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#dead-code"
 
     WIKI_TITLE = "Dead-code"
-    WIKI_DESCRIPTION = "Functions that are not used."
+    WIKI_DESCRIPTION = """Functions that are not used.
+
+In Vyper, the internal functions of a module that another module imports are the interface of
+that module to its importers (Vyper has no private functions): they are not reported, like the
+functions of a Solidity library. Analyze the contracts that import a module to check it."""
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -58,6 +76,7 @@ contract Contract{
                 item.function for sublist in all_libss_called for item in sublist
             ]
             functions_used |= {f.canonical_name for f in all_libs_called if isinstance(f, Function)}
+        imported_modules = _imported_vyper_modules(self.compilation_unit)
         for function in sorted(self.compilation_unit.functions, key=lambda x: x.canonical_name):
             if (
                 function.visibility in ["public", "external"]
@@ -71,6 +90,7 @@ contract Contract{
             if isinstance(function, FunctionContract) and (
                 function.contract_declarer.is_from_dependency()
                 or function.contract_declarer.is_library
+                or function.contract_declarer in imported_modules
             ):
                 continue
             # Continue if the function is not implemented because it means the contract is abstract

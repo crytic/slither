@@ -113,6 +113,16 @@ def has_side_effects(expression: Expression | None, cache: dict[int, bool] | Non
     return result
 
 
+def assigns_variables(expression: Expression) -> bool:
+    """Whether evaluating `expression` assigns a variable in place: `=`, `++`/`--` or `delete`
+    (the only way to change a local variable of the caller)."""
+    if isinstance(expression, AssignmentOperation):
+        return True
+    if isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
+        return True
+    return any(assigns_variables(child) for child in children(expression))
+
+
 def binary_operands(expression: BinaryOperation, legacy: bool) -> list[Expression]:
     """The operands of a binary operation in evaluation order."""
     operands = [expression.expression_left, expression.expression_right]

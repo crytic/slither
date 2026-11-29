@@ -165,6 +165,9 @@ def folded_constant(variable: StateVariable) -> int | None:
         value = ConstantFolding(expression, "uint256").result().converted_value
     except (NotConstant, ValueError, TypeError, AttributeError):
         return None
+    if isinstance(value, bytes) and len(value) <= 32:
+        # bytes32 slot constants (bytes32(uint256(2)), keccak256 namespaces)
+        return int.from_bytes(value, "big")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 

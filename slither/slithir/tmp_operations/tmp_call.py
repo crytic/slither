@@ -64,6 +64,9 @@ class TmpCall(OperationWithLValue):
         self._gas: Variable | SolidityVariable | None = None
         self._value: Variable | SolidityVariable | None = None
         self._salt: Variable | SolidityVariable | None = None
+        # Options of Vyper's external calls (see HighLevelCall)
+        self.call_default: Variable | None = None
+        self.skip_contract_check = False
 
     @property
     def names(self) -> list[str] | None:
