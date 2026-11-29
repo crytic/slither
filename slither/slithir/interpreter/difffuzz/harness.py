@@ -12,7 +12,7 @@ from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import AbiValue, abi_type, signature
-from slither.slithir.interpreter.difffuzz.evm import EvmBackend
+from slither.slithir.interpreter.difffuzz.evm import EvmBackend, EvmOutcome
 from slither.slithir.interpreter.errors import InterpreterError, StepLimitExceeded, Unsupported
 from slither.slithir.interpreter.interpreter import Interpreter, getter_types
 from slither.slithir.interpreter.machine import (
@@ -174,53 +174,89 @@ def _compare(transaction: str, evm: TxResult, interp: TxResult, mode: str) -> Mi
     return Mismatch(kind, transaction, _describe(evm), _describe(interp))
 
 
+@dataclass(frozen=True)
+class Environment:
+    """The chain both engines start from: funded accounts, block and EVM revision."""
+
+    block: BlockEnv = BLOCK
+    accounts: tuple[int, ...] = SENDERS
+    balance: int = INITIAL_BALANCE
+    spec: str = "CANCUN"
+
+
+# What an interpreter mode did with a transaction: its result, or the error that stopped it
+ModeResult = TxResult | InterpreterError
+
+
 class DifferentialRun:
     """One contract deployed in revm and in the interpreter (once per mode)."""
 
     def __init__(
-        self, contract: Contract, trace: bool = False, modes: tuple[str, ...] = (IR_MODE,)
+        self,
+        contract: Contract,
+        trace: bool = False,
+        modes: tuple[str, ...] = (IR_MODE,),
+        env: Environment = Environment(),
     ) -> None:
         self.contract = contract
-        self.evm = EvmBackend(BLOCK, trace=trace)
+        self.evm = EvmBackend(env.block, trace=trace, spec=env.spec)
         unit = contract.compilation_unit
-        self.interpreters = {mode: Interpreter(unit, BLOCK, ssa=mode == SSA_MODE) for mode in modes}
+        self.interpreters = {
+            mode: Interpreter(unit, env.block, ssa=mode == SSA_MODE) for mode in modes
+        }
         self.address: int | None = None
         self.reverts = 0
-        for sender in SENDERS:
-            self.evm.set_balance(sender, INITIAL_BALANCE)
+        for account in env.accounts:
+            self.evm.set_balance(account, env.balance)
             for interpreter in self.interpreters.values():
-                interpreter.world.balances[sender] = INITIAL_BALANCE
+                interpreter.world.balances[account] = env.balance
 
-    def deploy(self, code: bytes, args: bytes = b"") -> Mismatch | None:
-        expected = create_address(SENDERS[0], self.evm.nonce(SENDERS[0]))
-        evm_outcome, address = self.evm.deploy(SENDERS[0], code + args)
+    def create(
+        self, contract: Contract, code: bytes, args: bytes, sender: int, value: int = 0
+    ) -> tuple[EvmOutcome, dict[str, ModeResult], int]:
+        """Create `contract` (creation `code`, ABI-encoded `args`) in every engine."""
+        expected = create_address(sender, self.evm.nonce(sender))
+        evm_outcome, address = self.evm.deploy(sender, code + args, value)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
             raise EvmOutOfGas(f"deployment ran out of gas: {evm_outcome.halt_reason}")
         if address is not None and address != expected:
             raise InterpreterError(f"EVM deployed at {address:#x}, expected {expected:#x}")
-        self.address = address
+        results: dict[str, ModeResult] = {}
         for mode, interpreter in self.interpreters.items():
-            with _naming_mode(mode):
-                result, _ = interpreter.deploy(self.contract, SENDERS[0], expected, args)
-            mismatch = _compare("constructor", evm_outcome.result, result, mode)
-            if mismatch is not None:
-                return mismatch
-        return None
+            try:
+                with _naming_mode(mode):
+                    results[mode], _ = interpreter.deploy(contract, sender, expected, args, value)
+            except InterpreterError as error:
+                results[mode] = error
+        return evm_outcome, results, expected
 
-    def transact(self, label: str, sender: int, data: bytes, value: int = 0) -> Mismatch | None:
+    def deploy(self, code: bytes, args: bytes = b"") -> Mismatch | None:
+        evm_outcome, results, address = self.create(self.contract, code, args, SENDERS[0])
+        self.address = address if evm_outcome.result.success else None
+        return _first_mismatch("constructor", evm_outcome.result, results)
+
+    def execute(
+        self, label: str, sender: int, data: bytes, value: int = 0
+    ) -> tuple[EvmOutcome, dict[str, ModeResult]]:
+        """Send a transaction to the contract in every engine."""
         assert self.address is not None
         evm_outcome = self.evm.transact(sender, self.address, data, value)
         if evm_outcome.halt_reason is not None and "Gas" in evm_outcome.halt_reason:
             raise EvmOutOfGas(f"{label} ran out of gas in the EVM")
         if not evm_outcome.result.success:
             self.reverts += 1
+        results: dict[str, ModeResult] = {}
         for mode, interpreter in self.interpreters.items():
-            with _naming_mode(mode):
-                result = interpreter.transact(sender, self.address, data, value)
-            mismatch = _compare(label, evm_outcome.result, result, mode)
-            if mismatch is not None:
-                return mismatch
-        return None
+            try:
+                with _naming_mode(mode):
+                    results[mode] = interpreter.transact(sender, self.address, data, value)
+            except InterpreterError as error:
+                results[mode] = error
+        return evm_outcome, results
+
+    def transact(self, label: str, sender: int, data: bytes, value: int = 0) -> Mismatch | None:
+        evm_outcome, results = self.execute(label, sender, data, value)
+        return _first_mismatch(label, evm_outcome.result, results)
 
     def compare_storage(self, after: str) -> list[Mismatch]:
         mismatches: list[Mismatch] = []
@@ -236,6 +272,17 @@ class DifferentialRun:
                         where = f"{after}: storage {address:x}[{slot:#x}]"
                         mismatches.append(Mismatch(kind, where, hex(expected), hex(actual)))
         return mismatches
+
+
+def _first_mismatch(label: str, evm: TxResult, results: dict[str, ModeResult]) -> Mismatch | None:
+    """The first mode that disagrees with the EVM; an interpreter error is raised again."""
+    for mode, result in results.items():
+        if isinstance(result, InterpreterError):
+            raise result
+        mismatch = _compare(label, evm, result, mode)
+        if mismatch is not None:
+            return mismatch
+    return None
 
 
 @contextmanager
