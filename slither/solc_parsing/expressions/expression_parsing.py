@@ -360,7 +360,10 @@ def parse_expression(
     #    | Expression ('=' | '|=' | '^=' | '&=' | '<<=' | '>>=' | '+=' | '-=' | '*=' | '/=' | '%=') Expression
     #    | PrimaryExpression
     assert isinstance(caller_context, CallerContextExpression)
-    return _parse(expression, caller_context)
+    parsed = _parse(expression, caller_context)
+    if parsed.type_string is None:
+        parsed.type_string = expression.type_string
+    return parsed
 
 
 @singledispatch
