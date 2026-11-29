@@ -38,10 +38,6 @@ class InternalCall(Call, OperationWithLValue):
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
-        # function_candidates is only used as an helper to retrieve the "function" object
-        # For top level function called through a import renamed
-        # See SolidityImportPlaceHolder usages
-        self.function_candidates: list[Function] | None = None
 
     @property
     def read(self) -> list[CallArgumentValue]:
@@ -55,13 +51,11 @@ class InternalCall(Call, OperationWithLValue):
     def function(self, f: Function | None) -> None:
         self._function = f
         if isinstance(f, Function):
-            # Keep the names consistent with the resolved target; the candidates were only
-            # needed to find it
+            # Keep the names consistent with the resolved target
             self._function_name = f.name
             self._contract_name = (
                 f.contract_declarer.name if isinstance(f, FunctionContract) else ""
             )
-            self.function_candidates = None
 
     @property
     def function_name(self) -> str:
@@ -102,7 +96,7 @@ class InternalCall(Call, OperationWithLValue):
         if self.function is not None:
             function_name = self.function.canonical_name
         elif self.contract_name:
-            # Not yet resolved (see function_candidates)
+            # Not yet resolved
             function_name = f"{self.contract_name}.{self.function_name}"
         else:
             function_name = self.function_name

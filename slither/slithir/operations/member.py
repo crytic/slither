@@ -1,7 +1,6 @@
 from slither.core.declarations import Contract, Function, Event, SolidityVariable
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.enum import Enum
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.solidity_types import ElementaryType
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_rvalue, RVALUE
@@ -9,16 +8,7 @@ from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.reference import ReferenceVariable
 from slither.core.variables.variable import Variable
 
-MemberLeft = (
-    RVALUE
-    | Contract
-    | Enum
-    | Function
-    | Event
-    | CustomError
-    | SolidityImportPlaceHolder
-    | ElementaryType
-)
+MemberLeft = RVALUE | Contract | Enum | Function | Event | CustomError | ElementaryType
 
 
 class Member(OperationWithLValue):
@@ -48,7 +38,6 @@ class Member(OperationWithLValue):
                 Function,
                 Event,
                 CustomError,
-                SolidityImportPlaceHolder,
                 ElementaryType,
             ),
         )

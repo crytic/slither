@@ -30,7 +30,6 @@ from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.function import FunctionLanguage, FunctionType as FunctionKind
 from slither.core.declarations.function import ModifierStatements
-from slither.core.declarations.solidity_import_placeholder import SolidityImportPlaceHolder
 from slither.core.declarations.solidity_variables import SolidityCustomError, SolidityCustomRevert
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.solidity_types import (
@@ -329,8 +328,6 @@ def _format_declaration_operand(value: object) -> str | None:
     if isinstance(value, (Structure, Enum)):
         kind = "struct" if isinstance(value, Structure) else "enum"
         return f"{kind} {_user_defined_name(value)}"
-    if isinstance(value, SolidityImportPlaceHolder):
-        return f"import {json.dumps(value.name)}"
     if isinstance(value, Type):
         return "type " + format_type(value)
     return _format_signature_operand(value)
