@@ -130,18 +130,72 @@ def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
         return compile_all(target, **kwargs)
     solidity_files = sorted(str(f) for f in Path(target).glob("*.sol"))
     compilations = _solidity_compilations(solidity_files, kwargs)
-    for vyper_file in vyper_files:
-        compilations.append(CryticCompileClass(VyperPlatform(vyper_file), **kwargs))
+    for vyper_file in vyper_roots(vyper_files, Path(target)):
+        platform = VyperPlatform(vyper_file)
+        platform.search_paths = [Path(target)]
+        compilations.append(CryticCompileClass(platform, **kwargs))
     return compilations
 
 
+# Directories of tools and dependencies, not of the project's sources
+_SKIPPED_DIRECTORIES = {"node_modules", "venv", ".venv", "lib", "site-packages"}
+
+
 def _vyper_files_of_directory(target: str, kwargs: dict[str, Any]) -> list[Path]:
-    """The Vyper files of target when it is a directory that no framework supports."""
+    """The Vyper files under target when it is a directory that no framework supports, or
+    when the Vyper framework is forced (``--compile-force-framework vyper``)."""
     from crytic_compile.crytic_compile import is_supported
 
-    if kwargs.get("vyper_ignore") or not os.path.isdir(target) or is_supported(target):
+    if kwargs.get("vyper_ignore") or not os.path.isdir(target):
         return []
-    return sorted(Path(target).glob("*.vy"))
+    forced = kwargs.get("compile_force_framework")
+    if forced not in (None, "vyper") or (forced is None and is_supported(target)):
+        return []
+    root = Path(target)
+    return sorted(
+        path
+        for path in root.rglob("*.vy")
+        if not any(
+            part in _SKIPPED_DIRECTORIES or part.startswith(".")
+            for part in path.relative_to(root).parts[:-1]
+        )
+    )
+
+
+_IMPORT = re.compile(r"^[ \t]*import[ \t]+([\w.]+)", re.MULTILINE)
+_FROM_IMPORT = re.compile(r"^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+([\w \t,]+)", re.MULTILINE)
+
+
+def _imported_paths(path: Path, root: Path) -> set[Path]:
+    """The files that the imports of a Vyper file may name: ``import a.b`` and
+    ``from a import b`` search the root, ``from . import b`` the directory of the file."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    names: list[tuple[Path, str]] = [(root, match.group(1)) for match in _IMPORT.finditer(text)]
+    for dots, package, imported in _FROM_IMPORT.findall(text):
+        base = root
+        if dots:
+            base = path.parent
+            for _ in range(len(dots) - 1):
+                base = base.parent
+        for name in imported.split(","):
+            name = name.split(" as ")[0].strip()
+            if name:
+                names.append((base, f"{package}.{name}" if package else name))
+    return {
+        (base / dotted.replace(".", "/")).with_suffix(".vy").resolve() for base, dotted in names
+    }
+
+
+def vyper_roots(files: list[Path], root: Path) -> list[Path]:
+    """
+    The Vyper files of a directory that no other file imports. A module imported elsewhere is
+    analyzed with the contracts that import it: alone, it may not even compile (a module that
+    ``uses:`` another one needs a contract that ``initializes:`` it).
+    """
+    imported: set[Path] = set()
+    for path in files:
+        imported |= _imported_paths(path, root)
+    return [path for path in files if path.resolve() not in imported]
 
 
 def _solidity_compilations(files: list[str], kwargs: dict[str, Any]) -> list[CryticCompile]:
@@ -158,10 +212,13 @@ def vyper_version(vyper_bin: str) -> VyperVersion:
     return parse_vyper_version(_run([vyper_bin, "--version"]))
 
 
-def run_vyper(vyper_bin: str, target: str) -> dict[str, Any]:
+def run_vyper(
+    vyper_bin: str, target: str, search_paths: list[Path] | None = None
+) -> dict[str, Any]:
     """Return the requested outputs of compiling target, keyed by output name."""
+    paths = [option for path in search_paths or [] for option in ("-p", str(path))]
     # Decimals are opt-in; enabling them does not change the compilation of other code
-    stdout = _run([vyper_bin, "--enable-decimals", "-f", ",".join(_OUTPUT_FORMATS), target])
+    stdout = _run([vyper_bin, "--enable-decimals", *paths, "-f", ",".join(_OUTPUT_FORMATS), target])
     lines = [line for line in stdout.splitlines() if line.strip()]
     if len(lines) != len(_OUTPUT_FORMATS):
         raise InvalidCompilation(f"Unexpected output of {vyper_bin} for {target}")
@@ -188,6 +245,8 @@ class VyperPlatform(VyperStandardJson):
     """
 
     HIDE = True
+    # Where the compiler looks for imported modules, besides its defaults
+    search_paths: list[Path] | None = None
 
     def compile(self, crytic_compile: CryticCompile, **kwargs: str) -> None:
         vyper_bin = kwargs.get("vyper") or "vyper"
@@ -201,7 +260,7 @@ class VyperPlatform(VyperStandardJson):
             super().compile(crytic_compile, **options)
             return
 
-        outputs = run_vyper(vyper_bin, self._target)
+        outputs = run_vyper(vyper_bin, self._target, self.search_paths)
         compilation_unit = CompilationUnit(crytic_compile, self._target)
         compilation_unit.compiler_version = CompilerVersion(
             compiler="vyper", version=version.text, optimized=None, via_ir=False
