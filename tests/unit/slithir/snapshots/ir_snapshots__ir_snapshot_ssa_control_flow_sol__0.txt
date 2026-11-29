@@ -660,3 +660,36 @@ slithir.contract @BlockArgumentsMatchPhiView {
     slithir.return %r#1
   }
 }
+
+slithir.contract @StateMergedWhereRead {
+  slithir.state @s : uint256 {visibility = internal}
+  slithir.state @t : uint256 {visibility = internal}
+  slithir.func public @f(%c: bool) -> (uint256) {
+    slithir.ssa_signature(%c#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @StateMergedWhereRead.t#1 = slithir.phi(@StateMergedWhereRead.t#0, @StateMergedWhereRead.t#3) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb2, ^bb4(@StateMergedWhereRead.t#1)
+  ^bb2 expression:
+    @StateMergedWhereRead.s = slithir.assign 1:uint256 {rtype = "uint256"}
+  ssa:
+    @StateMergedWhereRead.s#1 = slithir.assign 1:uint256 {rtype = "uint256"}
+    slithir.br ^bb3
+  ^bb3 expression:
+    @StateMergedWhereRead.t = slithir.assign 1:uint256 {rtype = "uint256"}
+  ssa:
+    @StateMergedWhereRead.t#2 = slithir.assign 1:uint256 {rtype = "uint256"}
+    slithir.br ^bb4(@StateMergedWhereRead.t#2)
+  ^bb4(@StateMergedWhereRead.t#3) end_if:
+  ssa:
+    slithir.br ^bb5
+  ^bb5 return:
+    slithir.return @StateMergedWhereRead.t
+  ssa:
+    slithir.return @StateMergedWhereRead.t#3
+  }
+}

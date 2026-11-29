@@ -391,6 +391,99 @@ slithir.contract @TopLevelFunctionParameterMergesCallers {
   }
 }
 
+slithir.contract @ImmutableBase {
+  slithir.state @i : uint256 {visibility = internal, immutable}
+  slithir.func public @constructor(%v: uint256) attributes {kind = constructor} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @ImmutableBase.i = slithir.assign %v {rtype = "uint256"}
+  ssa:
+    @ImmutableBase.i#1 = slithir.assign %v#0 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
+  slithir.state @K : uint256 {visibility = internal, constant}
+  slithir.state @j : uint256 {visibility = internal, immutable}
+  slithir.state @s : uint256 {visibility = internal}
+  slithir.func public @constructor(%v: uint256) attributes {kind = constructor, from = @ImmutableBase} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @ImmutableBase.i = slithir.assign %v {rtype = "uint256"}
+  ssa:
+    @ImmutableBase.i#1 = slithir.assign %v#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @constructor() attributes {kind = constructor} {
+    slithir.base_constructor_call contract @ImmutableBase {entry = ^bb0, nodes = [^bb0, ^bb2]}
+  ^bb0 entry_point:
+  ssa:
+    @ImmutableBase.i#2 = slithir.phi(@ImmutableBase.i#0, @ImmutableBase.i#1, @ImmutableBase.i#3) {nodes = []}
+    slithir.br ^bb2
+  ^bb1 expression:
+    %20 = slithir.add @ImmutableBase.i, 1:uint256 : uint256
+    @CallsKeepConstants.j = slithir.assign %20 {rtype = "uint256"}
+  ssa:
+    %20 = slithir.add @ImmutableBase.i#3, 1:uint256 : uint256
+    @CallsKeepConstants.j#1 = slithir.assign %20 {rtype = "uint256"}
+    slithir.exit
+  ^bb2 expression:
+    slithir.call @ImmutableBase.constructor(uint256)(4:uint256)
+  ssa:
+    slithir.call @ImmutableBase.constructor(uint256)(4:uint256)
+    @ImmutableBase.i#3 = slithir.phi_callback(@ImmutableBase.i#1, @ImmutableBase.i#2) {nodes = [^bb2], callee = 0, base = @ImmutableBase.i#2}
+    slithir.br ^bb1
+  }
+  slithir.func internal @g() {
+  ^bb0 entry_point:
+  ssa:
+    @CallsKeepConstants.s#1 = slithir.phi(@CallsKeepConstants.s#0, @CallsKeepConstants.s#2, @CallsKeepConstants.s#4) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    @CallsKeepConstants.s = slithir.add @CallsKeepConstants.s, 1:uint256
+  ssa:
+    @CallsKeepConstants.s#2 = slithir.add @CallsKeepConstants.s#1, 1:uint256
+    slithir.exit
+  }
+  slithir.func public @f() -> (uint256) {
+  ^bb0 entry_point:
+  ssa:
+    @ImmutableBase.i#4 = slithir.phi(@ImmutableBase.i#0, @ImmutableBase.i#1, @ImmutableBase.i#3) {nodes = []}
+    @CallsKeepConstants.K#1 = slithir.phi(@CallsKeepConstants.K#0, @CallsKeepConstants.K#2) {nodes = []}
+    @CallsKeepConstants.j#2 = slithir.phi(@CallsKeepConstants.j#0, @CallsKeepConstants.j#1) {nodes = []}
+    @CallsKeepConstants.s#3 = slithir.phi(@CallsKeepConstants.s#0, @CallsKeepConstants.s#2, @CallsKeepConstants.s#4) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @CallsKeepConstants.g()()
+  ssa:
+    slithir.call @CallsKeepConstants.g()()
+    @CallsKeepConstants.s#4 = slithir.phi_callback(@CallsKeepConstants.s#2, @CallsKeepConstants.s#3) {nodes = [^bb1], callee = 0, base = @CallsKeepConstants.s#3}
+    slithir.br ^bb2
+  ^bb2 return:
+    %23 = slithir.add @CallsKeepConstants.K, @ImmutableBase.i : uint256
+    %24 = slithir.add %23, @CallsKeepConstants.j : uint256
+    %25 = slithir.add %24, @CallsKeepConstants.s : uint256
+    slithir.return %25
+  ssa:
+    %23 = slithir.add @CallsKeepConstants.K#1, @ImmutableBase.i#4 : uint256
+    %24 = slithir.add %23, @CallsKeepConstants.j#2 : uint256
+    %25 = slithir.add %24, @CallsKeepConstants.s#4 : uint256
+    slithir.return %25
+  }
+  slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
+  ^bb0 other_entry_point {dead}:
+    @CallsKeepConstants.K = slithir.assign 3:uint256
+  ssa:
+    @CallsKeepConstants.K#2 = slithir.assign 3:uint256
+    slithir.exit
+  }
+}
+
 slithir.func internal @free_looping(%v: uint256) -> (uint256) {
   slithir.var %val: uint256
   slithir.var %i: uint256
@@ -412,17 +505,17 @@ ssa:
   %i#1 = slithir.assign 0:uint256
   slithir.br ^bb2
 ^bb5(%val#2, %i#2) if_loop:
-  %20 = slithir.lt %i, %v : bool
-  slithir.condition %20
+  %26 = slithir.lt %i, %v : bool
+  slithir.condition %26
 ssa:
-  %20 = slithir.lt %i#2, %v#0 : bool
-  slithir.cond_br %20, ^bb6, ^bb3
+  %26 = slithir.lt %i#2, %v#0 : bool
+  slithir.cond_br %26, ^bb6, ^bb3
 ^bb6 if:
-  %21 = slithir.gt %val, %i : bool
-  slithir.condition %21
+  %27 = slithir.gt %val, %i : bool
+  slithir.condition %27
 ssa:
-  %21 = slithir.gt %val#2, %i#2 : bool
-  slithir.cond_br %21, ^bb7, ^bb8
+  %27 = slithir.gt %val#2, %i#2 : bool
+  slithir.cond_br %27, ^bb7, ^bb8
 ^bb7 expression:
   %val = slithir.assign %i {rtype = "uint256"}
 ssa:
@@ -437,10 +530,10 @@ ssa:
 ssa:
   slithir.br ^bb10
 ^bb10 expression:
-  %22 = slithir.assign %i : uint256
+  %28 = slithir.assign %i : uint256
   %i = slithir.add %i, 1:uint256
 ssa:
-  %22 = slithir.assign %i#2 : uint256
+  %28 = slithir.assign %i#2 : uint256
   %i#3 = slithir.add %i#2, 1:uint256
   slithir.br ^bb5(%val#5, %i#3)
 ^bb11 return:
@@ -457,9 +550,9 @@ ssa:
   %val#1 = slithir.phi(%x#0) {nodes = []}
   slithir.br ^bb1
 ^bb1 return:
-  %23 = slithir.mul %val, %val : uint256
-  slithir.return %23
+  %29 = slithir.mul %val, %val : uint256
+  slithir.return %29
 ssa:
-  %23 = slithir.mul %val#1, %val#1 : uint256
-  slithir.return %23
+  %29 = slithir.mul %val#1, %val#1 : uint256
+  slithir.return %29
 }

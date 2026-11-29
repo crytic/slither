@@ -78,7 +78,7 @@ slithir.contract @C {
     slithir.ssa_signature(%strAddress#0, %i#0, %padding#0, %length#0) -> ()
   ^bb0 entry_point:
   ssa:
-    @C.char#1 = slithir.phi(@C.char#0, @C.char#4) {nodes = []}
+    @C.char#1 = slithir.phi(@C.char#0, @C.char#2, @C.char#3) {nodes = []}
     slithir.br ^bb2
   ^bb2 if:
     %2 = slithir.add %padding, 2:uint256 : uint256
@@ -97,7 +97,7 @@ slithir.contract @C {
     %ref.1 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#2} : none
     @C.char#2 = slithir.phi(@C.char#1) {nodes = [^bb3]}
     %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2} : none
-    slithir.br ^bb5(@C.char#2)
+    slithir.br ^bb5
   ^bb4 expression:
     %4 = slithir.add 42:uint256, %i : uint256
     %5 = slithir.sub %4, %length : uint256
@@ -111,9 +111,8 @@ slithir.contract @C {
     %ref.3 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#3} : none
     @C.char#3 = slithir.phi(@C.char#1) {nodes = [^bb4]}
     %ref.3 = slithir.assign %ref.2 {rtype = "bytes1", points_to = @C.char#3} : none
-    slithir.br ^bb5(@C.char#3)
-  ^bb5(@C.char#4) end_if:
-  ssa:
+    slithir.br ^bb5
+  ^bb5 end_if:
     slithir.exit
   }
   slithir.func external @d(%cond: bool, %x: bytes calldata) {
