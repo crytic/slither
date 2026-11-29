@@ -214,6 +214,8 @@ class OperationSyntax:
     no_callee: bool = False
     # Types of the IR variables among PHI operands, by position
     operand_types: dict[int, "TypeSyntax"] = field(default_factory=dict)
+    # What the references among PHI operands point to, by position
+    operand_points_to: dict[int, "Operand"] = field(default_factory=dict)
 
 
 # endregion

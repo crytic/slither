@@ -436,8 +436,16 @@ class Parser:
     def _phi_operand(self, op: OperationSyntax) -> Operand:
         """An operand of a phi, appended to op.operands: "%n: type" for IR variables"""
         operand = self.parse_operand()
+        position = len(op.operands)
         if isinstance(operand, VariableRef) and operand.sigil == "$" and self._accept(":"):
-            op.operand_types[len(op.operands)] = self.parse_type()
+            op.operand_types[position] = self.parse_type()
+
+            def attribute(key: str) -> None:
+                if key != "points_to":
+                    raise self._unknown(key, "phi operand")
+                op.operand_points_to[position] = self.parse_operand()
+
+            self._attributes(attribute)
         op.operands.append(operand)
         return operand
 

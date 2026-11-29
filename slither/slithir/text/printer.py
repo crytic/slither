@@ -542,6 +542,9 @@ def _phi_operand(value: object) -> str:
     text = format_operand(value)
     if _is_ir_variable(value):
         text += f": {format_type(getattr(value, 'type', None))}"
+    points_to = getattr(value, "points_to", None)
+    if isinstance(value, ReferenceVariable) and points_to is not None:
+        text += f" {{points_to = {format_operand(points_to)}}}"
     return text
 
 
@@ -956,6 +959,9 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
     elif isinstance(value, LocalVariable):
         found.setdefault(id(value), value)
+    elif isinstance(value, ReferenceVariable):
+        # A caller's reference among the operands of a phi names what it points to
+        _locals_in(value.points_to, found)
 
 
 def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:

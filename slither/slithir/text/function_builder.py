@@ -618,7 +618,7 @@ def _reference(op: OperationSyntax, value: object) -> ReferenceVariable:
 
 def _call_result(op: OperationSyntax, value: object) -> TemporaryVariable | TupleVariable | None:
     if value is not None and not isinstance(value, (TemporaryVariable, TupleVariable)):
-        raise _fail(op, "a $TMP_n or $TUPLE_n result", value)
+        raise _fail(op, "a %n or %tuple.n result", value)
     return value
 
 
@@ -748,11 +748,13 @@ def _low_level_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | 
     destination = _single_operand(b, op)
     if not isinstance(destination, (Variable, SolidityVariable)):
         raise _fail(op, "a variable", destination)
-    if not isinstance(lv, TupleVariable):
-        raise _fail(op, "a $TUPLE_n result", lv)
+    # A tuple (success, data), or the success flag of a Vyper raw_call that does not revert
+    result = _call_result(op, lv)
+    if result is None:
+        raise _fail(op, "a %tuple.n or %n result", lv)
     name = Constant(_text(op, op.name, "a function name"))
     type_call = _str_type_call(op, b.type_call(op))
-    ir = LowLevelCall(destination, name, _nargs(op), lv, type_call)
+    ir = LowLevelCall(destination, name, _nargs(op), result, type_call)
     b.set_call_options(ir, op)
     return ir
 
@@ -880,6 +882,10 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
         value = rvalues[position]
         if isinstance(value, Variable) and value.type is None:
             set_variable_type(value, b.symbols.variable_type(operand_type))
+    for position, target in op.operand_points_to.items():
+        value = rvalues[position]
+        if isinstance(value, ReferenceVariable) and value.points_to is None:
+            value.points_to = b.operand(target)
     phi_rvalues = [_phi_rvalue(op, v) for v in rvalues]
     if op.opcode == "PHI":
         phi = Phi(_phi_variable(op, lv), nodes)
@@ -908,8 +914,8 @@ def _callee(op: OperationSyntax, node: Node, index: int) -> Operation:
 
 def _length(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     value = _single_operand(b, op)
-    if not isinstance(value, (StateVariable, LocalVariable)):
-        raise _fail(op, "a state or local variable", value)
+    if not isinstance(value, (Variable, SolidityVariable)):
+        raise _fail(op, "a variable", value)
     return Length(value, _reference(op, lv))
 
 
