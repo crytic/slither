@@ -8,6 +8,7 @@ from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.utils.utils import RVALUE
 from slither.slithir.variables import LocalIRVariable, StateIRVariable, TupleVariable
 
+
 SOURCE = """
 contract C {
     function f(uint n) public returns (uint) {

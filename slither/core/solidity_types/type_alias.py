@@ -5,6 +5,7 @@ from slither.core.declarations.contract_level import ContractLevel
 from slither.core.solidity_types import Type, ElementaryType
 
 if TYPE_CHECKING:
+    from slither.core.declarations.using_for_top_level import UsingForTopLevel
     from slither.core.declarations.function_top_level import FunctionTopLevel
     from slither.core.declarations import Contract
     from slither.core.scope.scope import FileScope
@@ -47,6 +48,8 @@ class TypeAliasTopLevel(TypeAlias, TopLevel):
         self.file_scope: FileScope = scope
         # operators redefined
         self.operators: dict[str, FunctionTopLevel] = {}
+        # "using L for T global" directives of this type, which apply wherever T is used
+        self.global_using_for: list[UsingForTopLevel] = []
 
     def __str__(self) -> str:
         return self.name

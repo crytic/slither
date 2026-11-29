@@ -24,6 +24,7 @@ from slither.solc_parsing.declarations.event_contract import EventContractSolc
 from slither.solc_parsing.declarations.function import FunctionSolc
 from slither.solc_parsing.declarations.modifier import ModifierSolc
 from slither.solc_parsing.declarations.structure_contract import StructureContractSolc
+from slither.solc_parsing.resolution.binding import bind_function
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
 from slither.solc_parsing.variables.state_variable import StateVariableSolc
@@ -180,9 +181,6 @@ class ContractSolc(CallerContextExpression):
 
         self._is_analyzed: bool = False
 
-        # use to remap inheritance id
-        self._remapping: dict[int, str] = {}
-
         # (referencedDeclaration, offset)
         self.baseContracts: list[tuple[int, str]] = []
         self.baseConstructorContractsCalled: list[int] = []
@@ -251,10 +249,6 @@ class ContractSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    @property
-    def remapping(self) -> dict[int, str]:
-        return self._remapping
-
     # endregion
     ###################################################################################
     ###################################################################################
@@ -274,24 +268,10 @@ class ContractSolc(CallerContextExpression):
         self._contract.is_fully_implemented = data.fully_implemented
         self._linearized_base_contracts = data.linearized_base_contracts
 
-        if data.storage_layout_base_slot is not None:
-            # For now we care only about the actual value, hence we immediately parse the expression
-            # and ConstantFold it later on since it could be using a TopLevel variable
-            self._storage_layout_parsed_expression = parse_expression(
-                data.storage_layout_base_slot, self
-            )
-
         self._contract.is_abstract = data.abstract
 
         # Parse base contract information
         self._parse_base_contract_info()
-
-        # trufle does some re-mapping of id
-        if self._slither_parser.is_compact_ast:
-            for base in data.base_contracts:
-                base_name = base.base_name
-                if base_name.referenced_declaration is not None and base_name.name is not None:
-                    self._remapping[base_name.referenced_declaration] = base_name.name
 
     def _parse_base_contract_info(self) -> None:
         # Parse base contracts (immediate, non-linearized)
@@ -352,6 +332,7 @@ class ContractSolc(CallerContextExpression):
         type_alias.set_offset(item.src, self.compilation_unit)
         self._contract.type_aliases_as_dict[alias] = type_alias
         self._contract.file_scope.type_aliases[alias_canonical] = type_alias
+        self._slither_parser.declarations.register(item.id, type_alias)
 
     def _parse_struct(self, struct: n.StructDefinition) -> None:
         st = StructureContract(self._contract.compilation_unit)
@@ -361,6 +342,7 @@ class ContractSolc(CallerContextExpression):
         st_parser = StructureContractSolc(st, struct, self)
         self._contract.structures_as_dict[st.name] = st
         self._structures_parser.append(st_parser)
+        self._slither_parser.declarations.register(struct.id, st)
 
     def parse_structs(self) -> None:
         for father in self._contract.inheritance_reverse:
@@ -378,6 +360,7 @@ class ContractSolc(CallerContextExpression):
         ce_parser = CustomErrorSolc(ce, custom_error, self, self._slither_parser)
         self._contract.custom_errors_as_dict[ce.name] = ce
         self._custom_errors_parser.append(ce_parser)
+        self._slither_parser.declarations.register(custom_error.id, ce)
 
     def parse_custom_errors(self) -> None:
         for father in self._contract.inheritance_reverse:
@@ -420,6 +403,7 @@ class ContractSolc(CallerContextExpression):
             self._contract.state_variables_by_ref_id[var_parser.reference_id] = var
         self._contract.variables_as_dict[var.name] = var
         self._contract.add_state_variables_ordered([var])
+        self._slither_parser.declarations.register(variable_data.id, var)
 
     def _parse_modifier(self, modifier_data: n.ModifierDefinition) -> None:
         modif = Modifier(self._contract.compilation_unit)
@@ -433,6 +417,7 @@ class ContractSolc(CallerContextExpression):
         self._modifiers_parser.append(modif_parser)
 
         self._slither_parser.add_function_or_modifier_parser(modif_parser)
+        self._slither_parser.declarations.register(modifier_data.id, modif)
 
     def parse_modifiers(self) -> None:
         for modifier in self._modifiersNotParsed:
@@ -451,6 +436,7 @@ class ContractSolc(CallerContextExpression):
         self._functions_parser.append(func_parser)
 
         self._slither_parser.add_function_or_modifier_parser(func_parser)
+        self._slither_parser.declarations.register(function_data.id, func)
 
     def parse_functions(self) -> None:
         for function in with_base_constructor_calls(self._data, self._functionsNotParsed):
@@ -472,7 +458,11 @@ class ContractSolc(CallerContextExpression):
         self._contract.is_incorrectly_constructed = True
 
     def analyze_storage_layout(self) -> None:
-        if self._storage_layout_parsed_expression is not None:
+        if self._data.storage_layout_base_slot is not None:
+            # Only the value matters: the expression is folded, it can use top level constants
+            self._storage_layout_parsed_expression = parse_expression(
+                self._data.storage_layout_base_slot, self
+            )
             try:
                 slot = (
                     ConstantFolding(self._storage_layout_parsed_expression, "uint256")
@@ -697,60 +687,9 @@ class ContractSolc(CallerContextExpression):
     ) -> None:
         for f in function_list:
             # User defined operators can only be attached by file level using for directives
-            if f.function is None:
-                continue
-            full_name_split = f.function.name.split(".")
-            if len(full_name_split) == 1:
-                # Top level function
-                function_name = full_name_split[0]
-                self._analyze_top_level_function(function_name, type_name)
-            elif len(full_name_split) == 2:
-                # It can be a top level function behind an aliased import
-                # or a library function
-                first_part = full_name_split[0]
-                function_name = full_name_split[1]
-                self._check_aliased_import(first_part, function_name, type_name)
-            else:
-                # MyImport.MyLib.a we don't care of the alias
-                library_name = full_name_split[1]
-                function_name = full_name_split[2]
-                self._analyze_library_function(library_name, function_name, type_name)
-
-    def _check_aliased_import(
-        self, first_part: str, function_name: str, type_name: USING_FOR_KEY
-    ) -> None:
-        # We check if the first part appear as alias for an import
-        # if it is then function_name must be a top level function
-        # otherwise it's a library function
-        for i in self._contract.file_scope.imports:
-            if i.alias == first_part:
-                self._analyze_top_level_function(function_name, type_name)
-                return
-        self._analyze_library_function(first_part, function_name, type_name)
-
-    def _analyze_top_level_function(self, function_name: str, type_name: USING_FOR_KEY) -> None:
-        for tl_function in self.compilation_unit.functions_top_level:
-            if tl_function.name == function_name:
-                self._contract.using_for[type_name].append(tl_function)
-
-    def _analyze_library_function(
-        self, library_name: str, function_name: str, type_name: USING_FOR_KEY
-    ) -> None:
-        # Get the library function
-        found = False
-        for c in self.compilation_unit.contracts:
-            if found:
-                break
-            if c.name == library_name:
-                for f in c.functions:
-                    if f.name == function_name:
-                        self._contract.using_for[type_name].append(f)
-                        found = True
-                        break
-        if not found:
-            self.log_incorrect_parsing(
-                f"Contract level using for: Library {library_name} - function {function_name} not found"
-            )
+            if f.function is not None:
+                function = bind_function(f.function, self)
+                self._contract.using_for[type_name].append(function)
 
     def analyze_enums(self) -> None:
         try:
@@ -780,6 +719,7 @@ class ContractSolc(CallerContextExpression):
         new_enum.set_contract(self._contract)
         new_enum.set_offset(enum.src, self._contract.compilation_unit)
         self._contract.enums_as_dict[canonicalName] = new_enum
+        self._slither_parser.declarations.register(enum.id, new_enum)
 
     def _analyze_struct(self, struct: StructureContractSolc) -> None:
         struct.analyze()
@@ -808,6 +748,7 @@ class ContractSolc(CallerContextExpression):
                 event_parser = EventContractSolc(event, event_to_parse, self)
                 event_parser.analyze()
                 self._contract.events_as_dict[event.full_name] = event
+                self._slither_parser.declarations.register(event_to_parse.id, event)
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing event {e}")
 

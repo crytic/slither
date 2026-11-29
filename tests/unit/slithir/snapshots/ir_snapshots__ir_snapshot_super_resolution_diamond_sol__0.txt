@@ -1,0 +1,148 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15", ssa}
+
+slithir.contract @DiamondA {
+  slithir.state @valueA : uint256 {visibility = public}
+  slithir.func public @setValue(%_value: uint256) attributes {virtual} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %_value#1 = slithir.phi(%_value#0, %_value#0, %_value#1, %_value#1) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
+  ssa:
+    @DiamondA.valueA#1 = slithir.assign %_value#1 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @DiamondB {bases = [@DiamondA]} {
+  slithir.state @valueB : uint256 {visibility = public}
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondA} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
+  ssa:
+    @DiamondA.valueA#1 = slithir.assign %_value#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %_value#1 = slithir.phi(%_value#0, %_value#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @DiamondA.setValue(uint256)(%_value)
+  ssa:
+    slithir.call @DiamondA.setValue(uint256)(%_value#1)
+    slithir.br ^bb2
+  ^bb2 expression:
+    %1 = slithir.mul %_value, 2:uint256 : uint256
+    @DiamondB.valueB = slithir.assign %1 {rtype = "uint256"}
+  ssa:
+    %1 = slithir.mul %_value#1, 2:uint256 : uint256
+    @DiamondB.valueB#1 = slithir.assign %1 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @DiamondC {bases = [@DiamondA]} {
+  slithir.state @valueC : uint256 {visibility = public}
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondA} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
+  ssa:
+    @DiamondA.valueA#1 = slithir.assign %_value#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    %_value#1 = slithir.phi(%_value#0, %_value#0) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @DiamondA.setValue(uint256)(%_value)
+  ssa:
+    slithir.call @DiamondA.setValue(uint256)(%_value#1)
+    slithir.br ^bb2
+  ^bb2 expression:
+    %3 = slithir.mul %_value, 3:uint256 : uint256
+    @DiamondC.valueC = slithir.assign %3 {rtype = "uint256"}
+  ssa:
+    %3 = slithir.mul %_value#1, 3:uint256 : uint256
+    @DiamondC.valueC#1 = slithir.assign %3 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @DiamondD {bases = [@DiamondB, @DiamondC], linearized = [@DiamondC, @DiamondB, @DiamondA]} {
+  slithir.state @valueD : uint256 {visibility = public}
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondC} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @DiamondB.setValue(uint256)(%_value)
+  ssa:
+    slithir.call @DiamondB.setValue(uint256)(%_value#0)
+    slithir.br ^bb2
+  ^bb2 expression:
+    %5 = slithir.mul %_value, 3:uint256 : uint256
+    @DiamondC.valueC = slithir.assign %5 {rtype = "uint256"}
+  ssa:
+    %5 = slithir.mul %_value#0, 3:uint256 : uint256
+    @DiamondC.valueC#1 = slithir.assign %5 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondA} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
+  ssa:
+    @DiamondA.valueA#1 = slithir.assign %_value#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondB} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @DiamondA.setValue(uint256)(%_value)
+  ssa:
+    slithir.call @DiamondA.setValue(uint256)(%_value#0)
+    slithir.br ^bb2
+  ^bb2 expression:
+    %7 = slithir.mul %_value, 2:uint256 : uint256
+    @DiamondB.valueB = slithir.assign %7 {rtype = "uint256"}
+  ssa:
+    %7 = slithir.mul %_value#0, 2:uint256 : uint256
+    @DiamondB.valueB#1 = slithir.assign %7 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @setValue(%_value: uint256) attributes {shadows} {
+    slithir.ssa_signature(%_value#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @DiamondC.setValue(uint256)(%_value)
+  ssa:
+    slithir.call @DiamondC.setValue(uint256)(%_value#0)
+    slithir.br ^bb2
+  ^bb2 expression:
+    %9 = slithir.mul %_value, 4:uint256 : uint256
+    @DiamondD.valueD = slithir.assign %9 {rtype = "uint256"}
+  ssa:
+    %9 = slithir.mul %_value#0, 4:uint256 : uint256
+    @DiamondD.valueD#1 = slithir.assign %9 {rtype = "uint256"}
+    slithir.exit
+  }
+}

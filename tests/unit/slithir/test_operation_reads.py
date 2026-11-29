@@ -1,7 +1,9 @@
-from pathlib import Path
 from collections import namedtuple
+from pathlib import Path
+
 from slither import Slither
-from slither.slithir.operations import Operation, NewContract
+from slither.slithir.operations import NewContract, Operation
+
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 

@@ -8,7 +8,6 @@ from .call.call_graph import PrinterCallGraph
 from .functions.authorization import PrinterWrittenVariablesAndAuthorization
 from .summary.slithir import PrinterSlithIR
 from .summary.slithir_ssa import PrinterSlithIRSSA
-from .summary.slithir_text import PrinterSlithIRText
 from .summary.human_summary import PrinterHumanSummary
 from .summary.ck import CK
 from .summary.halstead import Halstead

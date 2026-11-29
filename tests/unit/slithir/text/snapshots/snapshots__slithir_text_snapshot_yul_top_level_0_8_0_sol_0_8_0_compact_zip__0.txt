@@ -1,32 +1,39 @@
-slithir 1
-compiler solidity "0.8.0"
+slithir.module {version = 1, language = solidity, compiler = "0.8.0"}
 
-contract Test {
-    function test() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION
-            $TMP_0: uint256 = INTERNAL_CALL top_level_yul(int256)(10:int256) type_call "uint256"
-    }
+slithir.contract @Test {
+  slithir.func public @test() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.call @top_level_yul(int256)(10:int256) : uint256
+    slithir.exit
+  }
 }
 
-function top_level_yul(%c: int256 memory) returns (%result: uint256 memory) internal view pure {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 ASSEMBLY unchecked yul -> 2
-        node 2 EXPRESSION unchecked yul -> 3
-            $TMP_1: uint256 = INTERNAL_CALL top_level_yul.asm_0.internal_yul(uint256)(%c) type_call "uint256"
-            %result = ASSIGN $TMP_1 rtype "None"
-        node 3 ENDASSEMBLY -> 4
-        node 4 RETURN
-            RETURN %result
+slithir.func internal @top_level_yul(%c: int256) -> (%result: uint256) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 assembly {unchecked, yul}:
+  slithir.br ^bb2
+^bb2 expression {unchecked, yul}:
+  %1 = slithir.call @top_level_yul.asm_0.internal_yul(uint256)(%c) : uint256
+  %result = slithir.assign %1 {rtype = "None"}
+  slithir.br ^bb3
+^bb3 end_assembly:
+  slithir.br ^bb4
+^bb4 return:
+  slithir.return %result
 }
 
-function internal_yul(%a_top_level_yul_asm_0_internal_yul: uint256 memory) returns (%b_top_level_yul_asm_0_internal_yul: uint256 memory) private kind none language yul scope("top_level_yul", "asm_0") unlisted {
-        entry 0
-        node 0 ASSEMBLY unchecked yul dead -> 1
-        node 1 ENTRYPOINT unchecked yul dead -> 2
-        node 2 VARIABLE unchecked yul dead decl %a_top_level_yul_asm_0_internal_yul -> 3
-        node 3 VARIABLE unchecked yul dead decl %b_top_level_yul_asm_0_internal_yul -> 4
-        node 4 EXPRESSION unchecked yul dead
+slithir.func private @internal_yul(%a_top_level_yul_asm_0_internal_yul: uint256 memory) -> (%b_top_level_yul_asm_0_internal_yul: uint256 memory) attributes {kind = none, language = yul, scope = ["top_level_yul", "asm_0"], unlisted} {
+^bb0 assembly {unchecked, yul, dead}:
+  slithir.br ^bb1
+^bb1 entry_point {unchecked, yul, dead}:
+  slithir.br ^bb2
+^bb2 variable {unchecked, yul, dead, decl = %a_top_level_yul_asm_0_internal_yul}:
+  slithir.br ^bb3
+^bb3 variable {unchecked, yul, dead, decl = %b_top_level_yul_asm_0_internal_yul}:
+  slithir.br ^bb4
+^bb4 expression {unchecked, yul, dead}:
+  slithir.exit
 }

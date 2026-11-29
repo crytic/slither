@@ -1,0 +1,81 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15", ssa}
+
+slithir.contract @InternalCallReorderTest {
+  slithir.func internal @internal_func(%a: uint256, %b: bool, %c: uint256) {
+    slithir.ssa_signature(%a#0, %b#0, %c#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func external @caller() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"]}
+  ssa:
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"]}
+    slithir.exit
+  }
+}
+
+slithir.contract @A {
+  slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual} {
+    slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @b() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+  ssa:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+    slithir.exit
+  }
+}
+
+slithir.contract @B {bases = [@A]} {
+  slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual, shadowed, from = @A} {
+    slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+  slithir.func public @b() attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+  ssa:
+    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+    slithir.exit
+  }
+  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows} {
+    slithir.ssa_signature(%q#0, %ww#0, %e#0) -> ()
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @StructConstructorTest {
+  slithir.struct @S(%x: int256, %y: int256)
+  slithir.func external @test() {
+    slithir.var %p: StructConstructorTest.S memory
+    slithir.var %q: StructConstructorTest.S memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %3 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p = slithir.assign %3
+  ssa:
+    %3 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p#1 = slithir.assign %3
+    slithir.br ^bb2
+  ^bb2 variable {decl = %q}:
+    %4 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q = slithir.assign %4
+  ssa:
+    %4 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q#1 = slithir.assign %4
+    slithir.exit
+  }
+}

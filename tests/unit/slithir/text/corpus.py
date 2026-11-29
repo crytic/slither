@@ -2,7 +2,6 @@ import os
 import re
 from pathlib import Path
 
-import pytest
 
 CORPUS = Path(__file__).parents[3] / "e2e" / "solc_parsing" / "test_data" / "compile"
 TEST_DATA = Path(__file__).parent / "test_data"

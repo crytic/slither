@@ -1,16 +1,17 @@
-slithir 1
-compiler solidity "0.8.15"
-struct Fixed { %value: uint256 }
-const EXPONENT: uint256
-const MULTIPLIER: uint256
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-function toFixed(%x: uint256 memory) returns (%ret: Fixed memory) internal view pure {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION -> 2
-            $TMP_0: uint256 = %x * @MULTIPLIER
-            $REF_0: uint256 -> %ret = MEMBER %ret, "value":string
-            $REF_0: uint256 -> %ret = ASSIGN $TMP_0 rtype "uint256"
-        node 2 RETURN
-            RETURN %ret
+slithir.struct @Fixed(%value: uint256)
+slithir.const @EXPONENT : uint256
+slithir.const @MULTIPLIER : uint256
+
+slithir.func internal @toFixed(%x: uint256) -> (%ret: Fixed memory) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 expression:
+  %0 = slithir.mul %x, @MULTIPLIER : uint256
+  %ref.0 = slithir.member %ret, "value":string {points_to = %ret} : uint256
+  %ref.0 = slithir.assign %0 {rtype = "uint256", points_to = %ret} : uint256
+  slithir.br ^bb2
+^bb2 return:
+  slithir.return %ret
 }

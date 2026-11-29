@@ -12,6 +12,7 @@ from slither.slithir.interpreter.difffuzz.fuzz import compile_file, run_file, ru
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 
+
 pytest.importorskip("pyrevm")
 
 SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))

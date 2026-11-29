@@ -18,6 +18,7 @@ from slither.slithir.interpreter.difffuzz.fuzz import run_file
 from slither.slithir.interpreter.difffuzz.harness import DifferentialRun, contract_bytecode
 from slither.slithir.interpreter.errors import error_string_data
 
+
 SENDER = 0x1000000000000000000000000000000000000001
 ADDRESS = 0x2000000000000000000000000000000000000002
 WORD = (1 << 256) - 1

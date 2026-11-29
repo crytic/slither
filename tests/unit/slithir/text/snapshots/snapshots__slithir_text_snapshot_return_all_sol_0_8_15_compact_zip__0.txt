@@ -1,55 +1,58 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract C {
-    state m: mapping(uint256 => uint256) internal
-    function returnConstant() returns (uint256 memory) public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            RETURN 0:uint256
-    }
-    function returnVariable() returns (uint256 memory) public {
-        var %x: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %x -> 2
-            %x = ASSIGN 0:uint256
-        node 2 RETURN
-            RETURN %x
-    }
-    function returnTuple() returns (uint256 memory, uint256 memory) public {
-        var %x: uint256 default
-        var %y: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %x -> 2
-            %x = ASSIGN 0:uint256
-        node 2 VARIABLE decl %y -> 3
-            %y = ASSIGN 0:uint256
-        node 3 RETURN
-            RETURN %x, %y
-    }
-    function returnTernary() returns (uint256 memory) public {
-        var %x: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %x -> 3
-            %x = ASSIGN 0:uint256
-        node 3 IF -> 4, 5
-            $TMP_0: bool = %x == 0:uint256
-            CONDITION $TMP_0
-        node 4 RETURN
-            RETURN 1:uint256
-        node 5 RETURN
-            RETURN 2:uint256
-    }
-    function returnDelete() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 RETURN
-            $REF_0: uint256 -> @C.m = INDEX @C.m, 0:uint256
-            @C.m = DELETE $REF_0
-            RETURN $REF_0
-    }
+slithir.contract @C {
+  slithir.state @m : mapping<uint256, uint256> {visibility = internal}
+  slithir.func public @returnConstant() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 0:uint256
+  }
+  slithir.func public @returnVariable() -> (uint256) {
+    slithir.var %x: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %x
+  }
+  slithir.func public @returnTuple() -> (uint256, uint256) {
+    slithir.var %x: uint256
+    slithir.var %y: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 variable {decl = %y}:
+    %y = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 return:
+    slithir.return %x, %y
+  }
+  slithir.func public @returnTernary() -> (uint256) {
+    slithir.var %x: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 if:
+    %0 = slithir.eq %x, 0:uint256 : bool
+    slithir.cond_br %0, ^bb4, ^bb5
+  ^bb4 return:
+    slithir.return 1:uint256
+  ^bb5 return:
+    slithir.return 2:uint256
+  }
+  slithir.func public @returnDelete() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %ref.0 = slithir.index @C.m[0:uint256] {points_to = @C.m} : uint256
+    @C.m = slithir.delete %ref.0
+    slithir.return %ref.0
+  }
 }

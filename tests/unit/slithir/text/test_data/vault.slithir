@@ -1,40 +1,46 @@
 // A vault whose withdraw sends ether before updating the balance.
-slithir 1
-compiler solidity "0.8.28"
+slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
 
-contract Vault {
-    state balances: mapping(address => uint256) internal
-    state total: uint256 internal
+slithir.contract @Vault {
+  slithir.state @balances : mapping<address, uint256> {visibility = internal}
+  slithir.state @total : uint256 {visibility = internal}
 
-    function deposit() public payable {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION -> 2
-            $REF_0: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
-            $REF_0: uint256 -> @Vault.balances = $REF_0 + msg.value
-        node 2 EXPRESSION
-            @Vault.total = @Vault.total + msg.value
-    }
+  slithir.func public @deposit() attributes {payable} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.0 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %ref.0 = slithir.add %ref.0, msg.value {points_to = @Vault.balances} : uint256
+    slithir.br ^bb2
+  ^bb2 expression:
+    @Vault.total = slithir.add @Vault.total, msg.value
+    slithir.exit
+  }
 
-    function withdraw(%amount: uint256 memory) public {
-        var %balance: uint256 default
-        var %ok: bool default from_tuple 0
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %balance -> 2
-            $REF_1: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
-            %balance = ASSIGN $REF_1
-        node 2 IF -> 3, 6
-            $TMP_0: bool = %balance >= %amount
-            CONDITION $TMP_0
-        node 3 VARIABLE decl %ok -> 4
-            $TUPLE_0: (bool, bytes) = LOW_LEVEL_CALL msg.sender "call"("":string) type_call "tuple(bool,bytes memory)" value %amount
-            %ok = UNPACK $TUPLE_0 index 0
-        node 4 EXPRESSION -> 5
-            $TMP_1: none = SOLIDITY_CALL solfn "require(bool)"(%ok) type_call "tuple()"
-        node 5 EXPRESSION -> 6
-            $REF_2: uint256 -> @Vault.balances = INDEX @Vault.balances, msg.sender
-            $REF_2: uint256 -> @Vault.balances = $REF_2 - %amount
-        node 6 ENDIF
-    }
+  slithir.func public @withdraw(%amount: uint256) {
+    slithir.var %balance: uint256
+    slithir.var %ok: bool {from_tuple = 0}
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %balance}:
+    %ref.1 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %balance = slithir.assign %ref.1
+    slithir.br ^bb2
+  ^bb2 if:
+    %0 = slithir.ge %balance, %amount : bool
+    slithir.cond_br %0, ^bb3, ^bb6
+  ^bb3 variable {decl = %ok}:
+    %tuple.0 = slithir.call.low_level msg.sender, "call"("":string) {value = %amount} : (bool, bytes)
+    %ok = slithir.unpack %tuple.0[0]
+    slithir.br ^bb4
+  ^bb4 expression:
+    %1 = slithir.call.builtin "require(bool)"(%ok) : none
+    slithir.br ^bb5
+  ^bb5 expression:
+    %ref.2 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %ref.2 = slithir.sub %ref.2, %amount {points_to = @Vault.balances} : uint256
+    slithir.br ^bb6
+  ^bb6 end_if:
+    slithir.exit
+  }
 }
