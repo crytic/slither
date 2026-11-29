@@ -1,0 +1,301 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", ssa}
+
+slithir.contract @RightOperandIsOnlyEvaluatedWhenNeeded {
+  slithir.state @values : uint256[] {visibility = internal}
+  slithir.state @calls : uint256 {visibility = internal}
+  slithir.func internal @bump() -> (bool) {
+  ^bb0 entry_point:
+  ssa:
+    @RightOperandIsOnlyEvaluatedWhenNeeded.calls#1 = slithir.phi(@RightOperandIsOnlyEvaluatedWhenNeeded.calls#0, @RightOperandIsOnlyEvaluatedWhenNeeded.calls#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 expression:
+    @RightOperandIsOnlyEvaluatedWhenNeeded.calls = slithir.add @RightOperandIsOnlyEvaluatedWhenNeeded.calls, 1:uint256
+  ssa:
+    @RightOperandIsOnlyEvaluatedWhenNeeded.calls#2 = slithir.add @RightOperandIsOnlyEvaluatedWhenNeeded.calls#1, 1:uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return true:bool
+  ssa:
+    slithir.return true:bool
+  }
+  slithir.func external @guarded(%i: uint256) -> (bool) attributes {view} {
+    slithir.ssa_signature(%i#0) -> ()
+  ^bb0 entry_point:
+  ssa:
+    @RightOperandIsOnlyEvaluatedWhenNeeded.values#1 = slithir.phi(@RightOperandIsOnlyEvaluatedWhenNeeded.values#0, @RightOperandIsOnlyEvaluatedWhenNeeded.values#1) {nodes = []}
+    slithir.br ^bb2
+  ^bb2 if:
+    %ref.0 = slithir.length @RightOperandIsOnlyEvaluatedWhenNeeded.values {points_to = @RightOperandIsOnlyEvaluatedWhenNeeded.values} : uint256
+    %0 = slithir.lt %i, %ref.0 : bool
+    slithir.condition %0
+  ssa:
+    %ref.0 = slithir.length @RightOperandIsOnlyEvaluatedWhenNeeded.values#1 {points_to = @RightOperandIsOnlyEvaluatedWhenNeeded.values#1} : uint256
+    %0 = slithir.lt %i#0, %ref.0 : bool
+    slithir.cond_br %0, ^bb3, ^bb4
+  ^bb3 return:
+    %ref.1 = slithir.index @RightOperandIsOnlyEvaluatedWhenNeeded.values[%i] {points_to = @RightOperandIsOnlyEvaluatedWhenNeeded.values} : uint256
+    %1 = slithir.eq %ref.1, 7:uint256 : bool
+    slithir.return %1
+  ssa:
+    %ref.1 = slithir.index @RightOperandIsOnlyEvaluatedWhenNeeded.values#1[%i#0] {points_to = @RightOperandIsOnlyEvaluatedWhenNeeded.values#1} : uint256
+    %1 = slithir.eq %ref.1, 7:uint256 : bool
+    slithir.return %1
+  ^bb4 return:
+    slithir.return false:bool
+  ssa:
+    slithir.return false:bool
+  }
+  slithir.func external @effect(%c: bool) -> (bool) {
+    slithir.ssa_signature(%c#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb2
+  ^bb2 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb3, ^bb4
+  ^bb3 return:
+    slithir.return true:bool
+  ssa:
+    slithir.return true:bool
+  ^bb4 return:
+    %2 = slithir.call @RightOperandIsOnlyEvaluatedWhenNeeded.bump()() : bool
+    slithir.return %2
+  ssa:
+    %2 = slithir.call @RightOperandIsOnlyEvaluatedWhenNeeded.bump()() : bool
+    slithir.return %2
+  }
+  slithir.func external @pure_operands(%a: bool, %x: uint256, %y: uint256) -> (bool) attributes {view, pure} {
+    slithir.ssa_signature(%a#0, %x#0, %y#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %3 = slithir.lt %x, %y : bool
+    %4 = slithir.land %a, %3 : bool
+    slithir.return %4
+  ssa:
+    %3 = slithir.lt %x#0, %y#0 : bool
+    %4 = slithir.land %a#0, %3 : bool
+    slithir.return %4
+  }
+}
+
+slithir.contract @TernaryInBranchConditionKeepsTheBranch {
+  slithir.func external @f(%c: bool, %a: uint256, %b: uint256, %x: uint256) -> (%r: uint256) attributes {view, pure} {
+    slithir.ssa_signature(%c#0, %a#0, %b#0, %x#0) -> (%r#0)
+  ^bb0 entry_point:
+    slithir.br ^bb8
+  ^bb2 expression:
+    %r = slithir.assign 1:uint256 {rtype = "uint256"}
+  ssa:
+    %r#1 = slithir.assign 1:uint256 {rtype = "uint256"}
+    slithir.br ^bb3(%r#1)
+  ^bb3(%r#2) end_if:
+  ssa:
+    slithir.br ^bb4
+  ^bb4 start_loop:
+    slithir.br ^bb11(%r#2)
+  ^bb6 expression:
+    %r = slithir.add %r, 1:uint256
+  ssa:
+    %r#4 = slithir.add %r#3, 1:uint256
+    slithir.br ^bb11(%r#4)
+  ^bb7 end_loop:
+    slithir.br ^bb14
+  ^bb8 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb9, ^bb10
+  ^bb9 if:
+    %5 = slithir.eq %a, %x : bool
+    slithir.condition %5
+  ssa:
+    %5 = slithir.eq %a#0, %x#0 : bool
+    slithir.cond_br %5, ^bb2, ^bb3(%r#0)
+  ^bb10 if:
+    %6 = slithir.eq %b, %x : bool
+    slithir.condition %6
+  ssa:
+    %6 = slithir.eq %b#0, %x#0 : bool
+    slithir.cond_br %6, ^bb2, ^bb3(%r#0)
+  ^bb11(%r#3) if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb12, ^bb13
+  ^bb12 if_loop:
+    %7 = slithir.gt %a, %r : bool
+    slithir.condition %7
+  ssa:
+    %7 = slithir.gt %a#0, %r#3 : bool
+    slithir.cond_br %7, ^bb6, ^bb7
+  ^bb13 if_loop:
+    %8 = slithir.gt %b, %r : bool
+    slithir.condition %8
+  ssa:
+    %8 = slithir.gt %b#0, %r#3 : bool
+    slithir.cond_br %8, ^bb6, ^bb7
+  ^bb14 return:
+    slithir.return %r
+  ssa:
+    slithir.return %r#3
+  }
+}
+
+slithir.contract @TernaryInTryCallKeepsTheCatchClauses {
+  slithir.func external @ext(%x: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#0
+  }
+  slithir.func external @f(%c: bool, %a: uint256) -> (%r: uint256) {
+    slithir.var %v: uint256 memory
+    slithir.ssa_signature(%c#0, %a#0) -> (%r#0)
+  ^bb0 entry_point:
+    slithir.br ^bb7
+  ^bb2(%v#1) end_if:
+  ssa:
+    slithir.br ^bb3
+  ^bb3 expression:
+    %r = slithir.assign %v {rtype = "uint256"}
+  ssa:
+    %r#1 = slithir.assign %v#1 {rtype = "uint256"}
+    slithir.br ^bb6(%r#1)
+  ^bb4 catch_error {clause = any()}:
+    slithir.catch any
+  ssa:
+    slithir.catch any
+    slithir.br ^bb5
+  ^bb5 expression:
+    %r = slithir.assign 7:uint256 {rtype = "uint256"}
+  ssa:
+    %r#2 = slithir.assign 7:uint256 {rtype = "uint256"}
+    slithir.br ^bb6(%r#2)
+  ^bb6(%r#3) end_try:
+  ssa:
+    slithir.br ^bb12
+  ^bb7 if:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb8, ^bb10
+  ^bb8 try:
+    %9 = slithir.call.external this, "ext"(%a) {target = func @TernaryInTryCallKeepsTheCatchClauses.ext(uint256)} : uint256
+  ssa:
+    %9 = slithir.call.external this, "ext"(%a#0) {target = func @TernaryInTryCallKeepsTheCatchClauses.ext(uint256)} : uint256
+    slithir.br ^bb9, ^bb4
+  ^bb9 catch_normal {clause = success(%v)}:
+    %v = slithir.assign %9
+  ssa:
+    %v#2 = slithir.assign %9
+    slithir.br ^bb2(%v#2)
+  ^bb10 try:
+    %10 = slithir.call.external this, "ext"(1:uint256) {target = func @TernaryInTryCallKeepsTheCatchClauses.ext(uint256)} : uint256
+  ssa:
+    %10 = slithir.call.external this, "ext"(1:uint256) {target = func @TernaryInTryCallKeepsTheCatchClauses.ext(uint256)} : uint256
+    slithir.br ^bb11, ^bb4
+  ^bb11 catch_normal {clause = success(%v)}:
+    %v = slithir.assign %10
+  ssa:
+    %v#3 = slithir.assign %10
+    slithir.br ^bb2(%v#3)
+  ^bb12 return:
+    slithir.return %r
+  ssa:
+    slithir.return %r#3
+  }
+}
+
+slithir.contract @SeveralTernariesInOneExpression {
+  slithir.func external @f(%c: bool, %d: bool, %a: uint8, %b: uint8) -> (uint256) attributes {view, pure} {
+    slithir.var %v: uint256
+    slithir.ssa_signature(%c#0, %d#0, %a#0, %b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb3
+  ^bb2 return:
+    slithir.return %v
+  ssa:
+    slithir.return %v#1
+  ^bb3 if {decl = %v}:
+    slithir.condition %c
+  ssa:
+    slithir.cond_br %c#0, ^bb7, ^bb11
+  ^bb6(%v#1) end_if:
+  ssa:
+    slithir.br ^bb2
+  ^bb7 if:
+    slithir.condition %d
+  ssa:
+    slithir.cond_br %d#0, ^bb8, ^bb9
+  ^bb8 expression:
+    %11 = slithir.add 10:uint8 orig("1 * 10"), %a : uint8
+    %12 = slithir.convert %11 to uint256 : uint256
+    %v = slithir.assign %12
+  ssa:
+    %11 = slithir.add 10:uint8 orig("1 * 10"), %a#0 : uint8
+    %12 = slithir.convert %11 to uint256 : uint256
+    %v#2 = slithir.assign %12
+    slithir.br ^bb10(%v#2)
+  ^bb9 expression:
+    %13 = slithir.add 10:uint8 orig("1 * 10"), %b : uint8
+    %14 = slithir.convert %13 to uint256 : uint256
+    %v = slithir.assign %14
+  ssa:
+    %13 = slithir.add 10:uint8 orig("1 * 10"), %b#0 : uint8
+    %14 = slithir.convert %13 to uint256 : uint256
+    %v#3 = slithir.assign %14
+    slithir.br ^bb10(%v#3)
+  ^bb10(%v#4) end_if:
+  ssa:
+    slithir.br ^bb6(%v#4)
+  ^bb11 if:
+    slithir.condition %d
+  ssa:
+    slithir.cond_br %d#0, ^bb12, ^bb13
+  ^bb12 expression:
+    %15 = slithir.add 20:uint8 orig("2 * 10"), %a : uint8
+    %16 = slithir.convert %15 to uint256 : uint256
+    %v = slithir.assign %16
+  ssa:
+    %15 = slithir.add 20:uint8 orig("2 * 10"), %a#0 : uint8
+    %16 = slithir.convert %15 to uint256 : uint256
+    %v#5 = slithir.assign %16
+    slithir.br ^bb14(%v#5)
+  ^bb13 expression:
+    %17 = slithir.add 20:uint8 orig("2 * 10"), %b : uint8
+    %18 = slithir.convert %17 to uint256 : uint256
+    %v = slithir.assign %18
+  ssa:
+    %17 = slithir.add 20:uint8 orig("2 * 10"), %b#0 : uint8
+    %18 = slithir.convert %17 to uint256 : uint256
+    %v#6 = slithir.assign %18
+    slithir.br ^bb14(%v#6)
+  ^bb14(%v#7) end_if:
+  ssa:
+    slithir.br ^bb6(%v#7)
+  }
+}
+
+slithir.contract @EmptyTrueBranch {
+  slithir.state @w : uint256 {visibility = internal}
+  slithir.func external @f(%a: uint256, %b: uint256) {
+    slithir.ssa_signature(%a#0, %b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 if:
+    %19 = slithir.gt %a, %b : bool
+    slithir.condition %19
+  ssa:
+    %19 = slithir.gt %a#0, %b#0 : bool
+    slithir.cond_br %19, ^bb3(@EmptyTrueBranch.w#0), ^bb2
+  ^bb2 expression:
+    @EmptyTrueBranch.w = slithir.assign %a {rtype = "uint256"}
+  ssa:
+    @EmptyTrueBranch.w#1 = slithir.assign %a#0 {rtype = "uint256"}
+    slithir.br ^bb3(@EmptyTrueBranch.w#1)
+  ^bb3(@EmptyTrueBranch.w#2) end_if:
+  ssa:
+    slithir.exit
+  }
+}

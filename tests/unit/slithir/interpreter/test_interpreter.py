@@ -10,6 +10,7 @@ from slither import Slither
 from slither.slithir.interpreter import Interpreter, TxResult, Unsupported
 from slither.slithir.interpreter.errors import error_string_data, panic_data
 
+
 SENDER = 0x1000000000000000000000000000000000000001
 ADDRESS = 0x2000000000000000000000000000000000000002
 

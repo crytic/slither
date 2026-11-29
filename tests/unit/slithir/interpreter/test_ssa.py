@@ -16,6 +16,7 @@ from slither.slithir.interpreter.errors import SSAError
 from slither.slithir.operations import InternalCall, Operation, PhiCallback
 from slither.slithir.variables import StateIRVariable
 
+
 SENDER = 0x1000000000000000000000000000000000000001
 ADDRESS = 0x2000000000000000000000000000000000000002
 

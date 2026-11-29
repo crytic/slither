@@ -1,0 +1,71 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.18", ssa}
+
+slithir.contract @Test {
+  slithir.state @variable : uint256 {visibility = internal}
+  slithir.func internal @read() {
+    slithir.local %read_value_read_asm_0: uint256 memory
+  ^bb0 entry_point:
+  ssa:
+    @Test.variable#1 = slithir.phi(@Test.variable#0, @Test.variable#2) {nodes = []}
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 variable {unchecked, yul, decl = %read_value_read_asm_0}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %0 = slithir.assign @Test.variable : uint256
+    %read_value_read_asm_0 = slithir.assign %0 {rtype = "uint256"}
+  ssa:
+    %0 = slithir.assign @Test.variable#1 : uint256
+    %read_value_read_asm_0#1 = slithir.assign %0 {rtype = "uint256"}
+    slithir.br ^bb4
+  ^bb4 end_assembly:
+    slithir.exit
+  }
+  slithir.func internal @read_parameter(%slot: uint256) {
+    slithir.local %read_value_read_parameter_asm_0: uint256 memory
+    slithir.ssa_signature(%slot#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 variable {unchecked, yul, decl = %read_value_read_parameter_asm_0}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %1 = slithir.call.builtin "sload(uint256)"(%slot) : uint256
+    %read_value_read_parameter_asm_0 = slithir.assign %1 {rtype = "uint256"}
+  ssa:
+    %1 = slithir.call.builtin "sload(uint256)"(%slot#0) : uint256
+    %read_value_read_parameter_asm_0#1 = slithir.assign %1 {rtype = "uint256"}
+    slithir.br ^bb4
+  ^bb4 end_assembly:
+    slithir.exit
+  }
+  slithir.func internal @write() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    @Test.variable = slithir.assign 1:uint256
+  ssa:
+    @Test.variable#2 = slithir.assign 1:uint256
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.exit
+  }
+  slithir.func internal @write_parameter(%slot: uint256) {
+    slithir.ssa_signature(%slot#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    %2 = slithir.call.builtin "sstore(uint256,uint256)"(%slot, 1:uint256) : none
+  ssa:
+    %2 = slithir.call.builtin "sstore(uint256,uint256)"(%slot#0, 1:uint256) : none
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.exit
+  }
+}

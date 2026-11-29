@@ -1,17 +1,21 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract C {
-    function f() public {
-        var %a: uint256 default
-        var %b: uint256 default
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 VARIABLE decl %a -> 2
-        node 2 VARIABLE decl %b -> 3
-        node 3 EXPRESSION -> 4
-        node 4 EXPRESSION -> 5
-            $TMP_0: uint256[2] = INIT_ARRAY [%a, %b]
-        node 5 EXPRESSION
-    }
+slithir.contract @C {
+  slithir.func public @f() {
+    slithir.var %a: uint256
+    slithir.var %b: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %b}:
+    slithir.br ^bb3
+  ^bb3 expression:
+    slithir.br ^bb4
+  ^bb4 expression:
+    %0 = slithir.init_array [%a, %b] : uint256[2]
+    slithir.br ^bb5
+  ^bb5 expression:
+    slithir.exit
+  }
 }

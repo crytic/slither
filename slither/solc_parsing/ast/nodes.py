@@ -109,6 +109,8 @@ class NewExpression(ExpressionNode):
 class MemberAccess(ExpressionNode):
     expression: Expression
     member_name: str
+    # Set when the member is a declaration, as in "L.f", "C.S" or "Alias.X"
+    referenced_declaration: int | None = None
 
 
 @dataclass(slots=True, kw_only=True)

@@ -3,13 +3,21 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.slithir.variables.local_variable import LocalIRVariable
+from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
 from slither.slithir.variables.state_variable import StateIRVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
-PhiRValue = SolidityVariableComposed | LocalIRVariable | TemporaryVariableSSA | StateIRVariable
+# The phi of a parameter merges the arguments of the callers, which can be references
+PhiRValue = (
+    SolidityVariableComposed
+    | LocalIRVariable
+    | TemporaryVariableSSA
+    | ReferenceVariableSSA
+    | StateIRVariable
+)
 
 
 class Phi(OperationWithLValue):

@@ -935,8 +935,10 @@ class Node(SourceMapping):
             elif isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
                 self._high_level_calls.append((self._high_level_call_destination(ir), ir))
             elif isinstance(ir, LibraryCall):
-                assert isinstance(ir.destination, Contract)
-                assert isinstance(ir.function, Function)
+                if not isinstance(ir.destination, Contract) or not isinstance(
+                    ir.function, Function
+                ):
+                    raise self._unresolved_call(ir, "the library call has no library function")
                 self._high_level_calls.append((ir.destination, ir))
                 self._library_calls.append(ir)
 
@@ -968,10 +970,14 @@ class Node(SourceMapping):
         )
         if isinstance(dest_type, UserDefinedType) and isinstance(dest_type.type, Contract):
             return dest_type.type
-        raise SlitherException(
-            f"Function not found on IR: {ir}.\nNode: {self} ({self.source_mapping})\n"
-            f"Function: {self.function}\nPlease try compiling with a recent Solidity version. "
-            f"Destination type: {dest_type}"
+        raise self._unresolved_call(ir, f"the destination has the type {dest_type}, not a contract")
+
+    def _unresolved_call(self, ir: HighLevelCall, reason: str) -> SlitherException:
+        return SlitherException(
+            f"Unresolved call `{ir.expression}` in {self.function.canonical_name} "
+            f"({self.source_mapping}): {reason}. slither could not bind the called function (a "
+            "`using for` directive or a member it did not resolve). Please report it with the "
+            "source code at https://github.com/crytic/slither/issues"
         )
 
     @staticmethod

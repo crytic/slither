@@ -5,7 +5,7 @@ import pytest
 from slither import Slither
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.solc_parsing.expressions.find_variable import find_variable
+from slither.solc_parsing.resolution.binding import bind
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
 
 TOP_LEVEL_SOURCE = """
@@ -24,28 +24,26 @@ def _solc_parser(slither: Slither):
     return parsers[0]
 
 
-def test_find_variable_not_found_in_top_level_context(slither_from_solidity_source) -> None:
-    """find_variable must raise VariableNotFound (not AttributeError) without a contract context"""
+def test_bind_not_found_in_top_level_context(slither_from_solidity_source) -> None:
+    """bind must raise VariableNotFound (not AttributeError) without a contract context"""
     with slither_from_solidity_source(TOP_LEVEL_SOURCE) as slither:
         parser = _solc_parser(slither)
         # pylint: disable=protected-access
         top_level_variable_parser = parser._variables_top_level_parser[0]
         with pytest.raises(VariableNotFound, match="does_not_exist"):
-            find_variable("does_not_exist", top_level_variable_parser)
+            bind(None, "does_not_exist", top_level_variable_parser)
 
 
-def test_find_variable_without_name_uses_reference(slither_from_solidity_source) -> None:
+def test_bind_without_name_uses_reference(slither_from_solidity_source) -> None:
     """A lookup without a name (user defined operators) resolves through the referenced declaration"""
     with slither_from_solidity_source(TOP_LEVEL_SOURCE) as slither:
         parser = _solc_parser(slither)
         contract = slither.get_contract_from_name("C")[0]
         # pylint: disable=protected-access
         top_level_variable_parser = parser._variables_top_level_parser[0]
-        found, created = find_variable(None, top_level_variable_parser, contract.id)
-        assert found == contract
-        assert not created
+        assert bind(contract.id, None, top_level_variable_parser) is contract
         with pytest.raises(VariableNotFound):
-            find_variable(None, top_level_variable_parser, -1)
+            bind(-1, None, top_level_variable_parser)
 
 
 def test_parse_type_unknown_node_in_compilation_unit_context(slither_from_solidity_source) -> None:

@@ -1,19 +1,21 @@
-slithir 1
-compiler solidity "0.8.15"
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
-contract B {
-    function constructor() public kind constructor {
-        entry 0
-        node 0 ENTRYPOINT
-    }
+slithir.contract @B {
+  slithir.func public @constructor() attributes {kind = constructor} {
+  ^bb0 entry_point:
+    slithir.exit
+  }
 }
 
-contract C {
-    function f() public {
-        entry 0
-        node 0 ENTRYPOINT -> 1
-        node 1 EXPRESSION -> 2
-        node 2 EXPRESSION -> 3
-        node 3 EXPRESSION
-    }
+slithir.contract @C {
+  slithir.func public @f() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.br ^bb2
+  ^bb2 expression:
+    slithir.br ^bb3
+  ^bb3 expression:
+    slithir.exit
+  }
 }

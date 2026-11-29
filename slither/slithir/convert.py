@@ -1,5 +1,4 @@
 import logging
-from pathlib import Path
 from collections.abc import Container, Sequence
 from itertools import pairwise
 from typing import TYPE_CHECKING
@@ -18,9 +17,6 @@ from slither.core.declarations import (
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.core.declarations.solidity_import_placeholder import (
-    SolidityImportPlaceHolder,
-)
 from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
@@ -94,7 +90,12 @@ from slither.slithir.operations.binary import binary_type_operand
 from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
 from slither.utils.type import export_nested_types_from_variable
-from slither.utils.using_for import USING_FOR, USING_FOR_KEY
+from slither.utils.using_for import (
+    USING_FOR,
+    USING_FOR_KEY,
+    global_using_for,
+    merge_using_for,
+)
 from slither.visitors.slithir.expression_to_slithir import ExpressionToSlithIR
 
 if TYPE_CHECKING:
@@ -926,13 +927,17 @@ def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
     return True
 
 
-def _using_for_of(node: "Node") -> USING_FOR:
+def _using_for_of(node: "Node", t: object) -> USING_FOR:
+    """The `using for` directives a call on a value of type t in node can use"""
     node_function = node.function
     if isinstance(node_function, FunctionTopLevel):
-        return node_function.using_for_complete
-    assert isinstance(node_function, FunctionContract)
-    # A body resolves `using for` where it is written, not in the contracts inheriting it
-    return node_function.contract_declarer.using_for_complete
+        using_for = node_function.using_for_complete
+    else:
+        assert isinstance(node_function, FunctionContract)
+        # A body resolves `using for` where it is written, not in the contracts inheriting it
+        using_for = node_function.contract_declarer.using_for_complete
+    global_directives = global_using_for(t)
+    return merge_using_for(using_for, global_directives) if global_directives else using_for
 
 
 def _is_address(t: object) -> bool:
@@ -967,7 +972,7 @@ def _convert_using_for_call(
     ir: HighLevelCall, node: "Node", t: Type | list[Type] | Function
 ) -> LibraryCall | InternalCall | None:
     """Convert a call to a function attached by `using for` (to the type, or to `this`)"""
-    using_for = _using_for_of(node)
+    using_for = _using_for_of(node, t)
     if _type_in_using_for(t, using_for) or "*" in using_for:
         new_ir = convert_to_library_or_top_level(ir, node, using_for)
         if new_ir is not None:
@@ -1218,8 +1223,6 @@ def _extract_member_call(
         return _extract_call_to_contract_member(ins, ori_left, ori_right, lvalue)
     if isinstance(ori_left, Function):
         return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
-    if isinstance(ori_left, SolidityImportPlaceHolder):
-        return _extract_call_to_import_alias(ins, ori_left, ori_right, lvalue)
     concat = _extract_concat(ins, ori, lvalue)
     if concat is not None:
         return concat
@@ -1371,41 +1374,6 @@ def _function_library_candidates(ins: TmpCall, name: Constant) -> list[Function]
             lib_contract = lib_contract_type.type
             candidates += [f for f in lib_contract.functions if f.name == name]
     return candidates
-
-
-def _extract_call_to_import_alias(
-    ins: TmpCall, ori_left: SolidityImportPlaceHolder, ori_right: Constant, lvalue: LVALUE
-) -> InternalCall:
-    """
-    For top level import, where the import statement renames the filename
-    See https://blog.soliditylang.org/2020/09/02/solidity-0.7.1-release-announcement/
-    """
-    placeholder_source = ori_left.source_mapping
-    assert placeholder_source is not None
-    current_path = Path(placeholder_source.filename.absolute).parent
-    target = str(Path(current_path, ori_left.import_directive.filename).absolute())
-    top_level_function_targets: list[Function] = [
-        f
-        for f in ins.compilation_unit.functions_top_level
-        if f.source_mapping is not None
-        and f.source_mapping.filename.absolute == target
-        and f.name == ori_right
-        and len(f.parameters) == ins.nbr_arguments
-    ]
-
-    placeholder_name = ori_left.name
-    assert placeholder_name is not None
-    internalcall = InternalCall(
-        (ori_right, placeholder_name),
-        ins.nbr_arguments,
-        lvalue,
-        ins.type_call,
-        names=ins.names,
-    )
-    internalcall.set_expression(ins.expression)
-    internalcall.call_id = ins.call_id
-    internalcall.function_candidates = top_level_function_targets
-    return internalcall
 
 
 def _extract_concat(ins: TmpCall, ori: Member, lvalue: LVALUE) -> SolidityCall | None:
@@ -2227,34 +2195,16 @@ def convert_type_of_high_and_internal_level_call(
 def _find_internal_call_target(ir: InternalCall, contract: Contract | None) -> Function | None:
     # An internal call always targets a function: a state variable is never called
     # internally (function-typed variables are InternalDynamicCall)
-    candidates = ir.function_candidates
-    if candidates is None or len(candidates) == 0:
-        if contract is None:
-            raise SlithIRError(f"Function not found {ir.function_name}: no contract to look it up")
-        candidates = _internal_call_candidates(ir, contract)
-    # Else the path is taken only for SolidityImportPlaceHolder
-    # Here we have already done a filtering on the potential targets
-    return _find_function_from_parameter(ir.arguments, candidates, False)
-
-
-def _internal_call_candidates(ir: InternalCall, contract: Contract) -> list[Function]:
-    """The functions an internal call can target: in the contract, or through an import alias"""
-    candidates: list[Function] = [
+    if contract is None:
+        raise SlithIRError(f"Function not found {ir.function_name}: no contract to look it up")
+    candidates = [
         f
         for f in contract.functions
         if f.name == ir.function_name
         and f.contract_declarer.name == ir.contract_name
         and len(f.parameters) == len(ir.arguments)
     ]
-    for import_statement in contract.file_scope.imports:
-        if import_statement.alias is not None and import_statement.alias == ir.contract_name:
-            imported_scope = contract.compilation_unit.get_scope(import_statement.filename)
-            candidates += [
-                f
-                for f in list(imported_scope.functions)
-                if f.name == ir.function_name and len(f.parameters) == len(ir.arguments)
-            ]
-    return candidates
+    return _find_function_from_parameter(ir.arguments, candidates, False)
 
 
 def _is_member_callable(function: Function, contract: Contract) -> bool:
