@@ -40,15 +40,18 @@ def compute_context_sensitive(
     driver = DependencyDriver()
     compilation_unit.context[KEY_DRIVER] = driver
     functions = _all_functions(compilation_unit)
-    raw, raw_unprotected = _function_tables(driver, functions)
+    formals = _Formals()
+    raw, raw_unprotected = _function_tables(driver, functions, formals)
     for function in functions:
         function.context[key_ssa] = _finish(raw[function], None)
         function.context[key_unprotected] = _finish(raw_unprotected[function], None)
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
         unprotected = [f for f in members if not f.is_protected()]
-        contract.context[key_ssa] = _contract_table(driver, raw, members)
-        contract.context[key_unprotected] = _contract_table(driver, raw_unprotected, unprotected)
+        contract.context[key_ssa] = _contract_table(driver, raw, members, formals)
+        contract.context[key_unprotected] = _contract_table(
+            driver, raw_unprotected, unprotected, formals
+        )
 
 
 def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
@@ -62,7 +65,7 @@ def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]
 
 
 def _function_tables(
-    driver: DependencyDriver, functions: list[Function]
+    driver: DependencyDriver, functions: list[Function], formals: "_Formals"
 ) -> tuple[dict[Function, Table], dict[Function, Table]]:
     raw: dict[Function, Table] = {f: {} for f in functions}
     raw_unprotected: dict[Function, Table] = {f: {} for f in functions}
@@ -70,33 +73,45 @@ def _function_tables(
     for root in functions:
         for view in driver.views(root):
             target = view.function
-            _merge(raw.setdefault(target, {}), view.table)
+            _merge(raw.setdefault(target, {}), view.table, formals)
             if not protected[root] and not protected.get(target, target.is_protected()):
-                _merge(raw_unprotected.setdefault(target, {}), view.table)
+                _merge(raw_unprotected.setdefault(target, {}), view.table, formals)
     return raw, raw_unprotected
 
 
-def _merge(table: Table, view: dict[Variable, Deps]) -> None:
+def _merge(table: Table, view: dict[Variable, Deps], formals: "_Formals") -> None:
     for var, deps in view.items():
-        canonical = _canonical(deps)
+        canonical = formals.canonical(deps)
         if var in table:
             table[var] |= canonical
         else:
             table[var] = set(canonical)
 
 
-def _canonical(deps: Iterable[Dep]) -> set[Dep]:
-    """Replace formals by the parameter variables they stand for."""
-    result: set[Dep] = set()
-    for dep in deps:
-        if isinstance(dep, Formal):
-            entries = parameter_entry_versions(dep.function)
+class _Formals:
+    """Replace formals by the parameter variables they stand for.
+
+    The entry versions of a function's parameters are fixed once its SSA is built, and are
+    computed once per function instead of once per dependency.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[Function, list[Variable | None]] = {}
+
+    def canonical(self, deps: Iterable[Dep]) -> set[Dep]:
+        result: set[Dep] = set()
+        for dep in deps:
+            if not isinstance(dep, Formal):
+                result.add(dep)
+                continue
+            entries = self._entries.get(dep.function)
+            if entries is None:
+                entries = parameter_entry_versions(dep.function)
+                self._entries[dep.function] = entries
             param = entries[dep.index] if dep.index < len(entries) else None
             if param is not None:
                 result.add(param)
-        else:
-            result.add(dep)
-    return result
+        return result
 
 
 def _finish(
@@ -117,25 +132,28 @@ def _finish(
 
 
 def _contract_table(
-    driver: DependencyDriver, raw: dict[Function, Table], members: Sequence[Function]
+    driver: DependencyDriver,
+    raw: dict[Function, Table],
+    members: Sequence[Function],
+    formals: _Formals,
 ) -> dict[Variable, set[Source]]:
     merged: Table = {}
     for function in members:
         for var, deps in raw.get(function, {}).items():
             merged.setdefault(var, set()).update(deps)
-    storage = _storage_writes(driver, members)
+    storage = _storage_writes(driver, members, formals)
     markers = {d for deps in merged.values() for d in deps if isinstance(d, StorageRead)}
     return _finish(merged, resolve_storage(markers, storage))
 
 
 def _storage_writes(
-    driver: DependencyDriver, members: Sequence[Function]
+    driver: DependencyDriver, members: Sequence[Function], formals: _Formals
 ) -> dict[AccessPath, set[Dep]]:
     writes: dict[AccessPath, set[Dep]] = {}
     for function in members:
         for path, deps in driver.analyze(function).exit_paths.items():
             if isinstance(path.root, StateRoot):
-                writes.setdefault(path, set()).update(_canonical(deps))
+                writes.setdefault(path, set()).update(formals.canonical(deps))
     return writes
 
 
