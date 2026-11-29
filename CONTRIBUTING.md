@@ -107,7 +107,7 @@ contract C {
 }
 ```
 
-`//@` lines are directives for the whole file, `//~` annotations state a fact (`//~^` for the line above, `//~|` for the line of the previous annotation), and `!` negates it. Vyper files use `#@` and `#~`. The kinds and directives are documented in `tests/unit/analyses/annotations.py`. Prefer adding cases to an existing file of the analysis; each case should pin down one rule or past bug. A failure names the file and line, the expected and actual facts and the SlithIR of the line. Run them with `pytest tests/unit/analyses/test_ui.py -n auto`, and select files with `-k`.
+`//@` lines are directives for the whole file, `//~` annotations state a fact (`//~^` for the line above, `//~|` for the line of the previous annotation), and `!` negates it. Vyper files use `#@` and `#~`. The kinds and directives are documented in `tests/unit/analyses/annotations.py`. Prefer adding cases to an existing file of the analysis; each case should pin down one rule or past bug. A case the analysis gets wrong goes in its own file with `//@ known-bug: <component>: <bug>`, which makes it a strict xfail. A failure names the file and line, the expected and actual facts and the SlithIR of the line. Run them with `pytest tests/unit/analyses/test_ui.py -n auto`, and select files with `-k`.
 
 ### Coordinating Changes with crytic-compile
 

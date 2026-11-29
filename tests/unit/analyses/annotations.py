@@ -38,6 +38,9 @@ hold. A line belongs to the innermost function or modifier around it.
                              path only
     benign: PATH
 
+Hazard paths are printed access paths, such as `C.balances[msg.sender]` (a Vyper module
+is named after its file), and a hazard annotation must be on a line with a call.
+
 Names are a local variable or parameter of the line's function, `f.x` for one of function
 f, a state variable (`C.x` for one of contract C, `self.x` in Vyper) or a Solidity
 variable such as `msg.sender`. Facts are printed in the same form.
