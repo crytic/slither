@@ -235,7 +235,7 @@ class ContractReentrancy:
                 continue
             after = state.after.get(call_id, AfterInfo())
             verified = state.verified.get(call_id, frozenset())
-            _, reentries = self.closure(self._facts_at(state, info), verified)
+            held, reentries = self.closure(self._facts_at(state, info), verified)
             hazards = CallSiteHazards(function, call_id, info)
             hazards.eth_calls = _eth_calls_before(state, after)
             reentrant = any(r.changes_state for r in reentries)
@@ -246,7 +246,7 @@ class ContractReentrancy:
                     }
                     hazards.events = set(after.events)
             else:
-                self._writes_after(hazards, after, reentries)
+                self._writes_after(hazards, after, reentries, held)
                 self._reads_after(hazards, after, reentries)
                 if reentrant:
                     hazards.events = set(after.events)
@@ -292,8 +292,14 @@ class ContractReentrancy:
         hazards: CallSiteHazards,
         after: AfterInfo,
         reentries: list[Reentry],
+        held: Facts,
     ) -> None:
+        """held: the facts holding during the call, whatever the reentrant calls do. A slot
+        among them holds the value A stored before the call, which reentrant calls read as A
+        intends (a lock released after the call): writing it after the call is not stale."""
         for write in after.writes:
+            if write.path in held:
+                continue
             pre = [r for r in hazards.info.reads_before if r.path.may_alias(write.path)]
             if not pre:
                 # Another contract's write the analyzed code never read is that contract's own

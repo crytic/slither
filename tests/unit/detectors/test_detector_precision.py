@@ -372,3 +372,36 @@ def test_reentrancy_recursive_self_call_runs_no_other_code(slither_from_solidity
             slither.register_detector(detector)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
+
+
+UNLOCK_CALLBACK = """
+pragma solidity 0.8.30;
+interface ICallback { function unlockCallback(bytes calldata data) external returns (bytes memory); }
+contract Manager {
+    bool unlocked;
+    mapping(address => uint256) balances;
+    modifier onlyWhenUnlocked() {
+        require(unlocked);
+        _;
+    }
+    function unlock(bytes calldata data) external returns (bytes memory result) {
+        require(!unlocked);
+        unlocked = true;
+        result = ICallback(msg.sender).unlockCallback(data);
+        unlocked = false;
+    }
+    function mint(uint256 amount) external onlyWhenUnlocked {
+        balances[msg.sender] += amount;
+    }
+}
+"""
+
+
+def test_reentrancy_lock_released_after_callback(slither_from_solidity_source) -> None:
+    """Uniswap v4's unlock: the flag set before the callback is what reentrant calls must
+    read, and none can change it, so releasing it after the callback is not stale"""
+    with slither_from_solidity_source(UNLOCK_CALLBACK, "0.8.30") as slither:
+        for detector in (ReentrancyEth, ReentrancyReadBeforeWritten):
+            slither.register_detector(detector)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []
