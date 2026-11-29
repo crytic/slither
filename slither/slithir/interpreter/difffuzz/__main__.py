@@ -97,6 +97,21 @@ def _add_corpus_parsers(sub: "argparse._SubParsersAction[argparse.ArgumentParser
         sub_parser.add_argument(
             "--no-ssa", action="store_true", help="do not interpret the SSA form too"
         )
+        sub_parser.add_argument(
+            "--pipeline",
+            choices=sorted(_PIPELINES),
+            default="default",
+            help="solc pipeline of semantic tests: the test's own (via-IR unless legacy only), "
+            "via-ir, legacy or both",
+        )
+
+
+_PIPELINES: dict[str, tuple[bool | None, ...]] = {
+    "default": (None,),
+    "via-ir": (True,),
+    "legacy": (False,),
+    "both": (True, False),
+}
 
 
 def _print_case(result: CaseResult, as_json: bool) -> None:
@@ -112,8 +127,11 @@ def _run_corpora(args: argparse.Namespace) -> int:
     fuzz: Counter[str] = Counter()
     if args.mode == "semantic":
         results = (
-            run_semantic_case("semantic", path, path.parent, not args.no_ssa, args.txs)
+            run_semantic_case(
+                "semantic", path, path.parent, not args.no_ssa, args.txs, via_ir=via_ir
+            )
             for path in args.paths
+            for via_ir in _PIPELINES[args.pipeline]
         )
     else:
         options = RunOptions(
@@ -124,6 +142,7 @@ def _run_corpora(args: argparse.Namespace) -> int:
             args.match,
             args.vyper_bin,
             args.timeout,
+            _PIPELINES[args.pipeline],
         )
         results = run_corpus(args.name, args.cache or cache_directory(), options)
     for result in results:
