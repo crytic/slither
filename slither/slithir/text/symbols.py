@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from slither.core.declarations import Contract, Enum, Event, Function, FunctionContract, Structure
+from slither.core.declarations import Contract, Enum, Event, Function, Structure
 from slither.core.declarations.custom_error import CustomError
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types import (

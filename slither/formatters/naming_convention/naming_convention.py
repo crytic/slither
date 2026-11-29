@@ -320,7 +320,6 @@ def _patch(
 # group 1: beginning of the from type
 # group 2: beginning of the to type
 # nested mapping are within the group 1
-# RE_MAPPING = '[ ]*mapping[ ]*\([ ]*([\=\>\(\) a-zA-Z0-9\._\[\]]*)[ ]*=>[ ]*([a-zA-Z0-9\._\[\]]*)\)'
 RE_MAPPING_FROM = rb"([a-zA-Z0-9\._\[\]]*)"
 RE_MAPPING_TO = rb"([\=\>\(\) a-zA-Z0-9\._\[\]\   ]*)"
 RE_MAPPING = (

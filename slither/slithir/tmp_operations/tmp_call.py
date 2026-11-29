@@ -11,7 +11,6 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import LVALUE
 from slither.slithir.operations.member import MemberLeft
-from slither.slithir.variables.tuple import TupleVariable
 
 # SolidityFunction/Variable: set by convert; MemberLeft: set by integrate_value_gas
 TmpCalled = (

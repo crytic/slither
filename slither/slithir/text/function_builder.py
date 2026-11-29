@@ -11,7 +11,6 @@ from slither.core.declarations import (
     Enum,
     Event,
     Function,
-    FunctionContract,
     SolidityFunction,
     SolidityVariable,
     SolidityVariableComposed,
@@ -35,7 +34,6 @@ from slither.core.solidity_types import (
 )
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.core.solidity_types.type import Type
-from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable

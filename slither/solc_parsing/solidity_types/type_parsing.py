@@ -105,9 +105,6 @@ def _find_from_type_name(
             enum_name = enum_name[len("enum ") :]
         elif enum_name.startswith("type(enum"):
             enum_name = enum_name[len("type(enum ") : -1]
-        # all_enums = [c.enums for c in contracts]
-        # all_enums = [item for sublist in all_enums for item in sublist]
-        # all_enums += contract.slither.enums_top_level
         var_type = next((e for e in all_enums if e.canonical_name == enum_name), None)
         if not var_type:
             var_type = next((e for e in all_enums if e.name == enum_name), None)
@@ -117,9 +114,6 @@ def _find_from_type_name(
         if name_struct.startswith("struct "):
             name_struct = name_struct[len("struct ") :]
             name_struct = name_struct.split(" ")[0]  # remove stuff like storage pointer at the end
-        # all_structures = [c.structures for c in contracts]
-        # all_structures = [item for sublist in all_structures for item in sublist]
-        # all_structures += contract.slither.structures_top_level
         var_type = next((st for st in all_structures if st.canonical_name == name_struct), None)
         if not var_type:
             var_type = next((st for st in all_structures if st.name == name_struct), None)
