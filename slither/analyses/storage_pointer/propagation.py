@@ -241,23 +241,21 @@ class PointsToSolver:
             if base.is_constant or base.is_immutable:
                 return EMPTY
             return frozenset({state_path(base)})
-        if isinstance(variable, LocalIRVariable) and variable.is_storage and variable.index == 0:
-            index = self._parameters.get(variable.non_ssa_version)
-            if index is not None:
-                return frozenset({param_path(self.function, index)})
-            return self.slot_paths(UNINITIALIZED_SLOT)
         if isinstance(variable, LocalIRVariable) and variable.index == 0:
-            return self._initial_memory(variable)
+            return self._initial(variable)
         return EMPTY
 
-    def _initial_memory(self, variable: LocalIRVariable) -> PathSet:
-        """A memory reference before any assignment: its argument, or a zeroed object."""
-        if not is_memory_reference(variable):
-            return EMPTY
+    def _initial(self, variable: LocalIRVariable) -> PathSet:
+        """A reference before any assignment: its argument; a storage pointer declared
+        without value points to slot 0, a memory one to a zeroed object."""
         base = variable.non_ssa_version
         index = self._parameters.get(base)
+        if not variable.is_storage and not is_memory_reference(variable):
+            return EMPTY
         if index is not None:
             return frozenset({param_path(self.function, index)})
+        if variable.is_storage:
+            return self.slot_paths(UNINITIALIZED_SLOT)
         return allocation(base, str(base.name))
 
     def key(self, variable: object) -> Key:
@@ -414,17 +412,11 @@ class PointsToSolver:
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return []
         lvalue = ir.lvalue
-        if lvalue in self._seeded:
-            return []
-        if isinstance(ir, StorageCall):
+        if isinstance(ir, StorageCall) and lvalue not in self._seeded:
             return self._apply_call(ir)
         if isinstance(lvalue, TupleVariable):
             return self._allocate_tuple(ir, lvalue)
-        if isinstance(ir, Unpack):
-            if not holds_pointer(lvalue):
-                return []
-            return self._join(lvalue, self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY))
-        paths = self._transfer(ir)
+        paths = None if lvalue in self._seeded else self._transfer(ir)
         return [] if paths is None else self._join(lvalue, paths)
 
     def _apply_call(self, ir: StorageCall) -> list[object]:
@@ -457,18 +449,33 @@ class PointsToSolver:
     def _transfer(self, ir: OperationWithLValue) -> PathSet | None:
         lvalue = ir.lvalue
         if isinstance(ir, (Index, Member, Length)):
-            base = ir.value if isinstance(ir, Length) else ir.variable_left
-            self.bases[lvalue] = base
-            key = self.key(ir.variable_right) if isinstance(ir, Index) else Opaque(None)
-            return extend(self.paths(base), _step(ir, key))
+            return self._reference(ir)
         if isinstance(ir, Assignment):
-            if is_storage_pointer(lvalue):
-                return self._pointer_source(ir.rvalue)
-            if is_memory_reference(lvalue):
-                return self._memory_source(ir)
-            return self.paths(ir.rvalue) if holds_pointer(lvalue) else None
-        if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
-            return self._merge(ir) if holds_pointer(lvalue) else None
+            return self._assignment(ir)
+        if isinstance(ir, (Phi, Unpack)) and not isinstance(ir, PhiCallback):
+            if not holds_pointer(lvalue):
+                return None
+            if isinstance(ir, Unpack):
+                return self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY)
+            return self._merge(ir)
+        return self._other(ir)
+
+    def _reference(self, ir: Index | Member | Length) -> PathSet:
+        base = ir.value if isinstance(ir, Length) else ir.variable_left
+        self.bases[ir.lvalue] = base
+        key = self.key(ir.variable_right) if isinstance(ir, Index) else Opaque(None)
+        return extend(self.paths(base), _step(ir, key))
+
+    def _assignment(self, ir: Assignment) -> PathSet | None:
+        lvalue = ir.lvalue
+        if is_storage_pointer(lvalue):
+            return self._pointer_source(ir.rvalue)
+        if is_memory_reference(lvalue):
+            return self._memory_source(ir)
+        return self.paths(ir.rvalue) if holds_pointer(lvalue) else None
+
+    def _other(self, ir: OperationWithLValue) -> PathSet | None:
+        lvalue = ir.lvalue
         if isinstance(ir, Delete) and is_storage_pointer(lvalue):
             # delete p.f defines a new version of p, pointing where p did
             return self.paths(self.origin(ir.variable))

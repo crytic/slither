@@ -210,16 +210,11 @@ class EffectCollector:
             self._reads.setdefault(node, set()).update(reads)
 
     def _read_candidates(self, ir: Operation) -> list[object]:
-        if isinstance(ir, (Phi, PhiCallback)):
+        moves = isinstance(ir, (Assignment, Unpack)) and holds_pointer(ir.lvalue)
+        if moves or isinstance(ir, (Phi, PhiCallback, Length)):
             return []
-        if isinstance(ir, Index):
-            return [ir.variable_right]
-        if isinstance(ir, Member):
-            return [ir.variable_left]
-        if isinstance(ir, Length):
-            return []
-        if isinstance(ir, (Assignment, Unpack)) and holds_pointer(ir.lvalue):
-            return []
+        if isinstance(ir, (Index, Member)):
+            return [ir.variable_right if isinstance(ir, Index) else ir.variable_left]
         if isinstance(ir, Return):
             returns = self._function.returns
             return [
@@ -227,15 +222,20 @@ class EffectCollector:
                 for index, value in enumerate(ir.values)
                 if index >= len(returns) or not is_storage_pointer(returns[index])
             ]
-        callee = storage_callee(ir)
-        if callee is not None and isinstance(ir, StorageCall):
-            storage = [parameter.is_storage for parameter in callee.parameters]
-            return [
-                argument
-                for index, argument in enumerate(ir.arguments)
-                if index >= len(storage) or not storage[index]
-            ]
+        if isinstance(ir, StorageCall) and storage_callee(ir) is not None:
+            return self._call_reads(ir)
         return list(ir.read)
+
+    @staticmethod
+    def _call_reads(ir: StorageCall) -> list[object]:
+        """Arguments passed to value parameters (passing storage reads nothing)."""
+        callee = storage_callee(ir)
+        storage = [] if callee is None else [p.is_storage for p in callee.parameters]
+        return [
+            argument
+            for index, argument in enumerate(ir.arguments)
+            if index >= len(storage) or not storage[index]
+        ]
 
     # endregion
     # region Calls
