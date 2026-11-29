@@ -19,6 +19,7 @@ from eth_utils.crypto import keccak
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.conversions import coerce
@@ -82,7 +83,8 @@ def slots_of(t: Type) -> int:
     struct = struct_of(t)
     if struct is not None:
         return sum(slots_of(member) for _, member in struct_members(struct))
-    # Slither does not keep the bound of Bytes[N] and String[N]
+    if isinstance(t, ElementaryType) and t.max_length is not None:
+        return 1 + (t.max_length + 31) // 32
     raise Unsupported(f"the storage size of {t} in Vyper")
 
 

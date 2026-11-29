@@ -42,6 +42,7 @@ from slither.slithir.interpreter.vyper.entry import (
     entry_points as vyper_entry_points,
     has_lock,
     reentrancy_lock,
+    validate_argument,
 )
 from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
@@ -131,8 +132,12 @@ class Interpreter:
         # A contract without a constructor of its own is deployed without arguments
         own = contract.constructors_declared
         params = own.parameters if own is not None else []
+        types = [type_of(p) for p in params]
         try:
-            args = abi_decode(args_data, [type_of(p) for p in params])
+            args = abi_decode(args_data, types)
+            if self.vyper:
+                for arg, t in zip(args, types, strict=True):
+                    validate_argument(arg, t)
         except Revert:
             return TxResult(False, b"", ()), address
         message = Message(sender, value, args_data, sender)

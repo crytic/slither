@@ -42,10 +42,11 @@ DECIMAL_TYPE = "fixed168x10"
 _RENAMED_ELEMENTARY = {"decimal": DECIMAL_TYPE, "String": "string", "Bytes": "bytes"}
 
 
-def elementary_type(name: str) -> ElementaryType | None:
+def elementary_type(name: str, max_length: int | None = None) -> ElementaryType | None:
+    """The type named `name`; `max_length` is the bound N of Bytes[N] and String[N]."""
     name = _RENAMED_ELEMENTARY.get(name, name)
     if name in ElementaryTypeName:
-        return ElementaryType(name)
+        return ElementaryType(name, max_length)
     return None
 
 
@@ -85,7 +86,10 @@ def _length_expression(node: ASTNode, module: ContractVyper) -> Expression:
 def _parse_subscript(annotation: Subscript, module: ContractVyper) -> Type:
     base = annotation.value
     if isinstance(base, Name) and base.id in ("String", "Bytes"):
-        return _named_type(base.id, module)
+        expression = _length_expression(annotation.slice, module)
+        return ElementaryType(
+            _RENAMED_ELEMENTARY[base.id], _constant_length(expression, annotation.slice.src)
+        )
     if isinstance(base, Name) and base.id in ("HashMap", "DynArray"):
         if not isinstance(annotation.slice, Tuple) or len(annotation.slice.elements) != 2:
             raise ParsingError(f"Malformed {base.id} annotation at {annotation.src}")
@@ -205,7 +209,9 @@ def type_from_vy(vy_type: VyType, module: ContractVyper) -> Type | None:
     node is not a value (a module, a builtin function, a tuple, ...).
     """
     typeclass = vy_type.typeclass
-    if typeclass in ("integer", "bytes_m", "bytes", "string", "decimal", ""):
+    if typeclass in ("bytes", "string"):
+        return elementary_type(vy_type.name, vy_type.length)
+    if typeclass in ("integer", "bytes_m", "decimal", ""):
         return elementary_type(vy_type.name)
     if typeclass in ("hashmap", "static_array", "dynamic_array"):
         return _container_type(vy_type, module)

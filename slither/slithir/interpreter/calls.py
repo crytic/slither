@@ -50,6 +50,7 @@ from slither.slithir.operations import (
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.variables.tuple import TupleVariable
 from slither.slithir.interpreter.types import name_of, type_of
+from slither.slithir.interpreter.vyper.entry import validate_argument
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
@@ -224,7 +225,13 @@ def _message_call(
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
         raise Revert(output, "callee reverted")
-    return abi_decode(output, _return_types(ir))
+    types = _return_types(ir)
+    results = abi_decode(output, types)
+    if interp.vyper:
+        # Vyper checks the returned values like calldata
+        for result, t in zip(results, types, strict=False):
+            validate_argument(result, t)
+    return results
 
 
 def _high_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
