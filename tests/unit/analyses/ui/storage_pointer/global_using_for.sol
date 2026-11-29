@@ -25,11 +25,12 @@ contract Ledger {
     Account treasury;
     Account reserve;
 
-    function deposit(Fixed amount) external {
+    function deposit(Fixed amount) external { //~ writes: treasury
         treasury.credit(amount);
     }
 
-    function total() external view returns (Fixed) {
+    function total() external view returns (Fixed) { //~ writes:
+        //~| reads: treasury, reserve
         return treasury.balance + reserve.balance;
     }
 }

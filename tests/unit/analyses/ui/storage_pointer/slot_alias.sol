@@ -33,7 +33,7 @@ contract EIP712Like {
     bytes32 private immutable _name;
     string private _nameFallback;
 
-    constructor(string memory name) {
+    constructor(string memory name) { //~ writes: _name, _nameFallback
         _name = name.toShortStringWithFallback(_nameFallback);
     }
 }

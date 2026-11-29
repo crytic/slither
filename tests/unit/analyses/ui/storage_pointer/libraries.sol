@@ -1,3 +1,5 @@
+// Storage written through library, free and internal functions: each call site writes
+// only the state variable it passes, even when a library is shared by several contracts.
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
@@ -7,7 +9,7 @@ library L {
         mapping(address => uint256) m;
     }
 
-    function setA(S storage s, uint256 v) internal {
+    function setA(S storage s, uint256 v) internal { //~ writes: A.sa, A.sForward, B.sb
         s.a = v;
     }
 
@@ -58,37 +60,38 @@ contract A {
         _;
     }
 
-    function viaUsing(uint256 v) external {
+    function viaUsing(uint256 v) external { //~ writes: sa
         sa.setA(v);
     }
 
-    function viaPublic(uint256 v) external {
+    function viaPublic(uint256 v) external { //~ writes: sOther
         sOther.setAPublic(v);
     }
 
-    function viaForward(uint256 v) external {
+    function viaForward(uint256 v) external { //~ writes: sForward
         sForward.forward(v);
     }
 
-    function viaReturn(bool c) external {
+    function viaReturn(bool c) external { //~ writes: sa, sOther
         L.pick(sa, sOther, c).a = 3;
     }
 
-    function readOnly() external view returns (uint256) {
+    function readOnly() external view returns (uint256) { //~ writes:
+        //~| reads: sa
         return sa.readA();
     }
 
-    function viaFreeFunction() external {
+    function viaFreeFunction() external { //~ writes: counter
         counter.increment();
     }
 
-    function viaModifier() external touch(sOther) {}
+    function viaModifier() external touch(sOther) {} //~ writes: sOther
 
     function _pair() internal view returns (Node storage, Node storage) {
         return (head, tail);
     }
 
-    function viaTuple() external {
+    function viaTuple() external { //~ writes: head
         (Node storage x, ) = _pair();
         x.value = 1;
     }
@@ -101,7 +104,7 @@ contract A {
         _walk(n, depth - 1);
     }
 
-    function viaRecursion(uint256 depth) external {
+    function viaRecursion(uint256 depth) external { //~ writes: tail
         _walk(tail, depth);
     }
 }
@@ -111,7 +114,7 @@ contract B {
 
     L.S sb;
 
-    function useB(uint256 v) external {
+    function useB(uint256 v) external { //~ writes: sb
         sb.setA(v);
     }
 }

@@ -32,11 +32,11 @@ contract Vault {
     Notifier.Box box;
     Notifier.Box boxPublic;
 
-    function notify(uint256 v) external {
+    function notify(uint256 v) external { //~ writes: box
         box.notify(v);
     }
 
-    function notifyPublic(uint256 v) external {
+    function notifyPublic(uint256 v) external { //~ writes: boxPublic
         boxPublic.notifyPublic(v);
     }
 }
