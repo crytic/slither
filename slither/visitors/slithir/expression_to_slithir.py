@@ -264,6 +264,31 @@ def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     return isinstance(value, ReferenceVariable) or any(t is value for t in earlier_targets)
 
 
+def _may_change_state(expression: Expression | None) -> bool:
+    """True if evaluating `expression` may write a variable: it makes a call or an assignment."""
+    if expression is None:
+        return False
+    if isinstance(expression, CallExpression | AssignmentOperation):
+        return True
+    return any(_may_change_state(child) for child in _children(expression))
+
+
+def _children(expression: Expression) -> list[Expression | None]:
+    if isinstance(expression, TupleExpression):
+        return list(expression.expressions)
+    if isinstance(expression, BinaryOperation):
+        return list(expression.expressions)
+    if isinstance(expression, UnaryOperation | TypeConversion):
+        return [expression.expression]
+    if isinstance(expression, MemberAccess):
+        return [expression.expression]
+    if isinstance(expression, IndexAccess):
+        return [expression.expression_left, expression.expression_right]
+    if isinstance(expression, ConditionalExpression):
+        return list(expression.expressions)
+    return []
+
+
 class ExpressionToSlithIR(ExpressionVisitor):
     def __init__(self, expression: Expression, node: "Node") -> None:
         from slither.core.cfg.node import NodeType
@@ -273,6 +298,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result: list[Operation] = []
         # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
+        self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
             r = Return(get(self.expression))
@@ -283,6 +309,36 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
     def result(self) -> list[Operation]:
         return self._result
+
+    def _visit_tuple_expression(self, expression: TupleExpression) -> None:
+        self._visit_operands(expression.expressions)
+
+    def _visit_call_expression(self, expression: CallExpression) -> None:
+        self._visit_expression(expression.called)
+        self._visit_operands(expression.arguments)
+        for option in (expression.call_value, expression.call_gas, expression.call_salt):
+            self._visit_expression(option)
+
+    def _visit_operands(self, operands: list[Expression | None] | list[Expression]) -> None:
+        """Visit operands left to right. Vyper reads a variable operand when it evaluates it:
+        `return self.a, self.a.pop()` returns `self.a` as it was before the pop, so an operand
+        that a later operand may change (through a call) is copied once evaluated."""
+        for index, operand in enumerate(operands):
+            if operand is None:
+                continue
+            self._visit_expression(operand)
+            if self._copies_operands and any(_may_change_state(o) for o in operands[index + 1 :]):
+                self._copy_operand(operand)
+
+    def _copy_operand(self, operand: Expression) -> None:
+        value = operand.context.get(key)
+        if isinstance(value, TemporaryVariable) or not isinstance(value, Variable):
+            return
+        copy = TemporaryVariable(self._node)
+        operation = Assignment(copy, value, value.type)
+        operation.set_expression(operand)
+        self._result.append(operation)
+        set_val(operand, copy)
 
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
         # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
