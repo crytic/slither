@@ -50,6 +50,7 @@ from slither.slithir.interpreter.types import (
     is_dynamic_bytes,
     struct_members,
     struct_of,
+    type_of,
     unalias,
 )
 from slither.slithir.interpreter.values import (
@@ -562,6 +563,9 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if isinstance(var, ReferenceVariable):
         frame.location(var).delete()
         _define_version_after_delete(interp, frame, ir, var)
+    elif isinstance(var, StateVariable) and var.is_immutable:
+        # An immutable is not in storage: deleting it in the constructor resets its value
+        interp.write(frame, ir.lvalue or var, default_value(type_of(var)))
     elif isinstance(var, StateVariable):
         frame.storage.clear(interp.state_ref(frame.instance, var))
     elif isinstance(var, Variable):
