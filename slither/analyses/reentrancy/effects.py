@@ -35,6 +35,7 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
+from slither.analyses.reentrancy.copies import representatives
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
@@ -199,6 +200,7 @@ class EffectSummaries:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
         self._written_constants: dict[SlitherCompilationUnit, frozenset[StateVariable]] = {}
         self._relative: dict[Node, RelativeUpdates] = {}
+        self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
 
     # region InterproceduralAnalysis
 
@@ -233,18 +235,29 @@ class EffectSummaries:
             values.append(None if storage else symbol)
             refs.append(frozenset({ANY_PATH}) if storage else None)
         entry = EffectEntry(frame, tuple(values), tuple(refs), frozenset(facts.items()))
-        return self.engine.summary(function, entry.context())
+        return self.engine.summary(self.representative(function), entry.context())
 
     def call_summary(self, function: Function, entry: EffectEntry) -> EffectState:
+        function = self.representative(function)
         if self._cut(function):
             return conservative_summary(function, dict(entry.facts))
         return self.engine.summary(function, entry.context())
 
     def remote_summary(self, function: Function) -> EffectState:
         """Effects of a function of another contract, called by this one."""
+        function = self.representative(function)
         if self._cut(function):
             return conservative_summary(function, {})
         return self.entry_summary(function, {}, REMOTE)
+
+    def representative(self, function: Function) -> Function:
+        """The copy of function summarized for every copy behaving like it (see copies)."""
+        unit = function.compilation_unit
+        mapping = self._representatives.get(unit)
+        if mapping is None:
+            mapping = representatives(unit)
+            self._representatives[unit] = mapping
+        return mapping.get(function, function)
 
     def _cut(self, function: Function) -> bool:
         engine = self.engine
