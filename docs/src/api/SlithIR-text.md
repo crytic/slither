@@ -184,7 +184,7 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 | Send / Transfer | `LV = slithir.send dest {value = v}`, `slithir.transfer dest {value = v}` |
 | TypeConversion / Unpack | `LV = slithir.convert v to T`, `LV = slithir.unpack tuple[n]` |
 | New | `slithir.new_array T[](args)`, `slithir.new_contract @C(args) {value, salt}`, `slithir.new_struct @C.S(args)`, `slithir.new_elementary bytes(args)` |
-| Phi / PhiCallback | `LV = slithir.phi(v, ...) {nodes = [^bb1, ...]}`, `LV = slithir.phi_callback(v, ...) {nodes, callee = k, base = v}` (`k`: index of the call in the block's SSA operations, `none` for a modifier's placeholder); a temporary among the operands carries its type: `%1: uint256` |
+| Phi / PhiCallback | `LV = slithir.phi(v, ...) {nodes = [^bb1, ...]}`, `LV = slithir.phi_callback(v, ...) {nodes, callee = k, base = v}` (`k`: index of the call in the block's SSA operations, `none` for a modifier's placeholder); an IR variable among the operands (a caller's argument) carries its type, and a reference its target: `%1: uint256`, `%ref.1: S {points_to = %a#1}` |
 | Catch | `[LV =] slithir.catch Error`, `Panic`, `any`: entry of a catch clause |
 | Nop | `slithir.nop` |
 
