@@ -34,6 +34,9 @@ from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.expressions.index_access import IndexAccess
 from slither.core.expressions.member_access import MemberAccess
+from slither.core.expressions.new_array import NewArray
+from slither.core.expressions.new_contract import NewContract
+from slither.core.expressions.new_elementary_type import NewElementaryType
 from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.elementary_type import ElementaryType, ElementaryTypeName
@@ -460,7 +463,8 @@ def _values_in(
         return []
     if not location:
         return [(parent, operand)]
-    if isinstance(operand, Identifier):
+    if isinstance(operand, Identifier | NewArray | NewContract | NewElementaryType):
+        # A name, or the creation that a call makes
         return []
     if isinstance(operand, IndexAccess):
         base, index = operand.expressions
