@@ -44,6 +44,7 @@ from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
 
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
+from slither.core.solidity_types.type import Type
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.expressions.find_variable import find_variable
@@ -454,9 +455,37 @@ def _parse_tuple_expression(
         None if component is None else parse_expression(component, caller_context)
         for component in expression.components
     ]
-    t = TupleExpression(components)
+    t = TupleExpression(components, _inline_array_type(expression, caller_context))
     t.set_offset(expression.src, caller_context.compilation_unit)
     return t
+
+
+_DATA_LOCATION = re.compile(r" (?:memory|storage|calldata)(?: (?:pointer|ref|slice))?")
+_LAST_DIMENSION = re.compile(r"\[(\d*)\]$")
+
+
+def _inline_array_type(
+    expression: n.TupleExpression, caller_context: CallerContextExpression
+) -> ArrayType | None:
+    """The type solc gives to the array literal `[a, b]` (its elements have a common type)."""
+    if not expression.is_inline_array:
+        return None
+    # As "uint8[2] memory[3] memory": the data locations are dropped, the dimensions are read
+    # here (outermost last) and the base type is resolved like any other type name
+    text = _DATA_LOCATION.sub("", _type_string(expression))
+    dimensions: list[str] = []
+    while (dimension := _LAST_DIMENSION.search(text)) is not None:
+        dimensions.insert(0, dimension.group(1))
+        text = text[: dimension.start()]
+    if not dimensions:
+        raise ParsingError(f"Array literal of type {_type_string(expression)} at {expression.src}")
+    array_type: Type = parse_type(UnknownType(text), caller_context)
+    for length in dimensions:
+        array_type = ArrayType(
+            array_type, Literal(length, ElementaryType("uint256")) if length else None
+        )
+    assert isinstance(array_type, ArrayType)
+    return array_type
 
 
 @_parse.register

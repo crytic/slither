@@ -873,6 +873,18 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, val)
 
     def _post_tuple_expression(self, expression: TupleExpression) -> None:
+        if expression.array_type is not None:
+            # An array literal is a value of its own type, created element by element
+            elements = [get(e) for e in expression.expressions if e is not None]
+            if len(elements) != len(expression.expressions):
+                raise SlithIRError(f"Array literal with an omitted element: {expression}")
+            array = TemporaryVariable(self._node)
+            array.set_type(expression.array_type)
+            operation = InitArray(elements, array)
+            operation.set_expression(expression)
+            self._result.append(operation)
+            set_val(expression, array)
+            return
         all_expressions = [get(e) if e else None for e in expression.expressions]
         if len(all_expressions) == 1:
             val = all_expressions[0]

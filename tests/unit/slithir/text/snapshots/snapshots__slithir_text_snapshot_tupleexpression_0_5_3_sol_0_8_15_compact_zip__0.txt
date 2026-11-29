@@ -11,6 +11,7 @@ contract C {
         node 2 VARIABLE decl %b -> 3
         node 3 EXPRESSION -> 4
         node 4 EXPRESSION -> 5
+            $TMP_0: uint256[2] = INIT_ARRAY [%a, %b]
         node 5 EXPRESSION
     }
 }
