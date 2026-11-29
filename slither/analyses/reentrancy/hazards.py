@@ -193,6 +193,15 @@ class _PathIndex:
         for path in self.groups:
             by_step = self._buckets.setdefault(_root_bucket(path.root), {})
             by_step.setdefault(_step_bucket(path), []).append(path)
+        self._kinds: dict[AccessPath, frozenset[AccessKind]] = {}
+
+    def kinds(self, path: AccessPath) -> frozenset[AccessKind]:
+        """The kinds of the accesses that may alias path (empty: no such access)."""
+        kinds = self._kinds.get(path)
+        if kinds is None:
+            kinds = frozenset(a.kind for a in self.aliasing(path))
+            self._kinds[path] = kinds
+        return kinds
 
     def aliasing(self, path: AccessPath) -> list[Access]:
         if path.root is ANY_ROOT:
@@ -293,22 +302,18 @@ def state_variable_of_root(root: Root, contract: Contract) -> StateVariable | No
     return None
 
 
-def _pre_post_commute(pre: Iterable[Access], post: Iterable[Access]) -> bool:
+def _pre_post_commute(pre: frozenset[AccessKind], post: frozenset[AccessKind]) -> bool:
     """x is only checked to be large enough before the call and only added to or subtracted
-    from after it: a reentrant call only adding to x (Reentry.commutes_at) cannot break the
-    check."""
-    return all(a.kind in _COMMUTING_PRE for a in pre) and all(
-        a.kind in _COMMUTING_POST for a in post
-    )
+    from after it (pre and post: the kinds of the accesses to x): a reentrant call only
+    adding to x (Reentry.commutes_at) cannot break the check."""
+    return pre <= frozenset(_COMMUTING_PRE) and post <= frozenset(_COMMUTING_POST)
 
 
-def _revalidates(pre: Iterable[Access], post: Iterable[Access]) -> bool:
+def _revalidates(pre: frozenset[AccessKind], post: frozenset[AccessKind]) -> bool:
     """x is only checked to be large enough before the call, and after it A does x -= a
     with checked arithmetic: whatever a reentrant call did, A reverts unless x >= a still
     holds, so the outcome is the one of running the reentrant call first."""
-    return all(a.kind in _COMMUTING_PRE for a in pre) and all(
-        a.kind is AccessKind.WRITE_DECREMENT_CHECKED for a in post
-    )
+    return pre <= frozenset(_COMMUTING_PRE) and post <= {AccessKind.WRITE_DECREMENT_CHECKED}
 
 
 @dataclass
@@ -478,18 +483,18 @@ class ContractReentrancy:
         intends (a lock released after the call): writing it after the call is not stale.
 
         The hazard of a write depends on its path only: writes are classified per path."""
-        writes_after = _PathIndex(after.writes)
+        writes_after = self._index(after.writes)
         reads_before = self._index(hazards.info.reads_before)
         for path, writes in writes_after.groups.items():
             if path in held:
                 continue
-            pre = reads_before.aliasing(path)
+            pre = reads_before.kinds(path)
             if not pre:
                 # Another contract's write the analyzed code never read is that contract's own
                 if not isinstance(path.root, RemoteRoot):
                     hazards.benign_writes.update(writes)
                 continue
-            post = writes_after.aliasing(path)
+            post = writes_after.kinds(path)
             # Some state-changing reentry accessing the path does not commute with the
             # write (see _pre_post_commute), and the write does not revalidate the check
             exploited = (
@@ -514,15 +519,15 @@ class ContractReentrancy:
         reads_before = self._index(hazards.info.reads_before)
         feeding = _by_path(read for read in after.reads if read.feeds_call)
         for path, reads in feeding.items():
-            if stale.aliasing(path) or not reads_before.aliasing(path):
+            if stale.aliasing(path) or not reads_before.kinds(path):
                 continue
             writers: set[Target] = set(reentries.writers(path))
             for read in reads if writers else []:
                 hazards.destructive_reads[read] = set(writers)
 
     def _index(self, accesses: frozenset[Access]) -> "_PathIndex":
-        """The index of a set of reads before calls, shared by the calls of a function that
-        have the same reads before them."""
+        """The index of the reads before or the writes after a call, shared by the calls
+        with the same accesses (with its answers per path)."""
         index = self._indexes.get(accesses)
         if index is None:
             index = _PathIndex(accesses)

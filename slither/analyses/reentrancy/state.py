@@ -49,7 +49,7 @@ class AccessKind(Enum):
         return self in (AccessKind.READ, AccessKind.READ_LOWER_BOUND, AccessKind.READ_UPDATE)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Access:
     path: AccessPath
     # The node in the analyzed function first, the node doing the access last
@@ -74,7 +74,7 @@ class Access:
         return Access(self.path, (node,) + self.chain, self.kind, self.feeds_call)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EventAccess:
     event: EventCall
     chain: tuple[Node, ...]
