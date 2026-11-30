@@ -1030,12 +1030,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if self._return_values is None:
             return_values = []
             returns = [n for n in self.nodes if n.type == NodeType.RETURN]
-            [
-                return_values.extend(ir.values)
-                for node in returns
-                for ir in node.irs
-                if isinstance(ir, Return)
-            ]
+            [return_values.extend(ir.values) for node in returns for ir in node.irs_of(Return)]
             self._return_values = list({x for x in return_values if not isinstance(x, Constant)})
         return self._return_values
 
@@ -1054,8 +1049,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             [
                 return_values_ssa.extend(ir.values)
                 for node in returns
-                for ir in node.irs_ssa
-                if isinstance(ir, Return)
+                for ir in node.irs_ssa_of(Return)
             ]
             self._return_values_ssa = list(
                 {x for x in return_values_ssa if not isinstance(x, Constant)}
@@ -1368,9 +1362,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         from slither.slithir.operations.binary import Binary
 
         ret: list[Any] = []
-        for ir in node.irs:
-            if isinstance(ir, Binary):
-                ret += ir.read
+        for ir in node.irs_of(Binary):
+            ret += ir.read
         return [var for var in ret if isinstance(var, SolidityVariable)]
 
     @staticmethod
@@ -1414,9 +1407,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         from slither.slithir.operations.internal_call import InternalCall
 
         ret: list[Any] = []
-        for ir in node.irs:
-            if isinstance(ir, InternalCall):
-                ret += ir.read
+        for ir in node.irs_of(InternalCall):
+            ret += ir.read
         return [var for var in ret if isinstance(var, SolidityVariable)]
 
     @staticmethod

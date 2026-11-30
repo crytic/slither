@@ -622,8 +622,8 @@ class Node(SourceMapping):
 
         if self._can_reenter is None:
             self._can_reenter = False
-            for ir in self.irs:
-                if isinstance(ir, Call) and ir.can_reenter(callstack):
+            for ir in self.irs_of(Call):
+                if ir.can_reenter(callstack):
                     self._can_reenter = True
                     return True
         return self._can_reenter
@@ -940,8 +940,8 @@ class Node(SourceMapping):
     def all_slithir_operations(self) -> list[Operation]:
         if self._all_slithir_operations is None:
             irs = list(self.irs)
-            for ir in self.irs:
-                if isinstance(ir, InternalCall) and ir.function is not None:
+            for ir in self.irs_of(InternalCall):
+                if ir.function is not None:
                     irs += ir.function.all_slithir_operations()
             self._all_slithir_operations = irs
         return self._all_slithir_operations
