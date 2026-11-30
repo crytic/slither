@@ -268,7 +268,7 @@ def getter(
     _check_getter_arguments(var, args, types)
     if var.is_constant or var.is_immutable:
         if var.is_constant:
-            value = interp.constant_of(instance, message, var)
+            value = interp.constant_of(instance, message, var, True)
         else:
             value = instance.immutables.get(var, default_value(type_of(var)))
         return _constant_element(value, type_of(var), args)

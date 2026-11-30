@@ -9,8 +9,6 @@ TEST_DATA = Path(__file__).parent / "test_data"
 
 # Artifacts that Slither itself fails to analyze
 UNANALYZABLE = {
-    "emit-0.4.8.sol",
-    "emit-0.4.21.sol",
     "variabledeclaration-0.4.0.sol",
     "variabledeclaration-0.4.24.sol",
 }

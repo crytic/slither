@@ -372,6 +372,8 @@ class ContractSyntax:
     declarations: Declarations = field(default_factory=Declarations)
     state_variables: list[StateVariableSyntax] = field(default_factory=list)
     storage_layout: int | None = None
+    # Vyper: the state variables in allocation order, those of initialized modules included
+    storage: list[str] | None = None
 
 
 @dataclass

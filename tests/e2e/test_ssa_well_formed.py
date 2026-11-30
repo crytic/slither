@@ -14,14 +14,6 @@ E2E_ROOT = Path(__file__).resolve().parent
 PARSING_ROOT = E2E_ROOT / "solc_parsing" / "test_data" / "compile"
 DETECTORS_ROOT = E2E_ROOT / "detectors" / "test_data"
 
-# Defects of the non-SSA IR that the verifier reports, not SSA construction bugs
-IR_DEFECTS = {
-    "functioncall-0.4.0.sol-0.4.26-compact.zip": "new I assigned from an undefined temporary",
-    "functioncall-0.4.5.sol-0.4.9-legacy.zip": "new I assigned from an undefined temporary",
-}
-# The IR of these files cannot be generated
-UNPARSABLE = {"emit-0.4.21.sol-0.4.26-compact.zip", "emit-0.4.8.sol-0.4.20-compact.zip"}
-
 _VERSIONED = re.compile(r"(?P<name>.*)-(?P<version>\d+\.\d+\.\d+)-(?P<flavor>legacy|compact)\.zip")
 
 
@@ -42,15 +34,7 @@ def _parsing_files() -> list[Path]:
 
 def _cases() -> list[object]:
     files = _parsing_files() + sorted(DETECTORS_ROOT.rglob("*.zip"))
-    cases: list[object] = []
-    for path in files:
-        if path.name in UNPARSABLE:
-            continue
-        marks = []
-        if path.name in IR_DEFECTS:
-            marks.append(pytest.mark.xfail(strict=True, reason=IR_DEFECTS[path.name]))
-        cases.append(pytest.param(path, id=str(path.relative_to(E2E_ROOT)), marks=marks))
-    return cases
+    return [pytest.param(path, id=str(path.relative_to(E2E_ROOT))) for path in files]
 
 
 @pytest.mark.parametrize("path", _cases())
