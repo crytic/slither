@@ -7,12 +7,16 @@ declared variable's own slot or a small constant: a collision is cryptographical
 negligible. It may hold the elements of any declared mapping or dynamic array.
 """
 
+from collections.abc import Callable
 from typing import cast
 
 from slither.core.declarations.function import Function
 from slither.core.declarations.structure import Structure
 from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
 from slither.core.solidity_types.type import Type
+from slither.analyses.access_path import HashInput
+from slither.analyses.storage_pointer.propagation import folded_constant
+from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -22,8 +26,10 @@ from slither.slithir.operations import (
     Return,
     SolidityCall,
     TypeConversion,
+    Unary,
+    UnaryType,
 )
-from slither.slithir.variables import Constant
+from slither.slithir.variables import Constant, StateIRVariable
 
 _HASHES = ("keccak256(", "sha3(")
 # Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element)
@@ -95,11 +101,136 @@ def _returned_hash(callee: Function, seen: set[Function]) -> Operation | None:
     return hashes[0] if hashes else None
 
 
+_MSTORE = "mstore(uint256,uint256)"
+_MSTORE8 = "mstore8(uint256,uint256)"
+_MAX_HASHED = 256
+_MAX_STATEMENTS = 64
+
+
+def hash_input(keccak: SolidityCall, function: Function) -> HashInput | None:
+    """The input of a Yul `keccak256(p, n)` with constant p and n: the bytes the straight-line
+    statements before it store there (`mstore(0x0c, SEED)`, `mstore(0x00, caller())`), the
+    latest store of each byte winning. Bytes no store reaches are unknown."""
+    if keccak.function.name != "keccak256(uint256,uint256)" or len(keccak.arguments) != 2:
+        return None
+    start = constant_slot(keccak.arguments[0], function)
+    length = constant_slot(keccak.arguments[1], function)
+    if start is None or length is None or length > _MAX_HASHED:
+        return None
+    data: list[int | None] = [None] * length
+    known = [False] * length
+    for ir in _statements_before(keccak):
+        if not isinstance(ir, SolidityCall) or ir.function.name not in (_MSTORE, _MSTORE8):
+            if isinstance(ir, (InternalCall, SolidityCall)) and not _is_pure_builtin(ir):
+                break
+            continue
+        offset = constant_slot(ir.arguments[0], function)
+        if offset is None:
+            break
+        value = constant_slot(ir.arguments[1], function)
+        width = 1 if ir.function.name == _MSTORE8 else 32
+        word = None if value is None else (value & 0xFF if width == 1 else value)
+        for index in range(width):
+            position = offset + index - start
+            if 0 <= position < length and not known[position]:
+                known[position] = True
+                data[position] = (
+                    None if word is None else (word >> (8 * (width - 1 - index))) & 0xFF
+                )
+    return HashInput(keccak, length, tuple(data))
+
+
+def _is_pure_builtin(ir: SolidityCall | InternalCall) -> bool:
+    """Builtins that do not write memory (only mstore, mstore8 and the copies do)."""
+    if isinstance(ir, InternalCall):
+        return False
+    name = ir.function.name
+    return not name.startswith(
+        (
+            "mcopy",
+            "calldatacopy",
+            "codecopy",
+            "extcodecopy",
+            "returndatacopy",
+            "call",
+            "staticcall",
+            "delegatecall",
+            "callcode",
+            "create",
+        )
+    )
+
+
+def _statements_before(ir: Operation) -> list[Operation]:
+    """The operations run before ir in its straight-line code, latest first."""
+    node = ir.node
+    irs = node.irs_ssa
+    before = list(reversed(irs[: irs.index(ir)])) if ir in irs else []
+    for _ in range(_MAX_STATEMENTS):
+        if len(node.fathers) != 1:
+            break
+        node = node.fathers[0]
+        if len(node.sons) != 1:
+            break
+        before += list(reversed(node.irs_ssa))
+    return before
+
+
 def hashed_site(value: object, function: Function) -> Operation | None:
     """The keccak256 operation a slot operand of function is computed from, through copies,
     conversions, constant offsets and the results of internal calls; None if it is not a
     hashed slot."""
     return _hash_of_value(value, function, set())
+
+
+_WORD = 2**256 - 1
+_FOLDS: dict[BinaryType, Callable[[int, int], int]] = {
+    BinaryType.ADDITION: lambda a, b: a + b,
+    BinaryType.SUBTRACTION: lambda a, b: a - b,
+    BinaryType.MULTIPLICATION: lambda a, b: a * b,
+    BinaryType.AND: lambda a, b: a & b,
+    BinaryType.OR: lambda a, b: a | b,
+    BinaryType.CARET: lambda a, b: a ^ b,
+    BinaryType.LEFT_SHIFT: lambda a, b: a << b if b < 256 else 0,
+    BinaryType.RIGHT_SHIFT: lambda a, b: a >> b,
+}
+
+
+def constant_slot(value: object, function: Function) -> int | None:
+    """The integer a slot operand of function always holds: a constant, a constant state
+    variable (`_OWNER_SLOT`), or arithmetic on them (`not(_ROLE_SLOT_SEED)`)."""
+    return _constant(value, function, 0)
+
+
+def _constant(value: object, function: Function, depth: int) -> int | None:
+    if depth > 16:
+        return None
+    if isinstance(value, Constant):
+        number = value.value
+        return number & _WORD if isinstance(number, int) and not isinstance(number, bool) else None
+    if isinstance(value, StateIRVariable):
+        value = value.non_ssa_version
+    if isinstance(value, StateVariable):
+        folded = folded_constant(value)
+        return None if folded is None else folded & _WORD
+    definitions = _definitions(function).get(value, [])
+    if len(definitions) != 1:
+        return None
+    ir = definitions[0]
+    if isinstance(ir, Assignment):
+        return _constant(ir.rvalue, function, depth + 1)
+    if isinstance(ir, TypeConversion):
+        return _constant(ir.variable, function, depth + 1)
+    if isinstance(ir, Unary) and ir.type is UnaryType.TILD:
+        operand = _constant(ir.rvalue, function, depth + 1)
+        return None if operand is None else operand ^ _WORD
+    if isinstance(ir, Binary) and ir.type in _FOLDS:
+        left = _constant(ir.variable_left, function, depth + 1)
+        right = _constant(ir.variable_right, function, depth + 1)
+        if left is None or right is None:
+            return None
+        return _FOLDS[ir.type](left, right) & _WORD
+    return None
 
 
 def has_hashed_storage(type_: object) -> bool:

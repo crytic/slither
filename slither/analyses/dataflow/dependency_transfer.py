@@ -30,7 +30,12 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.markers import Formal, StorageRead
-from slither.analyses.dataflow.slots import has_hashed_storage, hashed_site
+from slither.analyses.dataflow.slots import (
+    constant_slot,
+    has_hashed_storage,
+    hash_input,
+    hashed_site,
+)
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.interproc import has_body
 from slither.analyses.dataflow.lattice import SetMap
@@ -430,17 +435,22 @@ class FunctionDependency:
         return slot
 
     def _slot_key(self, slot: object) -> Const | Top | Hashed:
-        """A slot operand: a constant, a state variable (`x.slot`, the slot of x), or a slot
-        computed by keccak256 (a mapping or array element, an ERC-7201 namespace)."""
+        """A slot operand: a constant (also folded from constant state variables), a state
+        variable (`x.slot`, the slot of x), or a slot computed by keccak256 (a mapping or
+        array element, an ERC-7201 namespace)."""
         if isinstance(slot, StateIRVariable):
             slot = slot.non_ssa_version
         if isinstance(slot, StateVariable) and not slot.is_constant:
             number = self._slot_of(slot)
             return TOP if number is None else Const(number)
+        number = constant_slot(slot, self.function)
+        if number is not None:
+            return Const(number)
         site = hashed_site(slot, self.function)
-        if site is not None:
-            return Hashed(site)
-        return _slot_key(slot)
+        if site is None:
+            return _slot_key(slot)
+        hashed = hash_input(site, self.function) if isinstance(site, SolidityCall) else None
+        return Hashed(hashed if hashed is not None else site)
 
     def _declared_at(self, path: AccessPath) -> tuple[AccessPath, ...]:
         """The state variables a storage or transient slot may hold (all of them for an

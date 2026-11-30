@@ -22,7 +22,7 @@ Steps: a struct `Field`, the `Element` of an array or mapping at a key, or an ar
 length where `push` writes (`FRESH`), an unknown key (`TOP`), an `Opaque` value a
 client computed but cannot compare (it may be anything; it keeps the client's value
 only to tell paths apart), or a `Hashed` keccak256 result, which may be any key but a
-constant.
+constant, nor a hash of a provably different input (`HashInput`).
 
 Paths are bounded to `MAX_DEPTH` steps: extending a path past it widens the path to
 its prefix, marked `truncated`, which then stands for every location below it.
@@ -113,6 +113,34 @@ class Hashed:
         return "keccak256(..)"
 
 
+@dataclass(frozen=True)
+class HashInput:
+    """What a keccak256 hashed, when known: the length of its input and the bytes known to be
+    constant there (None for an unknown byte). Two inputs of different lengths, or with
+    different constant bytes at one position, have different hashes."""
+
+    site: Hashable
+    length: int
+    data: tuple[int | None, ...]
+
+    def differs_from(self, other: "HashInput") -> bool:
+        if self.length != other.length:
+            return True
+        return any(
+            mine is not None and theirs is not None and mine != theirs
+            for mine, theirs in zip(self.data, other.data, strict=True)
+        )
+
+
+def _distinct_hashes(left: "Key", right: "Key") -> bool:
+    if not isinstance(left, Hashed) or not isinstance(right, Hashed):
+        return False
+    mine, theirs = left.site, right.site
+    return (
+        isinstance(mine, HashInput) and isinstance(theirs, HashInput) and mine.differs_from(theirs)
+    )
+
+
 Key = Const | Sym | Fresh | Top | Opaque | Hashed
 
 CALLER = Sym("msg.sender")
@@ -142,6 +170,8 @@ def keys_may_alias(left: Key, right: Key) -> bool:
     if left == right:
         return True
     if _hashed_and_constant(left, right) or _hashed_and_constant(right, left):
+        return False
+    if _distinct_hashes(left, right):
         return False
     if not is_precise_key(left) or not is_precise_key(right):
         return True

@@ -69,3 +69,45 @@ contract User {
         return Used.size(seed);
     }
 }
+
+// solady's layout: slots named by constants, and keccak256 slots over seeded scratch memory
+contract Seeded {
+    uint256 constant OWNER_SLOT = 0xffffffffffffffffffffffffffffffffffffffff74873927;
+    uint256 constant HANDOVER_SEED = 0x389a75e1;
+    uint256 constant ROLE_SEED = 0x8b78c6d8;
+
+    function requestHandover() external {
+        assembly {
+            mstore(0x0c, HANDOVER_SEED)
+            mstore(0x00, caller())
+            sstore(keccak256(0x0c, 0x20), add(timestamp(), 172800))
+        }
+    }
+
+    function owner() external view returns (uint256 o) {
+        assembly {
+            o := sload(OWNER_SLOT)
+        }
+        uint256 copy = o; //~ !depends(contract): copy <- block.timestamp
+    }
+
+    // Another seed at the same place: another hash input, so another slot
+    function roles(address user) external view returns (uint256 r) {
+        assembly {
+            mstore(0x0c, ROLE_SEED)
+            mstore(0x00, user)
+            r := sload(keccak256(0x0c, 0x20))
+        }
+        uint256 copy = r; //~ !depends(contract): copy <- block.timestamp
+    }
+
+    // The same seed: possibly the same slot
+    function handoverExpiry(address pending) external view returns (uint256 e) {
+        assembly {
+            mstore(0x0c, HANDOVER_SEED)
+            mstore(0x00, pending)
+            e := sload(keccak256(0x0c, 0x20))
+        }
+        uint256 copy = e; //~ depends(contract): copy <- block.timestamp
+    }
+}
