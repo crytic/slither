@@ -75,8 +75,12 @@ from slither.analyses.storage_pointer.results import (
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
-from slither.core.declarations.structure import Structure
-from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    MappingType,
+    StructureType,
+)
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -87,7 +91,7 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     Length,
     Member,
-    OperationWithLValue,
+    Operation,
     ResultKind,
     SSAResult,
     TypeConversion,
@@ -113,7 +117,7 @@ def is_reference_type(variable_type: object) -> bool:
         return True
     if isinstance(variable_type, ElementaryType):
         return variable_type.is_dynamic
-    return isinstance(variable_type, UserDefinedType) and isinstance(variable_type.type, Structure)
+    return isinstance(variable_type, StructureType)
 
 
 def is_storage_pointer(variable: object) -> bool:
@@ -244,7 +248,7 @@ class PointsToSolver:
         if known is not None:
             return known
         if isinstance(variable, StateVariable):
-            base = variable.non_ssa_version if isinstance(variable, StateIRVariable) else variable
+            base = variable.non_ssa_version
             if base.is_constant or base.is_immutable:
                 return EMPTY
             return frozenset({state_path(base)})
@@ -389,10 +393,8 @@ class PointsToSolver:
                 if self._unresolved_pointer(ir.lvalue):
                     pending.append((ir.lvalue, ANY))
                 continue
-            if not isinstance(ir, OperationWithLValue):
-                continue
             lvalue = ir.lvalue
-            if lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
+            if lvalue is None or lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
                 continue
             if is_storage_pointer(lvalue):
                 pending.append((lvalue, ANY))
@@ -446,7 +448,7 @@ class PointsToSolver:
             if not holds_pointer(ir.lvalue):
                 return []
             return self._join(ir.lvalue, self._update(ir))
-        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+        if ir.lvalue is None:
             return []
         lvalue = ir.lvalue
         if isinstance(ir, StorageCall) and lvalue not in self._seeded:
@@ -472,7 +474,7 @@ class PointsToSolver:
             slots[index] = joined
         return [lvalue] if changed else []
 
-    def _allocate_tuple(self, ir: OperationWithLValue, lvalue: TupleVariable) -> list[object]:
+    def _allocate_tuple(self, ir: Operation, lvalue: TupleVariable) -> list[object]:
         """The values of a tuple decoded or received from outside are fresh memory."""
         if lvalue in self.tuples or not isinstance(lvalue.type, list):
             return []
@@ -483,7 +485,7 @@ class PointsToSolver:
         }
         return [lvalue]
 
-    def _transfer(self, ir: OperationWithLValue) -> PathSet | None:
+    def _transfer(self, ir: Operation) -> PathSet | None:
         lvalue = ir.lvalue
         if isinstance(ir, (Index, Member, Length)):
             return self._reference(ir)
@@ -539,7 +541,7 @@ class PointsToSolver:
             return allocation(ir, f"{self.function.name}:{lvalue}")
         return self.paths(ir.rvalue)
 
-    def _other(self, ir: OperationWithLValue) -> PathSet | None:
+    def _other(self, ir: Operation) -> PathSet | None:
         lvalue = ir.lvalue
         if isinstance(ir, Delete) and holds_pointer(lvalue):
             # delete p.f defines a new version of p, pointing where p did
@@ -551,7 +553,7 @@ class PointsToSolver:
             return self._dynamic_call_returns(ir)
         return self._allocate(ir)
 
-    def _allocate(self, ir: OperationWithLValue) -> PathSet | None:
+    def _allocate(self, ir: Operation) -> PathSet | None:
         """Any other operation producing a reference creates it: `new`, a literal, an encoded
         or decoded value, the return data of an external call."""
         lvalue = ir.lvalue
@@ -596,7 +598,7 @@ class PointsToSolver:
             return self.paths(rvalue)
         # A value type: inline assembly assigned the pointer's slot
         if isinstance(rvalue, StateVariable):
-            base = rvalue.non_ssa_version if isinstance(rvalue, StateIRVariable) else rvalue
+            base = rvalue.non_ssa_version
             value = folded_constant(base)
             if value is not None:
                 return self.slot_paths(value)

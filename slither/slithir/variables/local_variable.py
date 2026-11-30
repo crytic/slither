@@ -36,10 +36,7 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
         self._refers_to: RefersTo = set()
 
         # keep un-ssa version
-        if isinstance(local_variable, LocalIRVariable):
-            self._non_ssa_version = local_variable.non_ssa_version
-        else:
-            self._non_ssa_version = local_variable
+        self._non_ssa_version = local_variable.non_ssa_version
 
     @property
     def index(self) -> int:

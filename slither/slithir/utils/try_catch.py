@@ -21,7 +21,6 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     NewContract,
     Operation,
-    OperationWithLValue,
     Unpack,
 )
 from slither.slithir.variables import TemporaryVariable, TupleVariable
@@ -50,7 +49,7 @@ def _try_node_of(clause_node: "Node") -> "Node":
     return fathers[0]
 
 
-def _success_irs(clause_node: "Node", clause: TryCatchClause) -> list[OperationWithLValue]:
+def _success_irs(clause_node: "Node", clause: TryCatchClause) -> list[Unpack | Assignment]:
     if all(parameter is None for parameter in clause.parameters):
         return []
     result = try_call(_try_node_of(clause_node)).lvalue
@@ -63,7 +62,7 @@ def _success_irs(clause_node: "Node", clause: TryCatchClause) -> list[OperationW
     ]
 
 
-def _define_result(parameter: LocalVariable, result: Variable, index: int) -> OperationWithLValue:
+def _define_result(parameter: LocalVariable, result: Variable, index: int) -> Unpack | Assignment:
     if isinstance(result, TupleVariable) and isinstance(parameter, LocalVariableInitFromTuple):
         return Unpack(parameter, result, index)
     variable_type = parameter.type

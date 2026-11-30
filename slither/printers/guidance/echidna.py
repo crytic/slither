@@ -270,7 +270,7 @@ def _extract_constant_from_binary(
 
 def _extract_folded_binary(ir: Binary, all_cst_used: list[ConstantValue]) -> None:
     """Add the folded value of a binary operation with a constant operand"""
-    if ir.lvalue is None or ir.expression is None:
+    if ir.expression is None:
         return
     type_ = ir.lvalue.type
     if not isinstance(type_, Type):

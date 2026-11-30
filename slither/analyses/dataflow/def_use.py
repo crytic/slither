@@ -19,26 +19,12 @@ from typing import TYPE_CHECKING
 
 from slither.core.variables.variable import Variable
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
-from slither.slithir.variables import (
-    LocalIRVariable,
-    ReferenceVariable,
-    ReferenceVariableSSA,
-    StateIRVariable,
-    TemporaryVariableSSA,
-    TupleVariableSSA,
-)
+from slither.slithir.variables import Constant, ReferenceVariable
 
 if TYPE_CHECKING:
     from slither.core.declarations import Function
 
 _KEY_DEF_USE = "DEF_USE_INDEX"
-_SSA_VERSIONS = (
-    LocalIRVariable,
-    StateIRVariable,
-    TemporaryVariableSSA,
-    ReferenceVariableSSA,
-    TupleVariableSSA,
-)
 
 
 @dataclass
@@ -68,7 +54,7 @@ def _build(function: "Function") -> DefUse:
     for node in function.nodes:
         for step in ssa_sequence(node):
             for value in dict.fromkeys(step.read):
-                if isinstance(value, Variable):
+                if isinstance(value, Variable) and not isinstance(value, Constant):
                     index.uses.setdefault(value, []).append(step)
             lvalue = getattr(step, "lvalue", None)
             if not isinstance(lvalue, Variable):
@@ -83,10 +69,9 @@ def _build(function: "Function") -> DefUse:
                     f"{lvalue} is defined twice in {function.canonical_name}: by "
                     f"'{previous}' and by '{step}'; the SSA form is not well formed"
                 )
-            if isinstance(lvalue, _SSA_VERSIONS):
-                base = lvalue.non_ssa_version
-                if isinstance(base, Variable):
-                    index.versions.setdefault(base, []).append(lvalue)
+            base = lvalue.non_ssa_version
+            if base is not lvalue:
+                index.versions.setdefault(base, []).append(lvalue)
     return index
 
 
@@ -110,7 +95,7 @@ def definitions(function: "Function", variable: Variable) -> list[SSAStep]:
     """The operations and results of function writing a version of variable: its SSA
     definition for an SSA value; for a non-SSA variable, the writes of every version, without
     the block parameters (which merge versions or receive them at entry)."""
-    if isinstance(variable, _SSA_VERSIONS):
+    if variable.non_ssa_version is not variable:
         found = definition(function, variable)
         return [] if found is None else [found]
     index = _index(function)

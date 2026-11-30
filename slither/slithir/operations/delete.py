@@ -1,9 +1,10 @@
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 
 
-class Delete(OperationWithLValue):
+class Delete(OperationWithLValue[Variable]):
     """
     Delete has a lvalue, as it has for effect to change the value
     of its operand

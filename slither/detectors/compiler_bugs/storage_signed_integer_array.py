@@ -12,9 +12,8 @@ from slither.detectors.abstract_detector import (
 from slither.core.cfg.node import NodeType, Node
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.elementary_type import Int, ElementaryType
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import Operation, OperationWithLValue
+from slither.slithir.operations import Operation
 from slither.slithir.operations.assignment import Assignment
 from slither.slithir.operations.init_array import InitArray
 from slither.utils.output import Output
@@ -70,13 +69,9 @@ contract A {
         """
         # Storage allocation
         # Base type is signed integer
-        if not isinstance(ir, OperationWithLValue):
-            return False
-
         lvalue = ir.lvalue
         if not (
-            isinstance(lvalue, StateVariable)
-            or (isinstance(lvalue, LocalVariable) and lvalue.is_storage)
+            isinstance(lvalue, StateVariable) or (lvalue is not None and lvalue.is_storage_pointer)
         ):
             return False
         lvalue_type = lvalue.type
@@ -109,7 +104,7 @@ contract A {
                             results.add((function, node))
                         # Assignment expression with lvalue being a storage-allocated signed integer array and
                         # rvalue being a signed integer array of different base type than lvalue
-                        if isinstance(ir, Assignment) and ir.lvalue is not None:
+                        if isinstance(ir, Assignment):
                             lvalue_type = ir.lvalue.type
                             rvalue_type = ir.rvalue.type
                             if (

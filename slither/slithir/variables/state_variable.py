@@ -25,10 +25,7 @@ class StateIRVariable(StateVariable, SlithIRVariable):
         self._index = 0
 
         # keep un-ssa version
-        if isinstance(state_variable, StateIRVariable):
-            self._non_ssa_version = state_variable.non_ssa_version
-        else:
-            self._non_ssa_version = state_variable
+        self._non_ssa_version = state_variable.non_ssa_version
 
     @property
     def index(self) -> int:

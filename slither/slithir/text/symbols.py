@@ -14,6 +14,8 @@ from slither.core.solidity_types import (
     MappingType,
     TypeAlias,
     TypeInformation,
+    ContractType,
+    EnumType,
     UserDefinedType,
 )
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
@@ -120,7 +122,7 @@ class SymbolTable:
         inner = self.solidity_type(syntax.inner)
         if isinstance(inner, ElementaryType):
             return TypeInformation(inner)
-        if isinstance(inner, UserDefinedType) and isinstance(inner.type, (Contract, Enum)):
+        if isinstance(inner, (ContractType, EnumType)):
             return TypeInformation(inner.type)
         raise IRTextBuildError(f"type() of {format_type(inner)} is not supported")
 

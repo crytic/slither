@@ -5,6 +5,8 @@ from slither.core.solidity_types import (
     ArrayType,
     MappingType,
     ElementaryType,
+    ContractType,
+    StructureType,
     UserDefinedType,
     TypeAlias,
 )
@@ -49,14 +51,13 @@ def _enum_signature_type(enum: "Enum") -> ElementaryType:
 
 def _signature_string(t: Type, ancestors: frozenset[Type]) -> str:
     """The signature of t, nested in the structures ancestors"""
-    from slither.core.declarations import Structure
 
     if isinstance(t, ArrayType):
         element = _signature_string(t.type, ancestors)
         if t.length is None:
             return element + "[]"
         return element + f"[{t.length_value}]"
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Structure):
+    if isinstance(t, StructureType):
         if t in ancestors:
             # A recursive structure, which cannot be a parameter of a public function
             return str(t)
@@ -143,8 +144,6 @@ def export_nested_types_from_variable(variable: Variable) -> list[Type]:
 
 
 def _export_return_type_from_variable(underlying_type: Type, all_types: bool) -> list[Type]:
-    from slither.core.declarations import Structure
-
     if isinstance(underlying_type, MappingType):
         if not all_types:
             return []
@@ -155,7 +154,7 @@ def _export_return_type_from_variable(underlying_type: Type, all_types: bool) ->
             return []
         return export_return_type_from_variable(underlying_type.type)
 
-    if isinstance(underlying_type, UserDefinedType) and isinstance(underlying_type.type, Structure):
+    if isinstance(underlying_type, StructureType):
         ret: list[Type] = []
         for r in underlying_type.type.elems_ordered:
             ret += export_return_type_from_variable(r, all_types=False)
@@ -188,10 +187,8 @@ def is_underlying_type_address(t: "Type") -> bool:
     i.e. if the type is an address or a contract
     """
 
-    from slither.core.declarations.contract import Contract
-
     if t == ElementaryType("address"):
         return True
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Contract):
+    if isinstance(t, ContractType):
         return True
     return False

@@ -2,7 +2,6 @@
 Module detecting assignment of array length
 """
 
-from slither.core.variables import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -24,8 +23,8 @@ def _length_flow(node: Node) -> Flow | None:
     rules of the decision."""
     for ir in node.irs:
         if isinstance(ir, (Assignment, Binary)):
-            for value in ir.read:
-                if isinstance(value, Variable) and not isinstance(value, ReferenceVariable):
+            for value in ir.read_variables:
+                if not isinstance(value, ReferenceVariable):
                     flow = explain_tainted(value, node)
                     if flow is not None:
                         return flow
@@ -64,7 +63,7 @@ def detect_array_length_assignment(contract: Contract) -> set[Node]:
                     elif isinstance(ir, (Assignment, Binary)):
                         if isinstance(ir.lvalue, ReferenceVariable):
                             if ir.lvalue in array_length_refs and any(
-                                is_tainted(v, contract) for v in ir.read if isinstance(v, Variable)
+                                is_tainted(v, contract) for v in ir.read_variables
                             ):
                                 # the taint is not precise enough yet
                                 # as a result, REF_0 = REF_0 + 1

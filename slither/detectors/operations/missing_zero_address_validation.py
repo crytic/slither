@@ -20,8 +20,8 @@ from slither.analyses.dataflow.explain import Flow, FlowRules, chain, explain
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
-from slither.core.declarations import Contract, Function
-from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.declarations import Function
+from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
@@ -35,7 +35,6 @@ from slither.slithir.operations import (
     InternalCall,
     LibraryCall,
     LowLevelCall,
-    OperationWithLValue,
     Send,
     Transfer,
 )
@@ -47,7 +46,7 @@ from slither.utils.output import Output, flow_description, flow_element
 def _address_like(type_: object) -> bool:
     if isinstance(type_, ElementaryType):
         return type_.name == "address"
-    return isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract)
+    return isinstance(type_, ContractType)
 
 
 def _proven_nonzero(value: AbstractValue | None) -> bool:
@@ -156,7 +155,7 @@ def _only_called(function: Function, sources: set[object], sink: object) -> set[
     reads: dict[object, list[tuple[object, bool]]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
-            if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
+            if ir.lvalue not in sources:
                 continue
             target = ir.destination if isinstance(ir, HighLevelCall) else None
             if isinstance(ir, LibraryCall):

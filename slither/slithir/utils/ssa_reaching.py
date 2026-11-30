@@ -29,7 +29,6 @@ from slither.slithir.operations import (
     Length,
     Member,
     Operation,
-    OperationWithLValue,
     ResultKind,
     SSAResult,
 )
@@ -98,20 +97,16 @@ def solve_forward(
 
 
 def _family(variable: object) -> Family | None:
-    if isinstance(variable, StateIRVariable):
-        return ("state", id(variable.non_ssa_version), variable.canonical_name)
-    if isinstance(variable, LocalIRVariable):
-        return ("local", id(variable.non_ssa_version), variable.name or "")
     if isinstance(variable, StateVariable):
-        return ("state", id(variable), variable.canonical_name)
+        return ("state", id(variable.non_ssa_version), variable.canonical_name)
     if isinstance(variable, LocalVariable):
-        return ("local", id(variable), variable.name or "")
+        return ("local", id(variable.non_ssa_version), variable.name or "")
     return None
 
 
 def _written(ir: Operation) -> tuple[Family, bool] | None:
     """The variable an operation of the non-SSA IR writes, and whether through a reference"""
-    if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+    if isinstance(ir, (Index, Member, Length)):
         return None
     lvalue = ir.lvalue
     if is_store(ir):
@@ -174,7 +169,7 @@ class _ReachingDefinitions:
         if declared in self._function.parameters:
             # A Yul function declares its parameters: they keep the arguments
             return None
-        if any(isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs):
+        if any(ir.lvalue is declared for ir in node.irs):
             return None
         return _family(declared)
 
@@ -222,7 +217,7 @@ class _ReachingDefinitions:
         params: list[BlockParameter] = []
         for node in self._nodes:
             for owner, _, definition in self._defs[node]:
-                lvalue = getattr(owner, "lvalue", None)
+                lvalue = None if owner is None else owner.lvalue
                 if lvalue is not None:
                     self._stands_for[id(lvalue)] = frozenset({definition})
             for step in ssa_sequence(node):

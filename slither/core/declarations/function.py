@@ -1814,7 +1814,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
             if node.type != NodeType.ENTRYPOINT:
                 for step in ssa_sequence(node):
-                    lvalue = getattr(step, "lvalue", None)
+                    lvalue = step.lvalue
                     if isinstance(lvalue, ReferenceVariable):
                         lvalue = lvalue.points_to_origin
                     # In SSA, state/local lvalues are StateIRVariable/LocalIRVariable

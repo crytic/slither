@@ -6,7 +6,7 @@ Module detecting dangerous use of block.timestamp
 from slither.analyses.data_dependency.data_dependency import dependency_in_function
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
-from slither.core.declarations import Function, Contract, FunctionContract
+from slither.core.declarations import Function, Contract
 from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
     SolidityVariable,
@@ -22,7 +22,6 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Operation,
-    OperationWithLValue,
     SolidityCall,
     TypeConversion,
 )
@@ -47,7 +46,7 @@ def _definitions(function: Function) -> Definitions:
     definitions: Definitions = {}
     for node in function.nodes:
         for ir in node.irs:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None:
+            if ir.lvalue is not None:
                 definitions.setdefault(ir.lvalue, []).append(ir)
     return definitions
 

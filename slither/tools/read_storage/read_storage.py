@@ -14,12 +14,15 @@ from web3.types import BlockIdentifier
 from web3.exceptions import ExtraDataLengthError
 from web3.middleware import ExtraDataToPOAMiddleware
 
-from slither.core.declarations import Contract, Enum, Structure
+from slither.core.declarations import Contract, Structure
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
     MappingType,
     TypeAlias,
+    StructureType,
+    ContractType,
+    EnumType,
     UserDefinedType,
 )
 from slither.core.solidity_types.type import Type
@@ -283,7 +286,7 @@ class SlitherReadStorage:
             info = self.get_storage_slot(var, contract)
             if info is not None:
                 tmp[_variable_name(var)] = info
-                if isinstance(type_, UserDefinedType) and isinstance(type_.type, Structure):
+                if isinstance(type_, StructureType):
                     info.elems = self._all_struct_slots(var, type_.type, contract)
 
                 elif isinstance(type_, ArrayType):
@@ -868,36 +871,30 @@ class SlitherReadStorage:
                     # Fixed array takes ceil(total_size / 32) slots
                     array_bytes = var_type.storage_size[0]
                     slot += (array_bytes + 31) // 32
-            elif isinstance(var_type, UserDefinedType):
-                underlying = var_type.type
-                if isinstance(underlying, Structure):
-                    # Nested struct starts on new slot boundary
-                    if offset > 0:
-                        slot += 1
-                        offset = 0
-                    if struct_var == var.name:
-                        size = var_type.storage_size[0] * 8  # Convert bytes to bits
-                        type_to = str(var_type)
-                        break
-                    # Move past nested struct slots
-                    nested_bytes = var_type.storage_size[0]
-                    slot += (nested_bytes + 31) // 32
-                elif isinstance(underlying, (Enum, Contract)):
-                    # Enum or Contract - pack like elementary type
-                    elem_size_bytes, _ = var_type.storage_size
-                    size_bits = elem_size_bytes * 8
-                    if size_bits > (256 - offset):
-                        slot += 1
-                        offset = 0
-                    if struct_var == var.name:
-                        size = size_bits
-                        type_to = str(var_type)
-                        break
-                    offset += size_bits
-                else:
-                    logger.info(
-                        f"Unhandled UserDefinedType: {type(underlying)} in _find_struct_var_slot"
-                    )
+            elif isinstance(var_type, StructureType):
+                # Nested struct starts on new slot boundary
+                if offset > 0:
+                    slot += 1
+                    offset = 0
+                if struct_var == var.name:
+                    size = var_type.storage_size[0] * 8  # Convert bytes to bits
+                    type_to = str(var_type)
+                    break
+                # Move past nested struct slots
+                nested_bytes = var_type.storage_size[0]
+                slot += (nested_bytes + 31) // 32
+            elif isinstance(var_type, (EnumType, ContractType)):
+                # Enum or Contract - pack like elementary type
+                elem_size_bytes, _ = var_type.storage_size
+                size_bits = elem_size_bytes * 8
+                if size_bits > (256 - offset):
+                    slot += 1
+                    offset = 0
+                if struct_var == var.name:
+                    size = size_bits
+                    type_to = str(var_type)
+                    break
+                offset += size_bits
             elif isinstance(var_type, MappingType):
                 # Mappings in structs take 1 slot
                 if offset > 0:
@@ -980,9 +977,7 @@ class SlitherReadStorage:
 
         elif target_variable_type.is_fixed_array:
             slot_int = int.from_bytes(slot, "big") + int(key)
-            if isinstance(target_variable_type_type, UserDefinedType) and isinstance(
-                target_variable_type_type.type, Structure
-            ):  # struct[i]
+            if isinstance(target_variable_type_type, StructureType):  # struct[i]
                 type_to = target_variable_type_type.type.name
                 if struct_var is None or struct_var == "":
                     return (
@@ -1006,9 +1001,7 @@ class SlitherReadStorage:
                 type_to = target_variable_type_type.name
                 size = _size_in_bits(target_variable_type_type)
 
-        elif isinstance(target_variable_type_type, UserDefinedType) and isinstance(
-            target_variable_type_type.type, Structure
-        ):  # struct[]
+        elif isinstance(target_variable_type_type, StructureType):  # struct[]
             slot = keccak(slot)
             slot_int = int.from_bytes(slot, "big") + int(key)
             type_to = target_variable_type_type.type.name
@@ -1079,9 +1072,7 @@ class SlitherReadStorage:
         key = coerce_type(key_type, key)
         slot = keccak(encode([key_type, "uint256"], [key, decode(["uint256"], slot)[0]]))
 
-        if isinstance(target_variable_type.type_to, UserDefinedType) and isinstance(
-            target_variable_type.type_to.type, Structure
-        ):  # mapping(elem => struct)
+        if isinstance(target_variable_type.type_to, StructureType):  # mapping(elem => struct)
             assert struct_var is not None and struct_var != ""
             elems = target_variable_type.type_to.type.elems_ordered
             info_tmp, type_to, slot, size, offset = SlitherReadStorage._find_struct_var_slot(
@@ -1112,8 +1103,8 @@ class SlitherReadStorage:
             size = byte_size * 8  # bits
             offset = 0
 
-            if isinstance(target_variable_type_type_to_type_to, UserDefinedType) and isinstance(
-                target_variable_type_type_to_type_to.type, Structure
+            if isinstance(
+                target_variable_type_type_to_type_to, StructureType
             ):  # mapping(elem => mapping(elem => struct))
                 assert struct_var is not None and struct_var != ""
                 elems = target_variable_type_type_to_type_to.type.elems_ordered
@@ -1199,9 +1190,7 @@ class SlitherReadStorage:
         """Retrieves all members of an array."""
         array_length = self._get_array_length(type_, slot)
         target_variable_type = type_.type
-        if isinstance(target_variable_type, UserDefinedType) and isinstance(
-            target_variable_type.type, Structure
-        ):
+        if isinstance(target_variable_type, StructureType):
             nested_elems: NestedElem = {}
             for i in range(min(array_length, self.max_depth)):
                 nested_elems[str(i)] = self._all_struct_slots(

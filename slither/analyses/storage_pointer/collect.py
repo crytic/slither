@@ -45,7 +45,6 @@ from slither.slithir.operations import (
     Length,
     Member,
     Operation,
-    OperationWithLValue,
     Return,
     Unpack,
 )
@@ -125,12 +124,11 @@ class EffectCollector:
             index = parameters.get(version.non_ssa_version)
             if index is not None and not version.is_storage:
                 dependencies[version] = frozenset({index})
-        definitions: list[OperationWithLValue | BlockParameter | SSAResult] = [
+        definitions: list[Operation | BlockParameter | SSAResult] = [
             ir
             for node in self._function.nodes
             for ir in ssa_sequence(node)
-            if isinstance(ir, (BlockParameter, SSAResult))
-            or (isinstance(ir, OperationWithLValue) and ir.lvalue is not None)
+            if isinstance(ir, (BlockParameter, SSAResult)) or ir.lvalue is not None
         ]
         changed = True
         while changed:
@@ -141,7 +139,7 @@ class EffectCollector:
 
     def _propagate_dependencies(
         self,
-        ir: OperationWithLValue | BlockParameter | SSAResult,
+        ir: Operation | BlockParameter | SSAResult,
         dependencies: dict[object, frozenset[int]],
     ) -> bool:
         lvalue = ir.lvalue
@@ -178,7 +176,7 @@ class EffectCollector:
     # region Accesses
 
     def _collect_write(self, info: FunctionPointsTo, node: Node, ir: Operation) -> None:
-        if not isinstance(ir, OperationWithLValue) or isinstance(ir, _DEFINITIONS):
+        if isinstance(ir, _DEFINITIONS):
             return
         lvalue = ir.lvalue
         if isinstance(ir, Delete):

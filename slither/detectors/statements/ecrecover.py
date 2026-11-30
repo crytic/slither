@@ -73,7 +73,7 @@ class _Recovered:
         found: set[Variable] = set()
         for node in function.nodes:
             for ir in node.irs_ssa:
-                if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+                if ir.lvalue is None:
                     continue
                 if _is_ecrecover(ir) or self._wrapper_call(ir):
                     found.add(ir.lvalue)
@@ -174,7 +174,7 @@ def unchecked_uses(driver: ValueDriver, recovered: _Recovered, function: Functio
     nodes: list[Node] = []
     for node in function.nodes:
         for ir in node.irs_ssa:
-            used = [v for v in ir.read if isinstance(v, Variable) and v in sources]
+            used = [v for v in ir.read_variables if v in sources]
             if any(_unchecked_use(driver, node, ir, var) for var in used):
                 nodes.append(node)
                 break
@@ -322,9 +322,7 @@ def _state_writes(node: Node) -> list[tuple[Operation, StateIRVariable, list[obj
     writes: dict[object, Operation] = {
         ir.lvalue: ir
         for ir in node.irs_ssa
-        if isinstance(ir, OperationWithLValue)
-        and not isinstance(ir, (Index, Member))
-        and isinstance(ir.lvalue, ReferenceVariable)
+        if not isinstance(ir, (Index, Member)) and isinstance(ir.lvalue, ReferenceVariable)
     }
     paths: dict[object, tuple[Operation, list[object]]] = {
         lvalue: (ir, []) for lvalue, ir in writes.items()

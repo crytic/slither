@@ -44,6 +44,16 @@ class Variable(SourceMapping):
         return isinstance(self.type, ElementaryType)
 
     @property
+    def non_ssa_version(self) -> "Variable":
+        """The variable an SSA version is a version of: the variable itself outside SSA"""
+        return self
+
+    @property
+    def is_storage_pointer(self) -> bool:
+        """A local variable or parameter located in storage, in SSA or not"""
+        return False
+
+    @property
     def expression(self) -> Optional["Expression"]:
         """
         Expression: Expression of the node (if initialized)

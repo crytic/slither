@@ -1,6 +1,5 @@
 """Helpers that classify Slither types the way the EVM lays them out."""
 
-from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
 from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.structure import Structure
@@ -10,7 +9,12 @@ from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAlias
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import (
+    UserDefinedType,
+    ContractType,
+    EnumType,
+    StructureType,
+)
 from slither.core.variables.variable import Variable
 from slither.slithir.interpreter.errors import Unsupported
 
@@ -79,7 +83,7 @@ def int_info(t: Type) -> tuple[int, bool] | None:
         if name.startswith("int"):
             return int(name[3:] or "256"), True
         return (168, True) if name == DECIMAL else None
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Enum):
+    if isinstance(t, EnumType):
         return (256, False) if is_flag(t) else (8, False)
     return None
 
@@ -98,7 +102,7 @@ def is_address(t: Type) -> bool:
     t = unalias(t)
     if isinstance(t, ElementaryType):
         return t.name in ("address", "address payable")
-    return isinstance(t, UserDefinedType) and isinstance(t.type, Contract)
+    return isinstance(t, ContractType)
 
 
 def is_bool(t: Type) -> bool:
@@ -118,14 +122,14 @@ def is_string(t: Type) -> bool:
 
 
 def struct_of(t: Type) -> Structure | None:
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Structure):
+    if isinstance(t, StructureType):
         return t.type
     return None
 
 
 def enum_of(t: Type) -> Enum | None:
     t = unalias(t)
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Enum):
+    if isinstance(t, EnumType):
         return t.type
     return None
 
@@ -135,8 +139,8 @@ def is_value_type(t: Type) -> bool:
     t = unalias(t)
     if isinstance(t, ElementaryType):
         return t.name not in ("bytes", "string")
-    if isinstance(t, UserDefinedType):
-        return not isinstance(t.type, Structure)
+    if isinstance(t, (ContractType, EnumType)):
+        return True
     return isinstance(t, FunctionType)
 
 

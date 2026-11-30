@@ -871,14 +871,13 @@ class Interpreter:
     # Variables ---------------------------------------------------------------------------
 
     def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
-        if isinstance(var, StateIRVariable):
-            var = var.non_ssa_version
+        var = var.non_ssa_version
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
         return StorageRef(type_of(var), slot, offset, var.is_transient)
 
     def initial_local(self, var: Variable) -> Value:
         t = type_of(var)
-        if isinstance(var, LocalVariable) and var.is_storage and not is_value_type(t):
+        if var.is_storage_pointer and not is_value_type(t):
             return StorageRef(t, 0, 0)
         return default_value(t)
 
@@ -887,7 +886,7 @@ class Interpreter:
         t = var.type
         if not isinstance(t, Type) or is_value_type(t):
             return coerce(value, t if isinstance(t, Type) else None)
-        if isinstance(var, LocalVariable) and var.is_storage:
+        if var.is_storage_pointer:
             if not isinstance(value, StorageRef):
                 raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
             return value

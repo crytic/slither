@@ -38,7 +38,6 @@ from slither.slithir.operations import (
     NewContract,
     NewElementaryType,
     NewStructure,
-    OperationWithLValue,
     Return,
     Send,
     SolidityCall,
@@ -76,8 +75,9 @@ def transform_slithir_vars_to_ssa(function: Function) -> None:
     variables = []
     for node in function.nodes:
         for ir in node.irs_ssa:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue not in variables:
-                variables += [ir.lvalue]
+            lvalue = ir.lvalue
+            if lvalue is not None and lvalue not in variables:
+                variables += [lvalue]
 
     for kind in (TemporaryVariable, ReferenceVariable, TupleVariable):
         for idx, variable in enumerate(v for v in variables if isinstance(v, kind)):
@@ -143,7 +143,7 @@ def local_key(variable: LocalVariable) -> tuple[LocalVariable, str]:
     The name tells apart the placeholder of a storage parameter (STORAGE_x) from the parameter.
     Shadowing variables with the same name are distinct variables.
     """
-    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    base = variable.non_ssa_version
     return (base, variable.name or "")
 
 
@@ -242,7 +242,7 @@ def _copy_binary(ir: Binary, instances: SSAInstances) -> Operation:
     # The result keeps the type of the original, which the operands alone do not give (a word
     # in Yul)
     original = ir.lvalue
-    if original is not None and lvalue is not None:
+    if lvalue is not None:
         lvalue.set_type(original.type)
     return copy
 

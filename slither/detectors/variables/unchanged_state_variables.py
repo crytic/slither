@@ -6,11 +6,11 @@ from packaging import version
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import ContractType
 from slither.core.variables.variable import Variable
 
 from slither.visitors.expression.export_values import ExportValues
-from slither.core.declarations import Contract, Function
+from slither.core.declarations import Function
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.variables.state_variable import StateVariable
 from slither.core.expressions import CallExpression, NewContract
@@ -20,7 +20,7 @@ def _is_valid_type(v: StateVariable) -> bool:
     t = v.type
     if isinstance(t, ElementaryType):
         return True
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Contract):
+    if isinstance(t, ContractType):
         return True
     return False
 
