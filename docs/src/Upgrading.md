@@ -157,6 +157,9 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
   `Contract`, `Structure` or `Enum`, so `isinstance(t, ContractType)` does what
   `isinstance(t, UserDefinedType) and isinstance(t.type, Contract)` did. `UserDefinedType`
   checks, equality and hashing are unchanged.
+- `Operation.read_variables` (what `read` reads, without constants, Solidity variables,
+  contracts, functions and types), `Variable.non_ssa_version` (the variable itself outside SSA)
+  and `Variable.is_storage_pointer` (a local variable or parameter in storage, in SSA or not).
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
 
 ## Development

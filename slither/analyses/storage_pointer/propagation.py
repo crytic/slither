@@ -248,7 +248,7 @@ class PointsToSolver:
         if known is not None:
             return known
         if isinstance(variable, StateVariable):
-            base = variable.non_ssa_version if isinstance(variable, StateIRVariable) else variable
+            base = variable.non_ssa_version
             if base.is_constant or base.is_immutable:
                 return EMPTY
             return frozenset({state_path(base)})
@@ -598,7 +598,7 @@ class PointsToSolver:
             return self.paths(rvalue)
         # A value type: inline assembly assigned the pointer's slot
         if isinstance(rvalue, StateVariable):
-            base = rvalue.non_ssa_version if isinstance(rvalue, StateIRVariable) else rvalue
+            base = rvalue.non_ssa_version
             value = folded_constant(base)
             if value is not None:
                 return self.slot_paths(value)

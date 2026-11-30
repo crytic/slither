@@ -97,14 +97,10 @@ def solve_forward(
 
 
 def _family(variable: object) -> Family | None:
-    if isinstance(variable, StateIRVariable):
-        return ("state", id(variable.non_ssa_version), variable.canonical_name)
-    if isinstance(variable, LocalIRVariable):
-        return ("local", id(variable.non_ssa_version), variable.name or "")
     if isinstance(variable, StateVariable):
-        return ("state", id(variable), variable.canonical_name)
+        return ("state", id(variable.non_ssa_version), variable.canonical_name)
     if isinstance(variable, LocalVariable):
-        return ("local", id(variable), variable.name or "")
+        return ("local", id(variable.non_ssa_version), variable.name or "")
     return None
 
 

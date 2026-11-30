@@ -66,9 +66,8 @@ If the low level is used to prevent blocking operations, consider logging failed
                         values_returned.append(ir.lvalue)
                         nodes_origin[ir.lvalue] = ir
 
-                for read in ir.read:
-                    # Only variables can be in values_returned
-                    if isinstance(read, Variable) and read in values_returned:
+                for read in ir.read_variables:
+                    if read in values_returned:
                         values_returned.remove(read)
 
         return [nodes_origin[value].node for value in values_returned]

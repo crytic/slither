@@ -780,9 +780,7 @@ def _root_state(ref: ReferenceVariable) -> StateVariable | None:
     while isinstance(current, ReferenceVariable) and id(current) not in seen:
         seen.add(id(current))
         current = current.points_to
-    if isinstance(current, StateIRVariable):
-        return current.non_ssa_version
-    return current if isinstance(current, StateVariable) else None
+    return current.non_ssa_version if isinstance(current, StateVariable) else None
 
 
 def _ssa_depends(ssa: Variable, label: Source, context: Function | Contract) -> bool:

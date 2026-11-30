@@ -143,7 +143,7 @@ def local_key(variable: LocalVariable) -> tuple[LocalVariable, str]:
     The name tells apart the placeholder of a storage parameter (STORAGE_x) from the parameter.
     Shadowing variables with the same name are distinct variables.
     """
-    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    base = variable.non_ssa_version
     return (base, variable.name or "")
 
 

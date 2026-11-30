@@ -5,12 +5,13 @@ from typing import Any, TYPE_CHECKING, TypeVar
 from slither.core.context.context import Context
 from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.variables.variable import Variable
+from slither.slithir.variables.constant import Constant
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.node import Node
     from slither.slithir.operations.ssa_result import SSAResult
-    from slither.core.variables.variable import Variable
     from slither.slithir.variables.state_variable import StateIRVariable
 
 _T = TypeVar("_T")
@@ -78,7 +79,13 @@ class Operation(Context, AbstractOperation):
         return self.node.compilation_unit
 
     @property
-    def lvalue(self) -> "Variable | None":
+    def read_variables(self) -> list[Variable]:
+        """The variables read: read without the constants, the Solidity variables (msg.sender,
+        ...) and the contracts, functions and types an operation can name"""
+        return [v for v in self.read if isinstance(v, Variable) and not isinstance(v, Constant)]
+
+    @property
+    def lvalue(self) -> Variable | None:
         """The variable the operation writes: None unless it is an OperationWithLValue, whose
         lvalue type says whether it can be None"""
         return None

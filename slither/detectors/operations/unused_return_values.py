@@ -105,8 +105,8 @@ contract MyConc{
                     _record_returned(ir, values_returned, nodes_origin)
                 # Destructuring a returned tuple uses it: an element left out of the
                 # pattern, as in `(a, ) = f()`, is an explicit discard
-                for read in ir.read:
-                    if isinstance(read, Variable) and read in values_returned:
+                for read in ir.read_variables:
+                    if read in values_returned:
                         values_returned.remove(read)
         return [_reported_node(nodes_origin[value].node) for value in values_returned]
 

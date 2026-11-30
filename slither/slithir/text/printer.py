@@ -343,7 +343,7 @@ FOREIGN_SEPARATOR = "::"
 
 
 def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
-    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    base = variable.non_ssa_version
     names = _LOCAL_NAMES.get()
     text = None if names is None else names.get(base)
     if text is not None and variable.name != base.name:

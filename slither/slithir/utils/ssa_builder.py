@@ -140,7 +140,7 @@ def dedup(nodes: Iterable[Node]) -> list[Node]:
 
 def storage_key(variable: LocalVariable) -> LocalKey:
     """Family of the placeholder for the storage a storage parameter/return points to"""
-    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    base = variable.non_ssa_version
     return (base, f"STORAGE_{base.name}")
 
 
@@ -174,8 +174,7 @@ def deletes_through_pointer(ir: Operation) -> bool:
     """
     if not isinstance(ir, Delete):
         return False
-    lvalue = ir.lvalue
-    return isinstance(lvalue, LocalVariable) and lvalue.is_storage
+    return ir.lvalue.is_storage_pointer
 
 
 # Assembly builtins that may change storage without naming a state variable: raw writes, and
@@ -933,7 +932,7 @@ class SSABuilder:
         # The store reads the variable it writes through (root.children[0] = root) after the
         # weak update, which copies the value
         _replace_reads(store, previous, version)
-        if isinstance(origin, LocalIRVariable) and origin.is_storage:
+        if origin.is_storage_pointer:
             self._add_alias_results(node, position, store, version, locals_, states)
 
     def _add_alias_results(

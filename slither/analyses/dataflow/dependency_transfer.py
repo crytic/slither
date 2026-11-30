@@ -449,11 +449,11 @@ class FunctionDependency:
         """A slot operand: a constant (also folded from constant state variables), a state
         variable (`x.slot`, the slot of x), or a slot computed by keccak256 (a mapping or
         array element, an ERC-7201 namespace)."""
-        if isinstance(slot, StateIRVariable):
+        if isinstance(slot, StateVariable):
             slot = slot.non_ssa_version
-        if isinstance(slot, StateVariable) and not slot.is_constant:
-            number = self._slot_of(slot)
-            return TOP if number is None else Const(number)
+            if not slot.is_constant:
+                number = self._slot_of(slot)
+                return TOP if number is None else Const(number)
         number = constant_slot(slot, self.function)
         if number is not None:
             return Const(number)
@@ -511,7 +511,7 @@ class FunctionDependency:
         """Bind `lvalue` to `deps`, storing through it if it is a reference."""
         if isinstance(lvalue, ReferenceVariable):
             self._store(lvalue, deps, work)
-        elif isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
+        elif lvalue.is_storage_pointer:
             return
         else:
             work.variables[lvalue] = deps

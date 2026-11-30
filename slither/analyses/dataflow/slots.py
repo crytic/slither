@@ -32,7 +32,7 @@ from slither.slithir.operations import (
     Unary,
     UnaryType,
 )
-from slither.slithir.variables import Constant, StateIRVariable
+from slither.slithir.variables import Constant
 
 _HASHES = ("keccak256(", "sha3(")
 # Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element),
@@ -216,10 +216,8 @@ def _constant(value: object, function: Function, depth: int) -> int | None:
     if isinstance(value, Constant):
         number = value.value
         return number & _WORD if isinstance(number, int) and not isinstance(number, bool) else None
-    if isinstance(value, StateIRVariable):
-        value = value.non_ssa_version
     if isinstance(value, StateVariable):
-        folded = folded_constant(value)
+        folded = folded_constant(value.non_ssa_version)
         return None if folded is None else folded & _WORD
     definitions = _definitions(function).get(value, [])
     if len(definitions) != 1:

@@ -12,7 +12,6 @@ from slither.detectors.abstract_detector import (
 from slither.core.cfg.node import NodeType, Node
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.elementary_type import Int, ElementaryType
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import Operation
 from slither.slithir.operations.assignment import Assignment
@@ -72,8 +71,7 @@ contract A {
         # Base type is signed integer
         lvalue = ir.lvalue
         if not (
-            isinstance(lvalue, StateVariable)
-            or (isinstance(lvalue, LocalVariable) and lvalue.is_storage)
+            isinstance(lvalue, StateVariable) or (lvalue is not None and lvalue.is_storage_pointer)
         ):
             return False
         lvalue_type = lvalue.type

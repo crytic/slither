@@ -44,6 +44,14 @@ class LocalVariable(Variable):
         return isinstance(self.type, ElementaryType) and not self.is_storage
 
     @property
+    def non_ssa_version(self) -> "LocalVariable":
+        return self
+
+    @property
+    def is_storage_pointer(self) -> bool:
+        return self.is_storage
+
+    @property
     def is_storage(self) -> bool:
         """
             Return true if the variable is located in storage

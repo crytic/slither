@@ -174,7 +174,7 @@ def unchecked_uses(driver: ValueDriver, recovered: _Recovered, function: Functio
     nodes: list[Node] = []
     for node in function.nodes:
         for ir in node.irs_ssa:
-            used = [v for v in ir.read if isinstance(v, Variable) and v in sources]
+            used = [v for v in ir.read_variables if v in sources]
             if any(_unchecked_use(driver, node, ir, var) for var in used):
                 nodes.append(node)
                 break
