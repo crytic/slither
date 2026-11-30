@@ -22,10 +22,14 @@ class SolidityCall(Call, OperationWithLValue):
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
+        # The options of Vyper's contract creation builtins (raw_create, create_copy_of...)
+        self.call_value: CallArgumentValue | None = None
+        self.call_salt: CallArgumentValue | None = None
 
     @property
     def read(self) -> list[CallArgumentValue]:
-        return self._unroll(self.arguments)
+        options = [o for o in (self.call_value, self.call_salt) if o is not None]
+        return self._unroll(self.arguments) + options
 
     @property
     def function(self) -> SolidityFunction:
@@ -57,4 +61,9 @@ class SolidityCall(Call, OperationWithLValue):
                 lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
             else:
                 lvalue = f"{self.lvalue}({self.lvalue.type}) = "
-        return lvalue + f"SOLIDITY_CALL {self.function.full_name}({args})"
+        options = ""
+        if self.call_value is not None:
+            options += f" value:{self.call_value}"
+        if self.call_salt is not None:
+            options += f" salt:{self.call_salt}"
+        return lvalue + f"SOLIDITY_CALL {self.function.full_name}({args}){options}"

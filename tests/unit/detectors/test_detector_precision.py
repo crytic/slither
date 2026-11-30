@@ -681,3 +681,24 @@ def test_timestamp_judges_compared_values(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(TIMESTAMP_FIELDS, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
     assert sorted(d.split("(")[0] for d in descriptions) == ["T.expired", "T.stale"]
+
+
+CREATE_WITH_VALUE = """
+# pragma version ^0.4.0
+@external
+@payable
+def deploy(code: Bytes[1024], salt: bytes32) -> address:
+    return raw_create(code, value=msg.value, salt=salt)
+
+@external
+@payable
+def copy(target: address) -> address:
+    return create_copy_of(target, value=msg.value)
+"""
+
+
+def test_locked_ether_sees_value_of_vyper_creations(slither_from_vyper_source) -> None:
+    """The value= of raw_create and create_copy_of sends ether (the frontend dropped it, like
+    snekmate's create mocks show)."""
+    with slither_from_vyper_source(CREATE_WITH_VALUE) as slither:
+        assert _descriptions(slither, LockedEther) == []

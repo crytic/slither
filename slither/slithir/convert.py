@@ -1480,6 +1480,8 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
     if isinstance(called, SolidityFunction):
         s = SolidityCall(called, ins.nbr_arguments, lvalue, ins.type_call)
         s.set_expression(ins.expression)
+        s.call_value = ins.call_value
+        s.call_salt = ins.call_salt
         return s
 
     if isinstance(called, CustomError):

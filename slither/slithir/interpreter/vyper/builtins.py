@@ -167,7 +167,72 @@ def _bound(use_max: bool) -> Builtin:
     return builtin
 
 
+def _option(interp: "Interpreter", frame: Frame, option: object) -> Value | None:
+    return None if option is None else interp.read(frame, option)
+
+
+def _salt(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> bytes | None:
+    salt = _option(interp, frame, ir.call_salt)
+    if salt is None:
+        return None
+    if isinstance(salt, int) and not isinstance(salt, bool):
+        return salt.to_bytes(32, "big")
+    return bytes_of(salt)
+
+
+def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """raw_create(initcode, *args, value=, salt=): the constructor arguments are ABI encoded
+    after the creation code (revert_on_failure=False is not modelled: the frontend drops it)."""
+    from slither.slithir.interpreter.abi import abi_decode, abi_encode
+    from slither.slithir.interpreter.machine import Message
+    from slither.slithir.interpreter.operations import static_type
+
+    types = [static_type(var, v) for var, v in zip(ir.arguments[1:], args[1:], strict=True)]
+    init_code = bytes_of(args[0]) + abi_encode(args[1:], types)
+    contract, encoded = interp.contract_of_init_code(init_code)
+    own = contract.constructor
+    params = [p.type for p in own.parameters if isinstance(p.type, Type)] if own else []
+    value = _option(interp, frame, ir.call_value) or 0
+    creator = frame.instance.address
+    address = interp.new_address(creator, _salt(interp, frame, ir), init_code)
+    message = Message(creator, _int(value), b"", frame.message.origin)
+    success, output = interp.create(contract, abi_decode(encoded, params), message, address)
+    if not success:
+        raise Revert(output, "raw_create failed")
+    return address
+
+
+def _create_copy_of(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> Value:
+    """create_copy_of(target, value=): a new account with the code of target (its immutables
+    included), whose constructor does not run."""
+    from slither.slithir.interpreter.machine import ContractInstance
+    from slither.slithir.interpreter.vyper.storage import VyperStorage
+
+    if ir.call_salt is not None:
+        raise Unsupported("create_copy_of with a salt (its init code is Vyper's own)")
+    source = interp.world.code_at(_int(args[0]))
+    if source is None:
+        raise Revert(b"", "create_copy_of an account without code")
+    creator = frame.instance.address
+    address = interp.new_address(creator, None, b"")
+    value = _int(_option(interp, frame, ir.call_value) or 0)
+    if interp.world.code_at(address) is not None or not interp.world.transfer(
+        creator, address, value
+    ):
+        raise Revert(b"", "create_copy_of failed")
+    copy = ContractInstance(source.contract, address, VyperStorage(), dict(source.immutables))
+    interp.world.instances[address] = copy
+    interp.world.nonces[address] = 1
+    interp.world.created.add(address)
+    interp.returned(b"")
+    return address
+
+
 VYPER_BUILTINS: dict[str, Builtin] = {
+    "raw_create()": _raw_create,
+    "create_copy_of()": _create_copy_of,
     "raw_log()": _raw_log,
     "max_value()": _bound(True),
     "min_value()": _bound(False),

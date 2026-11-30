@@ -42,6 +42,9 @@ def _can_send_ether(ir: Operation) -> bool:
             return True
     if isinstance(ir, LowLevelCall) and ir.function_name in ["delegatecall", "callcode"]:
         return True
+    if isinstance(ir, SolidityCall) and ir.call_value is not None:
+        # The value of a contract Vyper creates (raw_create(..., value=v))
+        return not isinstance(ir.call_value, Constant) or ir.call_value.value != 0
     if isinstance(ir, SolidityCall) and ir.function in _ETHER_SENDING_SOLIDITY_FUNCTIONS:
         return not isinstance(ir.arguments[2], Constant) or ir.arguments[2].value != 0
     return False
