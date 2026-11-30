@@ -30,9 +30,10 @@ through a storage reference reaches) in the SSA form:
 - `is_tainted` and `is_tainted_ssa` hold, in the same contexts, when a label is a parameter of a
   public or external function or a generic taint source (msg.sender, msg.value, ...).
 
-A parameter's label is checked while its call runs (in the call and its callees) and once
-stored: after the call returns, the value it labels is the caller's argument, whose own labels
-the value also carries.
+The label of a parameter bound to a caller's argument (an internal call, Yul functions
+included) is checked while its call runs, in the call and its callees: after the call returns,
+the value it labels is the caller's argument, whose own labels the value also carries. The
+parameters of entry points stay sources across transactions.
 
 Out of scope (labels are dropped, so the oracle under-approximates the flows that happened):
 implicit flows through branch conditions, which data dependency does not model (counted as the
@@ -61,7 +62,12 @@ from slither.analyses.data_dependency.data_dependency import (
     is_tainted_ssa,
 )
 from slither.core.cfg.node import Node
-from slither.core.declarations import Contract, Function, SolidityVariable
+from slither.core.declarations import (
+    Contract,
+    Function,
+    SolidityVariable,
+    SolidityVariableComposed,
+)
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -71,7 +77,9 @@ from slither.slithir.interpreter.difffuzz.oracle import OracleReport, Violation
 from slither.slithir.interpreter.errors import InterpreterError
 from slither.slithir.interpreter.frame import Frame, MemoryLocation, StorageLocation
 from slither.slithir.interpreter.interpreter import Interpreter
-from slither.slithir.interpreter.machine import ContractInstance, Message
+from slither.slithir.interpreter.machine import ContractInstance, Message, TxResult
+from slither.slithir.interpreter.memory import Memory
+from slither.slithir.interpreter.yul import memory_of, read_word
 from slither.slithir.interpreter.ssa import version_key
 from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.types import is_value_type
@@ -125,6 +133,8 @@ class Flow:
     activation: int
     # The value went through storage: a flow of the contract, not of one function's run
     stored: bool = False
+    # A parameter bound to an argument of a caller of the same transaction
+    argument: bool = False
 
 
 Labels = frozenset[Flow]
@@ -132,6 +142,32 @@ EMPTY: Labels = frozenset()
 # Tuples carry the labels of each element
 Shadow = Labels | tuple[Labels, ...]
 UNION_OPERATIONS = (Assignment, Binary, Unary, TypeConversion, SolidityCall)
+# The Solidity variable each environment builtin of assembly reads
+YUL_ENVIRONMENT: dict[str, SolidityVariable] = {
+    "caller()": SolidityVariableComposed("msg.sender"),
+    "callvalue()": SolidityVariableComposed("msg.value"),
+    "calldataload(uint256)": SolidityVariableComposed("msg.data"),
+    "calldatasize()": SolidityVariableComposed("msg.data"),
+    "origin()": SolidityVariableComposed("tx.origin"),
+    "gasprice()": SolidityVariableComposed("tx.gasprice"),
+    "timestamp()": SolidityVariableComposed("block.timestamp"),
+    "number()": SolidityVariableComposed("block.number"),
+    "coinbase()": SolidityVariableComposed("block.coinbase"),
+    "chainid()": SolidityVariableComposed("block.chainid"),
+    "address()": SolidityVariable("this"),
+}
+MEMORY_WRITES = {
+    "mstore(uint256,uint256)",
+    "mstore8(uint256,uint256)",
+    "mcopy(uint256,uint256,uint256)",
+    "calldatacopy(uint256,uint256,uint256)",
+    "codecopy(uint256,uint256,uint256)",
+    "extcodecopy(uint256,uint256,uint256,uint256)",
+    "returndatacopy(uint256,uint256,uint256)",
+    "call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+    "staticcall(uint256,uint256,uint256,uint256,uint256,uint256)",
+    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)",
+}
 EXTERNAL_CALLS = (HighLevelCall, LowLevelCall, NewContract, Send, Transfer)
 INTERNAL_CALLS = (InternalCall, LibraryCall, InternalDynamicCall)
 
@@ -146,17 +182,27 @@ def _scalar(value: Value) -> bool:
     return isinstance(value, (int, bool, bytes))
 
 
-class ShadowStorage(Storage):
-    """Storage keeping the labels of each scalar written, by slot and offset.
+# The labels of a storage word or scalar: labels, the word they describe and the transaction
+Entry = tuple[Labels, int, int]
+# The whole word, written by assembly (sstore, tstore or `x.slot := w`)
+WORD = -1
 
-    A word written otherwise (bytes, lengths, deletes) loses the labels of its scalars, and so
-    does the whole storage when the world is rolled back (a revert), so labels never outlive
-    the value they describe.
+
+class ShadowStorage(Storage):
+    """Storage keeping the labels of each scalar written, by slot and offset, and of each word
+    assembly stores.
+
+    An entry describes the word it was recorded with (and, in transient storage, its
+    transaction): once the word changes (another write, a revert, the end of a transaction),
+    its labels no longer apply, so labels never outlive the value they describe.
     """
 
-    labels: dict[tuple[bool, int], dict[int, Labels]]
-    # The labels of the scalar being written (set by the oracle around each operation)
+    labels: dict[tuple[bool, int], dict[int, Entry]]
+    # The labels of what is being written (set by the oracle around each operation)
     writing: Labels
+    # The transaction running, for transient storage
+    epoch: int
+    _typed_write: bool
 
     @property  # type: ignore[override]
     def words(self) -> dict[int, int]:
@@ -169,18 +215,48 @@ class ShadowStorage(Storage):
 
     def store(self, slot: int, word: int, transient: bool = False) -> None:
         super().store(slot, word, transient)
-        self.labels.pop((transient, slot), None)
+        key = (transient, slot)
+        self.labels.pop(key, None)
+        if self.writing and not self._typed_write:
+            self.labels[key] = {
+                WORD: (_stored(self.writing), self.load(slot, transient), self.epoch)
+            }
 
     def write_value(self, ref: StorageRef, value: Value) -> None:
-        super().write_value(ref, value)
+        self._typed_write = True
+        try:
+            super().write_value(ref, value)
+        finally:
+            self._typed_write = False
         if self.writing:
-            stored = frozenset(replace(flow, stored=True) for flow in self.writing)
-            self.labels.setdefault((ref.transient, ref.slot), {})[ref.offset] = stored
+            word = self.load(ref.slot, ref.transient)
+            entry = (_stored(self.writing), word, self.epoch)
+            self.labels.setdefault((ref.transient, ref.slot), {})[ref.offset] = entry
+
+    def _valid(self, transient: bool, slot: int) -> dict[int, Entry]:
+        entries = self.labels.get((transient, slot), {})
+        word = self.load(slot, transient)
+        return {
+            offset: entry
+            for offset, entry in entries.items()
+            if entry[1] == word and (not transient or entry[2] == self.epoch)
+        }
 
     def labels_of(self, ref: StorageRef) -> Labels:
+        """The labels of the scalar at `ref` (written there, or as part of a word)."""
         if not is_value_type(ref.type):
             return EMPTY
-        return self.labels.get((ref.transient, ref.slot), {}).get(ref.offset, EMPTY)
+        entries = self._valid(ref.transient, ref.slot)
+        entry = entries.get(ref.offset) or entries.get(WORD)
+        return entry[0] if entry is not None else EMPTY
+
+    def word_labels(self, slot: int, transient: bool) -> Labels:
+        """The labels of the whole word (`sload`, `tload`)."""
+        return EMPTY.union(*(entry[0] for entry in self._valid(transient, slot).values()))
+
+
+def _stored(labels: Labels) -> Labels:
+    return frozenset(replace(flow, stored=True) for flow in labels)
 
 
 class ShadowVyperStorage(ShadowStorage, VyperStorage):
@@ -198,6 +274,8 @@ def _shadow_storage(storage: Storage) -> ShadowStorage:
     shadow.__dict__.update(state)
     shadow.words = words
     shadow.writing = EMPTY
+    shadow.epoch = 0
+    shadow._typed_write = False
     return shadow
 
 
@@ -234,14 +312,40 @@ class TaintOracle(Interpreter):
         self._results: list[Labels] = []
         # Memory elements: id of the container -> (container, key -> labels)
         self._memory: dict[int, tuple[object, dict[object, Labels]]] = {}
+        # Words assembly stored in memory: (id of the memory, address) -> (labels, word, memory)
+        self._words: dict[tuple[int, int], tuple[Labels, bytes, Memory]] = {}
+        self._epoch = 0
         self._verdicts: dict[tuple[object, ...], bool] = {}
         # Per function and variable: the labels its definitions carried
         self._observed: dict[tuple[Function, Variable], set[Source]] = {}
 
     # region Interpreter hooks
 
+    def transact(self, sender: int, to: int, data: bytes, value: int = 0) -> TxResult:
+        self._new_transaction()
+        return super().transact(sender, to, data, value)
+
+    def deploy(
+        self,
+        contract: Contract,
+        sender: int,
+        address: int | None = None,
+        args_data: bytes = b"",
+        value: int = 0,
+    ) -> tuple[TxResult, int]:
+        self._new_transaction()
+        return super().deploy(contract, sender, address, args_data, value)
+
+    def _new_transaction(self) -> None:
+        """Transient storage starts empty: its labels of earlier transactions no longer apply."""
+        self._epoch += 1
+        for instance in self.world.instances.values():
+            if isinstance(instance.storage, ShadowStorage):
+                instance.storage.epoch = self._epoch
+
     def construct(self, instance: ContractInstance, args: list[Value], message: Message) -> None:
         instance.storage = _shadow_storage(instance.storage)
+        instance.storage.epoch = self._epoch
         super().construct(instance, args, message)
 
     def enter(
@@ -257,8 +361,10 @@ class TaintOracle(Interpreter):
         activation = next(self._next_activation)
         self._activations[frame] = activation
         self._active.add(activation)
+        bound = pending is not None
         own: list[Labels] = [
-            frozenset({Flow(param, activation)}) for param in frame.function.parameters
+            frozenset({Flow(param, activation, argument=bound)})
+            for param in frame.function.parameters
         ]
         if pending is not None and len(pending) == len(own):
             own = [mine | theirs for mine, theirs in zip(own, pending, strict=True)]
@@ -303,8 +409,11 @@ class TaintOracle(Interpreter):
         operands = self._operand_labels(frame, ir)
         storage = frame.storage
         writing = storage.writing if isinstance(storage, ShadowStorage) else EMPTY
+        stored = _yul_stored_value(ir)
         if isinstance(storage, ShadowStorage):
-            storage.writing = self._written_labels(frame, ir, operands)
+            written = self._written_labels(frame, ir, operands)
+            storage.writing = written if stored is None else flat(self.labels(frame, stored))
+        memory = self._memory_write(frame, ir)
         if isinstance(ir, INTERNAL_CALLS) and not _is_external_pointer(ir):
             self._pending = [flat(self.labels(frame, arg)) for arg in ir.arguments]
         try:
@@ -313,6 +422,10 @@ class TaintOracle(Interpreter):
             self._pending = None
             if isinstance(storage, ShadowStorage):
                 storage.writing = writing
+        if memory is not None:
+            self._memory_written(frame, ir, memory)
+        if isinstance(ir, SolidityCall):
+            operands = flat(operands) | self._builtin_labels(frame, ir)
         self._after(frame, ir, operands)
 
     def _operand_labels(self, frame: Frame, ir: Operation) -> Shadow:
@@ -424,6 +537,61 @@ class TaintOracle(Interpreter):
                 self._check_state(frame, ir, root, labels)
 
     # endregion
+    # region Inline assembly
+
+    def _builtin_labels(self, frame: Frame, ir: SolidityCall) -> Labels:
+        """What a builtin reads besides its operands: storage and memory words, the
+        environment (`caller()` is msg.sender)."""
+        name = ir.function.name
+        environment = YUL_ENVIRONMENT.get(name)
+        if environment is not None:
+            activation = self._activations.get(frame, -1)
+            return frozenset({Flow(environment, activation)})
+        if name in ("sload(uint256)", "tload(uint256)") and isinstance(
+            frame.storage, ShadowStorage
+        ):
+            slot = self._word(frame, ir.arguments[0])
+            transient = name.startswith("t")
+            return EMPTY if slot is None else frame.storage.word_labels(slot, transient)
+        if name == "mload(uint256)":
+            address = self._word(frame, ir.arguments[0])
+            return EMPTY if address is None else self._memory_labels(address)
+        return EMPTY
+
+    def _word(self, frame: Frame, var: object) -> int | None:
+        try:
+            return read_word(self, frame, var)
+        except InterpreterError:
+            return None
+
+    def _memory_labels(self, address: int) -> Labels:
+        memory = memory_of(self)
+        entry = self._words.get((id(memory), address))
+        if entry is None or memory.read(address, 32) != entry[1]:
+            return EMPTY
+        return entry[0]
+
+    def _memory_write(self, frame: Frame, ir: Operation) -> tuple[int, Labels] | None:
+        """Before a builtin writing memory: the address and labels of the word `mstore`
+        writes (address -1 for other writes)."""
+        if not isinstance(ir, SolidityCall) or ir.function.name not in MEMORY_WRITES:
+            return None
+        if ir.function.name != "mstore(uint256,uint256)":
+            return -1, EMPTY
+        address = self._word(frame, ir.arguments[0])
+        labels = flat(self.labels(frame, ir.arguments[1]))
+        return (-1 if address is None else address), labels
+
+    def _memory_written(self, frame: Frame, ir: Operation, write: tuple[int, Labels]) -> None:
+        """Raw writes may change any memory object: the labels of their elements are dropped,
+        and an `mstore` records its word's."""
+        self._memory.clear()
+        address, labels = write
+        memory = memory_of(self)
+        if address >= 0 and labels:
+            self._words[(id(memory), address)] = (labels, memory.read(address, 32), memory)
+
+    # endregion
     # region Labels
 
     def labels(self, frame: Frame, var: object) -> Shadow:
@@ -507,7 +675,7 @@ class TaintOracle(Interpreter):
 
     def _contexts(self, frame: Frame, flow: Flow, function: Function) -> list[Function | Contract]:
         contexts: list[Function | Contract] = []
-        if _is_parameter(flow.source) and not flow.stored and flow.activation not in self._active:
+        if flow.argument and flow.activation not in self._active:
             # The parameter of a call that returned: its value is the caller's argument,
             # whose own flows the value carries too
             return contexts
@@ -594,6 +762,16 @@ class TaintOracle(Interpreter):
     # endregion
 
 
+def _yul_stored_value(ir: Operation) -> object | None:
+    """The value an `sstore` or `tstore` writes."""
+    if isinstance(ir, SolidityCall) and ir.function.name in (
+        "sstore(uint256,uint256)",
+        "tstore(uint256,uint256)",
+    ):
+        return ir.arguments[1]
+    return None
+
+
 def _is_external_pointer(ir: Operation) -> bool:
     return isinstance(ir, InternalDynamicCall) and ir.function_type.is_external
 
@@ -616,10 +794,6 @@ def _ssa_depends(ssa: Variable, label: Source, context: Function | Contract) -> 
     return any(
         convert_variable_to_non_ssa(dep) == label for dep in get_dependencies_ssa(ssa, context)
     )
-
-
-def _is_parameter(source: Source) -> bool:
-    return isinstance(source, LocalVariable) and source in source.function.parameters
 
 
 def _is_source(source: object, function: Function) -> bool:

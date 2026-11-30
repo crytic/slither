@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeVar
 
-from slither.analyses.access_path import AccessPath, StateRoot
+from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
 from slither.analyses.dataflow.dependency_transfer import Dep, Replay, Source
@@ -242,7 +242,10 @@ class _StorageResolver:
             writes: dict[AccessPath, set[Dep]] = {}
             for instance in self._members:
                 for path, deps in instance.exit_paths.items():
-                    if isinstance(path.root, StateRoot):
+                    root = path.root
+                    if isinstance(root, StateRoot) or (
+                        isinstance(root, SlotRoot) and not root.transient
+                    ):
                         writes.setdefault(path, set()).update(self._formals.canonical(deps))
             self._writes = writes
         return self._writes
