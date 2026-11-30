@@ -47,15 +47,29 @@ def test_flows_are_covered(solc_binary_path) -> None:
     assert flows.metrics["reported"] >= flows.metrics["unobserved"] > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="slither/analyses/dataflow/dependency.py: calls through internal function pointers "
-    "(InternalDynamicCall) bind no callee, so its variables miss its callers' arguments",
+GAPS = {
+    "FunctionPointer": "slither/analyses/dataflow/dependency.py: calls through internal "
+    "function pointers (InternalDynamicCall) bind no callee, so its variables miss its "
+    "callers' arguments",
+    "Operators": "slither/analyses/data_dependency: the library and free functions of a "
+    "user-defined value type (operators, attached functions) miss their callers' arguments "
+    "in the library's context, and the operator's nodes are attributed to another function",
+}
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=r))
+        for name, r in GAPS.items()
+    ],
 )
-def test_function_pointer_arguments(solc_binary_path) -> None:
+def test_known_gaps(contract: str, solc_binary_path) -> None:
     solc_binary_path("0.8.28")
-    reports = check_file(TaintOracle, DATA / "taint_gaps.sol", "0.8.28", seed=1, transactions=20)
-    assert not _violations(reports)
+    reports = check_file(TaintOracle, DATA / "taint_gaps.sol", "0.8.28", seed=1, transactions=30)
+    chosen = [report for report in reports if report.contract == contract]
+    assert chosen
+    assert not _violations(chosen)
 
 
 def test_oracle_reports_dropped_operands(solc_binary_path, monkeypatch) -> None:

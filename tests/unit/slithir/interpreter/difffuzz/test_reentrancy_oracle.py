@@ -49,6 +49,7 @@ def test_annotated_hazards_are_covered(solc_binary_path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="slither/analyses/reentrancy/hazards.py: a write after the call computed from a "
     "value read before it is classified benign (_writes_after classifies by path only)",
 )
@@ -59,6 +60,7 @@ def test_stale_derived_write(solc_binary_path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="slither/analyses/reentrancy/hazards.py: a read after the call feeding a later call "
     "in another node is no destructive read (feeds_call is per node)",
 )

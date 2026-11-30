@@ -62,6 +62,7 @@ contract C {
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="slither/slithir/convert.py: a conditional of two calls returning nothing reads "
     "temporaries no operation defines (v4-core CurrencySettler.take)",
 )
@@ -72,6 +73,7 @@ def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="slither/slithir/text: a Yul function is rebuilt without its parameters "
     "(solady JSONParserLib.decodeString)",
 )

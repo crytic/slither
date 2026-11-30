@@ -55,6 +55,7 @@ def test_bytes_literal_keys_are_covered() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="slither/analyses/storage_pointer: the storage reference returned by a call in a "
     "state variable initializer (slitherConstructorVariables) points nowhere",
 )
