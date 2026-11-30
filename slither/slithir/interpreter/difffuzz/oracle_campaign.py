@@ -36,6 +36,7 @@ from slither.slithir.interpreter.difffuzz.oracle import (
     check_source,
 )
 from slither.slithir.interpreter.difffuzz.points_to_oracle import PointsToOracle
+from slither.slithir.interpreter.difffuzz.reentrancy_oracle import ReentrancyOracle
 from slither.slithir.interpreter.difffuzz.taint_oracle import TaintOracle
 from slither.slithir.interpreter.difffuzz.value_oracle import ValueOracle
 from slither.slithir.interpreter.difffuzz.vyper_generator import VyperProgramGenerator
@@ -51,6 +52,7 @@ class OracleSpec:
 ORACLES: dict[str, OracleSpec] = {
     "value": OracleSpec(ValueOracle, GeneratorOptions(ssa_stress=True)),
     "taint": OracleSpec(TaintOracle, GeneratorOptions(ssa_stress=True)),
+    "reentrancy": OracleSpec(ReentrancyOracle, GeneratorOptions(reentrancy=True)),
     "points-to": OracleSpec(
         PointsToOracle,
         GeneratorOptions(ssa_stress=True, storage_pointers=True, expression_control_flow=False),
