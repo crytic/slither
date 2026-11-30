@@ -9,10 +9,10 @@ observes (a value, a flow, a reached node, a stale read) is covered by what an a
 import random
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from eth_abi.abi import encode
 
@@ -28,6 +28,9 @@ from slither.slithir.interpreter.difffuzz.harness import (
 from slither.slithir.interpreter.errors import InterpreterError
 from slither.slithir.interpreter.machine import TxResult
 from slither.slithir.interpreter.types import type_of
+
+if TYPE_CHECKING:
+    from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
 
 
 class CompileError(Exception):
@@ -51,6 +54,8 @@ class OracleReport:
     contract: str
     # Concrete facts checked against the analysis
     checked: int = 0
+    # The constructor succeeded (else only its run was checked)
+    deployed: bool = False
     violations: list[Violation] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # Precision counters, specific to each oracle
@@ -126,6 +131,7 @@ def check_contract(
     except InterpreterError as error:
         oracle.report.errors.append(f"constructor: {error}")
         return oracle.report
+    oracle.report.deployed = result.success
     if not result.success:
         oracle.finish()
         return oracle.report
@@ -173,3 +179,28 @@ def check_source(
         path = Path(directory) / name
         path.write_text(source, encoding="utf-8")
         return check_file(factory, path, version, seed, transactions, via_ir)
+
+
+def deployed_programs(
+    factory: OracleFactory,
+    version: str,
+    options: "GeneratorOptions",
+    count: int,
+    transactions: int,
+) -> Iterator[OracleReport]:
+    """The reports of the first `count` generated programs whose contract deploys, from seed 1
+    (programs whose constructor reverts are checked too, and also yielded). Raises if fewer
+    than `count` deploy among `10 * count` seeds."""
+    from slither.slithir.interpreter.difffuzz.fuzz import generated_program
+
+    deployed = 0
+    for seed in range(1, 10 * count + 1):
+        source = generated_program(seed, version, options)
+        reports = check_source(factory, source, f"fuzz_{seed}.sol", version, seed, transactions)
+        for report in reports:
+            if report.contract == "Fuzz":
+                deployed += report.deployed
+                yield report
+        if deployed >= count:
+            return
+    raise AssertionError(f"only {deployed} of {10 * count} generated programs deploy")
