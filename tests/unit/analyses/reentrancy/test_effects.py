@@ -121,3 +121,40 @@ def test_a_returned_storage_pointer_keeps_its_location(
         assert f is not None
         state = EffectSummaries().entry_summary(f, {}, OUTER)
         assert {str(k.path) for k in state.writes.access_keys} == {"C.store.dest", "C.store.value"}
+
+
+LOAD_CHAIN = """
+pragma solidity 0.8.19;
+interface IHook { function hook() external; }
+contract C {
+    mapping(uint256 => uint256) next;
+    uint256 last;
+    IHook hook;
+    function walk(uint256 i, uint256 n) public {
+        for (uint256 k = 0; k < n; k++) {
+            i = next[i];
+            hook.hook();
+        }
+        last = i;
+    }
+}
+"""
+
+
+def test_a_loop_of_dependent_loads_terminates_with_its_provenance(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """i = next[i] in a loop: each iterate loads a slot keyed by the previous load. The keys
+    of derived values name roots, not loads (DerivedKey), so the joins stabilize, and the
+    write after the loop still knows it depends on next."""
+    with slither_from_solidity_source(LOAD_CHAIN) as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        f = contract.get_function_from_signature("walk(uint256,uint256)")
+        assert f is not None
+        state = EffectSummaries().entry_summary(f, {}, OUTER)
+        writes = [
+            item for item in state.occurrences() if str(getattr(item, "path", "")) == "C.last"
+        ]
+        assert writes
+        stale = {str(p) for w in writes for p in w.provenance.stale}
+        assert any(p.startswith("C.next") for p in stale)

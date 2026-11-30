@@ -50,26 +50,22 @@ def test_annotated_hazards_are_covered(solc_binary_path) -> None:
     assert sum(report.checked for report in reports) > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="slither/analyses/reentrancy/hazards.py: a write after the call computed from a "
-    "value read before it is classified benign (_writes_after classifies by path only)",
-)
 def test_stale_derived_write(solc_binary_path) -> None:
+    """A write after the call computed from a value loaded before it (load provenance)."""
     solc_binary_path("0.8.28")
     assert not _violations(_gap_reports("StaleDerivedWrite"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="slither/analyses/reentrancy/hazards.py: a read after the call feeding a later call "
-    "in another node is no destructive read (feeds_call is per node)",
-)
 def test_destructive_read_in_another_node(solc_binary_path) -> None:
+    """A load after the call feeding a later call through a local variable."""
     solc_binary_path("0.8.28")
     assert not _violations(_gap_reports("SeparateNodeRead"))
+
+
+def test_balance_derived_write(solc_binary_path) -> None:
+    """A write after the call computed from address(this).balance, which deposit changes."""
+    solc_binary_path("0.8.28")
+    assert not _violations(_gap_reports("BalanceDerivedWrite"))
 
 
 def test_oracle_reports_missing_hazards(solc_binary_path, monkeypatch) -> None:

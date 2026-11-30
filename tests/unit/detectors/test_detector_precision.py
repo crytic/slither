@@ -540,13 +540,9 @@ contract T {
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reentrancy engine: the next iteration reads and checks the balance again after "
-    "the call, but a write after a call is stale whenever the slot was read before it "
-    "(OpenZeppelin ERC3643.batch*)",
-)
 def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_source) -> None:
+    """The next iteration loads and checks the balance again after the call (OpenZeppelin
+    ERC3643.batch*): the reads of the previous iteration do not make its writes stale."""
     with slither_from_solidity_source(BATCH_OF_CEI_TRANSFERS, "0.8.30") as slither:
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]

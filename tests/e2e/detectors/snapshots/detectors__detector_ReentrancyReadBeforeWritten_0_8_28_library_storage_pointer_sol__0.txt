@@ -4,7 +4,7 @@ Reentrancy in Pool.claim() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.
 		- (ok,None) = to.call() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#12)
 	State variables written after the call(s):
 	- accounts[msg.sender].settle(address(msg.sender)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#29)
-		- account.owed = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#15)
+		- account.paid += owed (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#14)
 	Pool.accounts (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#22) can be used in cross function reentrancies:
 	- Pool.claim() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#28-30)
 	- Pool.update(address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/library_storage_pointer.sol#24-26)

@@ -7,6 +7,8 @@ from slither.analyses.reentrancy.values import (
     Stored,
     Unchanged,
     fold_binary,
+    join_values,
+    key_of,
     negate,
 )
 from slither.core.variables.state_variable import StateVariable
@@ -56,5 +58,30 @@ def test_call_success_flags() -> None:
 
 
 def test_values_computed_from_storage_keep_their_dependencies() -> None:
-    value = fold_binary(BinaryType.MULTIPLICATION, Stored(OWNER, frozenset()), Const(2), False)
-    assert value == Derived(frozenset({OWNER}))
+    owner = Stored(OWNER, frozenset())
+    value = fold_binary(BinaryType.MULTIPLICATION, owner, Const(2), False)
+    assert value == Derived(frozenset({owner}))
+    assert value.paths == frozenset({OWNER})
+
+
+def test_values_computed_from_storage_keep_the_epochs_of_their_loads() -> None:
+    before = Stored(OWNER, frozenset())
+    after = Stored(OWNER, frozenset({(CALL,)}))
+    value = fold_binary(BinaryType.ADDITION, before, after, False)
+    assert value == Derived(frozenset({before, after}))
+
+
+def test_joined_values_keep_their_loads() -> None:
+    before = Stored(OWNER, frozenset())
+    after = Stored(OWNER, frozenset({(CALL,)}))
+    assert join_values(before, before) == before
+    assert join_values(before, after) == Derived(frozenset({before, after}))
+    assert join_values(before, TOP) == Derived(frozenset({before}))
+    assert join_values(Const(1), Const(2)) == TOP
+
+
+def test_keys_computed_from_storage_name_no_load() -> None:
+    """Keys of the iterates of x = m[x] in a loop do not nest: a loop terminates."""
+    before = Derived(frozenset({Stored(OWNER, frozenset())}))
+    after = Derived(frozenset({Stored(OWNER, frozenset({(CALL,)}))}))
+    assert key_of(before) == key_of(after)

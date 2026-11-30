@@ -52,17 +52,21 @@ from slither.analyses.reentrancy.state import (
     remote_path,
 )
 from slither.analyses.reentrancy.values import (
+    BALANCE,
     STORED_LENGTH,
     THIS,
     CallSuccess,
     Stored,
     SymValue,
+    PASSED,
     Unchanged,
     constant_value,
     fold_binary,
     key_of,
     literal_value,
+    loads,
     negate,
+    passed,
     solidity_variable_value,
     storage_dependencies,
 )
@@ -583,7 +587,12 @@ class NodeTransfer:
                 return
             self.operation(ir)
         self._missed_writes()
-        if self.node.type in (NodeType.IF, NodeType.IFLOOP) and not _guards_revert(self.node):
+        if self.node.type not in (NodeType.IF, NodeType.IFLOOP):
+            return
+        for ir in self.node.irs:
+            if isinstance(ir, Condition):
+                self.state.recheck(loads(self.value(ir.value)))
+        if not _guards_revert(self.node):
             read = self.state.reads.paths_from(self.node, reads_before)
             self.state.conditions |= frozenset(read)
 
@@ -593,6 +602,17 @@ class NodeTransfer:
             dependencies |= storage_dependencies(self.value(variable))
             dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
+
+    def _feeding_loads(self, ir: Operation) -> None:
+        """The loads made after earlier calls that the call's target, value or arguments
+        are computed from are reads feeding the call, after those calls only, wherever the
+        load was (a read in an earlier node feeds the call through a local variable)."""
+        for variable in ir.read:
+            for load in loads(self.value(variable)):
+                after = self.state.active & load.epoch
+                if after and PASSED not in load.epoch:
+                    access = Access(load.path, (self.node,), AccessKind.READ, True)
+                    self.state.add_read_after(access, after)
 
     def _missed_writes(self) -> None:
         """Writes the IR does not expose precisely (e.g. through assembly) hit the whole variable.
@@ -619,6 +639,8 @@ class NodeTransfer:
         if isinstance(variable, Constant):
             return constant_value(variable)
         if isinstance(variable, SolidityVariable):
+            if variable.name == "self.balance":
+                return Stored(BALANCE, frozenset(self.state.active))
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             return literal_value(variable) if variable.is_constant else TOP
@@ -692,7 +714,7 @@ class NodeTransfer:
             elif path.is_precise and not _reads_storage(value):
                 self.state.stores[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
-        self.state.add_accesses(accesses, frozenset())
+        self.state.add_accesses(accesses, frozenset(), loads(value))
 
     def define(self, lvalue: object, value: SymValue, kind: AccessKind = AccessKind.WRITE) -> None:
         """Assign value to lvalue: a storage write, or a local variable update."""
@@ -746,6 +768,7 @@ class NodeTransfer:
             self.remote_accesses(ir)
         if flags is not None:
             self.reads(ir)
+            self._feeding_loads(ir)
             self.state.add_call((ir,), flags, self._dependencies(ir))
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
@@ -800,6 +823,8 @@ class NodeTransfer:
                 self.state.reachable = False
             elif isinstance(condition, Unchanged):
                 self.state.verify(condition)
+            else:
+                self.state.recheck(loads(condition))
         elif name.startswith("revert"):
             self.state.reachable = False
         elif name in ("tstore(uint256,uint256)", "sstore(uint256,uint256)"):
@@ -812,6 +837,8 @@ class NodeTransfer:
             self.define(ir.lvalue, self.state.facts.get(path, TOP))
         elif name.startswith("keccak256("):
             self.define(ir.lvalue, Hashed(ir))
+        elif name == "balance(address)" and self.value(arguments[0]) == THIS:
+            self.define(ir.lvalue, Stored(BALANCE, frozenset(self.state.active)))
         else:
             self.define(ir.lvalue, TOP)
 
@@ -852,7 +879,7 @@ class NodeTransfer:
                 refs.append(self.paths(argument) or frozenset({ANY_PATH}))
                 pointers.append(argument)
             else:
-                values.append(self.value(argument))
+                values.append(passed(self.value(argument)))
                 refs.append(None)
         self.reads(ir, tuple(pointers))
         facts = frozenset(self.state.facts.items())

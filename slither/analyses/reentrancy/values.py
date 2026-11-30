@@ -6,7 +6,7 @@ locations are access paths (slither.analyses.access_path); a value used as a map
 key or array index becomes the path's key (`key_of`).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
 from slither.analyses.access_path import (
@@ -16,6 +16,7 @@ from slither.analyses.access_path import (
     Hashed,
     AccessPath,
     Const,
+    GhostRoot,
     Key,
     Opaque,
     Sym,
@@ -36,6 +37,8 @@ from slither.utils.integer_conversion import convert_string_to_int
 
 # The operations leading to an external call: internal calls first, the external call last
 CallSiteId = tuple[Operation, ...]
+# In the epoch of a load: the load is the caller's, passed as an argument (no call is empty)
+PASSED: CallSiteId = ()
 
 
 @dataclass(frozen=True)
@@ -76,12 +79,30 @@ class Unchanged:
 
 @dataclass(frozen=True)
 class Derived:
-    """A value computed from storage reads."""
+    """A value computed from storage reads: the loads it may depend on, each with its
+    epoch (the calls made before it), so that a value computed after a call still tells
+    which of its loads happened before the call."""
 
-    paths: frozenset[AccessPath]
+    sources: frozenset[Stored]
+
+    @property
+    def paths(self) -> frozenset[AccessPath]:
+        return frozenset(s.path for s in self.sources)
 
     def __str__(self) -> str:
         return "f(" + ", ".join(sorted(str(p) for p in self.paths)) + ")"
+
+
+@dataclass(frozen=True)
+class DerivedKey:
+    """The key of a slot computed from storage reads: the roots of the slots read. A key
+    names no load and no epoch, so the keys of a loop's iterates are drawn from the finite
+    set of roots, and keys nesting loads of keyed slots cannot grow without bound."""
+
+    roots: frozenset[Hashable]
+
+    def __str__(self) -> str:
+        return "f(" + ", ".join(sorted(str(r) for r in self.roots)) + ")"
 
 
 SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived
@@ -89,6 +110,18 @@ SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Deriv
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
 THIS = Sym("this")
+# The ether balance of the analyzed contract, as a slot: payable entry points and calls
+# sending ether change it (before the callee can reenter), address(this).balance loads it
+BALANCE = AccessPath(GhostRoot("<balance>"))
+
+
+def loads(value: SymValue | None) -> frozenset[Stored]:
+    """The storage loads a value was computed from, with their epochs."""
+    if isinstance(value, Stored):
+        return frozenset({value})
+    if isinstance(value, Derived):
+        return value.sources
+    return frozenset()
 
 
 def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
@@ -100,10 +133,35 @@ def storage_dependencies(value: SymValue) -> frozenset[AccessPath]:
     return frozenset()
 
 
+def passed(value: SymValue) -> SymValue:
+    """value as a callee's argument: its loads are marked as the caller's (PASSED)."""
+    if isinstance(value, Stored):
+        return Stored(value.path, value.epoch | {PASSED})
+    if isinstance(value, Derived):
+        return Derived(frozenset(Stored(s.path, s.epoch | {PASSED}) for s in value.sources))
+    return value
+
+
+def derived(sources: frozenset[Stored]) -> SymValue:
+    """An unknown value computed from sources: TOP if it depends on no load."""
+    return Derived(sources) if sources else TOP
+
+
+def join_values(left: SymValue, right: SymValue) -> SymValue:
+    """The least upper bound of two values: equal values, or an unknown value depending on
+    the loads of both. Values form a flat lattice under a chain of load sets (Derived),
+    whose height is bounded by the loads of the function (see DerivedKey)."""
+    if left == right:
+        return left
+    return derived(loads(left) | loads(right))
+
+
 def key_of(value: SymValue) -> Key:
     """The key of an index or slot computed as value."""
     if isinstance(value, (Const, Sym, Top, Hashed)):
         return value
+    if isinstance(value, Derived):
+        return Opaque(DerivedKey(frozenset(s.path.root for s in value.sources)))
     return Opaque(value)
 
 
@@ -210,8 +268,7 @@ def fold_binary(op: BinaryType, left: SymValue, right: SymValue, attacker: bool)
     value = _fold_binary(op, left, right, attacker)
     if not isinstance(value, Top):
         return value
-    dependencies = storage_dependencies(left) | storage_dependencies(right)
-    return Derived(dependencies) if dependencies else TOP
+    return derived(loads(left) | loads(right))
 
 
 def _fold_binary(op: BinaryType, left: SymValue, right: SymValue, attacker: bool) -> SymValue:
@@ -234,7 +291,7 @@ def negate(value: SymValue) -> SymValue:
     if isinstance(value, CallSuccess):
         return value.negated()
     if isinstance(value, (Stored, Derived)):
-        return Derived(storage_dependencies(value))
+        return Derived(loads(value))
     if isinstance(value, Const) and isinstance(value.value, bool):
         return Const(not value.value)
     return TOP
