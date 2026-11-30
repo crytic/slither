@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.analyses.dataflow.engine import Solution, Strategy, solve
 from slither.analyses.dataflow.interproc import GENERAL, CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_versions
@@ -36,7 +37,6 @@ if TYPE_CHECKING:
     from slither.core.declarations.contract import Contract
 
 Values = tuple[AbstractValue, ...]
-KEY_VALUE_ANALYSIS = "VALUE_ANALYSIS"
 
 
 @dataclass(frozen=True)
@@ -282,10 +282,11 @@ def _returned(node: Node) -> list[object]:
     return []
 
 
+# The value-set analysis of a compilation unit: the driver analyzes each function when first
+# asked
+VALUE_ANALYSIS: Analysis[ValueDriver] = Analysis("value-analysis", lambda _unit: ValueDriver())
+
+
 def value_analysis(compilation_unit: "SlitherCompilationUnit") -> ValueDriver:
     """The value-set analysis of a compilation unit, computed lazily and shared."""
-    driver = compilation_unit.context.get(KEY_VALUE_ANALYSIS)
-    if not isinstance(driver, ValueDriver):
-        driver = ValueDriver()
-        compilation_unit.context[KEY_VALUE_ANALYSIS] = driver
-    return driver
+    return compilation_unit.analyses.get(VALUE_ANALYSIS)

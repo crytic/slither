@@ -1,8 +1,10 @@
 from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract, SolidityVariableComposed
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -44,6 +46,8 @@ def _detect_token_reentrant(contract: Contract) -> dict[Function, list[Node]]:
 
 
 class TokenReentrancy(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "token-reentrancy"
     HELP = "Tokens that are reentrancies unsafe"
     IMPACT = DetectorClassification.MEDIUM
@@ -88,15 +92,13 @@ contract MyDefi{
 If you do, ensure your users are aware of the potential issues."""
     # endregion wiki_recommendation
 
-    def _detect(self) -> list[Output]:
-        results = []
-        for contract in self.compilation_unit.contracts_derived:
-            vulns = _detect_token_reentrant(contract)
-            for function, nodes in vulns.items():
-                info: DETECTOR_INFO = [function, " is an reentrancy unsafe token function:\n"]
-                for node in nodes:
-                    info += ["\t-", node, "\n"]
-                json = self.generate_result(info)
-                results.append(json)
-
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        vulns = _detect_token_reentrant(contract)
+        for function, nodes in vulns.items():
+            info: DETECTOR_INFO = [function, " is an reentrancy unsafe token function:\n"]
+            for node in nodes:
+                info += ["\t-", node, "\n"]
+            json = self.generate_result(info)
+            results.append(json)
         return results

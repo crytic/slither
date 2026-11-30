@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 
 from crytic_compile.platform import Type as PlatformType
 
+from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.utils.using_for import USING_FOR, merge_using_for
@@ -65,6 +66,8 @@ class Contract(SourceMapping):
 
     def __init__(self, compilation_unit: "SlitherCompilationUnit", scope: "FileScope") -> None:
         super().__init__()
+        # The data dependency tables are filled on first read (slither.analyses.manager)
+        self._context = AnalysisContext(compilation_unit)
 
         self._name: str | None = None
         self._id: int | None = None

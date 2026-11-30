@@ -3,6 +3,7 @@ Check if ethers are locked in the contract
 """
 
 from slither.core.declarations import Contract, Function, SolidityFunction
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -65,6 +66,7 @@ def _followed_callees(function: Function) -> list[Function | Variable | None]:
 
 
 class LockedEther(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "locked-ether"
     HELP = "Contracts that lock ether"
     IMPACT = DetectorClassification.MEDIUM
@@ -110,27 +112,24 @@ Every Ether sent to `Locked` will be lost."""
 
         return True
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        if contract.is_signature_only():
+            return results
+        funcs_payable = [
+            function
+            for function in contract.functions
+            if function.payable and not function.is_constructor
+        ]
+        if funcs_payable:
+            if self.do_no_send_ether(contract):
+                info: DETECTOR_INFO = ["Contract locking ether found:\n"]
+                info += ["\tContract ", contract, " has payable functions:\n"]
+                for function in funcs_payable:
+                    info += ["\t - ", function, "\n"]
+                info += "\tBut does not have a function to withdraw the ether\n"
 
-        for contract in self.compilation_unit.contracts_derived:
-            if contract.is_signature_only():
-                continue
-            funcs_payable = [
-                function
-                for function in contract.functions
-                if function.payable and not function.is_constructor
-            ]
-            if funcs_payable:
-                if self.do_no_send_ether(contract):
-                    info: DETECTOR_INFO = ["Contract locking ether found:\n"]
-                    info += ["\tContract ", contract, " has payable functions:\n"]
-                    for function in funcs_payable:
-                        info += ["\t - ", function, "\n"]
-                    info += "\tBut does not have a function to withdraw the ether\n"
+                json = self.generate_result(info)
 
-                    json = self.generate_result(info)
-
-                    results.append(json)
-
+                results.append(json)
         return results

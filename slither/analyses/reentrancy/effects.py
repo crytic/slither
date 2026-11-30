@@ -16,6 +16,7 @@ from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import (
     ANY_PATH,
     FRESH,
@@ -551,28 +552,25 @@ def _self_call_closure(function: Function) -> list[Function]:
     return functions
 
 
-_WRITTEN_CONSTANTS_KEY = "ReentrancyWrittenConstants"
-
-
-@dataclass(frozen=True)
-class _WrittenConstants:
-    variables: frozenset[StateVariable]
-
-
 def _written_constants(unit: "SlitherCompilationUnit") -> frozenset[StateVariable]:
     """Constants that inline assembly stores to (slot names), computed once per unit."""
-    cached = unit.context.get(_WRITTEN_CONSTANTS_KEY)
-    if isinstance(cached, _WrittenConstants):
-        return cached.variables
-    written = frozenset(
+    return unit.analyses.get(WRITTEN_CONSTANTS)
+
+
+def _compute_written_constants(unit: "SlitherCompilationUnit") -> frozenset[StateVariable]:
+    return frozenset(
         variable
         for function in unit.functions_and_modifiers
         for node in function.nodes
         for variable in node.state_variables_written
         if variable.is_constant
     )
-    unit.context[_WRITTEN_CONSTANTS_KEY] = _WrittenConstants(written)
-    return written
+
+
+# Constants that inline assembly stores to (slot names)
+WRITTEN_CONSTANTS: Analysis[frozenset[StateVariable]] = Analysis(
+    "written-constants", _compute_written_constants
+)
 
 
 def conservative_summary(function: Function, facts: Facts) -> EffectState:

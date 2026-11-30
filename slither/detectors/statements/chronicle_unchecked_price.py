@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -27,6 +29,7 @@ class ChronicleUncheckedPrice(AbstractDetector):
     https://docs.chroniclelabs.org/Resources/FAQ/Oracles#how-do-i-check-if-an-oracle-becomes-inactive-gets-deprecated
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "chronicle-unchecked-price"
     HELP = "Detect when Chronicle price is not checked."
     IMPACT = DetectorClassification.MEDIUM
@@ -120,27 +123,24 @@ The `bad` function gets the price from Chronicle by calling the read function ho
             return False
         return self._var_is_checked(ir.node.sons, variable)
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-
-        for contract in self.compilation_unit.contracts_derived:
-            for target_contract, ir in sorted(
-                contract.all_high_level_calls,
-                key=lambda x: (x[1].node.node_id, x[1].node.function.full_name),
-            ):
-                if target_contract.name not in ("IScribe", "IChronicle"):
-                    continue
-                if ir.function_name not in _ORACLE_READ_FUNCTIONS:
-                    continue
-                if self._is_price_checked(ir):
-                    continue
-                info: DETECTOR_INFO = [
-                    "Chronicle price is not checked to be valid in ",
-                    ir.node.function,
-                    "\n\t- ",
-                    ir.node,
-                    "\n",
-                ]
-                results.append(self.generate_result(info))
-
+        for target_contract, ir in sorted(
+            contract.all_high_level_calls,
+            key=lambda x: (x[1].node.node_id, x[1].node.function.full_name),
+        ):
+            if target_contract.name not in ("IScribe", "IChronicle"):
+                continue
+            if ir.function_name not in _ORACLE_READ_FUNCTIONS:
+                continue
+            if self._is_price_checked(ir):
+                continue
+            info: DETECTOR_INFO = [
+                "Chronicle price is not checked to be valid in ",
+                ir.node.function,
+                "\n\t- ",
+                ir.node,
+                "\n",
+            ]
+            results.append(self.generate_result(info))
         return results

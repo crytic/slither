@@ -8,22 +8,24 @@ caller that is not a privileged account (an address read from storage, an immuta
 a constant address); it follows internal calls, their returns and modifiers.
 """
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import OTHER_CALLER
 from slither.analyses.reentrancy.effects import EffectSummaries, Frame
 from slither.core.declarations.function import Function
 
-KEY_SUMMARIES = "ACCESS_CONTROL_SUMMARIES"
 # msg.sender is not an account stored in the contract
 _UNPRIVILEGED = Frame(OTHER_CALLER, "access:")
 
 
+# The symbolic evaluation of the functions in the frame of an unprivileged caller, each
+# function evaluated when first asked
+ACCESS_CONTROL: Analysis[EffectSummaries] = Analysis(
+    "access-control", lambda _unit: EffectSummaries()
+)
+
+
 def _summaries(function: Function) -> EffectSummaries:
-    context = function.compilation_unit.context
-    summaries = context.get(KEY_SUMMARIES)
-    if not isinstance(summaries, EffectSummaries):
-        summaries = EffectSummaries()
-        context[KEY_SUMMARIES] = summaries
-    return summaries
+    return function.compilation_unit.analyses.get(ACCESS_CONTROL)
 
 
 def is_caller_restricted(function: Function) -> bool:

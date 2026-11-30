@@ -12,6 +12,7 @@ TODO: dont report if the value is tainted by msg.value
 
 from typing import Any
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_tainted, is_dependent
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
@@ -22,6 +23,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
 )
 from slither.core.variables import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import (
     HighLevelCall,
@@ -105,6 +107,8 @@ def detect_arbitrary_send(
 
 
 class ArbitrarySendEth(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "arbitrary-send-eth"
     HELP = "Functions that send Ether to arbitrary destinations"
     IMPACT = DetectorClassification.HIGH
@@ -134,24 +138,21 @@ Bob calls `setDestination` and `withdraw`. As a result he withdraws the contract
 
     WIKI_RECOMMENDATION = "Ensure that an arbitrary user cannot withdraw unauthorized funds."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
-        results = []
+        results: list[Output] = []
+        arbitrary_send_result = detect_arbitrary_send(contract)
+        for func, nodes in arbitrary_send_result:
+            info = [func, " sends eth to arbitrary user\n"]
+            info += ["\tDangerous calls:\n"]
 
-        for c in self.contracts:
-            arbitrary_send_result = detect_arbitrary_send(c)
-            for func, nodes in arbitrary_send_result:
-                info = [func, " sends eth to arbitrary user\n"]
-                info += ["\tDangerous calls:\n"]
+            # sort the nodes to get deterministic results
+            nodes.sort(key=lambda x: x.node_id)
 
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x.node_id)
+            for node in nodes:
+                info += ["\t- ", node, "\n"]
 
-                for node in nodes:
-                    info += ["\t- ", node, "\n"]
+            res = self.generate_result(info)
 
-                res = self.generate_result(info)
-
-                results.append(res)
-
+            results.append(res)
         return results

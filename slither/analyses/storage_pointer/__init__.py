@@ -24,9 +24,9 @@ references from this analysis.
 It covers internal and library calls (inlined internal library functions and
 DELEGATECALLed public ones alike receive storage slots), modifiers, returns of storage
 references (tuples included), `.push()` references and legacy uninitialized storage
-pointers (slot 0). `compute_storage_pointers` runs it on a compilation unit once its SSA
-is built and merges the state variables accessed through storage pointers into the
-read/write sets of the nodes.
+pointers (slot 0). `STORAGE_POINTERS` (an analysis of slither.analyses.manager) runs it on
+a compilation unit once its SSA is built and merges the state variables accessed through
+storage pointers into the read/write sets of the nodes.
 
 Queries (paths are `slither.analyses.access_path.AccessPath`):
 - `points_to_paths(f, v)`: paths of a storage reference of f (an SSA version: at its
@@ -65,14 +65,14 @@ from slither.analyses.storage_pointer.api import (
     transitive_state_variables_read,
     transitive_state_variables_written,
 )
-from slither.analyses.storage_pointer.solver import compute_storage_pointers
+from slither.analyses.storage_pointer.solver import STORAGE_POINTERS
 
 __all__ = [
+    "STORAGE_POINTERS",
     "call_info",
     "call_site_state_reads",
     "call_site_state_writes",
     "call_state_variable_nodes",
-    "compute_storage_pointers",
     "context_free_state_variables_read",
     "context_free_state_variables_written",
     "function_summary",

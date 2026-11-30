@@ -109,6 +109,32 @@ contract C {
 
 `//@` lines are directives for the whole file, `//~` annotations state a fact (`//~^` for the line above, `//~|` for the line of the previous annotation), and `!` negates it. Vyper files use `#@` and `#~`. The kinds and directives are documented in `tests/unit/analyses/annotations.py`. Prefer adding cases to an existing file of the analysis; each case should pin down one rule or past bug. A case the analysis gets wrong goes in its own file with `//@ known-bug: <component>: <bug>`, which makes it a strict xfail. A failure names the file and line, the expected and actual facts and the SlithIR of the line. Run them with `pytest tests/unit/analyses/test_ui.py -n auto`, and select files with `-k`.
 
+### Writing a detector: analyses and traversal scopes
+
+A detector names the analyses it uses and what it visits, as class attributes:
+
+```python
+class MyDetector(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
+
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        ...
+```
+
+`ANALYSES` lists the analyses of `slither.analyses.manager` the detector relies on (`DATA_DEPENDENCY`, `STORAGE_POINTERS`, `VALUE_ANALYSIS`, `REENTRANCY_HAZARDS`, ...). They are computed on demand and cached per compilation unit, so a run of cheap detectors does not pay for them. Declared analyses run before the detectors and `--timing` reports them apart (`analysis:<name>`); one you leave out still runs on first use, inside the detector's time.
+
+`SCOPE` (`slither.detectors.scope`) is what the detector visits. Slither iterates each scope once for all the detectors that share it and calls their visit method; the detector returns the results of one item.
+
+| Scope | Visits | Method | Use it for |
+| --- | --- | --- | --- |
+| `CONTRACTS` | every contract of the unit | `visit_contract(contract)` | facts about what a contract declares (its own events, state variables, modifiers, naming): bases are visited themselves |
+| `DERIVED_CONTRACTS` | every most-derived contract (`contracts_derived`) | `visit_contract(contract)` | facts about a deployable contract as a whole, inherited members included (locked ether, missing functions, unused state) |
+| `FUNCTION_DECLARATIONS` | every function and modifier declared in a contract, once | `visit_function(function)` | per-definition checks of a body (assembly, arithmetic, returns); the declaring contract is `function.contract_declarer` |
+| `REACHABLE_FUNCTIONS` | every function and modifier of each most-derived contract, inherited ones included | `visit_reachable_function(contract, function)` | checks that depend on the contract a function runs in (reachability, taint, entry points) |
+
+Do not assume an inherited function is a copy: `FUNCTION_DECLARATIONS` gives declarations, and `REACHABLE_FUNCTIONS` passes the contract a function is reached in. A detector whose iteration fits no scope (pragmas, source files, results of a whole-unit analysis) leaves `SCOPE` unset and implements `_detect`.
+
 ### Coordinating Changes with crytic-compile
 
 Slither depends on [crytic-compile](https://github.com/crytic/crytic-compile) for compilation. When making changes that require updates to both repos:

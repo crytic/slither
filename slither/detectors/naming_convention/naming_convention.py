@@ -2,6 +2,7 @@ from slither.core.compilation_unit import SlitherCompilationUnit
 from collections.abc import Iterable
 from typing import Any
 import re
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -24,6 +25,7 @@ class NamingConvention(AbstractDetector):
     - Ignore echidna properties (functions with names starting 'echidna_' or 'crytic_'
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "naming-convention"
     HELP = "Conformity to Solidity naming conventions"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -175,22 +177,18 @@ Solidity defines a [naming convention](https://solidity.readthedocs.io/en/v0.4.2
                 results.append(self._report(info, var, "variable", "mixedCase"))
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for contract in self.contracts:
-            results.extend(self._detect_cap_words("Contract", "contract", [contract]))
-            results.extend(
-                self._detect_cap_words("Struct", "structure", contract.structures_declared)
-            )
-            results.extend(self._detect_cap_words("Event", "event", contract.events_declared))
-            results.extend(self._detect_functions(contract))
-            results.extend(self._detect_state_variables(contract))
-            results.extend(self._detect_cap_words("Enum", "enum", contract.enums_declared))
-            for modifier in contract.modifiers_declared:
-                if not self.is_mixed_case(modifier.name):
-                    info: DETECTOR_INFO = ["Modifier ", modifier, " is not in mixedCase\n"]
-                    results.append(self._report(info, modifier, "modifier", "mixedCase"))
-
+        results.extend(self._detect_cap_words("Contract", "contract", [contract]))
+        results.extend(self._detect_cap_words("Struct", "structure", contract.structures_declared))
+        results.extend(self._detect_cap_words("Event", "event", contract.events_declared))
+        results.extend(self._detect_functions(contract))
+        results.extend(self._detect_state_variables(contract))
+        results.extend(self._detect_cap_words("Enum", "enum", contract.enums_declared))
+        for modifier in contract.modifiers_declared:
+            if not self.is_mixed_case(modifier.name):
+                info: DETECTOR_INFO = ["Modifier ", modifier, " is not in mixedCase\n"]
+                results.append(self._report(info, modifier, "modifier", "mixedCase"))
         return results
 
     @staticmethod

@@ -5,6 +5,8 @@ Module detecting the incorrect use of unary expressions
 from slither.core.expressions.assignment_operation import AssignmentOperation
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.unary_operation import UnaryOperationType, UnaryOperation
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -40,6 +42,7 @@ class IncorrectUnaryExpressionDetection(AbstractDetector):
     Incorrect Unary Expression detector
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "incorrect-unary"
     HELP = "Dangerous unary expressions"
     IMPACT = DetectorClassification.LOW
@@ -69,29 +72,27 @@ contract Bug{
 
     WIKI_RECOMMENDATION = "Remove the unary expression."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect the incorrect use of unary expressions
         """
-        results = []
-        for c in self.contracts:
-            for variable in c.state_variables:
-                if (
-                    variable.expression
-                    and InvalidUnaryStateVariableDetector(variable.expression).result
-                ):
-                    info: DETECTOR_INFO = [
-                        variable,
-                        f" uses an dangerous unary operator: {variable.expression}\n",
-                    ]
-                    json = self.generate_result(info)
-                    results.append(json)
+        results: list[Output] = []
+        for variable in contract.state_variables:
+            if (
+                variable.expression
+                and InvalidUnaryStateVariableDetector(variable.expression).result
+            ):
+                info: DETECTOR_INFO = [
+                    variable,
+                    f" uses an dangerous unary operator: {variable.expression}\n",
+                ]
+                json = self.generate_result(info)
+                results.append(json)
 
-            for f in c.functions_and_modifiers_declared:
-                for node in f.nodes:
-                    if node.expression and InvalidUnaryExpressionDetector(node.expression).result:
-                        info = [node.function, " uses an dangerous unary operator: ", node, "\n"]
-                        res = self.generate_result(info)
-                        results.append(res)
-
+        for f in contract.functions_and_modifiers_declared:
+            for node in f.nodes:
+                if node.expression and InvalidUnaryExpressionDetector(node.expression).result:
+                    info = [node.function, " uses an dangerous unary operator: ", node, "\n"]
+                    res = self.generate_result(info)
+                    results.append(res)
         return results

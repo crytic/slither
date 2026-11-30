@@ -6,6 +6,7 @@ from crytic_compile import CompilationUnit, CryticCompile
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
+from slither.analyses.manager import Analysis, AnalysisContext, AnalysisManager
 from slither.core.context.context import Context
 from slither.exceptions import SlitherException
 from slither.core.declarations import (
@@ -59,6 +60,9 @@ class SlitherCompilationUnit(Context):
         compilation artifact, from a compiler version alone (e.g. when loading SlithIR text).
         """
         super().__init__()
+        # The analyses of the unit, computed on demand (slither.analyses.manager)
+        self.analyses = AnalysisManager(self)
+        self._context = AnalysisContext(self)
 
         self._core = core
         self._crytic_compile_compilation_unit = crytic_compilation_unit
@@ -258,31 +262,6 @@ class SlitherCompilationUnit(Context):
                         assert ir.function
                         ir.function.add_reachable_from_node(node, ir)
 
-    def finish_ssa(self, link: bool = True) -> None:
-        """Interprocedural steps once every function has its SSA, shared by the frontends.
-
-        Propagate the internal calls, bind what each function's SSA receives from the others
-        (Function.link_ssa: entry parameters, state results of calls; skipped when the SSA
-        was loaded as written),
-        compute the read/write sets from the SSA, then resolve storage pointers.
-        """
-        from slither.analyses.storage_pointer import compute_storage_pointers
-        from slither.analyses.storage_pointer.pre_ssa import release_pre_ssa_targets
-
-        release_pre_ssa_targets(self)
-        self.propagate_function_calls()
-        if link:
-            for contract in self.contracts:
-                contract.link_ssa()
-            for function in self.functions_top_level:
-                # Top level functions have no state variables
-                function.link_ssa({}, {})
-        for contract in self.contracts:
-            contract.update_read_write_using_ssa()
-        for function in self.functions_top_level:
-            function.update_read_write_using_ssa()
-        compute_storage_pointers(self)
-
     # endregion
     ###################################################################################
     ###################################################################################
@@ -389,6 +368,8 @@ class SlitherCompilationUnit(Context):
     ###################################################################################
 
     def compute_storage_layout(self) -> None:
+        """The slots solc assigns to the state variables (Vyper's come from the compiler's
+        layout, see set_storage_slot). Request STORAGE_LAYOUT rather than calling this."""
         assert self.is_solidity
 
         # Every contract, not only the most derived ones: a base can be deployed too
@@ -457,8 +438,18 @@ class SlitherCompilationUnit(Context):
         layouts.setdefault(contract.name, {})[var.canonical_name] = (slot, offset)
 
     def storage_layout_of(self, contract: Contract, var: StateVariable) -> tuple[int, int]:
+        self.analyses.get(STORAGE_LAYOUT)
         if var.is_stored:
             return self._persistent_storage_layouts[contract.name][var.canonical_name]
         return self._transient_storage_layouts[contract.name][var.canonical_name]
 
     # endregion
+
+
+def _storage_layout(compilation_unit: SlitherCompilationUnit) -> None:
+    if compilation_unit.is_solidity:
+        compilation_unit.compute_storage_layout()
+
+
+# The storage slot and offset of every state variable, per contract (storage_layout_of)
+STORAGE_LAYOUT: Analysis[None] = Analysis("storage-layout", _storage_layout)

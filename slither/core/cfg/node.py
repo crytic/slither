@@ -382,6 +382,9 @@ class Node(SourceMapping):
         """
         list(Variable): Variables read (local/state/solidity)
         """
+        function = self._function
+        if function is not None and function.read_write_pending:
+            function.complete_read_write()
         return list(self._vars_read)
 
     @property
@@ -389,6 +392,9 @@ class Node(SourceMapping):
         """
         list(StateVariable): State variables read
         """
+        function = self._function
+        if function is not None and function.read_write_pending:
+            function.complete_read_write()
         return list(self._state_vars_read)
 
     @property
@@ -445,6 +451,9 @@ class Node(SourceMapping):
         """
         list(Variable): Variables written (local/state/solidity)
         """
+        function = self._function
+        if function is not None and function.read_write_pending:
+            function.complete_read_write()
         return list(self._vars_written)
 
     @property
@@ -452,6 +461,9 @@ class Node(SourceMapping):
         """
         list(StateVariable): State variables written
         """
+        function = self._function
+        if function is not None and function.read_write_pending:
+            function.complete_read_write()
         return list(self._state_vars_written)
 
     @property
@@ -459,6 +471,9 @@ class Node(SourceMapping):
         """
         list(LocalVariable): Local variables written
         """
+        function = self._function
+        if function is not None and function.read_write_pending:
+            function.complete_read_write()
         return list(self._local_vars_written)
 
     @property

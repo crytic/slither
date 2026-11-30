@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -39,6 +41,7 @@ class ShiftParameterMixup(AbstractDetector):
     Detect inline-assembly shifts whose value and shift amount are swapped
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "incorrect-shift"
     HELP = "The order of parameters in a shift instruction is incorrect."
     IMPACT = DetectorClassification.HIGH
@@ -86,14 +89,12 @@ The shift statement will right-shift the constant 8 by `a` bits"""
                 results.append(self.generate_result(info))
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for c in self.contracts:
-            for f in c.functions:
-                if f.contract_declarer != c:
-                    continue
+        for f in contract.functions:
+            if f.contract_declarer != contract:
+                continue
 
-                if f.contains_assembly:
-                    results += self._check_function(f)
-
+            if f.contains_assembly:
+                results += self._check_function(f)
         return results

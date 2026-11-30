@@ -6,6 +6,8 @@ import re
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -31,6 +33,7 @@ class TooManyDigits(AbstractDetector):
     Detect numbers with too many digits
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "too-many-digits"
     HELP = "Conformance to numeric notation best practices"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -94,22 +97,18 @@ Use:
                             ret.append(node)
         return ret
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        # iterate over all functions
+        for f in contract.functions:
+            # iterate over all the nodes
+            ret = self._detect_too_many_digits(f)
+            if ret:
+                func_info: DETECTOR_INFO = [f, " uses literals with too many digits:"]
+                for node in ret:
+                    node_info: DETECTOR_INFO = func_info + ["\n\t- ", node, "\n"]
 
-        # iterate over all contracts
-        for contract in self.compilation_unit.contracts_derived:
-            # iterate over all functions
-            for f in contract.functions:
-                # iterate over all the nodes
-                ret = self._detect_too_many_digits(f)
-                if ret:
-                    func_info: DETECTOR_INFO = [f, " uses literals with too many digits:"]
-                    for node in ret:
-                        node_info: DETECTOR_INFO = func_info + ["\n\t- ", node, "\n"]
-
-                        # Add the result in result
-                        res = self.generate_result(node_info)
-                        results.append(res)
-
+                    # Add the result in result
+                    res = self.generate_result(node_info)
+                    results.append(res)
         return results

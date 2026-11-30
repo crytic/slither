@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -17,6 +19,7 @@ class DelegatecallInLoop(AbstractDetector):
     Detect the use of delegatecall inside a loop in a payable function
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "delegatecall-loop"
     HELP = "Payable functions using `delegatecall` inside a loop"
     IMPACT = DetectorClassification.HIGH
@@ -53,17 +56,16 @@ When calling `bad` the same `msg.value` amount will be accredited multiple times
 Carefully check that the function called by `delegatecall` is not payable/doesn't use `msg.value`.
 """
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            for node, calls_stack in operations_in_loops(c, _is_delegatecall, payable_only=True):
-                info: DETECTOR_INFO = [
-                    node.function,
-                    " has delegatecall inside a loop in a payable function: ",
-                    node,
-                    "\n",
-                ]
-                info += calls_stack_info(calls_stack)
-                results.append(self.generate_result(info))
+        for node, calls_stack in operations_in_loops(contract, _is_delegatecall, payable_only=True):
+            info: DETECTOR_INFO = [
+                node.function,
+                " has delegatecall inside a loop in a payable function: ",
+                node,
+                "\n",
+            ]
+            info += calls_stack_info(calls_stack)
+            results.append(self.generate_result(info))
         return results

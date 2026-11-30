@@ -22,7 +22,7 @@ operation, the others after).
 Every version read must be defined in the function: the parameters are the entry
 block's parameters (version 0), and so are the state variables read at entry. Version 0
 of another local is its zero value, defined at entry and by its declarations without
-value.
+value where they reset it (from solc 0.5, block scoping; see declaration_resets).
 
 The verifier also checks the merges against classic reaching definitions computed on
 the non-SSA IR (reaching-definitions, slither.slithir.utils.ssa_reaching).
@@ -34,7 +34,7 @@ reverted: the state results of the call do not reach the clauses.
 from dataclasses import dataclass
 
 from slither.core.cfg.node import Node
-from slither.slithir.utils.ssa_builder import dedup, is_store
+from slither.slithir.utils.ssa_builder import declaration_resets, dedup, is_store
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.utils.ssa_reaching import (
     ForwardFlow,
@@ -191,7 +191,8 @@ class _FunctionVerifier:
         """State after node; with reverted, the definitions of the try call are dropped"""
         out = dict(state)
         declared = node.variable_declaration
-        if declared is not None:
+        # Before solc 0.5 a declaration without value keeps the previous value (declaration_resets)
+        if declared is not None and declaration_resets(node):
             declared_family: Family = ("local", id(declared), declared.name or "")
             defined = [_defined_version(step) for step in self._steps[node]]
             if not any(d is not None and d[0] == declared_family for d in defined):

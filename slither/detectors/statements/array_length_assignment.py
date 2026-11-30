@@ -2,6 +2,9 @@
 Module detecting assignment of array length
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+from slither.core.variables import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -69,6 +72,9 @@ class ArrayLengthAssignment(AbstractDetector):
     Array length assignment
     """
 
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.CONTRACTS
+
     ARGUMENT = "controlled-array-length"
     HELP = "Tainted array length assignment"
     IMPACT = DetectorClassification.HIGH
@@ -111,25 +117,23 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04 + ALL_SOLC_VERSIONS_05
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect array length assignments
         """
-        results = []
-        for contract in self.contracts:
-            array_length_assignments = detect_array_length_assignment(contract)
-            if array_length_assignments:
-                contract_info: list[str | SupportedOutput] = [
-                    contract,
-                    " contract sets array length with a user-controlled value:\n",
+        results: list[Output] = []
+        array_length_assignments = detect_array_length_assignment(contract)
+        if array_length_assignments:
+            contract_info: list[str | SupportedOutput] = [
+                contract,
+                " contract sets array length with a user-controlled value:\n",
+            ]
+            for node in array_length_assignments:
+                node_info: list[str | SupportedOutput] = contract_info + [
+                    "\t- ",
+                    node,
+                    "\n",
                 ]
-                for node in array_length_assignments:
-                    node_info: list[str | SupportedOutput] = contract_info + [
-                        "\t- ",
-                        node,
-                        "\n",
-                    ]
-                    res = self.generate_result(node_info)
-                    results.append(res)
-
+                res = self.generate_result(node_info)
+                results.append(res)
         return results

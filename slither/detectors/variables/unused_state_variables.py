@@ -12,6 +12,7 @@ from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.variables import Variable
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -68,6 +69,7 @@ class UnusedStateVars(AbstractDetector):
     Unused state variables detector
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "unused-state"
     HELP = "Unused state variables"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -80,19 +82,17 @@ class UnusedStateVars(AbstractDetector):
     WIKI_EXPLOIT_SCENARIO = ""
     WIKI_RECOMMENDATION = "Remove unused state variables."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect unused state variables"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            if c.is_signature_only() or c.is_library:
-                continue
-            unusedVars = detect_unused(c)
-            if unusedVars:
-                for var in unusedVars:
-                    info: DETECTOR_INFO = [var, " is never used in ", c, "\n"]
-                    json = self.generate_result(info)
-                    results.append(json)
-
+        if contract.is_signature_only() or contract.is_library:
+            return results
+        unusedVars = detect_unused(contract)
+        if unusedVars:
+            for var in unusedVars:
+                info: DETECTOR_INFO = [var, " is never used in ", contract, "\n"]
+                json = self.generate_result(info)
+                results.append(json)
         return results
 
     @staticmethod

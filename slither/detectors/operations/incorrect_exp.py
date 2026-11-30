@@ -4,6 +4,7 @@ Module detecting incorrect operator usage for exponentiation where bitwise xor '
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract, Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -58,6 +59,7 @@ class IncorrectOperatorExponentiation(AbstractDetector):
     Incorrect operator usage of bitwise xor mistaking it for exponentiation
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "incorrect-exp"
     HELP = "Incorrect exponentiation"
     IMPACT = DetectorClassification.HIGH
@@ -81,21 +83,19 @@ Alice deploys a contract in which `UINT_MAX` incorrectly uses `^` operator inste
 
     WIKI_RECOMMENDATION = "Use the correct operator `**` for exponentiation."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the incorrect operator usage for exponentiation where bitwise xor ^ is used instead of **
 
         Returns:
             list: (function, node)
         """
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            res = _detect_incorrect_operator(c)
-            for func, node in res:
-                info: DETECTOR_INFO = [
-                    func,
-                    " has bitwise-xor operator ^ instead of the exponentiation operator **: \n",
-                ]
-                info += ["\t - ", node, "\n"]
-                results.append(self.generate_result(info))
-
+        res = _detect_incorrect_operator(contract)
+        for func, node in res:
+            info: DETECTOR_INFO = [
+                func,
+                " has bitwise-xor operator ^ instead of the exponentiation operator **: \n",
+            ]
+            info += ["\t - ", node, "\n"]
+            results.append(self.generate_result(info))
         return results

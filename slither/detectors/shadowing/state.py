@@ -4,6 +4,7 @@ Module detecting shadowing of state variables
 
 from slither.core.declarations import Contract
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -36,6 +37,7 @@ class StateShadowing(AbstractDetector):
     Shadowing of state variable
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "shadowing-state"
     HELP = "State variables shadowing"
     IMPACT = DetectorClassification.HIGH
@@ -78,7 +80,7 @@ contract DerivedContract is BaseContract{
 
     WIKI_RECOMMENDATION = "Remove the state variable shadowing."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect shadowing
 
         Recursively visit the calls
@@ -86,18 +88,16 @@ contract DerivedContract is BaseContract{
             list: {'vuln', 'filename,'contract','func', 'shadow'}
 
         """
-        results = []
-        for c in self.contracts:
-            shadowing = detect_shadowing(c)
-            if shadowing:
-                for all_variables in shadowing:
-                    shadow = all_variables[0]
-                    variables = all_variables[1:]
-                    info: DETECTOR_INFO = [shadow, " shadows:\n"]
-                    for var in variables:
-                        info += ["\t- ", var, "\n"]
+        results: list[Output] = []
+        shadowing = detect_shadowing(contract)
+        if shadowing:
+            for all_variables in shadowing:
+                shadow = all_variables[0]
+                variables = all_variables[1:]
+                info: DETECTOR_INFO = [shadow, " shadows:\n"]
+                for var in variables:
+                    info += ["\t- ", var, "\n"]
 
-                    res = self.generate_result(info)
-                    results.append(res)
-
+                res = self.generate_result(info)
+                results.append(res)
         return results

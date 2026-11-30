@@ -16,6 +16,26 @@ The internal classes of `slither.vyper_parsing` changed with the rewrite: `NodeV
 functions of `slither.vyper_parsing.ast.ast` and the `ContractVyper.parse_*` methods are gone.
 Code that reads the core model (`Contract`, `Function`, `Node`) is not affected.
 
+### Analyses are computed on demand
+
+Loading a target builds the IR and the SSA (the passes of `slither.pipeline`) and stops there.
+The data dependency, the storage pointer analysis and the other analyses run when first used,
+through the compilation unit's analysis manager (`compilation_unit.analyses`). `is_dependent`,
+`get_dependencies`, `is_tainted`, the read/write sets of functions and nodes and the context keys
+of the data dependency (`KEY_SSA`, `KEY_INPUT`, ...) request them, so code using them is not
+affected. What changed:
+
+| Before | Now |
+| --- | --- |
+| `SlitherCompilationUnit.finish_ssa` | the `ssa-link` pass, `slither.pipeline.link_ssa` |
+| `compute_dependency(unit)` after loading | `unit.analyses.get(DATA_DEPENDENCY)` (computed on first use) |
+| `compute_storage_pointers(unit)`, `function.context[KEY]` of `storage_pointer.solver` | `unit.analyses.get(STORAGE_POINTERS)[function]`, or `storage_pointer_result(function)` |
+| `SlitherCompilationUnitSolc.parse_top_level_items`, `analyze_contracts`, `parsed`, `analyzed` | `load_source_unit`, `declare_source_units`, `lower_to_slithir`, `build_ssa`, run by `slither.pipeline.SOLIDITY_PIPELINE` |
+| `VyperCompilationUnit.analyze_contracts` | `analyze_bodies`, `set_storage_layouts`, `lower_to_slithir`, `build_ssa` (`VYPER_PIPELINE`) |
+| `SlitherCore.skip_data_dependency` | removed: nothing is computed unless used |
+| `--timing` phases `parse_contracts`, `analyze_contracts`, `convert_to_slithir`, `compute_dependency` | `pass:<name>`, `analysis:<name>`, `detector:<argument>`, `printer:<argument>` |
+| `AbstractDetector._detect` is abstract | a detector sets `SCOPE` and a visit method, or implements `_detect` (see CONTRIBUTING.md) |
+
 ### SSA has no phi operations
 
 The SSA form is MLIR-style: merges are block parameters and the effects of an operation on
@@ -31,7 +51,7 @@ and `PhiCallback` operations are removed from `slither.slithir.operations`, and
 | a `Phi` before a write through a reference (`x_2 = phi(x_1)`) | the store's `WEAK` result (`result.lvalue` is `x_2`, `result.previous` is `x_1`) |
 | a `Phi` after a write through a storage pointer (`s_3 = phi(s_2, p_2)`) | the store's `ALIAS` results (`result.previous` is `s_2`, `result.sources` is `[p_2]`) |
 | `phi.rvalues`, `phi.read` | `param.read`, `result.read` (the previous version, then the sources) |
-| `Function.fix_phi`, `Contract.fix_phi`, `SlitherCompilationUnit.finish_ssa(fix_phi=...)` | `Function.link_ssa`, `Contract.link_ssa`, `finish_ssa(link=...)` |
+| `Function.fix_phi`, `Contract.fix_phi`, `SlitherCompilationUnit.finish_ssa(fix_phi=...)` | `Function.link_ssa`, `Contract.link_ssa`, `slither.pipeline.link_ssa(unit, link=...)` |
 | `parameter_entry_versions` (`slither.analyses.dataflow.ssa`) | `parameter_versions`: the entry version of a parameter is always its version 0 |
 
 To walk a node's definitions in execution order, use `ssa_sequence(node)`: its block

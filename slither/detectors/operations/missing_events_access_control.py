@@ -3,6 +3,7 @@ Module detecting missing events for critical contract parameters set by owners a
 
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
@@ -10,6 +11,7 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -23,6 +25,9 @@ class MissingEventsAccessControl(AbstractDetector):
     """
     Missing events for critical contract parameters set by owners and used in access control
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     ARGUMENT = "events-access"
     HELP = "Missing Events Access Control"
@@ -91,20 +96,17 @@ contract C {
                 results.append((function, nodes))
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect missing events for critical contract parameters set by owners and used in access control
         Returns:
             list: {'(function, node)'}
         """
-
-        # Check derived contracts for missing events
-        results = []
-        for contract in self.compilation_unit.contracts_derived:
-            missing_events = self._detect_missing_events(contract)
-            for function, nodes in missing_events:
-                info: DETECTOR_INFO = [function, " should emit an event for: \n"]
-                for node, _sv, _mod in nodes:
-                    info += ["\t- ", node, " \n"]
-                res = self.generate_result(info)
-                results.append(res)
+        results: list[Output] = []
+        missing_events = self._detect_missing_events(contract)
+        for function, nodes in missing_events:
+            info: DETECTOR_INFO = [function, " should emit an event for: \n"]
+            for node, _sv, _mod in nodes:
+                info += ["\t- ", node, " \n"]
+            res = self.generate_result(info)
+            results.append(res)
         return results

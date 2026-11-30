@@ -8,6 +8,7 @@ from slither.utils.output import SupportedOutput
 
 if TYPE_CHECKING:
     from slither import Slither
+    from slither.analyses.manager import Analysis
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -24,6 +25,10 @@ class AbstractPrinter(metaclass=abc.ABCMeta):
     # The printer reads the compiler's bytecode or source maps: Slither then asks crytic-compile
     # for a full build instead of an AST-only one
     NEEDS_BYTECODE = False
+
+    # The analyses the printer uses (slither.analyses.manager): they run before it, timed
+    # apart. One left out still runs, on first use.
+    ANALYSES: tuple["Analysis[Any]", ...] = ()
 
     def __init__(
         self, compilation_unit: "SlitherCompilationUnit", slither: "Slither", logger: Logger | None

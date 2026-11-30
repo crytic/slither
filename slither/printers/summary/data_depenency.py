@@ -2,6 +2,7 @@
 Module printing summary of the contract
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.declarations import Contract, Function
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.analyses.data_dependency.data_dependency import get_dependencies, SUPPORTED_TYPES
@@ -23,6 +24,7 @@ def _get(v: SUPPORTED_TYPES, c: Contract | Function) -> list[str]:
 
 
 class DataDependency(AbstractPrinter):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "data-dependency"
     HELP = "Print the data dependencies of the variables"
 

@@ -10,6 +10,7 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -26,6 +27,7 @@ class LocalShadowing(AbstractDetector):
     Local variable shadowing
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "shadowing-local"
     HELP = "Local variables shadowing"
     IMPACT = DetectorClassification.LOW
@@ -122,7 +124,7 @@ contract Bug {
 
         return result
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect shadowing local variables
 
         Recursively visit the calls
@@ -130,25 +132,22 @@ contract Bug {
             list: {'vuln', 'filename,'contract','func', 'shadow'}
 
         """
-
         results: list[Output] = []
-        for contract in self.contracts:
-            shadows = self.detect_shadowing_definitions(contract)
-            if shadows:
-                for shadow in shadows:
-                    local_variable = shadow[0]
-                    overshadowed = shadow[1]
-                    info: DETECTOR_INFO = [local_variable, " shadows:\n"]
-                    for overshadowed_entry in overshadowed:
-                        info += [
-                            "\t- ",
-                            overshadowed_entry[1],
-                            f" ({overshadowed_entry[0]})\n",
-                        ]
+        shadows = self.detect_shadowing_definitions(contract)
+        if shadows:
+            for shadow in shadows:
+                local_variable = shadow[0]
+                overshadowed = shadow[1]
+                info: DETECTOR_INFO = [local_variable, " shadows:\n"]
+                for overshadowed_entry in overshadowed:
+                    info += [
+                        "\t- ",
+                        overshadowed_entry[1],
+                        f" ({overshadowed_entry[0]})\n",
+                    ]
 
-                    # Generate relevant JSON data for this shadowing definition.
-                    res = self.generate_result(info)
+                # Generate relevant JSON data for this shadowing definition.
+                res = self.generate_result(info)
 
-                    results.append(res)
-
+                results.append(res)
         return results

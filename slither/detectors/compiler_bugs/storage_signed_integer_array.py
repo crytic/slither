@@ -3,6 +3,7 @@ Module detecting storage signed integer array bug
 """
 
 from slither.core.declarations import Function, Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -24,6 +25,7 @@ class StorageSignedIntegerArray(AbstractDetector):
     Storage signed integer array
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "storage-array"
     HELP = "Signed storage integer array compiler bug"
     IMPACT = DetectorClassification.HIGH
@@ -122,22 +124,20 @@ contract A {
         # Return the resulting set of tuples
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect storage signed integer array init/assignment
         """
-        results = []
-        for contract in self.contracts:
-            storage_signed_integer_arrays = self.detect_storage_signed_integer_arrays(contract)
-            for function, node in storage_signed_integer_arrays:
-                contract_info: DETECTOR_INFO = ["Contract ", contract, " \n"]
-                function_info: DETECTOR_INFO = ["\t- Function ", function, "\n"]
-                node_info: DETECTOR_INFO = [
-                    "\t\t- ",
-                    node,
-                    " has a storage signed integer array assignment\n",
-                ]
-                res = self.generate_result(contract_info + function_info + node_info)
-                results.append(res)
-
+        results: list[Output] = []
+        storage_signed_integer_arrays = self.detect_storage_signed_integer_arrays(contract)
+        for function, node in storage_signed_integer_arrays:
+            contract_info: DETECTOR_INFO = ["Contract ", contract, " \n"]
+            function_info: DETECTOR_INFO = ["\t- Function ", function, "\n"]
+            node_info: DETECTOR_INFO = [
+                "\t\t- ",
+                node,
+                " has a storage signed integer array assignment\n",
+            ]
+            res = self.generate_result(contract_info + function_info + node_info)
+            results.append(res)
         return results
