@@ -183,23 +183,23 @@ def abi_decode(
 # that runs past the end of the data, which solc's decoders reject
 
 
-def _is_dynamic(t: Type) -> bool:
+def is_dynamic(t: Type) -> bool:
     t = unalias(t)
     if is_dynamic_bytes(t):
         return True
     if isinstance(t, ArrayType):
-        return fixed_length(t) is None or _is_dynamic(t.type)
+        return fixed_length(t) is None or is_dynamic(t.type)
     struct = struct_of(t)
-    return struct is not None and any(_is_dynamic(m) for _, m in struct_members(struct))
+    return struct is not None and any(is_dynamic(m) for _, m in struct_members(struct))
 
 
-def _static_size(t: Type) -> int:
+def static_size(t: Type) -> int:
     t = unalias(t)
     if isinstance(t, ArrayType):
-        return (fixed_length(t) or 0) * _static_size(t.type)
+        return (fixed_length(t) or 0) * static_size(t.type)
     struct = struct_of(t)
     if struct is not None:
-        return sum(_static_size(m) for _, m in struct_members(struct))
+        return sum(static_size(m) for _, m in struct_members(struct))
     return 32
 
 
@@ -213,11 +213,11 @@ def _check_tuple(data: bytes, types: list[Type], start: int) -> None:
     """The heads of `types` start at `start`; each dynamic one points into the data."""
     offset = start
     for t in types:
-        if _is_dynamic(t):
+        if is_dynamic(t):
             _check_value(data, t, start + _word(data, offset))
             offset += 32
         else:
-            offset += _static_size(t)
+            offset += static_size(t)
     if offset > len(data):
         raise Revert(b"", "ABI data too short for its static part")
 
@@ -238,13 +238,13 @@ def _check_value(data: bytes, t: Type, at: int) -> None:
     base = at
     if length is None:
         length, base = _word(data, at), at + 32
-    element = 32 if _is_dynamic(t.type) else _static_size(t.type)
+    element = 32 if is_dynamic(t.type) else static_size(t.type)
     if base + length * element > len(data):
         raise Revert(b"", "ABI array runs past the end of the data")
     _check_tuple(data, [t.type] * length, base)
 
 
-def _is_word(t: Type) -> bool:
+def is_word(t: Type) -> bool:
     """A value type decoded from one 32-byte word."""
     return (
         int_info(t) is not None
@@ -260,7 +260,7 @@ def _raw_abi_type(t: Type) -> str:
     """The ABI type that reads the words of `t` as they are: uint256 for numbers, booleans,
     addresses and enums, bytes32 for fixed bytes and external functions."""
     t = unalias(t)
-    if _is_word(t):
+    if is_word(t):
         return "bytes32" if bytes_n(t) is not None or isinstance(t, FunctionType) else "uint256"
     if isinstance(t, ArrayType) and not is_dynamic_bytes(t):
         length = fixed_length(t)
@@ -369,14 +369,14 @@ def calldata_offsets(
     offsets: dict[object, int] = {}
     head = 4
     for param, t in zip(params, types, strict=True):
-        if getattr(param, "location", None) == "calldata" and not _is_word(t):
+        if getattr(param, "location", None) == "calldata" and not is_word(t):
             offsets[param] = _calldata_offset(data, unalias(t), head)
-        head += 32 if _is_dynamic(t) else _static_size(t)
+        head += 32 if is_dynamic(t) else static_size(t)
     return offsets
 
 
 def _calldata_offset(data: bytes, t: Type, head: int) -> int:
-    if not _is_dynamic(t):
+    if not is_dynamic(t):
         return head
     start = 4 + _word(data, head)
     has_length = is_dynamic_bytes(t) or (isinstance(t, ArrayType) and fixed_length(t) is None)
