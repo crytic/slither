@@ -729,11 +729,18 @@ class Parser:
             function.internal_scope = self._bracket_list(lambda: self._expect_string("a scope"))
         elif key == "from":
             function.declarer = self._symbol()
+        elif key == "overrides":
+            function.overrides = self._bracket_list(self._overridden)
         elif key == "entry":
             function.entry = None if self._accept("none") else self._block()
             function.explicit_entry = True
         else:
             raise self._unknown(key, "function")
+
+    def _overridden(self) -> FunctionRef:
+        """func @Base.f(types): a base function that a function overrides"""
+        self._expect("func")
+        return self.function_ref()
 
     def _modifier_statement_attribute(self, statement: ModifierStatementSyntax, key: str) -> None:
         if key == "entry":

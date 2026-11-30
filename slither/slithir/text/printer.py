@@ -888,6 +888,9 @@ def _function_attributes(function: Function) -> list[str]:
         and function.contract_declarer is not function.contract
     ):
         attributes.append(f"from = @{contract_text_name(function.contract_declarer)}")
+    if function.overrides:
+        bases = ", ".join(sorted("func " + function_ref(f) for f in function.overrides))
+        attributes.append(f"overrides = [{bases}]")
     entry = function.entry_point
     if function.nodes and entry is not function.nodes[0]:
         attributes.append("entry = " + ("none" if entry is None else block_name(entry)))

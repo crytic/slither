@@ -294,6 +294,8 @@ class FunctionSyntax:
     language: str | None = None
     internal_scope: list[str] = field(default_factory=list)
     declarer: str | None = None
+    # The base functions it overrides
+    overrides: list["FunctionRef"] = field(default_factory=list)
     variables: list[VariableDeclaration] = field(default_factory=list)
     unlisted_variables: list[VariableDeclaration] = field(default_factory=list)
     modifier_statements: list[ModifierStatementSyntax] = field(default_factory=list)
