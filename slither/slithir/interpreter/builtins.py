@@ -10,6 +10,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
 )
+from slither.core.declarations.function import Function
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import (
     abi_decode,
@@ -28,7 +29,13 @@ from slither.slithir.interpreter.errors import (
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.operations import static_type
 from slither.slithir.interpreter.types import type_of
-from slither.slithir.interpreter.values import bytes_of, BytesValue, FunctionValue, Value
+from slither.slithir.interpreter.values import (
+    ArrayValue,
+    BytesValue,
+    FunctionValue,
+    Value,
+    bytes_of,
+)
 from slither.slithir.operations import SolidityCall
 from slither.slithir.variables.tuple import TupleVariable
 
@@ -182,16 +189,28 @@ def _abi_encode_call(
     pointer = args[0]
     if not isinstance(pointer, FunctionValue):
         raise Unsupported(f"abi.encodeCall of {pointer!r}")
-    values = [v for arg in args[1:] for v in (arg if isinstance(arg, tuple) else (arg,))]
+    values: list[Value] = []
+    for var, arg in zip(ir.arguments[1:], args[1:], strict=True):
+        if isinstance(arg, tuple):
+            values += arg
+        elif isinstance(var, list) and isinstance(arg, ArrayValue):
+            # The arguments written as a tuple, `()` included
+            values += arg.items
+        else:
+            values.append(arg)
     if pointer.function is not None:
         name = pointer.function.name
         types = [type_of(p) for p in pointer.function.parameters]
     else:
-        function_type = getattr(ir.arguments[0], "type", None)
-        if not isinstance(function_type, FunctionType) or pointer.selector is None:
+        declared = getattr(ir.arguments[0], "type", None)
+        if isinstance(declared, Function):
+            # `this.f` or `c.f`
+            types = [type_of(p) for p in declared.parameters]
+        elif isinstance(declared, FunctionType):
+            types = [p.type for p in declared.params if isinstance(p.type, Type)]
+        else:
             raise Unsupported(f"abi.encodeCall of {pointer!r}")
-        types = [p.type for p in function_type.params if isinstance(p.type, Type)]
-        return BytesValue(pointer.selector + abi_encode(values, types))
+        return BytesValue((pointer.selector or bytes(4)) + abi_encode(values, types))
     return BytesValue(selector_of(name, types) + abi_encode(values, types))
 
 

@@ -196,8 +196,13 @@ def _call(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
 
 
 def _staticcall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
-    gas, address, start, size, out, out_size = args
-    return _call(interp, frame, [gas, address, 0, start, size, out, out_size])
+    _, address, start, size, out, out_size = args
+    check_number(start, size, out, out_size)
+    check_value(address)
+    data = memory_of(interp).read(start, size)
+    message = Message(frame.instance.address, 0, data, frame.message.origin)
+    success, output = interp.message_call(message, address & ADDRESS_MASK, static=True)
+    return _finish_call(interp, frame, success, output, out, out_size)
 
 
 def _delegatecall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:

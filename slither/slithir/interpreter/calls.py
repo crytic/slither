@@ -229,6 +229,16 @@ def _message_call(
     return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
 
 
+def _is_static(interp: "Interpreter", ir: HighLevelCall | InternalDynamicCall) -> bool:
+    """solc (>= 0.5.0) calls view and pure functions, getters included, with STATICCALL."""
+    if interp.vyper or interp.version < (0, 5, 0) or not isinstance(ir, HighLevelCall):
+        return False
+    target = ir.function
+    if isinstance(target, StateVariable):
+        return True
+    return isinstance(target, Function) and (target.view or target.pure)
+
+
 def _returned_data(
     interp: "Interpreter",
     frame: Frame,
@@ -239,7 +249,7 @@ def _returned_data(
     """The data the call returns; a failed call reverts (or is caught by try)."""
     value = _value_of(interp, frame, ir.call_value)
     message = Message(frame.instance.address, value, data, frame.message.origin)
-    success, output = interp.message_call(message, destination)
+    success, output = interp.message_call(message, destination, _is_static(interp, ir))
     if not success:
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
@@ -307,7 +317,7 @@ def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             bytes(args[0].data),
             frame.message.origin,
         )
-        success, output = interp.message_call(message, destination)
+        success, output = interp.message_call(message, destination, kind == "staticcall")
     if interp.vyper:
         _vyper_raw_call_results(interp, frame, ir, success, output)
     elif isinstance(ir.lvalue, TupleVariable):

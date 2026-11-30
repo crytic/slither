@@ -108,6 +108,10 @@ def create2_address(sender: int, salt: bytes, init_code: bytes) -> int:
     return int.from_bytes(keccak(data)[12:], "big")
 
 
+def _nonzero(words: dict[int, int]) -> dict[int, int]:
+    return {slot: word for slot, word in words.items() if word}
+
+
 class World:
     """Accounts known to the interpreter."""
 
@@ -160,6 +164,20 @@ class World:
         self.destroyed = set(snapshot.destroyed)
         self.locks = set(snapshot.locks)
         del self.logs[snapshot.log_count :]
+
+    def changed_since(self, snapshot: Snapshot) -> bool:
+        """Whether the state changed since `snapshot` (what a static call may not do)."""
+        if len(self.logs) != snapshot.log_count or self.balances != snapshot.balances:
+            return True
+        if set(self.instances) != set(snapshot.instances):
+            return True
+        for address, instance in self.instances.items():
+            storage = instance.storage
+            if _nonzero(storage.words) != _nonzero(snapshot.storages[address]):
+                return True
+            if _nonzero(storage.transient_words) != _nonzero(snapshot.transient_storages[address]):
+                return True
+        return self.destroyed != snapshot.destroyed
 
     def end_transaction(self) -> None:
         for instance in self.instances.values():

@@ -264,8 +264,15 @@ class Interpreter:
             return b""
         return panic_data(error.code) if self.version >= (0, 8, 0) else b""
 
-    def message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
+    def message_call(self, message: Message, to: int, static: bool = False) -> tuple[bool, bytes]:
+        """A call (a STATICCALL with `static`, which fails when it changes the state: the
+        interpreter checks the state after the call, so a change that the callee makes in a
+        call whose failure it catches fails the whole static call)."""
+        before = self.world.snapshot() if static else None
         success, output = self._message_call(message, to)
+        if before is not None and success and self.world.changed_since(before):
+            self.world.restore(before)
+            success, output = False, b""
         self.returned(output)
         return success, output
 
