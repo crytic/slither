@@ -191,6 +191,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._parameters_src: SourceMapping = SourceMapping()
         # This is used for vyper calls with default arguments: the parsed default values
         self._default_args_as_expressions: list[Expression] = []
+        self._default_argument_nodes: list[Node] | None = None
         # Vyper's @raw_return: the function returns its Bytes value as the return data, without
         # ABI encoding
         self.returns_raw = False
@@ -712,6 +713,24 @@ class Function(SourceMapping, metaclass=ABCMeta):
         list(LocalVariable): List of the parameters
         """
         return list(self._parameters)
+
+    @property
+    def default_argument_nodes(self) -> list["Node"]:
+        """The default values of the trailing parameters (Vyper), lowered into IR: one RETURN
+        node each, outside the CFG. An internal call evaluates the defaults it lacks at the
+        call site; the dispatcher of an external call runs these nodes, left to right."""
+        from slither.core.cfg.node import Node, NodeType
+
+        if self._default_argument_nodes is None:
+            nodes = []
+            for expression in self._default_args_as_expressions:
+                node = Node(NodeType.RETURN, -1, self, self.file_scope)
+                node.set_function(self)
+                node.add_expression(expression)
+                node.slithir_generation()
+                nodes.append(node)
+            self._default_argument_nodes = nodes
+        return self._default_argument_nodes
 
     def add_parameters(self, p: "LocalVariable") -> None:
         self._parameters.append(p)

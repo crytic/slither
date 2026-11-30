@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 from eth_utils.crypto import keccak
 
+from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -33,6 +34,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.interpreter.abi import abi_decode, abi_encode
+from slither.slithir.operations import Return
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.frame import Frame
@@ -180,28 +182,24 @@ def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[T
         validate_argument(value, t)
 
 
-def default_argument(interp: "Interpreter", frame: Frame, expression: Expression, t: Type) -> Value:
-    """The value of a default argument: a literal, a constant or an environment variable."""
-    from slither.slithir.interpreter.operations import environment
-
-    if isinstance(expression, Literal):
-        # The literal is read like the constant the IR makes of it
-        assert isinstance(expression.value, str) and isinstance(expression.type, ElementaryType)
-        constant = Constant(expression.value, expression.type, expression.subdenomination)
-        return coerce(interp.constant_value(constant), t)
-    if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.MINUS_PRE:
-        value = default_argument(interp, frame, expression.expression, t)
-        if isinstance(value, int):
-            return -value
-    if isinstance(expression, Identifier):
-        value = expression.value
-        if isinstance(value, StateVariable) and value.is_constant:
-            return coerce(interp.constant_of(frame.instance, frame.message, value), t)
-        if isinstance(value, SolidityVariable):
-            return coerce(environment(interp, frame, value.name), t)
-    if isinstance(expression, CallExpression) and str(expression.called).startswith("empty"):
-        return default_value(t)
-    raise Unsupported(f"default argument {expression}")
+def default_argument(interp: "Interpreter", frame: Frame, node: Node, t: Type) -> Value:
+    """The value of a default argument: its lowered IR (Function.default_argument_nodes) runs
+    in the frame of the called function."""
+    for ir in node.irs:
+        if not isinstance(ir, Return):
+            interp.execute(frame, ir)
+            continue
+        values = [interp.read(frame, v) for v in ir.values]
+        if len(values) == 1:
+            return coerce(values[0], t)
+        # A tuple is a struct of members _0, _1...
+        struct = struct_of(unalias(t))
+        if struct is None:
+            raise Unsupported(f"default argument {node.expression} of {t}")
+        members = struct_members(struct)
+        fields = {name: coerce(v, mt) for (name, mt), v in zip(members, values, strict=True)}
+        return StructValue(t, fields)
+    raise Unsupported(f"default argument {node.expression}")
 
 
 def _arguments(
@@ -211,12 +209,10 @@ def _arguments(
     args = abi_decode(frame.message.data[4:], types[: entry.arity])
     for value, t in zip(args, types, strict=False):
         validate_argument(value, t)
-    defaults = function._default_args_as_expressions
+    defaults = function.default_argument_nodes
     missing = len(function.parameters) - entry.arity
-    for expression, t in zip(
-        defaults[len(defaults) - missing :], types[entry.arity :], strict=True
-    ):
-        args.append(default_argument(interp, frame, expression, t))
+    for node, t in zip(defaults[len(defaults) - missing :], types[entry.arity :], strict=True):
+        args.append(default_argument(interp, frame, node, t))
     return args
 
 
