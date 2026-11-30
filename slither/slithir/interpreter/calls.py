@@ -32,7 +32,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
 )
 from slither.slithir.interpreter.frame import Frame
-from slither.slithir.interpreter.conversions import coerce
+from slither.slithir.interpreter.conversions import coerce, convert
 from slither.slithir.interpreter.machine import Log, Message
 from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value, copy_memory
 from slither.slithir.operations import (
@@ -379,8 +379,9 @@ def _new_contract(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if ir.call_salt is None:
         address = interp.new_address(creator, None, b"")
     else:
-        salt = interp.read(frame, ir.call_salt)
-        if not isinstance(salt, bytes) or len(salt) != 32:
+        # A bytes32, or a string literal (`new C{salt: "abc"}()`)
+        salt = convert(interp.read(frame, ir.call_salt), ElementaryType("bytes32"))
+        if not isinstance(salt, bytes):
             raise Unsupported(f"salt {salt!r}")
         address = interp.new_address(creator, salt, interp.init_code(contract) + encoded)
     value = _value_of(interp, frame, ir.call_value)
