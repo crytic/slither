@@ -40,6 +40,7 @@ from slither.analyses.access_path import (
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.reentrancy.copies import call_graph_components, representatives, targets
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
+from slither.analyses.reentrancy.origins import Origins
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
     Access,
@@ -226,7 +227,7 @@ class EffectSummaries:
         self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
         self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
         self._trusted: dict[StateVariable, bool] = {}
-        self._created: dict[StateVariable, Contract | None] = {}
+        self._origins: dict[SlitherCompilationUnit, Origins] = {}
         self._restored: dict[StateVariable, bool] = {}
         self._fixed: dict[StateVariable, Hashable | None] = {}
         self._applied: dict[SlitherCompilationUnit, frozenset[str]] = {}
@@ -414,12 +415,15 @@ class EffectSummaries:
             self._restored[variable] = _is_restored_lock(variable)
         return self._restored[variable]
 
-    def created_contract(self, variable: StateVariable) -> Contract | None:
-        """The contract every value written to the variable is a new instance of: calls to
-        the variable run that contract's code."""
-        if variable not in self._created:
-            self._created[variable] = _created_contract(variable)
-        return self._created[variable]
+    def created_instance(self, function: Function, value: object) -> Contract | None:
+        """The contract value is an instance the codebase created, in function (see
+        origins): a call to it runs that contract's code."""
+        unit = function.compilation_unit
+        origins = self._origins.get(unit)
+        if origins is None:
+            origins = Origins()
+            self._origins[unit] = origins
+        return origins.of_value(function, value)
 
     def is_storage_backed(self, variable: StateVariable) -> bool:
         """Constants are not storage, unless inline assembly stores to them (slot names)."""
@@ -458,7 +462,7 @@ class EffectSummaries:
         statement = modifiers[entry.stage]
         modifier = statement.modifier
         assert isinstance(modifier, Function)
-        modifier_env = self._modifier_bindings(modifier, statement.nodes, env)
+        modifier_env = self._modifier_bindings(modifier, statement.nodes, env, entry.frame)
 
         def placeholder(state: EffectState) -> None:
             body_entry = replace(entry, stage=entry.stage + 1, facts=frozenset(state.facts.items()))
@@ -469,7 +473,7 @@ class EffectSummaries:
 
     @staticmethod
     def _modifier_bindings(
-        modifier: Function, nodes: list[Node], env: dict[Variable, SymValue]
+        modifier: Function, nodes: list[Node], env: dict[Variable, SymValue], frame: Frame
     ) -> dict[Variable, SymValue]:
         calls = [ir for node in nodes for ir in node.irs if isinstance(ir, InternalCall)]
         if not calls:
@@ -478,6 +482,9 @@ class EffectSummaries:
         for parameter, argument in zip(modifier.parameters, calls[-1].arguments, strict=False):
             if isinstance(argument, Constant):
                 bindings[parameter] = constant_value(argument)
+            elif isinstance(argument, SolidityVariable):
+                # ownerExists(msg.sender): the caller
+                bindings[parameter] = solidity_variable_value(argument, frame.principal)
             else:
                 bindings[parameter] = env.get(argument, TOP)
         return bindings
@@ -731,6 +738,27 @@ class NodeTransfer:
         self.state.add_accesses(frozenset({access}), frozenset())
         return Stored(BALANCE, frozenset(self.state.active))
 
+    def _call_result(self, ir: Operation) -> SymValue:
+        """What an argument-free call to an address no attacker sets returns is fixed by
+        that contract (Oraclize's `oraclize.cbAddress()`): an attacker calling is not it."""
+        if not isinstance(ir, HighLevelCall) or ir.arguments or isinstance(ir, LibraryCall):
+            return TOP
+        variable = _destination_variable(self.node, ir.destination)
+        if variable is None or not self.summaries.is_trusted(variable):
+            return TOP
+        return fixed_address(f"{variable.canonical_name}.{ir.function_name}")
+
+    def _pointer_paths(self, value: object) -> frozenset[AccessPath]:
+        """What a storage pointer assigned value refers to: the storage value refers to, or
+        the slot a number names (`assembly { $.slot := LOCATION }`, ERC-7201 namespaces)."""
+        paths = self.paths(value)
+        if paths:
+            return paths
+        slot = self.value(value)
+        if isinstance(slot, Const) and type(slot.value) is int:
+            return frozenset({AccessPath(SlotRoot(slot))})
+        return frozenset({ANY_PATH})
+
     def _trusted_view(self, ir: Operation) -> bool:
         """A view function (constant before solc 0.5, compiled as a CALL) of an address no
         attacker sets: it does not call back (SAILFISH's owner-set targets)."""
@@ -746,8 +774,7 @@ class NodeTransfer:
     def _known_code_reenters(self, ir: HighLevelCall) -> bool:
         """Whether the callee can reenter, if the destination is an instance this codebase
         created (it runs that contract's function): only through the calls it makes."""
-        variable = _destination_variable(self.node, ir.destination)
-        created = self.summaries.created_contract(variable) if variable is not None else None
+        created = self.summaries.created_instance(self.node.function, ir.destination)
         target = ir.called_function
         if created is None or isinstance(ir, LibraryCall):
             return True
@@ -900,6 +927,11 @@ class NodeTransfer:
     def write(self, paths: frozenset[AccessPath], value: SymValue, kind: AccessKind) -> None:
         if not paths:
             return
+        if kind is AccessKind.WRITE and len(paths) == 1:
+            # `if (x == 0) x = v; else x += v`: writing v where x is zero adds v
+            (path,) = paths
+            if (path, Const(0), True) in self.state.branch:
+                kind = AccessKind.WRITE_INCREMENT
         for path in paths:
             self.state.facts = kill_facts(self.state.facts, path)
             self.state.kill_store(path)
@@ -993,12 +1025,12 @@ class NodeTransfer:
             self.state.add_call((ir,), flags, self._dependencies(ir), inverse)
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
-                self.define(ir.lvalue, CallSuccess(ir) if success else TOP)
+                self.define(ir.lvalue, CallSuccess(ir) if success else self._call_result(ir))
             return
         if isinstance(ir, Assignment):
             lvalue = ir.lvalue
             if lvalue is not None and is_storage_pointer(lvalue):
-                self.state.refs[lvalue] = self.paths(ir.rvalue) or frozenset({ANY_PATH})
+                self.state.refs[lvalue] = self._pointer_paths(ir.rvalue)
                 return
         if isinstance(ir, Delete):
             self.write(self.paths(ir.variable), TOP, AccessKind.WRITE)
@@ -1014,6 +1046,9 @@ class NodeTransfer:
                 self.state.returned_refs = self.paths(values[0])
             return
         if not isinstance(ir, OperationWithLValue):
+            return
+        if isinstance(ir, HighLevelCall):
+            self.define(ir.lvalue, self._call_result(ir))
             return
         kind = self.summaries.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
         if isinstance(ir, Assignment):
@@ -1241,67 +1276,6 @@ def _restores(modifier: Modifier, variable: StateVariable) -> bool:
                 if placeholder and id(ir.rvalue) in saved:
                     return True
     return False
-
-
-def _created_contract(variable: StateVariable) -> Contract | None:
-    created: set[Contract | None] = set()
-    for contract in variable.contract.compilation_unit.contracts:
-        for function in contract.functions_and_modifiers_declared:
-            if variable not in function.state_variables_written:
-                continue
-            for node in function.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, OperationWithLValue) and _writes_into(ir, variable):
-                        value = ir.rvalue if isinstance(ir, Assignment) else None
-                        created.add(_instance_of(function, value))
-    return _single(created)
-
-
-def _writes_into(ir: OperationWithLValue, variable: StateVariable) -> bool:
-    """ir writes the variable, or an element of it (an array or a mapping of instances),
-    not its length."""
-    lvalue = ir.lvalue
-    if lvalue is variable:
-        return True
-    if isinstance(ir, (Index, Member, Length)):
-        return False
-    if not isinstance(lvalue, ReferenceVariable) or lvalue.points_to_origin is not variable:
-        return False
-    return not any(isinstance(o, Length) and o.lvalue is lvalue for o in ir.node.irs)
-
-
-def _instance_of(function: Function, value: object, depth: int = 0) -> Contract | None:
-    """The contract value is a new instance of in function (`x = new C()`), directly,
-    converted, or returned by an internal call."""
-    if value is None or depth > _MAX_BRANCH_WALK:
-        return None
-    for node in function.nodes:
-        for ir in node.irs:
-            if not isinstance(ir, OperationWithLValue) or ir.lvalue is not value:
-                continue
-            if isinstance(ir, NewContract):
-                return ir.contract_created
-            if isinstance(ir, TypeConversion):
-                return _instance_of(function, ir.variable, depth + 1)
-            if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-                return _returned_instance(ir.function, depth + 1)
-    return None
-
-
-def _returned_instance(function: Function, depth: int) -> Contract | None:
-    created: set[Contract | None] = set()
-    for node in function.nodes:
-        for ir in node.irs:
-            if isinstance(ir, Return):
-                value = ir.values[0] if len(ir.values) == 1 else None
-                created.add(_instance_of(function, value, depth))
-    return _single(created)
-
-
-def _single(created: set[Contract | None]) -> Contract | None:
-    if len(created) != 1:
-        return None
-    return next(iter(created))
 
 
 def _is_bool_mapping(variable: StateVariable) -> bool:

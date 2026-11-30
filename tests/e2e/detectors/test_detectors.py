@@ -2458,6 +2458,13 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "read_only_lock_checking_views.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_half_updated.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_exclusive_branches.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "created_through_getters.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "overflow_guard_before_call.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "updated_source_before_call.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "namespaced_storage.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_oracle_callback.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_owner_modifier.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_zero_initialized_add.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

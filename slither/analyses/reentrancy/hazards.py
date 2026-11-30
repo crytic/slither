@@ -73,6 +73,15 @@ _COMMUTING_POST = (
     AccessKind.WRITE_DECREMENT_CHECKED,
 )
 _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
+_COMMUTING_WITH_ADDITION = frozenset(
+    {
+        AccessKind.READ_UPDATE,
+        AccessKind.READ_LOWER_BOUND,
+        AccessKind.WRITE_INCREMENT,
+        AccessKind.WRITE_DECREMENT,
+        AccessKind.WRITE_DECREMENT_CHECKED,
+    }
+)
 _CONTEXT_KEY = "ReentrancyHazards"
 
 # An attacker reentering as the same msg.sender, or from another address
@@ -134,8 +143,10 @@ class Reentry:
         """The entry point computes a call (an amount sent) from address(this).balance."""
         return any(k.path == BALANCE and k.feeds_call for k in self.state.reads.access_keys)
 
-    def commutes_at(self, path: AccessPath) -> bool:
-        return all(a.kind in _COMMUTING_REENTRANT for a in self.accesses(path))
+    def commutes_at(
+        self, path: AccessPath, kinds: frozenset[AccessKind] = frozenset(_COMMUTING_REENTRANT)
+    ) -> bool:
+        return all(a.kind in kinds for a in self.accesses(path))
 
 
 class ReentrySet:
@@ -148,7 +159,7 @@ class ReentrySet:
         self.reentries = reentries
         self.changes_state = any(r.changes_state for r in reentries)
         self._relevant: dict[AccessPath, list[Reentry]] = {}
-        self._noncommuting: dict[AccessPath, bool] = {}
+        self._noncommuting: dict[tuple[AccessPath, bool], bool] = {}
         self._targets: dict[AccessPath, frozenset[FunctionContract]] = {}
         self._observers: dict[AccessPath, frozenset[FunctionContract]] = {}
         self._writers: dict[AccessPath, frozenset[FunctionContract]] = {}
@@ -167,11 +178,24 @@ class ReentrySet:
             ]
         return self._relevant[path]
 
-    def noncommuting(self, path: AccessPath) -> bool:
-        """Some state-changing reentry does more at the path than add to a balance."""
-        if path not in self._noncommuting:
-            self._noncommuting[path] = any(not r.commutes_at(path) for r in self.relevant(path))
-        return self._noncommuting[path]
+    def noncommuting(
+        self,
+        path: AccessPath,
+        pre: frozenset[AccessKind] = frozenset(),
+        post: frozenset[AccessKind] = frozenset(),
+    ) -> bool:
+        """Some state-changing reentry does more at the path than add to a balance. When
+        the function only updated the slot before the call (no check) and only adds to it
+        after, a reentry updating it (adding or subtracting) or checking a lower bound
+        commutes with the addition too."""
+        widened = pre <= {AccessKind.READ_UPDATE} and post <= {AccessKind.WRITE_INCREMENT}
+        key = (path, widened)
+        if key not in self._noncommuting:
+            kinds = _COMMUTING_WITH_ADDITION if widened else frozenset(_COMMUTING_REENTRANT)
+            self._noncommuting[key] = any(
+                not r.commutes_at(path, kinds) for r in self.relevant(path)
+            )
+        return self._noncommuting[key]
 
     def targets(self, path: AccessPath) -> frozenset[FunctionContract]:
         """Reentries changing state, or views, that access the path."""
@@ -614,6 +638,8 @@ class ContractReentrancy:
         depends = hazards.info.depends
         updates = _recurring_updates(hazards.info, after)
         observed = frozenset(r.path for r in after.reads)
+        # Slots the function itself wrote before the call: a reentry reads its update
+        updated = frozenset(k.path for k in hazards.info.writes_before.access_keys)
         benign: list[Access] = []
         for path, writes in writes_after.groups.items():
             if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
@@ -629,7 +655,7 @@ class ContractReentrancy:
                 kind = self._write_hazard(
                     path,
                     provenance,
-                    (rechecked, updates, observed),
+                    (rechecked, updates, observed, updated),
                     (writes_after, reads_before),
                     reentries,
                     hazards.info.flags.sends_eth,
@@ -663,16 +689,23 @@ class ContractReentrancy:
         self,
         path: AccessPath,
         provenance: Provenance,
-        slots: tuple[frozenset[AccessPath], frozenset[AccessPath], frozenset[AccessPath]],
+        slots: tuple[
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+        ],
         indexes: tuple["_PathIndex[Access]", "_PathIndex[AccessKey]"],
         reentries: ReentrySet,
         sends_eth: bool,
     ) -> "_WriteHazard":
-        """slots: those rechecked after the call, those updated in a loop, and those read
-        after the call; sends_eth: the call sends ether."""
-        rechecked, updates, observed = slots
+        """slots: those rechecked after the call, those updated in a loop, those read after
+        the call, and those written before it; sends_eth: the call sends ether."""
+        rechecked, updates, observed, updated = slots
         writes_after, reads_before = indexes
-        if reentries.stale_source(path, provenance.stale, observed):
+        # A source the function updated before the call: a reentry sees the update, as if
+        # it ran after the function (TokenVesting: claimed += x; call; supply += x)
+        if reentries.stale_source(path, provenance.stale - updated, observed):
             return _WriteHazard.STALE
         if sends_eth and reentries.balance_readers(path):
             # The ether sent left before the reentry point: a reentry reading the balance
@@ -690,7 +723,7 @@ class ContractReentrancy:
         if reentries.relevant(path):
             post = writes_after.kinds(path)
             if not _revalidates(pre, post) and (
-                not _pre_post_commute(pre, post) or reentries.noncommuting(path)
+                not _pre_post_commute(pre, post) or reentries.noncommuting(path, pre, post)
             ):
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
