@@ -108,7 +108,19 @@ class DerivedKey:
         return "f(" + ", ".join(sorted(str(r) for r in self.roots)) + ")"
 
 
-SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived
+@dataclass(frozen=True)
+class TokenMove:
+    """Call data moving tokens (`abi.encodeCall(IERC20.transferFrom, (..))`): the holders
+    whose balances a call sending it to a token writes, this contract standing for the
+    caller."""
+
+    holders: tuple["SymValue", ...]
+
+    def __str__(self) -> str:
+        return "move(" + ", ".join(str(h) for h in self.holders) + ")"
+
+
+SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived | TokenMove
 
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")

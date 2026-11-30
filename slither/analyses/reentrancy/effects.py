@@ -12,7 +12,7 @@ storage facts are pruned, so a function reentered while a lock is held is seen t
 revert.
 """
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -62,6 +62,7 @@ from slither.analyses.reentrancy.values import (
     Derived,
     Stored,
     SymValue,
+    TokenMove,
     PASSED,
     CallSiteId,
     Unchanged,
@@ -93,6 +94,7 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.utils.function import get_function_id
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -1012,6 +1014,8 @@ class NodeTransfer:
         result: SymValue = TOP
         if isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
             during, result = self.remote_accesses(ir)
+        elif isinstance(ir, LowLevelCall):
+            during = self._encoded_move(ir)
         if flags is not None and self._trusted_view(ir):
             flags = None
         if (
@@ -1020,6 +1024,8 @@ class NodeTransfer:
             and not self._known_code_reenters(ir)
         ):
             flags = replace(flags, callback=False) if flags.sends_eth else None
+        if flags is not None and flags.sends_eth and self._sends_nothing(ir):
+            flags = replace(flags, sends_eth=False) if flags.callback else None
         if flags is not None:
             if isinstance(ir, LowLevelCall) and self._delegates_to_this(ir):
                 flags = replace(flags, self_delegate=True)
@@ -1105,6 +1111,8 @@ class NodeTransfer:
             self.define(ir.lvalue, self.state.facts.get(path, TOP))
         elif name.startswith("keccak256("):
             self.define(ir.lvalue, Hashed(ir))
+        elif name.startswith(("abi.encodeCall(", "abi.encodeWith")):
+            self.define(ir.lvalue, self._encoded_call(ir))
         elif name == "balance(address)" and self.value(arguments[0]) == THIS:
             self.define(ir.lvalue, self._load_ghost(BALANCE))
         else:
@@ -1150,14 +1158,50 @@ class NodeTransfer:
         if _is_balance_of(ir):
             path = token_balance(token, self.value(ir.arguments[0]))
             return frozenset(), self._load_ghost(path)
-        holders = _moved_holders(ir)
+        holders = _moved_holders(ir.function_name, ir.arguments)
         if holders is None:
             return frozenset(), self._call_result(ir)
-        written = frozenset(
-            token_balance(token, THIS if h is None else self.value(h)) for h in holders
-        )
+        return self._move(token, self._holder_values(holders)), self._call_result(ir)
+
+    def _holder_values(self, holders: tuple[object, ...]) -> tuple[SymValue, ...]:
+        return tuple(THIS if h is None else self.value(h) for h in holders)
+
+    def _move(self, token: SymValue, holders: tuple[SymValue, ...]) -> frozenset[AccessPath]:
+        written = frozenset(token_balance(token, h) for h in holders)
         self.write(written, TOP, AccessKind.WRITE)
-        return written, self._call_result(ir)
+        return written
+
+    def _sends_nothing(self, ir: Operation) -> bool:
+        """`target.call{value: value}(data)` with value zero (Address.functionCall)."""
+        value = getattr(ir, "call_value", None)
+        return value is not None and self.value(value) == Const(0)
+
+    def _encoded_move(self, ir: LowLevelCall) -> frozenset[AccessPath]:
+        """`token.call(data)` with data encoding a transfer (SafeERC20 before OpenZeppelin
+        5.1): the transfer itself."""
+        if ir.function_name != "call" or not ir.arguments:
+            return frozenset()
+        data = self.value(ir.arguments[0])
+        if not isinstance(data, TokenMove):
+            return frozenset()
+        return self._move(self.value(ir.destination), data.holders)
+
+    def _encoded_call(self, ir: SolidityCall) -> SymValue:
+        """abi.encodeCall, encodeWithSelector or encodeWithSignature of a call moving
+        tokens, with a constant selector: the holders it moves (see TokenMove)."""
+        name = ir.function.name
+        arguments = ir.arguments
+        if not arguments:
+            return TOP
+        if name.startswith("abi.encodeCall("):
+            called = _encoded_function(self.node, arguments[0])
+            rest = arguments[1] if len(arguments) > 1 and isinstance(arguments[1], list) else []
+            moved = None if called is None else _moved_holders(called, rest)
+        else:
+            head = self.value(arguments[0])
+            signature = _MOVING_SELECTORS.get(_selector(head, name), None)
+            moved = None if signature is None else _moved_holders(signature, arguments[1:])
+        return TOP if moved is None else TokenMove(self._holder_values(moved))
 
     def _loaded(self, paths: frozenset[AccessPath]) -> SymValue:
         """The value of a call returning what it read at paths, read now."""
@@ -1346,12 +1390,50 @@ _MOVES: dict[tuple[str, int], tuple[int | None, ...]] = {
 }
 
 
-def _moved_holders(ir: HighLevelCall) -> tuple[object, ...] | None:
-    """The arguments naming the holders the call moves tokens of (None for this contract)."""
-    positions = _MOVES.get((str(ir.function_name), len(ir.arguments)))
+def _moved_holders(function_name: object, arguments: Sequence[object]) -> tuple[object, ...] | None:
+    """The arguments naming the holders a call of function_name moves tokens of (None for
+    this contract)."""
+    positions = _MOVES.get((str(function_name), len(arguments)))
     if positions is None:
         return None
-    return tuple(None if p is None else ir.arguments[p] for p in positions)
+    return tuple(None if p is None else arguments[p] for p in positions)
+
+
+_MOVING_SIGNATURES = (
+    "transfer(address,uint256)",
+    "transferFrom(address,address,uint256)",
+    "mint(uint256)",
+    "mint(address,uint256)",
+    "burn(uint256)",
+    "burn(address,uint256)",
+    "burnFrom(address,uint256)",
+)
+# The selectors of the calls moving tokens, and the functions they name
+_MOVING_SELECTORS: dict[int, str] = {
+    get_function_id(s): s.split("(")[0] for s in _MOVING_SIGNATURES
+}
+
+
+def _selector(head: SymValue, encoder: str) -> int | None:
+    """The selector the first argument of abi.encodeWithSelector or encodeWithSignature
+    names, if constant."""
+    if not isinstance(head, Const):
+        return None
+    value = head.value
+    if encoder.startswith("abi.encodeWithSignature("):
+        return get_function_id(value) if isinstance(value, str) else None
+    if isinstance(value, str):
+        try:
+            return int(value, 16)
+        except ValueError:
+            return None
+    return value if type(value) is int else None
+
+
+def _encoded_function(node: Node, function: object) -> str | None:
+    """The name of the function abi.encodeCall encodes a call of (`token.transferFrom`)."""
+    member = next((ir for ir in node.irs if isinstance(ir, Member) and ir.lvalue is function), None)
+    return None if member is None else str(member.variable_right)
 
 
 def _table_default(variable: StateVariable) -> Const | None:

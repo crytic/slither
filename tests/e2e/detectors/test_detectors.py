@@ -2463,6 +2463,7 @@ ALL_TESTS = [
     Test(all_detectors.ReentrancyReadBeforeWritten, "updated_source_before_call.sol", "0.8.28"),
     Test(all_detectors.ReentrancyReadBeforeWritten, "namespaced_storage.sol", "0.8.28"),
     Test(all_detectors.ReentrancyReadBeforeWritten, "token_balance_delta.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "token_balance_safe_erc20.sol", "0.8.28"),
     Test(all_detectors.ReentrancyReadBeforeWritten, "token_balance_call.sol", "0.4.25"),
     Test(all_detectors.TransactionOrderDependence, "tod_token_supply.sol", "0.4.24"),
     Test(all_detectors.TransactionOrderDependence, "tod_oracle_callback.sol", "0.8.28"),

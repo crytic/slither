@@ -1,0 +1,18 @@
+Reentrancy in SignatureVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#78-87):
+	External calls:
+	- (ok,None) = address(token).call(abi.encodeWithSignature("transferFrom(address,address,uint256)",msg.sender,address(this),amount)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#80-84)
+	State variables written after the call(s):
+	- credit[msg.sender] += token.balanceOf(address(this)) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#86)
+	SignatureVault.credit (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#72) can be used in cross function reentrancies:
+	- SignatureVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#78-87)
+
+Reentrancy in SafeVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#57-61):
+	External calls:
+	- token.safeTransferFrom(msg.sender,address(this),amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#59)
+		- (success,returndata) = target.call{value: value}(data) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#21)
+	State variables written after the call(s):
+	- credit[msg.sender] += token.balanceOf(address(this)) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#60)
+	SafeVault.credit (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#51) can be used in cross function reentrancies:
+	- SafeVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#57-61)
+	- SafeVault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_safe_erc20.sol#63-66)
+
