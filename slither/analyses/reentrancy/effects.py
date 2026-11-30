@@ -232,6 +232,7 @@ class EffectSummaries:
         self._created: dict[StateVariable, Contract | None] = {}
         self._restored: dict[StateVariable, bool] = {}
         self._fixed: dict[StateVariable, Hashable | None] = {}
+        self._applied: dict[SlitherCompilationUnit, frozenset[str]] = {}
 
     # region InterproceduralAnalysis
 
@@ -391,8 +392,22 @@ class EffectSummaries:
         That a resolver at a fixed address returns the same address every time is assumed."""
         if variable not in self._fixed:
             self._fixed[variable] = None
-            self._fixed[variable] = _deployment_value(variable, self.is_deployment_fixed)
+            applied = self._applied_modifiers(variable.contract.compilation_unit)
+            self._fixed[variable] = _deployment_value(variable, self.is_deployment_fixed, applied)
         return self._fixed[variable]
+
+    def _applied_modifiers(self, unit: "SlitherCompilationUnit") -> frozenset[str]:
+        """The modifiers the most derived contracts apply: an overridden one never runs."""
+        applied = self._applied.get(unit)
+        if applied is None:
+            applied = frozenset(
+                m.canonical_name
+                for c in unit.contracts_derived
+                for f in c.functions
+                for m in f.modifiers
+            )
+            self._applied[unit] = applied
+        return applied
 
     def is_restored_lock(self, variable: StateVariable) -> bool:
         """Only modifiers write the variable, and each restores the value it loaded first
@@ -1109,14 +1124,20 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
 
 
 def _deployment_value(
-    variable: StateVariable, fixed: Callable[[StateVariable], bool]
+    variable: StateVariable, fixed: Callable[[StateVariable], bool], applied: frozenset[str]
 ) -> Hashable | None:
     """The value every write stores, if the same constant or the same argument-free call
     result of a fixed variable."""
     values: set[Hashable] = set()
-    for contract in variable.contract.compilation_unit.contracts:
+    unit = variable.contract.compilation_unit
+    for contract in unit.contracts:
         for function in contract.functions_and_modifiers_declared:
-            if variable not in function.state_variables_written:
+            if (
+                variable not in function.state_variables_written
+                or function.is_constructor_variables
+            ):
+                continue
+            if isinstance(function, Modifier) and function.canonical_name not in applied:
                 continue
             for node in function.nodes:
                 for ir in node.irs:
@@ -1133,6 +1154,8 @@ def _fixed_value(
     value = ir.rvalue if isinstance(ir, Assignment) else None
     for _ in range(_MAX_BRANCH_WALK):
         if isinstance(value, Constant):
+            if _selected_by_code(node.function, value):
+                return ("network", node.function.canonical_name)
             return ("constant", str(value.value))
         producer = next(
             (o for o in node.irs if isinstance(o, OperationWithLValue) and o.lvalue is value),
@@ -1150,12 +1173,27 @@ def _fixed_value(
     return None
 
 
+def _selected_by_code(function: Function, constant: Constant) -> bool:
+    """The function picks the constant address by the code deployed there (Oraclize's
+    `if (getCodeSize(0x1d3B..) > 0) OAR = ...(0x1d3B..)`): on a chain, it always picks
+    the same one."""
+    for node in function.nodes:
+        if node.type is not NodeType.IF:
+            continue
+        for ir in node.irs:
+            arguments = getattr(ir, "arguments", None) or []
+            if any(isinstance(a, Constant) and a.value == constant.value for a in arguments):
+                return True
+    return False
+
+
 def _is_restored_lock(variable: StateVariable) -> bool:
     writers = [
         function
         for contract in variable.contract.compilation_unit.contracts
         for function in contract.functions_and_modifiers_declared
         if variable in function.state_variables_written
+        and not (function.is_constructor or function.is_constructor_variables)
     ]
     return bool(writers) and all(
         isinstance(w, Modifier) and _restores(w, variable) for w in writers

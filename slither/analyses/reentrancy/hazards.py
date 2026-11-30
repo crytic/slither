@@ -567,7 +567,7 @@ class ContractReentrancy:
             # A payment into the function: what the payer receives for it is ordered too
             received = state.consideration if function.payable else frozenset()
             for path in (info.depends | received) - locks:
-                if self._is_fixed(path):
+                if self._is_released_lock(path, info.facts_at):
                     continue
                 lowered = path in info.inverse
                 changed_by = {
@@ -691,17 +691,13 @@ class ContractReentrancy:
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
 
-    def _is_fixed(self, path: AccessPath) -> bool:
-        """Every writer of the slot stores the same value: another user writing it first can
-        only set what the function would find there or set itself."""
-        root = path.root
-        return isinstance(root, StateRoot) and self._summaries.is_deployment_fixed(root.variable)
-
     def _is_released_lock(self, path: AccessPath, facts: Facts) -> bool:
         """A bitmask lock restored after the call, or a slot that holds the same value
         whoever writes it, and already held it at the call (facts: those at the call): a
-        constant written before the call, or a resolver's answer (writing it after the call
-        changes nothing)."""
+        constant the function wrote before the call, or an address picked on deployment (a
+        resolver's answer, or by the code at fixed addresses). Writing it after the call, or
+        another user writing it first, changes nothing; a constant only set later (a public
+        initializer) is still a change from its initial value."""
         root = path.root
         if not isinstance(root, StateRoot):
             return False
@@ -711,7 +707,7 @@ class ContractReentrancy:
         value = self._summaries.fixed_value(variable)
         if not isinstance(value, tuple):
             return False
-        return value[0] == "call" or path in facts
+        return value[0] in ("call", "network") or path in facts
 
     def _pending_write(
         self,

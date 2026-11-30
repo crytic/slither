@@ -1,0 +1,7 @@
+Transaction order dependence in Forwarder.receive() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_public_initializer.sol#13-15):
+	Ether transfers:
+	- parent.transfer(msg.value) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_public_initializer.sol#14)
+	depend on state variables that other users can write first:
+	- parent, written by:
+		- Forwarder.initialize() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_public_initializer.sol#9-11)
+

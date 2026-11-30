@@ -8,7 +8,7 @@ interface IModule {
 }
 
 contract Locks {
-    uint256 private bitlocks;
+    uint256 private bitlocks = 0;
     uint256 private counter;
 
     modifier noReentrancy(uint256 mask) {

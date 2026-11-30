@@ -2426,6 +2426,10 @@ ALL_TESTS = [
     Test(all_detectors.ReentrancyReadBeforeWritten, "loop_scratch_builder.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "loop_scratch_builder.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "loop_scratch_builder.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "tod_public_initializer.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "tod_public_initializer.sol", "0.8.28"),
+    Test(all_detectors.ReadOnlyReentrancy, "tod_public_initializer.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_public_initializer.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

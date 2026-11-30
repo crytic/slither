@@ -1,9 +1,9 @@
-Reentrancy in Settable.update() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#43-48):
+Reentrancy in Settable.update() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#60-65):
 	External calls:
-	- price = oracle.getPrice("URL") (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#44)
+	- price = oracle.getPrice("URL") (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#61)
 	State variables written after the call(s):
-	- oracle = IOracle(address(oracle)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#46)
-	Settable.oracle (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#36) can be used in cross function reentrancies:
-	- Settable.setOracle(IOracle) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#39-41)
-	- Settable.update() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#43-48)
+	- oracle = IOracle(address(oracle)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#63)
+	Settable.oracle (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#53) can be used in cross function reentrancies:
+	- Settable.setOracle(IOracle) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#56-58)
+	- Settable.update() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/fixed_resolver.sol#60-65)
 
