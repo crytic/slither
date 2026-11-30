@@ -155,7 +155,7 @@ class FunctionBodyBuilder:
         if not ref.name.startswith(STORAGE_PREFIX) or base is None:
             raise IRTextBuildError(f"unknown local variable %{ref.name}", ref.line)
         placeholder = LocalIRVariable(base)
-        placeholder.name = ref.name
+        placeholder.name = STORAGE_PREFIX + (base.name or "")
         placeholder.set_location("reference_to_storage")
         return placeholder
 

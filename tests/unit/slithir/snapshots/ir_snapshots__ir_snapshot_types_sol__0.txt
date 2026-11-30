@@ -146,10 +146,11 @@ slithir.contract @Slices {
 
 slithir.contract @SliceOfACallResult {
   slithir.func internal @_payload(%data: bytes calldata) -> (bytes calldata) attributes {view, pure} {
+    slithir.local %"SliceOfACallResult.g(bytes)::data": bytes calldata
     slithir.ssa_signature(%data#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %data#1 = slithir.phi(%data#0) {nodes = []}
+    %data#1 = slithir.phi(%"SliceOfACallResult.g(bytes)::data"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %12 = slithir.index_range %data {start = 1:uint256} : bytes

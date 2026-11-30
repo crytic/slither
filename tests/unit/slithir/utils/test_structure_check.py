@@ -155,6 +155,20 @@ contract C {
     }
 }
 """,
+    # OZ AccessControlDefaultAdminRules: the phi of a parameter read the caller's local of
+    # the same name, printed as the parameter
+    "caller-local-named-as-parameter": """
+contract C {
+    uint48 s;
+    function g(uint48 v) external {
+        uint48 x = v + 1;
+        set(x);
+    }
+    function set(uint48 x) private {
+        s = x;
+    }
+}
+""",
 }
 
 

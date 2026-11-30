@@ -335,8 +335,24 @@ def _canonical_literal(value: bool | int | str) -> str:
     return str(value)
 
 
+# The text names of the locals of other functions the printed function reads (its callers'
+# arguments, at its entry), when their names are taken
+_LOCAL_NAMES: ContextVar[dict[LocalVariable, str] | None] = ContextVar(
+    "slithir_local_names", default=None
+)
+# Separates the function of a local from its name: %"C.g(uint256)::x", the function being
+# written as its reference (function_ref) without the @
+FOREIGN_SEPARATOR = "::"
+
+
 def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
-    name = "%" + quote_name(variable.name or "")
+    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    names = _LOCAL_NAMES.get()
+    text = None if names is None else names.get(base)
+    if text is not None and variable.name != base.name:
+        # The placeholder of what a storage parameter points to (STORAGE_x)
+        text = (variable.name or "").removesuffix(base.name or "") + text
+    name = "%" + quote_name(text if text is not None else variable.name or "")
     if ssa_index is None:
         return name
     name += f"#{ssa_index}"
@@ -800,8 +816,13 @@ def _language(function: Function) -> str:
 def format_variable_declaration(variable: Variable, role: str = "", language: str = "") -> str:
     """[%name: ]type [location] [{attributes}]; the location is left out when implied."""
     text = ""
-    if variable.name is not None and variable.name != "":
-        text = "%" + quote_name(variable.name) + ": "
+    names = _LOCAL_NAMES.get()
+    name = (
+        names.get(variable) if names is not None and isinstance(variable, LocalVariable) else None
+    )
+    name = name if name is not None else variable.name
+    if name is not None and name != "":
+        text = "%" + quote_name(name) + ": "
     text += format_type(variable.type)
     location = getattr(variable, "location", None)
     if location != implied_location(variable.type, role, language):
@@ -883,6 +904,8 @@ class IRPrinter:
             raise IRTextPrintError("Nothing to print: enable irs or ssa")
         self.irs = irs
         self.ssa = ssa
+        # The locals the function being printed uses and does not list
+        self._unlisted: list[LocalVariable] = []
 
     def _sections(self, node: Node) -> list[list[Operation]]:
         sections: list[list[Operation]] = [list(node.irs)] if self.irs else []
@@ -914,7 +937,7 @@ class IRPrinter:
         ]
         lines += [
             f"{DIALECT}local " + format_variable_declaration(v, "local", language)
-            for v in _unlisted_locals(function, self.ssa)
+            for v in self._unlisted
         ]
         lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
@@ -931,9 +954,17 @@ class IRPrinter:
         """unlisted: a top level function the compilation unit does not list (nested Yul)."""
         prefix = INDENT * indent
         header = prefix + _function_header(function, unlisted)
-        body = [prefix + INDENT + line for line in self._declaration_lines(function)]
-        for node in function.nodes:
-            body += self._block(node, prefix)
+        locals_ = _unlisted_locals(function, self.ssa)
+        names = _foreign_names(function, locals_)
+        own = [v for v in locals_ if v not in names]
+        self._unlisted = own + sorted(names, key=lambda v: names[v])
+        token = _LOCAL_NAMES.set(names)
+        try:
+            body = [prefix + INDENT + line for line in self._declaration_lines(function)]
+            for node in function.nodes:
+                body += self._block(node, prefix)
+        finally:
+            _LOCAL_NAMES.reset(token)
         if not body:
             return [header]
         return [header + " {", *body, prefix + "}"]
@@ -983,6 +1014,10 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
             _locals_in(item, found)
     elif isinstance(value, LocalIRVariable):
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
+        # The placeholders a storage pointer refers to name the parameter they stand for
+        for target in value.refers_to:
+            if isinstance(target, LocalIRVariable):
+                found.setdefault(id(target.non_ssa_version), target.non_ssa_version)
     elif isinstance(value, LocalVariable):
         found.setdefault(id(value), value)
     elif isinstance(value, ReferenceVariable):
@@ -994,7 +1029,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     """Local variables the printed IR uses that the function does not list (e.g. Yul locals).
 
     The SSA of a function's entry also reads its callers' arguments: these locals of other
-    functions are declared once per name, unless the function has a local of that name.
+    functions follow the function's own, ordered by their text name (_foreign_names).
     """
     found: dict[int, LocalVariable] = {}
     for node in function.nodes:
@@ -1005,12 +1040,29 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]
     own = [v for v in unlisted if v.function is function]
-    names = {v.name for v in listed + own}
-    foreign: dict[str | None, LocalVariable] = {}
-    for variable in unlisted:
-        if variable.function is not function and variable.name not in names:
-            foreign.setdefault(variable.name, variable)
-    return own + list(foreign.values())
+    return own + [v for v in unlisted if v.function is not function]
+
+
+def _foreign_names(function: Function, unlisted: list[LocalVariable]) -> dict[LocalVariable, str]:
+    """Text names of the locals of other functions: qualified by their function, as in
+    %"C.g(uint256)::x" (a further ::n tells apart locals of one function sharing a name)."""
+    names: dict[LocalVariable, str] = {}
+    taken: set[str] = set()
+    qualified_names = {
+        v: function_ref(v.function)[1:] + FOREIGN_SEPARATOR + (v.name or "")
+        for v in unlisted
+        if v.function is not function
+    }
+    order = sorted(qualified_names, key=lambda v: (qualified_names[v], str(v.source_mapping)))
+    for variable in order:
+        qualified = qualified_names[variable]
+        name, count = qualified, 1
+        while name in taken:
+            count += 1
+            name = f"{qualified}{FOREIGN_SEPARATOR}{count}"
+        taken.add(name)
+        names[variable] = name
+    return names
 
 
 def _top_level_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:

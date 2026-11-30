@@ -929,3 +929,10 @@ class Parser:
 
 def parse_text(text: str) -> FileSyntax:
     return Parser(text).parse_file()
+
+
+def parse_function_ref(text: str, line: int) -> FunctionRef:
+    """A function reference written without its @, as in C.g(uint256)"""
+    parser = Parser("@" + text)
+    ref = parser.function_ref()
+    return FunctionRef(ref.owner, ref.declarer, ref.path, ref.params, line)

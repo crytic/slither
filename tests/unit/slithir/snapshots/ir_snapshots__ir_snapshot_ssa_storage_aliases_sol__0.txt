@@ -41,10 +41,11 @@ slithir.contract @StorageAliases {
   }
   slithir.func internal @pick(%c: bool) -> (StorageAliases.S storage) attributes {view} {
     slithir.var %ternary_0: StorageAliases.S storage
+    slithir.local %"StorageAliases.returned(bool)::c": bool memory
     slithir.ssa_signature(%c#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %c#1 = slithir.phi(%c#0) {nodes = []}
+    %c#1 = slithir.phi(%"StorageAliases.returned(bool)::c"#0) {nodes = []}
     @StorageAliases.first#2 = slithir.phi(@StorageAliases.first#0, @StorageAliases.first#5) {nodes = []}
     @StorageAliases.second#2 = slithir.phi(@StorageAliases.second#0, @StorageAliases.second#5, @StorageAliases.second#8) {nodes = []}
     slithir.br ^bb2

@@ -42,7 +42,8 @@ from slither.core.variables.structure_variable import StructureVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.text.function_builder import FunctionBodyBuilder, StateSSATable
 from slither.slithir.text.parser import NO_LOCATION, parse_text
-from slither.slithir.text.printer import implied_location
+from slither.slithir.text.parser import parse_function_ref
+from slither.slithir.text.printer import FOREIGN_SEPARATOR, implied_location
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable
 from slither.slithir.text.syntax import (
     AliasSyntax,
@@ -461,6 +462,12 @@ class CompilationUnitBuilder:
         for declaration in builder.syntax.unlisted_variables:
             variable = self._local_variable(declaration, "local", self._language(builder.syntax))
             variable.set_function(builder.function)
+            # A local of another function, named after it in the text: %"C.g(uint256)::x"
+            owner, separator, rest = declaration.name.rpartition(")" + FOREIGN_SEPARATOR)
+            if separator:
+                variable.name = rest.split(FOREIGN_SEPARATOR)[0]
+                ref = parse_function_ref(owner + ")", declaration.line)
+                variable.set_function(self.symbols.function(ref))
             builder.locals[declaration.name] = variable
         builder.create_nodes()
         builder.build_modifier_statements()
