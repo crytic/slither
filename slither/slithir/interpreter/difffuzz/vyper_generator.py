@@ -34,6 +34,10 @@ class Scope:
     iterating: bool = False
 
 
+# The types of the transient state variables
+TRANSIENT_TYPES = ["uint256", "int128", "bool"]
+
+
 class VyperProgramGenerator:
     def __init__(self, seed: int, control_flow: bool = True) -> None:
         """`control_flow`: the right operands of `and` and `or`, and the branches of
@@ -76,6 +80,9 @@ class VyperProgramGenerator:
         names = [name for name, vt in scope.variables if vt == t]
         if names and self.rng.random() < 0.8:
             return self.rng.choice(names)
+        if t in TRANSIENT_TYPES and self.rng.random() < 0.25:
+            # Cleared at the end of each transaction
+            return f"self.t_{t}"
         return f"self.s_{t}"
 
     def leaf(self, t: str, scope: Scope) -> str:
@@ -397,6 +404,7 @@ class VyperProgramGenerator:
             "",
         ]
         lines += [f"s_{t}: public({t})" for t in [*INTS, DECIMAL]]
+        lines += [f"t_{t}: transient({t})" for t in TRANSIENT_TYPES]
         lines += [
             "s_bool: public(bool)",
             f"items: public(DynArray[uint256, {ARRAY_BOUND}])",
