@@ -32,6 +32,7 @@ from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.function import FunctionLanguage, FunctionType as FunctionKind
 from slither.core.declarations.function import ModifierStatements
 from slither.core.declarations.solidity_variables import SolidityCustomError, SolidityCustomRevert
+from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.solidity_types import (
     ArrayType,
@@ -283,14 +284,6 @@ def _error_ref(error: CustomError) -> str:
         f"{contract_text_name(error.contract)}." if isinstance(error, CustomErrorContract) else ""
     )
     return "@" + prefix + error.name + _parameter_types(error.parameters)
-
-
-def is_reference_type(t: object) -> bool:
-    if isinstance(t, (ArrayType, MappingType)):
-        return True
-    if isinstance(t, UserDefinedType):
-        return isinstance(t.type, Structure)
-    return isinstance(t, ElementaryType) and t.name in ("bytes", "string")
 
 
 def implied_location(variable_type: object, role: str, language: str) -> str | None:
