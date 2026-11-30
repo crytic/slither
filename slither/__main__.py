@@ -716,6 +716,13 @@ def parse_args(
     )
 
     group_misc.add_argument(
+        "--vyper",
+        help="The Vyper compiler to use (default: vyper on PATH); vyper= in the Python API",
+        action="store",
+        default=None,
+    )
+
+    group_misc.add_argument(
         "--solc-ast",
         help="Provide the contract as a json AST",
         action="store_true",

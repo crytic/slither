@@ -52,3 +52,17 @@ def test_compilation_error_is_reported_once(tmp_path: Path, solc_binary_path) ->
     assert "Traceback" not in output
     assert output.count("Expected ';' but got '}'") == 1
     assert "Compilation failed: solc reported the errors above" in output
+
+
+def test_vyper_option_selects_the_compiler(tmp_path: Path) -> None:
+    """--vyper names the Vyper compiler, as vyper= does in the Python API"""
+    source = tmp_path / "c.vy"
+    source.write_text("@external\ndef f():\n    pass\n")
+    missing = str(tmp_path / "missing" / "vyper")
+    command = [sys.executable, "-m", "slither", source.name, "--vyper", missing]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert output.count(f"Vyper compiler not found: {missing}") == 1
+    assert "Traceback" not in output
