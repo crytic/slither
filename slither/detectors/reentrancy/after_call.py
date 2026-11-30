@@ -21,6 +21,7 @@ from slither.detectors.reentrancy.hazard_output import (
     group_calls,
     hazards_by_function,
     sorted_accesses,
+    sorted_events,
 )
 from slither.utils.output import Output
 
@@ -63,9 +64,7 @@ class AfterCallReentrancy(AbstractDetector):
         calls = group_calls(call_ids)
         eth_calls = group_calls(eth_call_ids)
         ordered_writes = sorted_accesses(writes)
-        ordered_events = sorted(
-            events, key=lambda e: (e.event.name, [node_order_key(n) for n in e.chain])
-        )
+        ordered_events = sorted_events(events)
         info: DETECTOR_INFO = ["Reentrancy in ", function, ":\n"]
         add_calls(info, calls, eth_calls)
         if ordered_writes:

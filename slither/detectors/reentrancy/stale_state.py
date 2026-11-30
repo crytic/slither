@@ -18,7 +18,7 @@ from slither.detectors.reentrancy.hazard_output import (
     add_node_chain,
     group_calls,
     hazards_by_function,
-    sorted_accesses,
+    grouped_accesses,
     sorted_targets,
     variable_label,
 )
@@ -76,8 +76,8 @@ class StaleStateReentrancy(AbstractDetector):
     def _result(self, function: FunctionContract, findings: StaleStateFindings) -> Output:
         calls = group_calls(findings.calls)
         eth_calls = group_calls(findings.eth_calls)
-        writes = sorted_accesses(findings.writes)
-        reads = sorted_accesses(findings.reads)
+        writes = grouped_accesses(findings.writes)
+        reads = grouped_accesses(findings.reads)
         info: DETECTOR_INFO = ["Reentrancy in ", function, ":\n"]
         add_calls(info, calls, eth_calls)
         if writes:
@@ -89,21 +89,22 @@ class StaleStateReentrancy(AbstractDetector):
         res = self.generate_result(info)
         res.add(function)
         add_calls_to_result(res, calls, eth_calls)
-        add_accesses_to_result(res, writes, "variables_written")
-        add_accesses_to_result(res, reads, "variables_read")
+        add_accesses_to_result(res, [access for access, _ in writes], "variables_written")
+        add_accesses_to_result(res, [access for access, _ in reads], "variables_read")
         return res
 
     @staticmethod
     def _add_accesses(
         info: DETECTOR_INFO,
         function: FunctionContract,
-        accesses: list[Access],
+        accesses: list[tuple[Access, list[Access]]],
         targets: dict[Access, set[Target]],
         verb: str,
     ) -> None:
-        for access in accesses:
+        """Each access with one call chain, and the reentrant functions of any of its chains."""
+        for access, members in accesses:
             add_node_chain(info, access.chain)
-            cross = sorted_targets(targets[access])
+            cross = sorted_targets(t for member in members for t in targets[member])
             if not cross:
                 continue
             info += ["\t", variable_label(access, function)]

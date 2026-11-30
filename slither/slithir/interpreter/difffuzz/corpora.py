@@ -114,23 +114,41 @@ def _git(directory: Path, *args: str) -> None:
 
 
 def fetch(repo: PinnedRepo, cache: Path) -> Path:
-    """A checkout of `repo.subdir` at `repo.commit` (shallow and sparse), reused when present."""
+    """A checkout of `repo.subdir` at `repo.commit` (shallow and sparse), reused when present.
+
+    The checkout is made in a temporary directory and renamed into place, so processes fetching
+    the same corpus at once (pytest-xdist workers) never see a partial one.
+    """
     name = repo.url.rstrip("/").rsplit("/", 1)[-1]
-    checkout = cache / f"{name}-{repo.commit[:12]}"
+    checkout = cache / f"{name}-{repo.commit[:12]}-{repo.subdir.replace('/', '_')}"
     corpus = checkout / repo.subdir
     if corpus.is_dir():
         return corpus
-    # What an interrupted fetch left
+    # What an interrupted fetch of an older version, which was not atomic, left
     shutil.rmtree(checkout, ignore_errors=True)
-    checkout.mkdir(parents=True)
-    _git(checkout, "init", "-q")
-    _git(checkout, "remote", "add", "origin", repo.url)
-    _git(checkout, "sparse-checkout", "set", repo.subdir)
-    _git(checkout, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", repo.commit)
-    _git(checkout, "checkout", "-q", "FETCH_HEAD")
-    if not corpus.is_dir():
-        raise FileNotFoundError(f"{repo.subdir} is not in {repo.url} at {repo.commit}")
+    cache.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f"{checkout.name}.", dir=cache))
+    try:
+        _clone(repo, staging)
+        try:
+            staging.rename(checkout)
+        except OSError:
+            # Another process put its checkout in place first
+            if not corpus.is_dir():
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return corpus
+
+
+def _clone(repo: PinnedRepo, directory: Path) -> None:
+    _git(directory, "init", "-q")
+    _git(directory, "remote", "add", "origin", repo.url)
+    _git(directory, "sparse-checkout", "set", repo.subdir)
+    _git(directory, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", repo.commit)
+    _git(directory, "checkout", "-q", "FETCH_HEAD")
+    if not (directory / repo.subdir).is_dir():
+        raise FileNotFoundError(f"{repo.subdir} is not in {repo.url} at {repo.commit}")
 
 
 # Test cases ----------------------------------------------------------------------------------
