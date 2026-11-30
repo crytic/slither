@@ -141,10 +141,17 @@ def _fold_binary(operation: BinaryOperationType, left: Operand, right: Operand) 
     raise NotConstant
 
 
+def _as_bytes(value: FoldedValue) -> bytes:
+    """The bytes of a string (UTF-8) or of a hex literal"""
+    if isinstance(value, bytes):
+        return value
+    return str(value).encode("utf8")
+
+
 def _fold_builtin_call(name: str, args: list[FoldedValue]) -> FoldedValue:
     if name == "keccak256(bytes)":
         digest = keccak.new(digest_bits=256)
-        digest.update(str(args[0]).encode("utf8"))
+        digest.update(_as_bytes(args[0]))
         return digest.digest()
     if name == "erc7201(string)":
         # Solidity 0.8.35 comptime builtin
@@ -209,12 +216,12 @@ def _fold_conversion(literal: Literal, target: "Type") -> Operand:
         return value
     if isinstance(target, ElementaryType) and target.name in Byte:
         size = target.size // 8
+        if isinstance(value, str):
+            # A string literal: its UTF-8 bytes
+            value = value.encode("utf8")
         if isinstance(value, bytes):
             return value[:size].ljust(size, b"\0")
-        if isinstance(value, int):
-            return (value % (1 << target.size)).to_bytes(size, "big")
-        # A string literal, converted at its use
-        return value
+        return (value % (1 << target.size)).to_bytes(size, "big")
     number: int | Fraction = (
         int.from_bytes(value, "big")
         if isinstance(value, bytes)
@@ -328,7 +335,11 @@ class ConstantFolding(ExpressionVisitor):
         if str(expression.type) == "bool":
             set_val(expression, expression.converted_value)
         elif str(expression.type) in ("string", "bytes"):
-            set_val(expression, expression.converted_value)
+            value = expression.converted_value
+            if expression.hex_written and isinstance(value, str):
+                # hex"aaeeaa": the bytes aa ee aa, not the text "0xaaeeaa"
+                value = bytes.fromhex(value[2:])
+            set_val(expression, value)
         else:
             try:
                 set_val(expression, convert_string_to_fraction(expression.converted_value))

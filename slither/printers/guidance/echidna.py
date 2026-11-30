@@ -10,7 +10,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
 )
 from slither.core.expressions import NewContract
-from slither.core.solidity_types import Type, TypeAlias
+from slither.core.solidity_types import ElementaryType, Type, TypeAlias
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -30,6 +30,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.binary import Binary
 from slither.slithir.variables import Constant, ReferenceVariable
+from slither.slithir.variables.constant import fixed_bytes_size
 from slither.utils.output import Output
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
@@ -196,6 +197,16 @@ class ConstantValue(NamedTuple):
     type: str
 
 
+def _converted_constant(constant: Constant, value_type: Type) -> ConstantValue:
+    """The value of a constant converted to value_type: a bytesN is written in hex, so that
+    bytes32("0xaa") and bytes32(hex"aa") differ"""
+    size = fixed_bytes_size(value_type) if isinstance(value_type, ElementaryType) else None
+    converted = constant.converted_to_fixed_bytes(size) if size is not None else None
+    if converted is None:
+        return ConstantValue(str(constant.value), str(value_type))
+    return ConstantValue("0x" + converted.hex(), str(value_type))
+
+
 def _extract_constant_variable(
     ir: Operation, var_read: Variable, all_cst_used: list[ConstantValue]
 ) -> None:
@@ -287,7 +298,7 @@ def _extract_constants_from_irs(
                     value_type = ir.type.type
                 else:
                     value_type = ir.type
-                all_cst_used.append(ConstantValue(str(ir.variable.value), str(value_type)))
+                all_cst_used.append(_converted_constant(ir.variable, value_type))
                 continue
         if isinstance(ir, Member) and isinstance(ir.variable_left, Enum):
             # enums are constant values
