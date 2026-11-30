@@ -404,7 +404,8 @@ def get_declared_param_names(
         return [c for c in candidates if not names or set(c) == names] or None
 
     assert isinstance(ins, NewContract)
-    return None
+    constructor = ins.contract_created.constructor
+    return [[p.name for p in constructor.parameters]] if constructor is not None else None
 
 
 def _events_named(ins: EventCall) -> list[Event]:
@@ -1444,7 +1445,7 @@ def _extract_creation(
         return n
 
     if isinstance(ori, TmpNewContract):
-        new_contract = NewContract(ori.contract_type, lvalue)
+        new_contract = NewContract(ori.contract_type, lvalue, names=ins.names)
         new_contract.set_expression(ins.expression)
         new_contract.call_id = ins.call_id
         # The wei bound to a creation function held by a local (see _callable_value)
