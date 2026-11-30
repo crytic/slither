@@ -339,6 +339,13 @@ class YulFunction(YulScope):
     def parse_body(self) -> None:
         for node in self._nodes:
             node.analyze_expressions()
+        # Like a Solidity function's, the nodes reachable from the entry (FunctionSolc)
+        worklist = [self._entrypoint.underlying_node]
+        while worklist:
+            current = worklist.pop()
+            if not current.is_reachable:
+                current.set_is_reachable(True)
+                worklist.extend(current.sons)
         for f in self._yul_local_functions:
             if f != self:
                 f.parse_body()

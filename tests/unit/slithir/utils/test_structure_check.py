@@ -263,3 +263,10 @@ def test_shared_top_level_names_round_trip(tmp_path: Path, solc_binary_path) -> 
         (tmp_path / name).write_text(source)
     slither = Slither(str(tmp_path / "b.sol"), solc=solc_binary_path("0.8.28"))
     assert check_slither(slither, ("round-trip",)).problems == {}
+
+
+def test_yul_function_nodes_are_reachable(slither_from_solidity_source) -> None:
+    """The nodes of a Yul function were all marked unreachable (dead in the IR text)"""
+    with slither_from_solidity_source(ROUND_TRIPS["yul-function"], "0.8.28") as slither:
+        (yul,) = [f for f in slither.compilation_units[0].functions if f.name == "chr"]
+        assert all(node.is_reachable for node in yul.nodes)
