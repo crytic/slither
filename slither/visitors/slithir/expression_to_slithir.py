@@ -232,15 +232,6 @@ def _is_literal_expression(expression: Expression) -> bool:
     )
 
 
-def _literal_subexpressions(expression: Expression) -> list[Expression]:
-    """All the expressions of a literal-only expression tree."""
-    found: list[Expression] = [expression]
-    for operand in _foldable_operands(expression) or []:
-        if operand is not None:
-            found += _literal_subexpressions(operand)
-    return found
-
-
 def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
     """A literal-only expression is a rational constant: `-5` is not `0 - 5` in uint256, and
     `2**256 - 1` does not overflow."""
@@ -550,7 +541,21 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result.append(operation)
         return snapshot
 
+    def _folds(self, expression: Expression) -> bool:
+        """A literal-only expression is folded as a whole: its literals, such as 1e100 in
+        `(-1) ** 1e100`, need not fit in a uint256. A negative literal is folded in every
+        language, arithmetic on literals only in Solidity outside assembly."""
+        if not _is_literal_expression(expression):
+            return False
+        return isinstance(expression, UnaryOperation) or self._folds_literal_arithmetic
+
+    def _visit_unary_operation(self, expression: UnaryOperation) -> None:
+        if not self._folds(expression):
+            super()._visit_unary_operation(expression)
+
     def _visit_binary_operation(self, expression: BinaryOperation) -> None:
+        if self._folds(expression):
+            return
         operands = binary_operands(expression, self._legacy)
         if not self._visit_in_order(operands, None):
             super()._visit_binary_operation(expression)
@@ -778,14 +783,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 # a = b = 1;
                 set_val(expression, left)
 
-    def _drop_operations_of(self, expression: Expression) -> None:
-        """Remove the operations computing a literal-only expression that is folded instead."""
-        folded_ids = {id(e) for e in _literal_subexpressions(expression)}
-        self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
-
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
-        if self._folds_literal_arithmetic and _is_literal_expression(expression):
-            self._drop_operations_of(expression)
+        if self._folds(expression):
             set_val(expression, _fold_literal_expression(expression))
             return
         left = get(expression.expression_left)
@@ -1233,6 +1232,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, val)
 
     def _post_unary_operation(self, expression: UnaryOperation) -> None:
+        if self._folds(expression):
+            set_val(expression, _fold_literal_expression(expression))
+            return
         value = get(expression.expression)
         operation: Operation
         if expression.type in [UnaryOperationType.BANG, UnaryOperationType.TILD]:
@@ -1277,9 +1279,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
         # Only MINUS_PRE is left: the branches above handle every other unary operation
-        elif _is_literal_expression(expression):
-            self._drop_operations_of(expression.expression)
-            set_val(expression, _fold_literal_expression(expression))
         else:
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)
