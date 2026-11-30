@@ -586,6 +586,28 @@ def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source)
         assert log.data == encode(["int256"], [-1])
 
 
+RECURSION = """
+contract Rec {
+    function rec(uint256 n) internal pure returns (uint256) {
+        if (n == 0) return 0;
+        return rec(n - 1) + 1;
+    }
+    function f(uint256 n) external pure returns (uint256) { return rec(n); }
+}
+"""
+
+
+def test_recursion_depth_follows_the_evm_stack(slither_from_solidity_source) -> None:
+    """Between the depth that surely fits the 1024 words of the EVM stack and the depth that
+    surely overflows it, the outcome is unknown: never a success the EVM may not have."""
+    with slither_from_solidity_source(RECURSION, "0.8.19") as slither:
+        c = Deployed(slither, "Rec")
+        assert c.returns("f(uint256)", ["uint256"], [50], ["uint256"]) == (50,)
+        with pytest.raises(Unsupported):
+            c.call("f(uint256)", ["uint256"], [400])
+        assert not c.call("f(uint256)", ["uint256"], [600]).success
+
+
 UNMODELLED_ASSEMBLY = """
 contract Asm {
     function freePointer() external pure returns (uint256 p) {

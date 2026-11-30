@@ -33,6 +33,13 @@ class Revert(Exception):
         self.reason = reason
 
 
+class StackOverflow(Revert):
+    """The calls running surely take more than the 1024 words of the EVM stack."""
+
+    def __init__(self) -> None:
+        super().__init__(b"", "stack overflow")
+
+
 class Panic(Exception):
     """A Solidity panic (Panic(uint256) since 0.8.0, `invalid` before)."""
 

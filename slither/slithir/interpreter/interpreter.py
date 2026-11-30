@@ -32,6 +32,7 @@ from slither.slithir.interpreter.errors import (
     SelfDestructed,
     Panic,
     Revert,
+    StackOverflow,
     StepLimitExceeded,
     Unsupported,
     YulReturn,
@@ -96,6 +97,15 @@ _PYTHON_FRAMES_PER_CALL = 64
 _STACK_BYTES = 1 << 30
 VYPER_SEMANTICS = (0, 8, 0)
 
+
+# The EVM stack holds 1024 words per message call. Solidity code does not say how many words a
+# frame takes: an activation of a function already running takes at least its return address
+# and arguments (neither code generator inlines a recursive function), and a frame at most its
+# return address, its local variables and STACK_SLACK words of temporaries; the dispatcher takes
+# at most STACK_BASE words
+STACK_LIMIT = 1024
+STACK_BASE = 8
+STACK_SLACK = 4
 
 _T = TypeVar("_T")
 
@@ -555,6 +565,7 @@ class Interpreter:
         if calldata is not None:
             frame.calldata = calldata
         function = frame.function
+        words = self.stack_frame(function, placeholder is not None)
         self.depth += 1
         try:
             if self.vyper and has_lock(function):
@@ -562,9 +573,51 @@ class Interpreter:
                     self.run(frame, function.entry_point)
             else:
                 self.run(frame, function.entry_point)
+        except StackOverflow:
+            raise
+        except Exception as error:
+            if words[2]:
+                raise _stack_unknown(function) from error
+            raise
         finally:
             self.depth -= 1
+            self.leave_stack_frame(function, words)
+        if words[2]:
+            raise _stack_unknown(function)
         return self.results(frame)
+
+    def stack_frame(self, function: Function, modifier: bool) -> tuple[int, int, bool]:
+        """Account for the stack words of a call of `function`: low and high bounds, and
+        whether this call is the first that may overflow the stack.
+
+        From that call on, the calls run until they surely overflow the stack (and fail, like
+        in the EVM), or end: the interpreter cannot tell whether the EVM ran them, and reports
+        that it does not model them.
+        """
+        if self.vyper or not self.contexts:
+            # Vyper keeps its frames in memory, and has no recursion
+            return 0, 0, False
+        context = self.contexts[-1]
+        high = 1 + len(function.local_variables) + STACK_SLACK
+        low = 0
+        if not modifier and context.active.get(function, 0) > 0:
+            low = 1 + len(function.parameters)
+        if context.stack_low + low > STACK_LIMIT:
+            raise StackOverflow()
+        within = STACK_BASE + context.stack_high <= STACK_LIMIT
+        context.stack_low += low
+        context.stack_high += high
+        context.active[function] = context.active.get(function, 0) + 1
+        crosses = within and STACK_BASE + context.stack_high > STACK_LIMIT
+        return low, high, crosses
+
+    def leave_stack_frame(self, function: Function, words: tuple[int, int, bool]) -> None:
+        if self.vyper or not self.contexts:
+            return
+        context = self.contexts[-1]
+        context.stack_low -= words[0]
+        context.stack_high -= words[1]
+        context.active[function] -= 1
 
     def enter(
         self,
@@ -911,6 +964,13 @@ class Interpreter:
             self.write_local(frame, var, value)
         else:
             raise InterpreterError(f"cannot assign to {var!r}")
+
+
+def _stack_unknown(function: Function) -> Unsupported:
+    return Unsupported(
+        f"calls of {function.canonical_name} nested deep enough to overflow the stack, or not "
+        "(the words of a frame are not modelled)"
+    )
 
 
 def _init_bytecode(contract: Contract) -> str | None:

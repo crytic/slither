@@ -61,6 +61,11 @@ class CallContext:
 
     memory: Memory = field(default_factory=Memory)
     returndata: bytes = b""
+    # Bounds on the words of the EVM stack that its running internal calls use (see
+    # Interpreter.stack_frame), and the activations of each function
+    stack_low: int = 0
+    stack_high: int = 0
+    active: dict[object, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
