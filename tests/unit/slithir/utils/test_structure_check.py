@@ -106,6 +106,21 @@ contract C {
     }
 }
 """,
+    # INIT_ARRAY and the PHI of a parameter hold internal functions
+    "function-values": """
+contract C {
+    function a(uint256 x) internal pure returns (uint256) {
+        return x;
+    }
+    function call(function(uint256) internal pure returns (uint256) h) internal pure returns (uint256) {
+        return h(1);
+    }
+    function f() external pure returns (uint256) {
+        function(uint256) internal pure returns (uint256)[1] memory fs = [a];
+        return fs[0](2) + call(a);
+    }
+}
+""",
 }
 
 

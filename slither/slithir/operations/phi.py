@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue
+from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
 from slither.slithir.variables.state_variable import StateIRVariable
@@ -10,13 +12,16 @@ from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
-# The phi of a parameter merges the arguments of the callers, which can be references
+# The phi of a parameter merges the arguments of the callers, which can be references,
+# top level constants and internal functions
 PhiRValue = (
     SolidityVariableComposed
     | LocalIRVariable
     | TemporaryVariableSSA
     | ReferenceVariableSSA
     | StateIRVariable
+    | TopLevelVariable
+    | Function
 )
 
 

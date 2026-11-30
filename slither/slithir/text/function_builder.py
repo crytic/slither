@@ -79,7 +79,7 @@ from slither.slithir.operations.member import MemberLeft
 from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
 from slither.slithir.variables.variable import SlithIRVariable
-from slither.slithir.utils.utils import LVALUE, RVALUE
+from slither.slithir.utils.utils import LVALUE, RVALUE, CallArgument
 from slither.slithir.text.syntax import (
     BuiltinVariable,
     ConstantSyntax,
@@ -943,7 +943,16 @@ def _init_array(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None
     values = _single_operand(b, op)
     if not isinstance(values, list):
         raise _fail(op, "a list of values", values)
-    return InitArray([_rvalue(op, v) for v in values], _lvalue(op, lv))
+    return InitArray([_init_value(op, v) for v in values], _lvalue(op, lv))
+
+
+def _init_value(op: OperationSyntax, value: object) -> CallArgument:
+    """An element of an array literal: a value, an internal function or a nested literal"""
+    if isinstance(value, list):
+        return [_init_value(op, v) for v in value]
+    if isinstance(value, Function):
+        return value
+    return _rvalue(op, value)
 
 
 def _nop(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
