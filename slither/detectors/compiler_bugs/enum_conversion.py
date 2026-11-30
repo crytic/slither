@@ -31,9 +31,8 @@ def _detect_dangerous_enum_conversions(
         (n, ir.variable)
         for f in contract.functions_declared
         for n in f.nodes
-        for ir in n.irs
-        if isinstance(ir, TypeConversion)
-        and isinstance(ir.type.type, Enum)
+        for ir in n.irs_of(TypeConversion)
+        if isinstance(ir.type.type, Enum)
         # The converted value is an rvalue: a variable (including constants) or a
         # Solidity variable such as msg.value
         and isinstance(ir.variable, (Variable, SolidityVariable))

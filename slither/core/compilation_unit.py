@@ -257,10 +257,9 @@ class SlitherCompilationUnit(Context):
         to the function's entry parameters"""
         for f in self.functions_and_modifiers:
             for node in f.nodes:
-                for ir in node.irs_ssa:
-                    if isinstance(ir, InternalCall):
-                        assert ir.function
-                        ir.function.add_reachable_from_node(node, ir)
+                for ir in node.irs_ssa_of(InternalCall):
+                    assert ir.function
+                    ir.function.add_reachable_from_node(node, ir)
 
     # endregion
     ###################################################################################

@@ -102,17 +102,16 @@ The `bad` function gets the price from Chronicle by calling the read function ho
         if function_name in ("read", "latestAnswer"):
             # We need to iterate the IRs as we are not always sure that the following IR is the assignment
             # for example in case of type conversion it isn't
-            for node_ir in ir.node.irs:
-                if isinstance(node_ir, Assignment):
-                    return node_ir.lvalue
+            for node_ir in ir.node.irs_of(Assignment):
+                return node_ir.lvalue
             return None
         # We are interested in the first item of the tuple
         # readWithAge : value
         # tryRead/tryReadWithAge : isValid
         # latestRoundData : the second item
         unpack_index = 1 if function_name == "latestRoundData" else 0
-        for node_ir in ir.node.irs:
-            if isinstance(node_ir, Unpack) and node_ir.index == unpack_index:
+        for node_ir in ir.node.irs_of(Unpack):
+            if node_ir.index == unpack_index:
                 return node_ir.lvalue
         return None
 

@@ -91,7 +91,7 @@ contract C {
 
             # Check for any events in the function and skip if found
             # Note: not checking if event corresponds to critical parameter
-            if any(ir for node in function.nodes for ir in node.irs if isinstance(ir, EventCall)):
+            if function.irs_of(EventCall):
                 continue
 
             # Ignore constructors and private/internal functions

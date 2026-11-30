@@ -34,25 +34,24 @@ def _is_vulnerable(node: Node, variables_entrance: list[Variable | None]) -> boo
         - The destination has not an index of 0
         - The destination is not in the allowed variable
     """
-    for ir_ssa in node.irs_ssa:
-        if isinstance(ir_ssa, InternalDynamicCall):
-            called = ir_ssa.function
-            destination = called
-            # If it is a reference variable, destination should be the origin variable
-            # Note: this will create FN if one of the field of a structure is updated, while not begin
-            # the field of the function pointer. This should be fixed once we have the IR refactoring
-            if isinstance(destination, ReferenceVariable):
-                destination = destination.points_to_origin
-            # Note: the index checked is the one of the called variable (for a reference, the
-            # reference's own index), not the one of its origin
-            if (
-                isinstance(destination, SlithIRVariable)
-                and isinstance(called, (ReferenceVariable, LocalIRVariable, StateIRVariable))
-                and called.index == 0
-            ):
-                return True
-            if destination in variables_entrance:
-                return True
+    for ir_ssa in node.irs_ssa_of(InternalDynamicCall):
+        called = ir_ssa.function
+        destination = called
+        # If it is a reference variable, destination should be the origin variable
+        # Note: this will create FN if one of the field of a structure is updated, while not begin
+        # the field of the function pointer. This should be fixed once we have the IR refactoring
+        if isinstance(destination, ReferenceVariable):
+            destination = destination.points_to_origin
+        # Note: the index checked is the one of the called variable (for a reference, the
+        # reference's own index), not the one of its origin
+        if (
+            isinstance(destination, SlithIRVariable)
+            and isinstance(called, (ReferenceVariable, LocalIRVariable, StateIRVariable))
+            and called.index == 0
+        ):
+            return True
+        if destination in variables_entrance:
+            return True
     return False
 
 

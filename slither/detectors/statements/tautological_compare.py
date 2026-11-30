@@ -39,18 +39,17 @@ class TautologicalCompare(AbstractDetector):
     def _check_function(self, f: Function) -> list[Output]:
         affected_nodes = set()
         for node in f.nodes:
-            for ir in node.irs:
-                if isinstance(ir, Binary):
-                    if ir.type in [
-                        BinaryType.GREATER,
-                        BinaryType.GREATER_EQUAL,
-                        BinaryType.LESS,
-                        BinaryType.LESS_EQUAL,
-                        BinaryType.EQUAL,
-                        BinaryType.NOT_EQUAL,
-                    ]:
-                        if ir.variable_left == ir.variable_right:
-                            affected_nodes.add(node)
+            for ir in node.irs_of(Binary):
+                if ir.type in [
+                    BinaryType.GREATER,
+                    BinaryType.GREATER_EQUAL,
+                    BinaryType.LESS,
+                    BinaryType.LESS_EQUAL,
+                    BinaryType.EQUAL,
+                    BinaryType.NOT_EQUAL,
+                ]:
+                    if ir.variable_left == ir.variable_right:
+                        affected_nodes.add(node)
 
         results = []
         for n in affected_nodes:

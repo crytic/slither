@@ -159,8 +159,8 @@ contract A {
             f_results = {
                 node
                 for node in function.nodes
-                for ir in node.irs
-                if isinstance(ir, Binary) and self._is_tautology(ir, node)
+                for ir in node.irs_of(Binary)
+                if self._is_tautology(ir, node)
             }
             results.append((function, f_results))
 

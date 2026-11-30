@@ -56,11 +56,9 @@ def _unchecked_arithemtic_usage(function: "Function") -> bool:
     score = 0
     for node in function.nodes:
         if not node.scope.is_checked:
-            for ir in node.irs:
-                if isinstance(ir, Binary):
-                    score += 1
-                    if score >= THRESHOLD_ARITHMETIC_USAGE:
-                        return True
+            score += len(node.irs_of(Binary))
+            if score >= THRESHOLD_ARITHMETIC_USAGE:
+                return True
     return False
 
 
