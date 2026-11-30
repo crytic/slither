@@ -174,7 +174,7 @@ slithir.contract @C {
   slithir.func public @calls(%x: uint8, %y: int8) -> (uint256) {
     slithir.var %st: C.S memory
     slithir.ssa_signature(%x#0, %y#0) -> ()
-  ^bb0(%x#0: uint8, %y#0: int8) entry_point {entry_args = [[], []]}:
+  ^bb0(%x#0: uint8, %y#0: int8, @C.s#2: uint256, @C.si#2: int256, @C.b32#2: bytes32, @C.m#1: mapping<uint256, uint256>, @C.mb#1: mapping<bytes32, uint256>, @C.arr#1: uint256[]) entry_point {entry_args = [[], [], [@C.s#0, @C.s#1, @C.s#3], [@C.si#0, @C.si#1, @C.si#3], [@C.b32#0, @C.b32#1, @C.b32#3], [@C.m#0, @C.m#2, @C.m#4], [@C.mb#0, @C.mb#2, @C.mb#4], [@C.arr#0, @C.arr#2, @C.arr#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
@@ -193,7 +193,7 @@ slithir.contract @C {
   ssa:
     %24 = slithir.convert %x#0 to uint256 : uint256
     %25 = slithir.convert %y#0 to int256 : int256
-    %23 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256)} : uint256
+    %23, @C.s#3, @C.si#3, @C.b32#3, @C.m#2, @C.mb#2, @C.arr#2 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256), results = [state(@C.s#2, @C.s#1, @C.s#3), state(@C.si#2, @C.si#1, @C.si#3), state(@C.b32#2, @C.b32#1, @C.b32#3), state(@C.m#1, @C.m#2, @C.m#4), state(@C.mb#1, @C.mb#2, @C.mb#4), state(@C.arr#1, @C.arr#2, @C.arr#6)]} : uint256
     slithir.br ^bb3
   ^bb3 variable {decl = %st}:
     %27 = slithir.convert %x to uint256 : uint256
@@ -228,7 +228,7 @@ slithir.contract @C {
   }
   slithir.func public @storageAccess(%x: uint8, %k: bytes4) {
     slithir.ssa_signature(%x#0, %k#0) -> ()
-  ^bb0(%x#0: uint8, %k#0: bytes4, @C.m#1: mapping<uint256, uint256>, @C.mb#1: mapping<bytes32, uint256>, @C.arr#1: uint256[]) entry_point {entry_args = [[], [], [@C.m#0, @C.m#2], [@C.mb#0, @C.mb#2], [@C.arr#0, @C.arr#4]]}:
+  ^bb0(%x#0: uint8, %k#0: bytes4, @C.m#3: mapping<uint256, uint256>, @C.mb#3: mapping<bytes32, uint256>, @C.arr#3: uint256[]) entry_point {entry_args = [[], [], [@C.m#0, @C.m#2, @C.m#4], [@C.mb#0, @C.mb#2, @C.mb#4], [@C.arr#0, @C.arr#2, @C.arr#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
@@ -238,9 +238,9 @@ slithir.contract @C {
     %ref.3 = slithir.assign %36 {rtype = "uint256", points_to = @C.m} : uint256
   ssa:
     %35 = slithir.convert %x#0 to uint256 : uint256
-    %ref.3 = slithir.index @C.m#1[%35] {points_to = @C.m#2} : uint256
+    %ref.3 = slithir.index @C.m#3[%35] {points_to = @C.m#4} : uint256
     %36 = slithir.convert %x#0 to uint256 : uint256
-    %ref.3, @C.m#2 = slithir.assign %36 {rtype = "uint256", points_to = @C.m#2, results = [weak(@C.m#1)]} : uint256
+    %ref.3, @C.m#4 = slithir.assign %36 {rtype = "uint256", points_to = @C.m#4, results = [weak(@C.m#3)]} : uint256
     slithir.br ^bb2
   ^bb2 expression:
     %37 = slithir.convert %k to bytes32 : bytes32
@@ -248,8 +248,8 @@ slithir.contract @C {
     %ref.4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = @C.mb} : uint256
   ssa:
     %37 = slithir.convert %k#0 to bytes32 : bytes32
-    %ref.4 = slithir.index @C.mb#1[%37] {points_to = @C.mb#2} : uint256
-    %ref.4, @C.mb#2 = slithir.assign 1:uint256 {rtype = "uint256", points_to = @C.mb#2, results = [weak(@C.mb#1)]} : uint256
+    %ref.4 = slithir.index @C.mb#3[%37] {points_to = @C.mb#4} : uint256
+    %ref.4, @C.mb#4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = @C.mb#4, results = [weak(@C.mb#3)]} : uint256
     slithir.br ^bb3
   ^bb3 expression:
     %ref.6 = slithir.length @C.arr {points_to = @C.arr} : uint256
@@ -260,13 +260,13 @@ slithir.contract @C {
     %41 = slithir.convert %x to uint256 : uint256
     %ref.7 = slithir.assign %41 {rtype = uint8, points_to = @C.arr} : uint256
   ssa:
-    %ref.6 = slithir.length @C.arr#1 {points_to = @C.arr#2} : uint256
+    %ref.6 = slithir.length @C.arr#3 {points_to = @C.arr#4} : uint256
     %39 = slithir.assign %ref.6 : uint256
     %40 = slithir.add %39, 1:uint256 : uint256
-    %ref.6, @C.arr#2 = slithir.assign %40 {points_to = @C.arr#2, results = [weak(@C.arr#1)]} : uint256
-    %ref.7 = slithir.index @C.arr#2[%39] {points_to = @C.arr#3} : uint256
+    %ref.6, @C.arr#4 = slithir.assign %40 {points_to = @C.arr#4, results = [weak(@C.arr#3)]} : uint256
+    %ref.7 = slithir.index @C.arr#4[%39] {points_to = @C.arr#5} : uint256
     %41 = slithir.convert %x#0 to uint256 : uint256
-    %ref.7, @C.arr#3 = slithir.assign %41 {rtype = uint8, points_to = @C.arr#3, results = [weak(@C.arr#2)]} : uint256
+    %ref.7, @C.arr#5 = slithir.assign %41 {rtype = uint8, points_to = @C.arr#5, results = [weak(@C.arr#4)]} : uint256
     slithir.br ^bb4
   ^bb4 expression:
     %42 = slithir.convert %x to uint256 : uint256
@@ -274,8 +274,8 @@ slithir.contract @C {
     %ref.8 = slithir.assign 2:uint256 {rtype = "uint256", points_to = @C.arr} : uint256
   ssa:
     %42 = slithir.convert %x#0 to uint256 : uint256
-    %ref.8 = slithir.index @C.arr#3[%42] {points_to = @C.arr#4} : uint256
-    %ref.8, @C.arr#4 = slithir.assign 2:uint256 {rtype = "uint256", points_to = @C.arr#4, results = [weak(@C.arr#3)]} : uint256
+    %ref.8 = slithir.index @C.arr#5[%42] {points_to = @C.arr#6} : uint256
+    %ref.8, @C.arr#6 = slithir.assign 2:uint256 {rtype = "uint256", points_to = @C.arr#6, results = [weak(@C.arr#5)]} : uint256
     slithir.exit
   }
   slithir.func public @returns8(%x: uint8) -> (uint256) attributes {view, pure} {

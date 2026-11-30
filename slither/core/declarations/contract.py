@@ -1603,6 +1603,7 @@ class Contract(SourceMapping):
 
         :return:
         """
+        from slither.slithir.utils.ssa import add_ssa_ir_to_functions
         from slither.slithir.variables import StateIRVariable
 
         all_ssa_state_variables_instances = {}
@@ -1619,8 +1620,11 @@ class Contract(SourceMapping):
                 all_ssa_state_variables_instances[v.canonical_name] = new_var
                 self._initial_state_variables.append(new_var)
 
-        for func in self.functions + list(self.modifiers):
-            func.generate_slithir_ssa(all_ssa_state_variables_instances)
+        functions = self.functions + list(self.modifiers)
+        for func in functions:
+            func.prepare_slithir_ssa()
+        if not self.is_incorrectly_constructed:
+            add_ssa_ir_to_functions(functions, all_ssa_state_variables_instances)
 
     def link_ssa(self) -> None:
         last_state_variables_instances: dict[str, list[StateIRVariable]] = {}

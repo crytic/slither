@@ -225,13 +225,13 @@ slithir.contract @Issue468 {
 slithir.contract @Issue434 {
   slithir.state @a : int256 {visibility = public}
   slithir.func public @f() {
-  ^bb0(@Issue434.a#1: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5]]}:
+  ^bb0(@Issue434.a#1: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5, @Issue434.a#7]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @Issue434.g()()
   ssa:
-    @Issue434.a#2 = slithir.call @Issue434.g()() {results = [state(@Issue434.a#1)]}
+    @Issue434.a#2 = slithir.call @Issue434.g()() {results = [state(@Issue434.a#1, @Issue434.a#7)]}
     slithir.br ^bb2
   ^bb2 expression:
     @Issue434.a = slithir.add @Issue434.a, 1:int256
@@ -240,7 +240,7 @@ slithir.contract @Issue434 {
     slithir.exit
   }
   slithir.func public @e() {
-  ^bb0(@Issue434.a#4: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5]]}:
+  ^bb0(@Issue434.a#4: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5, @Issue434.a#7]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
@@ -250,12 +250,13 @@ slithir.contract @Issue434 {
     slithir.exit
   }
   slithir.func public @g() {
-  ^bb0 entry_point:
+  ^bb0(@Issue434.a#6: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5, @Issue434.a#7]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @Issue434.e()()
   ssa:
-    slithir.call @Issue434.e()()
+    @Issue434.a#7 = slithir.call @Issue434.e()() {results = [state(@Issue434.a#6, @Issue434.a#5)]}
     slithir.exit
   }
 }
@@ -692,24 +693,24 @@ slithir.contract @StateMergedWhereRead {
   slithir.state @t : uint256 {visibility = internal}
   slithir.func public @f(%c: bool) -> (uint256) {
     slithir.ssa_signature(%c#0) -> ()
-  ^bb0(%c#0: bool, @StateMergedWhereRead.t#1: uint256) entry_point {entry_args = [[], [@StateMergedWhereRead.t#0, @StateMergedWhereRead.t#3]]}:
+  ^bb0(%c#0: bool, @StateMergedWhereRead.s#1: uint256, @StateMergedWhereRead.t#1: uint256) entry_point {entry_args = [[], [@StateMergedWhereRead.s#0, @StateMergedWhereRead.s#3], [@StateMergedWhereRead.t#0, @StateMergedWhereRead.t#3]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 if:
     slithir.condition %c
   ssa:
-    slithir.cond_br %c#0, ^bb2, ^bb4(@StateMergedWhereRead.t#1)
+    slithir.cond_br %c#0, ^bb2, ^bb4(@StateMergedWhereRead.s#1, @StateMergedWhereRead.t#1)
   ^bb2 expression:
     @StateMergedWhereRead.s = slithir.assign 1:uint256 {rtype = "uint256"}
   ssa:
-    @StateMergedWhereRead.s#1 = slithir.assign 1:uint256 {rtype = "uint256"}
+    @StateMergedWhereRead.s#2 = slithir.assign 1:uint256 {rtype = "uint256"}
     slithir.br ^bb3
   ^bb3 expression:
     @StateMergedWhereRead.t = slithir.assign 1:uint256 {rtype = "uint256"}
   ssa:
     @StateMergedWhereRead.t#2 = slithir.assign 1:uint256 {rtype = "uint256"}
-    slithir.br ^bb4(@StateMergedWhereRead.t#2)
-  ^bb4(@StateMergedWhereRead.t#3: uint256) end_if:
+    slithir.br ^bb4(@StateMergedWhereRead.s#2, @StateMergedWhereRead.t#2)
+  ^bb4(@StateMergedWhereRead.s#3: uint256, @StateMergedWhereRead.t#3: uint256) end_if:
   ssa:
     slithir.br ^bb5
   ^bb5 return:

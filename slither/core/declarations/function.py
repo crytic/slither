@@ -1969,6 +1969,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def generate_slithir_ssa(self, all_ssa_state_variables_instances):
         pass
 
+    def prepare_slithir_ssa(self) -> None:
+        """Dominators and SSA indexes of the IR's temporaries, before the SSA is built"""
+        from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
+        from slither.slithir.utils.ssa import transform_slithir_vars_to_ssa
+
+        compute_dominators(self.nodes)
+        compute_dominance_frontier(self.nodes)
+        transform_slithir_vars_to_ssa(self)
+
     def update_read_write_from_nodes(self) -> None:
         """Recompute the function read/write sets after the nodes ones were updated"""
         self._analyze_read_write()
