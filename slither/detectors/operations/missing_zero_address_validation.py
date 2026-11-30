@@ -72,6 +72,9 @@ class _Sinks:
         if isinstance(ir, (Send, Transfer, LowLevelCall)):
             return [(ir.destination, driver.value_before(node, ir, ir.destination))]
         if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
+            if ir.function.is_constructor:
+                # a base constructor is analyzed as an entry point of its own
+                return []
             arguments = ir.arguments
             return [
                 (arguments[index], driver.value_before(node, ir, arguments[index]))
@@ -168,16 +171,31 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
     def _detect(self) -> list[Output]:
         sinks = _Sinks(value_analysis(self.compilation_unit))
         results = []
-        for contract in self.compilation_unit.contracts_derived:
-            for function in contract.functions_entry_points:
-                var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
-                for node, value in sinks.unchecked(function):
-                    for var in _reported_variables(function, value):
-                        if node not in var_nodes[var]:
-                            var_nodes[var].append(node)
-                for var, nodes in var_nodes.items():
-                    info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
-                    for node in nodes:
-                        info += ["\t\t- ", node, "\n"]
-                    results.append(self.generate_result(info))
+        for function in self._entry_points():
+            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
+            for node, value in sinks.unchecked(function):
+                for var in _reported_variables(function, value):
+                    if node not in var_nodes[var]:
+                        var_nodes[var].append(node)
+            for var, nodes in var_nodes.items():
+                info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
+                for node in nodes:
+                    info += ["\t\t- ", node, "\n"]
+                results.append(self.generate_result(info))
         return results
+
+    def _entry_points(self) -> list[Function]:
+        """Public and external functions of the most derived contracts, and each constructor
+        of their inheritance chains once (crytic/slither#981): the deployer chooses the
+        arguments of a base constructor too."""
+        functions: list[Function] = []
+        constructors: set[str] = set()
+        for contract in self.compilation_unit.contracts_derived:
+            functions += contract.functions_entry_points
+            for constructor in contract.constructors:
+                if constructor.canonical_name in constructors:
+                    continue
+                constructors.add(constructor.canonical_name)
+                if constructor not in functions:
+                    functions.append(constructor)
+        return functions

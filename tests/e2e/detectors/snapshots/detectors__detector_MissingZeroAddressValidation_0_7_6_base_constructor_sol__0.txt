@@ -1,0 +1,3 @@
+Ownable.constructor(address,address).__owner2 (tests/e2e/detectors/test_data/missing-zero-check/0.7.6/base_constructor.sol#8) lacks a zero-check on :
+		- owner2 = __owner2 (tests/e2e/detectors/test_data/missing-zero-check/0.7.6/base_constructor.sol#12)
+

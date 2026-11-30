@@ -1423,6 +1423,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.MissingZeroAddressValidation,
+        "base_constructor.sol",
+        "0.7.6",
+    ),
+    Test(
+        all_detectors.MissingZeroAddressValidation,
         "zero_check_sinks.sol",
         "0.4.25",
     ),
