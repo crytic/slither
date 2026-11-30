@@ -1906,6 +1906,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.UnusedImport,
+        "AggregatorTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
         "ConstantContractLevelUsedTopLevelTest.sol",
         "0.8.16",
     ),

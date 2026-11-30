@@ -24,7 +24,13 @@ class UnusedImport(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#unused-imports"
 
     WIKI_TITLE = "Unused Imports"
-    WIKI_DESCRIPTION = "Importing a file that is not used in the contract likely indicates a mistake. The import should be removed until it is needed."
+    WIKI_DESCRIPTION = (
+        "Importing a file that is not used in the contract likely indicates a mistake. The "
+        "import should be removed until it is needed. An import is used when the file "
+        "references a declaration it brings into scope, or when a file importing this one "
+        "uses such a declaration only through it. A file that uses none of its imports "
+        "gathers them for its importers and is not reported."
+    )
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -160,11 +166,13 @@ class UnusedImport(AbstractDetector):
         self, unit: SlitherCompilationUnit, filename: Filename, current_scope: FileScope
     ) -> list[str]:
         unused_list = []
+        direct = 0
         for i in current_scope.imports:
             # `scope.imports` contains all transitive imports so we need to filter out imports not explicitly imported in the file.
             # Otherwise, we would recommend removing an import that is used by a leaf contract and cause compilation errors.
             if i.scope != current_scope:
                 continue
+            direct += 1
 
             # If a scope doesn't define any contract, function, etc., it is an import container.
             # The second case accounts for importing from an import container as a reference will only be in the definition's file.
@@ -181,6 +189,10 @@ class UnusedImport(AbstractDetector):
                 unused_list.append(i.filename)
             else:
                 unused_list.append(f"{source_mapping.content} ({source_mapping})")
+        # A file using none of its imports gathers them for its importers (solady's Milady.sol
+        # imports the whole library next to a few constants)
+        if len(unused_list) == direct:
+            return []
         return unused_list
 
     def _detect(self) -> list[Output]:
