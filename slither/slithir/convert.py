@@ -483,8 +483,11 @@ def get_declared_param_names(
             return [[p.name for p in ins.function.custom_error.parameters]]
         return None
     if isinstance(ins, EventCall):
-        # Events may be overloaded: each declaration of the name is a candidate
-        return [[p.name for p in event.elems] for event in _events_named(ins)] or None
+        # Events may be overloaded: named arguments select the declaration whose parameters
+        # have exactly those names, as solc does
+        names = set(ins.names or [])
+        candidates = [[p.name for p in event.elems] for event in _events_named(ins)]
+        return [c for c in candidates if not names or set(c) == names] or None
 
     assert isinstance(ins, NewContract)
     return None
