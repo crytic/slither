@@ -9,3 +9,16 @@ contract YulWords {
         }
     }
 }
+
+library Library {
+    function g() external {}
+}
+
+// crytic/slither#582: a library name in Yul is the address of the library
+contract YulLibraryAddress {
+    function f() public pure returns (uint256 y) {
+        assembly {
+            y := Library
+        }
+    }
+}

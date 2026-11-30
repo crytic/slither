@@ -39,3 +39,33 @@ slithir.contract @YulWords {
     slithir.return %first#1, %mask#1
   }
 }
+
+slithir.library @Library {
+  slithir.func external @g() {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @YulLibraryAddress {
+  slithir.func public @f() -> (%y: uint256) attributes {view, pure} {
+    slithir.ssa_signature() -> (%y#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    %3 = slithir.convert contract @Library to address : address
+    %y = slithir.assign %3 {rtype = "None"}
+  ssa:
+    %3 = slithir.convert contract @Library to address : address
+    %y#1 = slithir.assign %3 {rtype = "None"}
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.br ^bb4
+  ^bb4 return:
+    slithir.return %y
+  ssa:
+    slithir.return %y#1
+  }
+}

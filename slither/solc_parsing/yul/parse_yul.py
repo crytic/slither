@@ -26,6 +26,7 @@ from slither.core.expressions import (
     BinaryOperation,
     MemberAccess,
     UnaryOperation,
+    TypeConversion,
 )
 from slither.core.expressions.expression import Expression
 from slither.core.scope.scope import FileScope
@@ -430,6 +431,9 @@ class YulBlock(YulScope):
         if reference is None:
             return None
         identifier = self._bind_reference(reference.declaration)
+        if isinstance(identifier, Identifier) and isinstance(identifier.value, Contract):
+            # A library name denotes the address of the library, as address(L) in Solidity
+            return TypeConversion(identifier, ElementaryType("address"))
         return _with_suffix(identifier, reference.suffix)
 
     @property
