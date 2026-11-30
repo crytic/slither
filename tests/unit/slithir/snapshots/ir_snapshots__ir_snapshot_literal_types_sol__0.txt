@@ -1,0 +1,99 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.contract @LiteralTypes {
+  slithir.event @Log(%x: int256)
+  slithir.event @Hash(%h: bytes32)
+  slithir.state @s : bytes32 {visibility = internal}
+  slithir.func internal @g(%b: bytes4) -> (bytes4) attributes {view, pure} {
+    slithir.ssa_signature(%b#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %b
+  ssa:
+    slithir.return %b#0
+  }
+  slithir.func external @fixedBytes() -> (%a: bytes32, %c: bytes4, %d: bytes2, %e: bool) {
+    slithir.var %b: bytes32
+    slithir.ssa_signature() -> (%a#0, %c#0, %d#0, %e#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %a = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") {rtype = "bytes32"}
+  ssa:
+    %a#1 = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") {rtype = "bytes32"}
+    slithir.br ^bb2
+  ^bb2 variable {decl = %b}:
+    %b = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")
+  ssa:
+    %b#1 = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")
+    slithir.br ^bb3
+  ^bb3 expression:
+    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) : bytes4
+    %c = slithir.assign %0 {rtype = "bytes4"}
+  ssa:
+    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) : bytes4
+    %c#1 = slithir.assign %0 {rtype = "bytes4"}
+    slithir.br ^bb4
+  ^bb4 expression:
+    %d = slithir.assign "0x1234":bytes2 {rtype = "bytes2"}
+  ssa:
+    %d#1 = slithir.assign "0x1234":bytes2 {rtype = "bytes2"}
+    slithir.br ^bb5
+  ^bb5 expression:
+    %1 = slithir.eq %b, "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") : bool
+    %e = slithir.assign %1 {rtype = "bool"}
+  ssa:
+    %1 = slithir.eq %b#1, "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") : bool
+    %e#1 = slithir.assign %1 {rtype = "bool"}
+    slithir.br ^bb6
+  ^bb6 expression:
+    @LiteralTypes.s = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") {rtype = "bytes32"}
+  ssa:
+    @LiteralTypes.s#1 = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0") {rtype = "bytes32"}
+    slithir.br ^bb7
+  ^bb7 return:
+    slithir.return %a, %c, %d, %e
+  ssa:
+    slithir.return %a#1, %c#1, %d#1, %e#1
+  }
+  slithir.func external @events() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    slithir.emit "Log"(5:int256)
+  ssa:
+    slithir.emit "Log"(5:int256)
+    slithir.br ^bb2
+  ^bb2 expression:
+    slithir.emit "Hash"("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"))
+  ssa:
+    slithir.emit "Hash"("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"))
+    slithir.exit
+  }
+  slithir.func external @yul() -> (%w: bytes4) attributes {view, pure} {
+    slithir.ssa_signature() -> (%w#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    %w = slithir.assign 1:uint256 {rtype = "None"}
+  ssa:
+    %w#1 = slithir.assign 1:uint256 {rtype = "None"}
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.br ^bb4
+  ^bb4 return:
+    slithir.return %w
+  ssa:
+    slithir.return %w#1
+  }
+  slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
+  ^bb0 other_entry_point {dead}:
+    @LiteralTypes.s = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")
+  ssa:
+    @LiteralTypes.s#2 = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")
+    slithir.exit
+  }
+}

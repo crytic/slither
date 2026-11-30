@@ -89,6 +89,7 @@ from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
 from slither.slithir.utils.implicit_conversion import insert_implicit_conversions
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
+from slither.slithir.variables.constant import fixed_bytes_size
 from slither.slithir.operations.binary import binary_type_operand
 from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
@@ -2359,12 +2360,7 @@ def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
 
 
 def convert_constant_types(irs: list[Operation]) -> None:
-    """
-    late conversion of uint -> type for constant (Literal)
-    :param irs:
-    :return:
-    """
-    # TODO: implement instances lookup for events, NewContract
+    """Give the number literals the int or bytesN type they are converted to"""
     was_changed = True
     while was_changed:
         was_changed = False
@@ -2374,11 +2370,20 @@ def convert_constant_types(irs: list[Operation]) -> None:
 
 
 def _retype_constants(ir: Operation) -> bool:
-    """Give the literals used as int values an int type. Return True if a type changed"""
-    if isinstance(ir, (Assignment, Binary)):
+    """Retype the literals of ir to the type they are converted to. Return True if one changed"""
+    scope = ir.node.scope
+    if isinstance(scope, Scope) and scope.is_yul:
+        # A Yul literal is a word, whatever the variable it is assigned to
+        return False
+    if isinstance(ir, Assignment):
+        lvalue = ir.lvalue
+        return lvalue is not None and _retype_literal(ir.rvalue, lvalue.type)
+    if isinstance(ir, Binary):
         return _retype_operands(ir)
     if isinstance(ir, (HighLevelCall, InternalCall)):
         return _retype_call_arguments(ir)
+    if isinstance(ir, EventCall):
+        return _retype_event_arguments(ir)
     if isinstance(ir, NewStructure):
         field_types = [elem.type for elem in ir.structure.elems_ordered]
         return _retype_arguments(ir.arguments, field_types)
@@ -2387,28 +2392,56 @@ def _retype_constants(ir: Operation) -> bool:
     return False
 
 
-def _retype_to_int(value: object, int_type: str) -> bool:
-    """Give a literal of a non-int elementary type the type int_type"""
-    if not isinstance(value, Constant):
+def _retype_literal(value: object, target: object) -> bool:
+    """
+    Give a number literal the type of the signed int or bytesN it is converted to (the literals
+    are uint256 otherwise), as in `int8 x = 5` or `bytes32 b = 0`. Return True if it changed
+    """
+    if not isinstance(value, Constant) or not isinstance(target, ElementaryType):
         return False
     value_type = value.type
-    if not isinstance(value_type, ElementaryType) or value_type.type in ElementaryTypeInt:
+    if not isinstance(value_type, ElementaryType) or value_type == target:
         return False
-    value.set_type(ElementaryType(int_type))
+    if target.type in ElementaryTypeInt:
+        if value_type.type in ElementaryTypeInt:
+            return False
+        value.set_type(ElementaryType(target.type))
+        return True
+    size = fixed_bytes_size(target)
+    number = value.value
+    if size is None or value_type.type not in Uint + ElementaryTypeInt:
+        return False
+    if not isinstance(number, int) or not 0 <= number < 2 ** (8 * size):
+        return False
+    value.convert_to_fixed_bytes(target)
     return True
 
 
-def _retype_operands(ir: Assignment | Binary) -> bool:
+def _retype_operands(ir: Binary) -> bool:
+    """The literals of an arithmetic operation have its type; of a comparison, the other side's"""
+    if BinaryType.return_bool(ir.type):
+        left, right = ir.variable_left, ir.variable_right
+        left_type = left.type if isinstance(left, Variable) else None
+        right_type = right.type if isinstance(right, Variable) else None
+        changed = _retype_literal(left, right_type) if not isinstance(right, Constant) else False
+        return _retype_literal(right, left_type) if not isinstance(left, Constant) else changed
     lvalue = ir.lvalue
     lvalue_type = lvalue.type if lvalue is not None else None
-    if not isinstance(lvalue_type, ElementaryType) or lvalue_type.type not in ElementaryTypeInt:
-        return False
     changed = False
     for r in ir.read:
         # A shift amount or an exponent is unsigned, whatever the type of the operation
-        if not _is_shift_amount_or_exponent(ir, r) and _retype_to_int(r, lvalue_type.type):
+        if not _is_shift_amount_or_exponent(ir, r) and _retype_literal(r, lvalue_type):
             changed = True
     return changed
+
+
+def _retype_event_arguments(ir: EventCall) -> bool:
+    """Retype the literal arguments of an event, if its declaration is known (not overloaded
+    with as many parameters)"""
+    events = [e for e in _events_named(ir) if len(e.elems) == len(ir.arguments)]
+    if len(events) != 1:
+        return False
+    return _retype_arguments(ir.arguments, [elem.type for elem in events[0].elems])
 
 
 def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
@@ -2426,13 +2459,12 @@ def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
 
 
 def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]) -> bool:
-    """Retype the literal arguments passed as int parameters (variables keep their type)"""
+    """Retype the literal arguments passed as int or bytesN parameters"""
     changed = False
     # Before solc 0.5, a structure constructor omits the mapping fields
     for arg, t in zip(arguments, types, strict=False):
-        if isinstance(t, ElementaryType) and t.type in ElementaryTypeInt:
-            if _retype_to_int(arg, t.type):
-                changed = True
+        if _retype_literal(arg, t):
+            changed = True
     return changed
 
 
