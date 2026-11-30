@@ -831,6 +831,16 @@ def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariabl
     return definitions
 
 
+def own_targets(targets: Iterable[PointerTarget], function: Function) -> set[PointerTarget]:
+    """The targets a storage pointer of function can refer to: the locals of another function
+    are left out.
+
+    A caller passes its storage parameter, which refers to the caller's placeholder; that
+    placeholder stands for storage the caller received, as the callee's own placeholder does.
+    """
+    return {t for t in targets if not isinstance(t, LocalIRVariable) or t.function is function}
+
+
 def propagate_storage_references(nodes: list[Node]) -> None:
     """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
     definitions = _storage_pointer_definitions(nodes)
@@ -843,7 +853,7 @@ def propagate_storage_references(nodes: list[Node]) -> None:
                     continue
                 pointed: set[PointerTarget] = set(lvalue.refers_to)
                 for source in sources:
-                    pointed |= _pointed_variables(source, fallback)
+                    pointed |= own_targets(_pointed_variables(source, fallback), lvalue.function)
                 if pointed != set(lvalue.refers_to):
                     lvalue.refers_to = pointed
                     changed = True

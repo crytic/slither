@@ -145,9 +145,12 @@ def _ordered_merge(values: list[_T]) -> list[_T]:
     return sorted(unique.values(), key=str)
 
 
-def _storage_targets(rvalues: list[Any]) -> set["SlithIRVariable | TemporaryVariable"]:
-    """What a storage pointer merging rvalues refers to: the state variables, and the targets
-    of the storage pointers"""
+def _storage_targets(
+    rvalues: list[Any], function: "Function"
+) -> set["SlithIRVariable | TemporaryVariable"]:
+    """What a storage pointer of function merging rvalues refers to: the state variables, and
+    the targets of the storage pointers (ssa_builder.own_targets)"""
+    from slither.slithir.utils.ssa_builder import own_targets
     from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
     targets: set[SlithIRVariable | TemporaryVariable] = set()
@@ -155,7 +158,7 @@ def _storage_targets(rvalues: list[Any]) -> set["SlithIRVariable | TemporaryVari
         if isinstance(rvalue, StateIRVariable):
             targets.add(rvalue)
         elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
-            targets |= set(rvalue.refers_to)
+            targets |= own_targets(rvalue.refers_to, function)
     return targets
 
 
@@ -1904,7 +1907,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if lvalue.is_storage:
             # The storage pointer refers to its own placeholder and to the state
             # variables (or storage pointers' targets) passed by the callers
-            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues)
+            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues, self)
 
     def _parameter_ssa_position(self, parameter: LocalVariable) -> int:
         """The index in parameters_ssa of the initial SSA version of parameter"""
@@ -1954,7 +1957,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     and ir.lvalue.is_storage
                     and not ir.lvalue.refers_to
                 ):
-                    ir.lvalue.refers_to = _storage_targets(ir.rvalues)
+                    ir.lvalue.refers_to = _storage_targets(ir.rvalues, self)
 
             node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
 

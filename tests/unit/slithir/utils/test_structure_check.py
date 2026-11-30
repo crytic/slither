@@ -84,6 +84,28 @@ contract C {
     }
 }
 """,
+    # solady EnumerableMapLib: a storage parameter referred to its caller's placeholder too,
+    # printed with the same name as its own
+    "storage-parameter-of-caller": """
+library L {
+    struct S {
+        uint256 v;
+    }
+    modifier m(S storage s) {
+        s.v++;
+        _;
+    }
+    function f(S storage s) internal m(s) {
+        s.v += 1;
+    }
+}
+contract C {
+    L.S s;
+    function g() external {
+        L.f(s);
+    }
+}
+""",
 }
 
 
