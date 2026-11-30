@@ -16,10 +16,16 @@ contract C {
     function length() public view returns (uint256) {
         return x.length;
     }
+
+    function assign() public {
+        x = "def";
+    }
 }
 // ----
 // length() -> 3
 // invalidateShort() ->
 // length() -> FAILURE, hex"4e487b71", 0x22
+// assign() -> FAILURE, hex"4e487b71", 0x22
 // invalidateLong() ->
 // length() -> FAILURE, hex"4e487b71", 0x22
+// assign() -> FAILURE, hex"4e487b71", 0x22

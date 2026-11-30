@@ -93,6 +93,17 @@ def mapping_key_bytes(key: Value, key_type: Type) -> bytes:
     raise Unsupported(f"unexpected mapping key {key!r}")
 
 
+def encoded_length(word: int) -> int:
+    """The length of the `bytes` or `string` whose storage slot holds `word`; an invalid
+    encoding (a short array of 32 bytes or more, a long one of less, written by assembly)
+    panics with 0x22."""
+    long = word & 1 == 1
+    length = (word - 1) // 2 if long else (word & 0xFF) // 2
+    if long != (length >= 32):
+        raise Panic(PanicCodes.STORAGE_ENCODING)
+    return length
+
+
 class Storage:
     """The storage words of one account; untouched words read as zero."""
 
@@ -132,15 +143,9 @@ class Storage:
     def read_bytes(self, ref: StorageRef) -> bytes:
         transient = ref.transient
         word = self.load(ref.slot, transient)
+        length = encoded_length(word)
         if word & 1 == 0:
-            length = (word & 0xFF) // 2
-            if length >= 32:
-                # A short array of 32 bytes or more (written by assembly)
-                raise Panic(PanicCodes.STORAGE_ENCODING)
             return word.to_bytes(32, "big")[:length]
-        length = (word - 1) // 2
-        if length < 32:
-            raise Panic(PanicCodes.STORAGE_ENCODING)
         if length > MAX_STORED_BYTES:
             raise Unsupported(f"reading {length} bytes from storage")
         base = keccak_int(ref.slot.to_bytes(32, "big"))
@@ -152,9 +157,12 @@ class Storage:
     def write_bytes(self, ref: StorageRef, data: bytes) -> None:
         transient = ref.transient
         word = self.load(ref.slot, transient)
+        old_length = encoded_length(word)
         base = keccak_int(ref.slot.to_bytes(32, "big"))
         if word & 1:
-            for i in range(((word - 1) // 2 + 31) // 32):
+            if old_length > MAX_STORED_BYTES:
+                raise Unsupported(f"overwriting {old_length} bytes in storage")
+            for i in range((old_length + 31) // 32):
                 self.store(base + i, 0, transient)
         if len(data) < 32:
             short = int.from_bytes(data.ljust(31, b"\0") + bytes([2 * len(data)]), "big")
