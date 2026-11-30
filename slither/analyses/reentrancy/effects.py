@@ -76,6 +76,7 @@ from slither.analyses.reentrancy.values import (
 from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
 )
+from slither.analyses.storage_pointer.propagation import is_storage_pointer
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
@@ -150,10 +151,6 @@ def classify_call(ir: Operation) -> CallFlags | None:
     if reenter or sends_eth:
         return CallFlags(callback=reenter, limited_gas=False, sends_eth=sends_eth)
     return None
-
-
-def _is_storage_pointer(variable: Variable) -> bool:
-    return isinstance(variable, LocalVariable) and variable.is_storage
 
 
 @dataclass(frozen=True)
@@ -261,7 +258,7 @@ class EffectSummaries:
         values: list[SymValue | None] = []
         refs: list[frozenset[AccessPath] | None] = []
         for parameter in function.parameters:
-            storage = _is_storage_pointer(parameter)
+            storage = is_storage_pointer(parameter)
             symbol = Sym(f"{frame.prefix}{function.name}.{parameter.name}")
             values.append(None if storage else symbol)
             refs.append(frozenset({ANY_PATH}) if storage else None)
@@ -968,7 +965,7 @@ class NodeTransfer:
             return
         if isinstance(ir, Assignment):
             lvalue = ir.lvalue
-            if lvalue is not None and _is_storage_pointer(lvalue):
+            if lvalue is not None and is_storage_pointer(lvalue):
                 self.state.refs[lvalue] = self.paths(ir.rvalue) or frozenset({ANY_PATH})
                 return
         if isinstance(ir, Delete):
@@ -1067,7 +1064,7 @@ class NodeTransfer:
         refs: list[frozenset[AccessPath] | None] = []
         pointers: list[object] = []
         for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
-            if _is_storage_pointer(parameter):
+            if is_storage_pointer(parameter):
                 values.append(None)
                 refs.append(self.paths(argument) or frozenset({ANY_PATH}))
                 pointers.append(argument)
@@ -1082,7 +1079,7 @@ class NodeTransfer:
         if self.state.reachable and ir.lvalue is not None:
             self.define(ir.lvalue, returned if returned is not None else TOP)
             returns = callee.returns
-            if len(returns) == 1 and _is_storage_pointer(returns[0]):
+            if len(returns) == 1 and is_storage_pointer(returns[0]):
                 # A storage pointer returned: the result refers to what it refers to
                 self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
 
