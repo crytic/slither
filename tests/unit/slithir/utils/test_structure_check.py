@@ -303,3 +303,15 @@ def test_yul_function_nodes_are_reachable(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(ROUND_TRIPS["yul-function"], "0.8.28") as slither:
         (yul,) = [f for f in slither.compilation_units[0].functions if f.name == "chr"]
         assert all(node.is_reachable for node in yul.nodes)
+
+
+def test_assembly_slot_is_not_a_pointer_target(slither_from_solidity_source) -> None:
+    """`$.slot := SLOT` is lowered to `$ = SLOT`, a slot number: the pointer referred to the
+    constant SLOT, which has no storage"""
+    with slither_from_solidity_source(ROUND_TRIPS["constant-slot"], "0.8.28") as slither:
+        (get,) = [f for f in slither.compilation_units[0].functions if f.name == "get"]
+        pointers = [
+            ir.lvalue for node in get.nodes for ir in node.irs_ssa if getattr(ir, "lvalue", None)
+        ]
+        targets = {str(t) for p in pointers for t in getattr(p, "refers_to", [])}
+        assert not any("SLOT" in t for t in targets), targets

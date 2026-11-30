@@ -848,6 +848,10 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
         # Constants, top level and Solidity variables are not storage locations; what a
         # temporary refers to is set where the pointer is defined (SSABuilder._def_targets)
         return set()
+    if not is_reference_type(value.type):
+        # A slot number (`p.slot := v` in assembly is `p = v`), not a storage location: the
+        # pointer's targets are those of the slot (SSABuilder._def_targets)
+        return set()
     return {value}
 
 

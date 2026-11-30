@@ -11,14 +11,14 @@ slithir.library @Slots {
   ^bb2 expression {unchecked, yul}:
     %r = slithir.assign %slot {rtype = "None"}
   ssa:
-    %r#1{%STORAGE_r#0, %slot#0} = slithir.assign %slot#0 {rtype = "None"}
+    %r#1{%STORAGE_r#0} = slithir.assign %slot#0 {rtype = "None"}
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
   ^bb4 return:
     slithir.return %r
   ssa:
-    slithir.return %r#1{%STORAGE_r#0, %slot#0}
+    slithir.return %r#1{%STORAGE_r#0}
   }
 }
 
