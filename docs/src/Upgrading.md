@@ -16,14 +16,41 @@ The internal classes of `slither.vyper_parsing` changed with the rewrite: `NodeV
 functions of `slither.vyper_parsing.ast.ast` and the `ContractVyper.parse_*` methods are gone.
 Code that reads the core model (`Contract`, `Function`, `Node`) is not affected.
 
+### SSA has no phi operations
+
+The SSA form is MLIR-style: merges are block parameters and the effects of an operation on
+variables it does not name are explicit results (see [SSA](./api/SlithIR-SSA.md)). The `Phi`
+and `PhiCallback` operations are removed from `slither.slithir.operations`, and
+`node.irs_ssa` holds only the operations. Code that matched on them reads:
+
+| Before | Now |
+| --- | --- |
+| a `Phi` at the start of a node (a join) | `node.ssa_block_params`; `pred.ssa_jump_args(node)`; or `block_parameters(node)` (`slither.slithir.utils.ssa_form`), whose `.lvalue` is the parameter and `.incoming` the `(predecessor, argument)` pairs |
+| a `Phi` in the entry node (`x_1 = phi(x_0, callers' arguments)`, `s_1 = phi(s_0, end versions)`) | the entry block's parameters: a function parameter is its version 0 (`function.parameters_ssa`), a state variable its version at entry; `entry.ssa_entry_args` (or `block_parameters(entry)`, with a `None` predecessor) gives what the callers bind to them |
+| a `PhiCallback` after a call or in a modifier's placeholder | the call's `STATE` results: `ir.ssa_results` (`SSAResult`, kind `ResultKind.STATE`), or `ir.state_results` for the versions. `result.previous` is the former `rvalue_no_callback`, `result.sources` the versions the callee (or any function) may leave, `result.operation` the former `callee_ir`. The placeholder is a `Placeholder` operation |
+| a `Phi` before a write through a reference (`x_2 = phi(x_1)`) | the store's `WEAK` result (`result.lvalue` is `x_2`, `result.previous` is `x_1`) |
+| a `Phi` after a write through a storage pointer (`s_3 = phi(s_2, p_2)`) | the store's `ALIAS` results (`result.previous` is `s_2`, `result.sources` is `[p_2]`) |
+| `phi.rvalues`, `phi.read` | `param.read`, `result.read` (the previous version, then the sources) |
+| `Function.fix_phi`, `Contract.fix_phi`, `SlitherCompilationUnit.finish_ssa(fix_phi=...)` | `Function.link_ssa`, `Contract.link_ssa`, `finish_ssa(link=...)` |
+| `parameter_entry_versions` (`slither.analyses.dataflow.ssa`) | `parameter_versions`: the entry version of a parameter is always its version 0 |
+
+To walk a node's definitions in execution order, use `ssa_sequence(node)`: its block
+parameters, then each operation preceded by its `WEAK` results and followed by its other
+results. `ssa_definitions(node)` lists the versions a node defines.
+
+Behaviour changes: parameters are always read at version 0 (no renumbering when a function has
+no internal caller); an internal call defines the state variables its callee may write through
+further calls too (crytic/slither#434), and no longer defines those it cannot write; a state
+variable a function may write is merged at the joins before its exit. `--print slithir-ssa`
+prints block parameters with their types, `entry_args` on the entry block, and results after
+the lvalue (see [SlithIR text format](./api/SlithIR-text.md#ssa)).
+
 ### SSA joins are block arguments
 
 - `Node.phi_origins_local_variables`, `Node.phi_origins_state_variables`,
   `Node.add_phi_origin_local_variable` and `Node.add_phi_origin_state_variable` are removed.
   Use `Node.ssa_block_params` and `Node.ssa_jump_args(successor)`
   (see [SSA](./api/SlithIR-SSA.md)).
-- The `Phi` operations at control-flow joins are `BlockArgumentPhi` operations, a read-only
-  view of the block parameters.
 - `generate_ssa_irs`, `add_phi_origins`, `fix_phi_rvalues_and_storage_ref`,
   `initiate_all_local_variables_instances`, `last_name` and `update_lvalue` are removed from
   `slither.slithir.utils.ssa`. The construction is `SSABuilder` in
@@ -51,7 +78,7 @@ Detectors and scripts that match IR patterns may see different operations:
   assignments read every component before assigning any.
 - Negative literals are `int256` constants, and Solidity's literal-only arithmetic is folded to
   constants.
-- New operations: `IndexRange` (calldata slices), `Catch`, `BlockArgumentPhi`.
+- New operations: `IndexRange` (calldata slices), `Catch`, `Placeholder` (SSA only).
 - The constructor arguments a contract gives its bases in the inheritance list
   (`contract B is A(1)`) are `InternalCall`s at the start of its constructor. A contract
   without a constructor that gives such arguments gets an implicit one

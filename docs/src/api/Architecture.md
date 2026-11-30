@@ -68,13 +68,16 @@ several things the source leaves implicit:
 
 `slither/slithir/utils/ssa_builder.py` builds the SSA form with basic-block arguments,
 following Cytron et al. A node where several definitions meet declares block parameters, and each
-predecessor passes one argument per parameter on its edge. The `Phi` operations at the start of
-`node.irs_ssa` are a read-only view of these parameters. `verify_function_ssa`
+predecessor passes one argument per parameter on its edge; the entry block's parameters are the
+function's parameters and the state it reads. An operation defines the variables it changes
+without naming them (a write through a reference, a call) as explicit results. There are no phi
+operations. `verify_function_ssa`
 (`slither/slithir/utils/ssa_verifier.py`) checks that the result is well formed, and the
 end-to-end test corpora are checked with it. See [SSA](./SlithIR-SSA.md).
 
 Once every function has its SSA, `SlitherCompilationUnit.finish_ssa`, which all frontends
-share, propagates internal calls, gives the entry phis their callers' operands, computes the
+share, propagates internal calls, binds the entry parameters and the state results of calls to
+the other functions' values (`Function.link_ssa`), computes the
 read/write sets and runs the storage pointer analysis.
 
 ## Analyses

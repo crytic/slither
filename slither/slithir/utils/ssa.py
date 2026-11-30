@@ -1,5 +1,5 @@
 from typing import Any, NamedTuple
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from slither.core.declarations import (
     Contract,
@@ -69,9 +69,7 @@ from slither.slithir.variables import (
 ###################################################################################
 
 
-def transform_slithir_vars_to_ssa(
-    function: FunctionContract | Modifier | FunctionTopLevel,
-) -> None:
+def transform_slithir_vars_to_ssa(function: Function) -> None:
     """
     Transform slithIR vars to SSA (TemporaryVariable, ReferenceVariable, TupleVariable)
     """
@@ -105,13 +103,30 @@ def add_ssa_ir(
         all_state_variables_instances: latest version of each state variable, shared by
             the functions of the contract (updated in place)
     """
-    from slither.slithir.utils.ssa_builder import SSABuilder
+    add_ssa_ir_to_functions([function], all_state_variables_instances)
 
-    is_implemented = function.is_implemented or function.is_constructor_variables
-    if not is_implemented or function.entry_point is None:
-        return
 
-    SSABuilder(function, all_state_variables_instances).run()
+def add_ssa_ir_to_functions(
+    functions: Sequence[FunctionContract | Modifier | FunctionTopLevel],
+    all_state_variables_instances: dict[str, StateIRVariable],
+) -> None:
+    """Add the SSA of the functions of a contract, in order.
+
+    A call defines the state variables the callee may write, through its own calls too: what
+    each function writes is computed for all of them before any SSA is built.
+    """
+    from slither.slithir.utils.ssa_builder import SSABuilder, state_write_summaries
+
+    builders: dict[Function, SSABuilder] = {}
+    for function in functions:
+        is_implemented = function.is_implemented or function.is_constructor_variables
+        if is_implemented and function.entry_point is not None:
+            builders[function] = SSABuilder(function, all_state_variables_instances)
+    for builder in builders.values():
+        builder.analyze()
+    summaries = state_write_summaries(builders)
+    for builder in builders.values():
+        builder.build(summaries)
 
 
 # endregion

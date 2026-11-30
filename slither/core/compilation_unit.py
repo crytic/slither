@@ -249,10 +249,8 @@ class SlitherCompilationUnit(Context):
         return self.functions + list(self.modifiers)
 
     def propagate_function_calls(self) -> None:
-        """This info is used to compute the rvalues of Phi operations in `fix_phi` and ultimately
-        is responsible for the `read` property of Phi operations which is vital to
-        propagating taints inter-procedurally
-        """
+        """The internal call sites of each function, whose arguments Function.link_ssa binds
+        to the function's entry parameters"""
         for f in self.functions_and_modifiers:
             for node in f.nodes:
                 for ir in node.irs_ssa:
@@ -260,11 +258,12 @@ class SlitherCompilationUnit(Context):
                         assert ir.function
                         ir.function.add_reachable_from_node(node, ir)
 
-    def finish_ssa(self, fix_phi: bool = True) -> None:
+    def finish_ssa(self, link: bool = True) -> None:
         """Interprocedural steps once every function has its SSA, shared by the frontends.
 
-        Propagate the internal calls, give the phis of function entries and calls their
-        operands from the callers (fix_phi; skipped when the SSA was loaded as written),
+        Propagate the internal calls, bind what each function's SSA receives from the others
+        (Function.link_ssa: entry parameters, state results of calls; skipped when the SSA
+        was loaded as written),
         compute the read/write sets from the SSA, then resolve storage pointers.
         """
         from slither.analyses.storage_pointer import compute_storage_pointers
@@ -272,12 +271,12 @@ class SlitherCompilationUnit(Context):
 
         release_pre_ssa_targets(self)
         self.propagate_function_calls()
-        if fix_phi:
+        if link:
             for contract in self.contracts:
-                contract.fix_phi()
+                contract.link_ssa()
             for function in self.functions_top_level:
                 # Top level functions have no state variables
-                function.fix_phi({}, {})
+                function.link_ssa({}, {})
         for contract in self.contracts:
             contract.update_read_write_using_ssa()
         for function in self.functions_top_level:

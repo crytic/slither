@@ -7,6 +7,7 @@ original (see slither.slithir.text.compare).
 """
 
 import json
+from typing import Any
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 
@@ -53,7 +54,6 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Binary,
-    BlockArgumentPhi,
     Catch,
     Condition,
     Delete,
@@ -75,8 +75,8 @@ from slither.slithir.operations import (
     Nop,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    Placeholder,
+    SSAResult,
     Return,
     Send,
     SolidityCall,
@@ -579,8 +579,9 @@ def _format_new_contract(op: NewContract) -> Formatted:
     return text, _attributes(op, ["call_value", "call_salt", "call_id", "names"])
 
 
-def _phi_operand(value: object) -> str:
-    """A phi operand; IR variables carry their type, as they can come from a caller"""
+def _incoming_operand(value: object) -> str:
+    """A value from another function; IR variables carry their type, as they can come from a
+    caller"""
     text = format_operand(value)
     if _is_ir_variable(value):
         text += f": {format_type(getattr(value, 'type', None))}"
@@ -590,16 +591,18 @@ def _phi_operand(value: object) -> str:
     return text
 
 
-def _format_phi(op: Phi) -> Formatted:
-    values = ", ".join(sorted(_phi_operand(v) for v in op.rvalues))
-    nodes = ", ".join(f"^bb{n}" for n in sorted(n.node_id for n in op.nodes))
-    attributes = [f"nodes = [{nodes}]"]
-    if not isinstance(op, PhiCallback):
-        return f"phi({values})", attributes
-    # A modifier's placeholder has no call: the modified function's body runs there
-    callee = "none" if op.callee_ir is None else op.node.irs_ssa.index(op.callee_ir)
-    attributes += [f"callee = {callee}", f"base = {format_operand(op.rvalue_no_callback)}"]
-    return f"phi_callback({values})", attributes
+def _value_list(values: list[Any]) -> str:
+    """[v, ...]: values from other functions, sorted (they come from sets)"""
+    return "[" + ", ".join(sorted(_incoming_operand(v) for v in values)) + "]"
+
+
+def _format_result(result: SSAResult) -> str:
+    """kind(previous, sources...): the sources come from sets, they are sorted"""
+    values = [
+        format_operand(result.previous),
+        *sorted(_incoming_operand(v) for v in result.sources),
+    ]
+    return f"{result.kind.value}({', '.join(values)})"
 
 
 def _format_event_call(op: EventCall) -> Formatted:
@@ -668,8 +671,7 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., Formatted]] = {
     NewElementaryType: lambda op: _plain(
         f"new_elementary {op.type}{_format_arguments(op.arguments)}"
     ),
-    Phi: _format_phi,
-    PhiCallback: _format_phi,
+    Placeholder: lambda _op: _plain("placeholder"),
     Nop: lambda _op: _plain("nop"),
     Catch: lambda op: _plain(f"catch {op.kind.value}"),
 }
@@ -682,13 +684,19 @@ def format_operation(op: Operation) -> str:
     text, attributes = formatter(op)
     text = DIALECT + text
     lvalue = op.lvalue if isinstance(op, OperationWithLValue) else None
-    if lvalue is None:
-        return text + attribute_dict(attributes)
-    points_to = getattr(lvalue, "points_to", None)
-    if isinstance(lvalue, ReferenceVariable) and points_to is not None:
-        attributes.append(f"points_to = {format_operand(points_to)}")
-    text = f"{format_operand(lvalue)} = {text}{attribute_dict(attributes)}"
-    if _is_ir_variable(lvalue):
+    results = op.ssa_results
+    names = [format_operand(r.lvalue) for r in results]
+    if lvalue is not None:
+        names.insert(0, format_operand(lvalue))
+        points_to = getattr(lvalue, "points_to", None)
+        if isinstance(lvalue, ReferenceVariable) and points_to is not None:
+            attributes.append(f"points_to = {format_operand(points_to)}")
+    if results:
+        attributes.append("results = [" + ", ".join(_format_result(r) for r in results) + "]")
+    text += attribute_dict(attributes)
+    if names:
+        text = f"{', '.join(names)} = {text}"
+    if lvalue is not None and _is_ir_variable(lvalue):
         text += f" : {format_type(lvalue.type)}"
     return text
 
@@ -781,8 +789,13 @@ def _clause(node: Node) -> list[str]:
 def _block_label(node: Node, ssa: bool) -> str:
     text = block_name(node)
     if ssa and node.ssa_block_params:
-        text += "(" + ", ".join(format_operand(p) for p in node.ssa_block_params) + ")"
+        params = [f"{format_operand(p)}: {format_type(p.type)}" for p in node.ssa_block_params]
+        text += "(" + ", ".join(params) + ")"
     attributes = _scope_attributes(node)
+    entry_args = node.ssa_entry_args if ssa else None
+    if entry_args is not None and len(entry_args) > 0:
+        values = ", ".join(_value_list(values) for values in entry_args)
+        attributes.append(f"entry_args = [{values}]")
     if node.variable_declaration is not None:
         attributes.append(f"decl = {format_operand(node.variable_declaration)}")
     if node.inline_asm is not None:
@@ -895,6 +908,10 @@ def _function_header(function: Function, unlisted: bool) -> str:
     return header
 
 
+def _has_ssa(node: Node) -> bool:
+    return bool(node.irs_ssa or node.ssa_block_params)
+
+
 class IRPrinter:
     """Print the IR of compilation units, contracts and functions.
 
@@ -911,10 +928,8 @@ class IRPrinter:
 
     def _sections(self, node: Node) -> list[list[Operation]]:
         sections: list[list[Operation]] = [list(node.irs)] if self.irs else []
-        if self.ssa and node.irs_ssa:
-            # The phis of the block parameters are restated by the block label
-            ssa = [op for op in node.irs_ssa if not isinstance(op, BlockArgumentPhi)]
-            sections.append(ssa)
+        if self.ssa and _has_ssa(node):
+            sections.append(list(node.irs_ssa))
         return sections
 
     def _block(self, node: Node, indent: str) -> list[str]:
@@ -923,7 +938,7 @@ class IRPrinter:
         last: list[Operation] = sections.pop() if sections else []
         for section in sections:
             lines += [indent + INDENT + format_operation(op) for op in section]
-        if self.irs and self.ssa and node.irs_ssa:
+        if self.irs and self.ssa and _has_ssa(node):
             lines.append(indent + "ssa:")
         lines += [indent + INDENT + line for line in terminator(node, last, self.ssa)]
         return lines
@@ -1015,6 +1030,8 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
     if isinstance(value, (list, tuple, set)):
         for item in value:
             _locals_in(item, found)
+    elif isinstance(value, SSAResult):
+        _locals_in([value.lvalue, value.previous, value.sources], found)
     elif isinstance(value, LocalIRVariable):
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
         # The placeholders a storage pointer refers to name the parameter they stand for
@@ -1026,7 +1043,7 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
     elif isinstance(value, ReferenceVariable) and not isinstance(
         value.points_to, ReferenceVariable
     ):
-        # A caller's reference among the operands of a phi names what it points to (only
+        # A caller's reference among the values it passes names what it points to (only
         # that: a reference it points to is printed by name)
         _locals_in(value.points_to, found)
 
@@ -1042,6 +1059,8 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
             _locals_in(list(vars(op).values()), found)
+        if ssa:
+            _locals_in(node.ssa_entry_args or [], found)
     listed = function.variables + function.parameters + function.returns
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]

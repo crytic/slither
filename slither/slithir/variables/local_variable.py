@@ -30,7 +30,7 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
 
         # Additional field
         # points to state variables (or local/temporary variables, see add_refers_to)
-        # A set during the SSA generation, can be replaced by a list (see Function.fix_phi)
+        # A set during the SSA generation, can be replaced by a list (see Function.link_ssa)
         self._refers_to: RefersTo = set()
 
         # keep un-ssa version

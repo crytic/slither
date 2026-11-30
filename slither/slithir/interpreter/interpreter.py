@@ -721,8 +721,16 @@ class Interpreter:
         while node is not None and node is not until and not frame.stopped:
             if frame.ssa and pred is not None:
                 self.bind_block_arguments(frame, pred, node)
+            elif frame.ssa and node is frame.function.entry_point:
+                self.bind_entry(frame, node)
             pred, node = node, step_node(self, frame, node)
         return pred
+
+    def bind_entry(self, frame: Frame, node: Node) -> None:
+        """SSA mode: define the parameters of the entry node (see interpreter.ssa)."""
+        from slither.slithir.interpreter.ssa import bind_entry
+
+        bind_entry(self, frame, node)
 
     def bind_block_arguments(self, frame: Frame, pred: Node, node: Node) -> None:
         """SSA mode: pass the jump arguments of the edge `pred -> node` (see interpreter.ssa)."""
@@ -737,6 +745,10 @@ class Interpreter:
         if self.steps > self.max_steps:
             raise StepLimitExceeded(f"more than {self.max_steps} operations")
         frame.operation = ir
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import before_operation
+
+            before_operation(self, frame, ir)
         execute_operation(self, frame, ir)
         if frame.ssa:
             from slither.slithir.interpreter.ssa import after_operation

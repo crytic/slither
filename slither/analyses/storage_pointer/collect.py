@@ -47,11 +47,10 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
     Return,
     Unpack,
 )
+from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
 from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
@@ -59,7 +58,7 @@ from slither.slithir.variables import (
     TupleVariable,
 )
 
-_DEFINITIONS = (Index, Member, Length, Phi, PhiCallback)
+_DEFINITIONS = (Index, Member, Length)
 
 
 def _by_variable(points_to: dict[object, PathSet]) -> dict[object, PathSet]:
@@ -127,34 +126,29 @@ class EffectCollector:
             index = parameters.get(version.non_ssa_version)
             if index is not None and not version.is_storage:
                 dependencies[version] = frozenset({index})
-        definitions = [
+        definitions: list[OperationWithLValue | BlockParameter | SSAResult] = [
             ir
             for node in self._function.nodes
-            for ir in node.irs_ssa
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+            for ir in ssa_sequence(node)
+            if isinstance(ir, (BlockParameter, SSAResult))
+            or (isinstance(ir, OperationWithLValue) and ir.lvalue is not None)
         ]
         changed = True
         while changed:
             changed = False
             for ir in definitions:
-                changed = self._propagate_dependencies(ir, dependencies, parameters) or changed
+                changed = self._propagate_dependencies(ir, dependencies) or changed
         return dependencies
 
     def _propagate_dependencies(
         self,
-        ir: OperationWithLValue,
+        ir: OperationWithLValue | BlockParameter | SSAResult,
         dependencies: dict[object, frozenset[int]],
-        parameters: Mapping[LocalVariable, int],
     ) -> bool:
         lvalue = ir.lvalue
-        if isinstance(ir, Phi) and isinstance(lvalue, LocalIRVariable):
-            index = parameters.get(lvalue.non_ssa_version)
-            if index is not None and ir.node is self._function.entry_point:
-                # Entry merge of the callers' arguments
-                new = frozenset() if lvalue.is_storage else frozenset({index})
-                current = dependencies.get(lvalue, frozenset())
-                dependencies[lvalue] = current | new
-                return not new <= current
+        if isinstance(ir, BlockParameter) and ir.is_entry:
+            # Parameters are seeded; the callers' values are in their own terms
+            return False
         new = self._read_dependencies(ir, dependencies)
         current = dependencies.get(lvalue, frozenset())
         if new <= current:
@@ -164,7 +158,7 @@ class EffectCollector:
 
     @staticmethod
     def _read_dependencies(
-        ir: Operation, dependencies: Mapping[object, frozenset[int]]
+        ir: Operation | BlockParameter | SSAResult, dependencies: Mapping[object, frozenset[int]]
     ) -> frozenset[int]:
         result: frozenset[int] = frozenset()
         for read in ir.read:
@@ -221,7 +215,7 @@ class EffectCollector:
 
     def _read_candidates(self, ir: Operation) -> list[object]:
         moves = isinstance(ir, (Assignment, Unpack)) and holds_pointer(ir.lvalue)
-        if moves or isinstance(ir, (Phi, PhiCallback, Length)):
+        if moves or isinstance(ir, Length):
             return []
         if isinstance(ir, (Index, Member)):
             return [ir.variable_right if isinstance(ir, Index) else ir.variable_left]

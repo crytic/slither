@@ -14,7 +14,7 @@ from slither import Slither
 from slither.analyses.access_path import AllocRoot, ParamRoot, StateRoot
 from slither.analyses.storage_pointer import store_targets
 from slither.core.declarations.function import Function
-from slither.slithir.operations import Index, Length, Member, OperationWithLValue, Phi
+from slither.slithir.operations import Index, Length, Member, OperationWithLValue, ResultKind
 from slither.slithir.variables import LocalIRVariable, ReferenceVariable, StateIRVariable
 
 TEST_DATA = Path(__file__).resolve().parent / "test_data"
@@ -45,14 +45,15 @@ def _precise_families(function: Function, ir: OperationWithLValue) -> set[str] |
     return families
 
 
-def _versioned_families(irs: list, position: int) -> set[str]:
-    """Variables the SSA gives a new version right after the store at position"""
+def _versioned_families(ir: OperationWithLValue) -> set[str]:
+    """Variables the store gives a new version as what it may write through (ALIAS)"""
     families: set[str] = set()
-    for ir in irs[position + 1 :]:
-        if not isinstance(ir, Phi) or not isinstance(ir.lvalue, (StateIRVariable, LocalIRVariable)):
-            break
-        lvalue = ir.lvalue
-        families.add(lvalue.canonical_name if isinstance(lvalue, StateIRVariable) else lvalue.name)
+    for result in ir.ssa_results:
+        if result.kind is not ResultKind.ALIAS:
+            continue
+        lvalue = result.lvalue
+        name = lvalue.canonical_name if isinstance(lvalue, StateIRVariable) else lvalue.name
+        families.add(name or "")
     return families
 
 
@@ -62,7 +63,7 @@ def _missing_versions(slither: Slither) -> list[str]:
         for function in unit.functions_and_modifiers:
             for node in function.nodes:
                 irs = node.irs_ssa
-                for position, ir in enumerate(irs):
+                for ir in irs:
                     is_store = isinstance(ir, OperationWithLValue) and isinstance(
                         ir.lvalue, ReferenceVariable
                     )
@@ -74,7 +75,7 @@ def _missing_versions(slither: Slither) -> list[str]:
                     precise = _precise_families(function, ir)
                     if precise is None:
                         continue
-                    lacking = precise - _versioned_families(irs, position)
+                    lacking = precise - _versioned_families(ir)
                     if lacking:
                         missing.append(f"{function.canonical_name}: {ir} misses {sorted(lacking)}")
     return missing
