@@ -1,0 +1,8 @@
+Reentrancy in Splitter.payout(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.5.17/sailfish_destructive_write.sol#26-33):
+	External calls:
+	- a.call.value(pot * shares[id] / 100)() (tests/e2e/detectors/test_data/reentrancy-eth/0.5.17/sailfish_destructive_write.sol#31)
+	State variables read before and after the call(s):
+	- b.transfer(pot * (100 - shares[id]) / 100) (tests/e2e/detectors/test_data/reentrancy-eth/0.5.17/sailfish_destructive_write.sol#32)
+	Splitter.shares (tests/e2e/detectors/test_data/reentrancy-eth/0.5.17/sailfish_destructive_write.sol#6) can be written in cross function reentrancies:
+	- Splitter.setShare(uint256,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.5.17/sailfish_destructive_write.sol#21-24)
+

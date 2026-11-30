@@ -1,0 +1,9 @@
+Reentrancy in Executor.execute(address,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#7-12):
+	External calls:
+	- (ok,None) = target.delegatecall(data) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#9)
+	State variables written after the call(s):
+	- nonce = current + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#11)
+	Executor.nonce (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#5) can be used in cross function reentrancies:
+	- Executor.execute(address,bytes) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#7-12)
+	- Executor.nonce (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/delegatecall_untrusted.sol#5)
+

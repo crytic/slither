@@ -540,13 +540,9 @@ contract T {
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reentrancy engine: the next iteration reads and checks the balance again after "
-    "the call, but a write after a call is stale whenever the slot was read before it "
-    "(OpenZeppelin ERC3643.batch*)",
-)
 def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_source) -> None:
+    """The next iteration loads and checks the balance again after the call (OpenZeppelin
+    ERC3643.batch*): the reads of the previous iteration do not make its writes stale."""
     with slither_from_solidity_source(BATCH_OF_CEI_TRANSFERS, "0.8.30") as slither:
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
@@ -702,3 +698,31 @@ def test_locked_ether_sees_value_of_vyper_creations(slither_from_vyper_source) -
     snekmate's create mocks show)."""
     with slither_from_vyper_source(CREATE_WITH_VALUE) as slither:
         assert _descriptions(slither, LockedEther) == []
+
+
+CHEATCODE_CALLS = """
+pragma solidity 0.8.30;
+interface Vm { function label(address a, string calldata n) external; }
+contract Base {
+    address internal constant VM_ADDRESS = address(uint160(uint256(keccak256("hevm cheat code"))));
+    Vm internal constant vm = Vm(VM_ADDRESS);
+}
+contract T is Base {
+    uint256 x;
+    function f() public {
+        uint256 y = x;
+        vm.label(address(this), "t");
+        x = y + 1;
+    }
+    function g() public { x = 0; }
+}
+"""
+
+
+def test_reentrancy_cheatcode_calls_do_not_reenter(slither_from_solidity_source) -> None:
+    """The Foundry/HEVM cheatcodes run in the test environment, not in a contract: a call to
+    them cannot call back."""
+    with slither_from_solidity_source(CHEATCODE_CALLS, "0.8.30") as slither:
+        slither.register_detector(ReentrancyReadBeforeWritten)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []

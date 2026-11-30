@@ -1,0 +1,9 @@
+Reentrancy in Buggy.run(Counter,Hook) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_934_cross_contract_state.sol#17-21):
+	External calls:
+	- b.callback() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_934_cross_contract_state.sol#19)
+	State variables written after the call(s):
+	- a.increase() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_934_cross_contract_state.sol#20)
+		- counter += 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_934_cross_contract_state.sol#8)
+	counter can be used in cross function reentrancies:
+	- Buggy.run(Counter,Hook) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_934_cross_contract_state.sol#17-21)
+

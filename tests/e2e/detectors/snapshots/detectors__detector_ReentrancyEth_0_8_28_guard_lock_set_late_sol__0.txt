@@ -1,0 +1,40 @@
+Reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#23)
+	State variables written after the call(s):
+	- balances[msg.sender] = balance - amount (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#25)
+	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#14) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+	- locked = true (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#10)
+	Vault.locked (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#5) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+	- locked = false (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#11)
+	Vault.locked (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#5) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+
+Reentrancy in Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33):
+	External calls:
+	- (ok,None) = msg.sender.call{value: balance}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#30)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#32)
+	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#14) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+	- locked = true (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#10)
+	Vault.locked (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#5) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+	- locked = false (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#11)
+	Vault.locked (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#5) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#16-18)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#20-26)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_set_late.sol#28-33)
+

@@ -1,0 +1,20 @@
+Reentrancy in Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#23-28):
+	External calls:
+	- (ok,None) = msg.sender.call{value: balance}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#25)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#27)
+	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#9) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#11-13)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#15-21)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#23-28)
+
+Reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#15-21):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#18)
+	State variables written after the call(s):
+	- balances[msg.sender] = balance - amount (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#20)
+	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#9) can be used in cross function reentrancies:
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#11-13)
+	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#15-21)
+	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_misleading_name.sol#23-28)
+

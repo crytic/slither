@@ -1,0 +1,8 @@
+Reentrancy in Keeper.onSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/try_catch.sol#12-18):
+	External calls:
+	- target.work() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/try_catch.sol#14-17)
+	State variables written after the call(s):
+	- runs = current + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/try_catch.sol#15)
+	Keeper.runs (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/try_catch.sol#9) can be used in cross function reentrancies:
+	- Keeper.onSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/try_catch.sol#12-18)
+

@@ -66,7 +66,7 @@ Slither's test suite has three categories:
 - **Unit** (`tests/unit`): Test individual objects and functions.
 - **Tools** (`tests/tools`): Tests for `slither/tools`.
 
-The tests need the Vyper compiler (>= 0.4.0; CI uses 0.4.3) on the `PATH`, and solc versions are installed with solc-select as tests need them. The differential tests of the SlithIR interpreter run the compiled bytecode in `pyrevm` (in the `test` group; skipped on Python >= 3.13, which it has no wheels for) on fixed seeds; set `SLITHIR_FUZZ_SEEDS` to fuzz more programs. `tests/e2e/test_ssa_well_formed.py` checks the SSA of the parsing corpus with `verify_function_ssa`, and `tests/e2e/reentrancy_benchmark` requires the reentrancy detectors to report exactly the labeled findings of its contracts.
+The tests need the Vyper compiler (>= 0.4.0; CI uses 0.4.3) on the `PATH`, and solc versions are installed with solc-select as tests need them. The differential tests of the SlithIR interpreter run the compiled bytecode in `pyrevm` (in the `test` group; skipped on Python >= 3.13, which it has no wheels for) on fixed seeds; set `SLITHIR_FUZZ_SEEDS` to fuzz more programs. `tests/e2e/test_ssa_well_formed.py` checks the SSA of the parsing corpus with `verify_function_ssa`.
 
 #### Adding detector tests
 

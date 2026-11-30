@@ -1,0 +1,14 @@
+Transaction order dependence in Splitter.payout(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#26-33):
+	Ether transfers:
+	- a.call.value(pot * shares[id] / 100)() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#31)
+	- b.transfer(pot * (100 - shares[id]) / 100) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#32)
+	depend on state variables that other users can write first:
+	- first, written by:
+		- Splitter.open(uint256,address,address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#11-15)
+	- pots, written by:
+		- Splitter.payout(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#26-33)
+	- second, written by:
+		- Splitter.open(uint256,address,address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#11-15)
+	- shares, written by:
+		- Splitter.setShare(uint256,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#21-24)
+
