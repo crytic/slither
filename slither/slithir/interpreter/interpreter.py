@@ -112,14 +112,14 @@ STACK_SLACK = 4
 _T = TypeVar("_T")
 
 
-def with_call_stack(run: Callable[[], _T]) -> _T:
+def with_call_stack[T](run: Callable[[], T]) -> T:
     """
     run() in a thread whose Python recursion limit and C stack hold MAX_CALL_DEPTH nested calls:
     the interpreter recurses on calls, and must reach the EVM limit before Python's.
     """
     if threading.current_thread().name == _STACK_THREAD:
         return run()
-    outcome: list[_T] = []
+    outcome: list[T] = []
     failure: list[BaseException] = []
 
     def target() -> None:

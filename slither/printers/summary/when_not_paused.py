@@ -3,7 +3,7 @@ Module printing summary of the contract
 """
 
 from slither.core.declarations import Function
-from slither.core.declarations.function import SolidityFunction
+from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils import output
 from slither.utils.myprettytable import MyPrettyTable

@@ -12,7 +12,7 @@ roots only share the virtual root as a dominator (idom None).
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
@@ -25,7 +25,7 @@ _UNDEFINED = -2
 
 
 @dataclass
-class Dominance(Generic[N]):
+class Dominance[N: Hashable]:
     """Dominator tree and frontiers of the nodes reachable from the roots"""
 
     # Reverse postorder: a node comes after its immediate dominator

@@ -17,10 +17,9 @@ Inline assembly keeps solc's Yul JSON (InlineAssembly.yul), which slither.solc_p
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TypeAlias
 
 # A JSON object as produced by json.loads
-JsonDict: TypeAlias = dict[str, object]
+type JsonDict = dict[str, object]
 
 
 @dataclass(slots=True, kw_only=True)
@@ -500,7 +499,7 @@ class SourceUnit:
 
 # endregion
 
-Expression: TypeAlias = (
+type Expression = (
     Assignment
     | BinaryOperation
     | UnaryOperation
@@ -517,11 +516,11 @@ Expression: TypeAlias = (
     | Literal
 )
 
-TypeName: TypeAlias = (
+type TypeName = (
     ElementaryTypeName | UserDefinedTypeName | FunctionTypeName | Mapping | ArrayTypeName
 )
 
-Statement: TypeAlias = (
+type Statement = (
     Block
     | UncheckedBlock
     | PlaceholderStatement
@@ -541,7 +540,7 @@ Statement: TypeAlias = (
     | InlineAssembly
 )
 
-ContractPart: TypeAlias = (
+type ContractPart = (
     FunctionDefinition
     | ModifierDefinition
     | EventDefinition
@@ -553,7 +552,7 @@ ContractPart: TypeAlias = (
     | UserDefinedValueTypeDefinition
 )
 
-SourceUnitPart: TypeAlias = (
+type SourceUnitPart = (
     PragmaDirective
     | ImportDirective
     | ContractDefinition
