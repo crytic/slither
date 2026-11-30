@@ -20,18 +20,11 @@ from eth_utils.crypto import keccak
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
-from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.interpreter.abi import abi_decode, abi_encode
 from slither.slithir.operations import Return
@@ -41,15 +34,12 @@ from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.machine import ContractInstance, Message, World
 from slither.slithir.interpreter.types import (
     flag_limit,
-    is_address,
-    is_bool,
     is_flag,
     struct_members,
     struct_of,
     type_of,
     unalias,
 )
-from slither.slithir.variables.constant import Constant
 from slither.slithir.interpreter.values import (
     ArrayValue,
     BytesValue,
@@ -57,7 +47,6 @@ from slither.slithir.interpreter.values import (
     Value,
     default_value,
 )
-from slither.utils.integer_conversion import convert_string_to_int
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter

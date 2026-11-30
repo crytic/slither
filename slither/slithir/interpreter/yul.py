@@ -46,7 +46,6 @@ from slither.slithir.interpreter.values import (
 from slither.slithir.operations import (
     Assignment,
     Binary,
-    BinaryType,
     InternalCall,
     Member,
     Operation,

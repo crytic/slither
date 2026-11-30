@@ -19,7 +19,6 @@ from eth_abi.abi import encode
 from slither.core.declarations.contract import Contract
 from slither.slithir.interpreter.abi import abi_type
 from slither.slithir.interpreter.difffuzz.harness import (
-    BLOCK,
     SENDERS,
     callable_entries,
     random_abi_value,
