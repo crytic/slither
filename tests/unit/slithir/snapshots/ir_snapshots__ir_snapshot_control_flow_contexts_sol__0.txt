@@ -1,5 +1,7 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.28", via_ir = false, ssa}
 
+slithir.pragma ["solidity", "^", "0.8", ".13"]
+
 slithir.contract @Base {
   slithir.state @baseArg : uint256 {visibility = public}
   slithir.func public @constructor(%a: uint256) attributes {kind = constructor} {

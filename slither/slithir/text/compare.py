@@ -347,6 +347,12 @@ def describe_compilation_unit(
     return {
         "language": str(compilation_unit.language),
         "version": compilation_unit.solc_version,
+        "pragmas": [p.directive for p in compilation_unit.pragma_directives],
+        "using_for": sorted(
+            f"{for_type}:{sorted(str(t) for t in targets)}"
+            for directive in compilation_unit.using_for_top_level
+            for for_type, targets in directive.using_for.items()
+        ),
         "contracts": [describe_contract(c, ssa) for c in compilation_unit.contracts],
         "structures": sorted(
             str(_describe_structure(s)) for s in compilation_unit.structures_top_level

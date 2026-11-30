@@ -1,5 +1,7 @@
 slithir.module {version = 1, language = solidity, compiler = "0.6.12", via_ir = false, ssa}
 
+slithir.pragma ["solidity", ">=", "0.6", ".0"]
+
 slithir.library @LibA {
   slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()

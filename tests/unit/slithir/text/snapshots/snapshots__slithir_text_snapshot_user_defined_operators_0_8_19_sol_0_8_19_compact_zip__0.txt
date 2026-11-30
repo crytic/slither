@@ -1,6 +1,8 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.19"}
 
+slithir.pragma ["solidity", "^", "0.8", ".19"]
 slithir.alias @Int = int256
+slithir.using [func @add(Int, Int), func @Lib.f(Int)] for Int
 
 slithir.library @Lib {
   slithir.func internal @f(%r: Int) {

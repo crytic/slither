@@ -1,5 +1,7 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = false, ssa}
 
+slithir.pragma ["solidity", "^", "0.8", ".13"]
+
 slithir.contract @Other {
   slithir.struct @S(%z: uint256, %b: uint256, %c: uint256, %d: uint256)
   slithir.state @M : mapping<uint256, Other.S> {visibility = public}

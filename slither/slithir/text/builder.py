@@ -25,6 +25,8 @@ from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.event_top_level import EventTopLevel
 from slither.core.declarations.function import FunctionLanguage, FunctionType as FunctionKind
 from slither.core.declarations.function_top_level import FunctionTopLevel
+from slither.core.declarations.pragma_directive import Pragma
+from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.declarations.structure import Structure
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.declarations.structure_top_level import StructureTopLevel
@@ -32,7 +34,8 @@ from slither.core.dominators.utils import compute_dominance_frontier, compute_do
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
 from slither.core.expressions.literal import Literal
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.event_variable import EventVariable
@@ -52,6 +55,7 @@ from slither.slithir.text.syntax import (
     Declarations,
     EventSyntax,
     FileSyntax,
+    FunctionRef,
     FunctionSyntax,
     StructSyntax,
     VariableDeclaration,
@@ -570,6 +574,32 @@ class CompilationUnitBuilder:
                 f.is_implemented for f in functions
             )
 
+    def _declare_directives(self) -> None:
+        """The pragma directives and the top level using for directives"""
+        for syntax in self.syntax.pragmas:
+            pragma = Pragma(list(syntax.literals), self.file_scope)
+            self._locate(pragma, syntax.line)
+            self.file_scope.pragmas.add(pragma)
+            self.compilation_unit.pragma_directives.append(pragma)
+        for using in self.syntax.usings:
+            directive = UsingForTopLevel(self.file_scope)
+            self._locate(directive, using.line)
+            for_type: Type | str = (
+                "*" if using.for_type is None else self.symbols.solidity_type(using.for_type)
+            )
+            directive.using_for[for_type] = [
+                self._using_target(t, using.line) for t in using.targets
+            ]
+            self.file_scope.using_for_directives.add(directive)
+            self.compilation_unit.using_for_top_level.append(directive)
+
+    def _using_target(
+        self, target: "tuple[str, str] | FunctionRef", line: int
+    ) -> UserDefinedType | Function:
+        if isinstance(target, FunctionRef):
+            return self.symbols.function(target)
+        return UserDefinedType(self.symbols.contract(target[1], line))
+
     def build(self) -> SlitherCompilationUnit:
         self._declare_contracts()
         self._set_inheritance()
@@ -578,6 +608,7 @@ class CompilationUnitBuilder:
         self._declare_events_and_errors()
         self._declare_variables()
         self._declare_functions()
+        self._declare_directives()
         self._link_overrides()
         self._set_fully_implemented()
         self._build_bodies()

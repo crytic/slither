@@ -55,8 +55,6 @@ def test_analyses_match_on_rebuilt_ir(zip_name: str) -> None:
 
 # Detectors that read what the text does not keep: they cannot run on IR alone
 _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
-    all_detectors.ConstantPragma: "pragma directives",
-    all_detectors.IncorrectSolc: "pragma directives",
     all_detectors.RightToLeftOverride: "source text",
     all_detectors.ProtectedVariables: "NatSpec comments",
     all_detectors.CacheArrayLength: "AST expressions",
@@ -75,9 +73,6 @@ _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
 
 # Findings that differ on rebuilt IR: what the text loses
 _DIVERGES: dict[str, str] = {
-    "ABIEncoderV2Array-0.4.25-storage_ABIEncoderV2_array.sol": "the compiler version",
-    "ABIEncoderV2Array-0.5.9-storage_ABIEncoderV2_array.sol": "the compiler version",
-    "IncorrectUsingFor-0.8.17-IncorrectUsingForTopLevel.sol": "top-level using-for directives",
     "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
 }
 

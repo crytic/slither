@@ -1,5 +1,7 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.28", via_ir = false, ssa}
 
+slithir.pragma ["solidity", "^", "0.8", ".0"]
+
 slithir.interface @I {
   slithir.func external @f(uint256) -> (uint256, bool) attributes {unimplemented}
   slithir.func external @g() -> (uint256) attributes {payable, unimplemented}
