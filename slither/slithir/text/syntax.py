@@ -391,6 +391,26 @@ class ContractSyntax:
 
 
 @dataclass
+class PragmaSyntax:
+    """slithir.pragma ["experimental", "ABIEncoderV2"]: a pragma directive's literals"""
+
+    literals: list[str]
+    line: int
+
+
+@dataclass
+class UsingForSyntax:
+    """slithir.using [contract @L, func @f(T)] for T: a top level using for directive (for any:
+    `using L for *`)"""
+
+    # (keyword, contract name) of a library, or the reference of a function
+    targets: list["tuple[str, str] | FunctionRef"]
+    # None for `using L for *`
+    for_type: "TypeSyntax | None"
+    line: int
+
+
+@dataclass
 class FileSyntax:
     version: int
     language: str
@@ -401,3 +421,5 @@ class FileSyntax:
     declarations: Declarations = field(default_factory=Declarations)
     constants: list[VariableDeclaration] = field(default_factory=list)
     contracts: list[ContractSyntax] = field(default_factory=list)
+    pragmas: list[PragmaSyntax] = field(default_factory=list)
+    usings: list[UsingForSyntax] = field(default_factory=list)

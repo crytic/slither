@@ -6,6 +6,8 @@ from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 
 
 class Send(Call, OperationWithLValue):
+    __slots__ = ("_call_value", "_destination")
+
     def __init__(
         self,
         destination: Variable | SolidityVariable,

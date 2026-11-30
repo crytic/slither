@@ -21,6 +21,19 @@ _HASHED_FIELDS = frozenset({"start", "length", "filename", "end"})
 
 
 class Source:
+    __slots__ = (
+        "_hash",
+        "compilation_unit",
+        "end",
+        "ending_column",
+        "filename",
+        "is_dependency",
+        "length",
+        "lines",
+        "start",
+        "starting_column",
+    )
+
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
         # Sources are hashed many times once set (sets of references): the hash is cached
         # and reset when a hashed field changes
@@ -210,6 +223,8 @@ def _convert_source_mapping(offset: str, compilation_unit: "SlitherCompilationUn
 
 
 class SourceMapping(Context):
+    __slots__ = ("_pattern", "references", "source_mapping")
+
     def __init__(self) -> None:
         super().__init__()
         self.source_mapping: Source | None = None

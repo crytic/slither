@@ -5,6 +5,8 @@ from slither.slithir.utils.utils import CallArgument
 
 
 class Call(Operation):
+    __slots__ = ("_arguments", "_callid", "_names")
+
     def __init__(self, names: list[str] | None = None) -> None:
         """
         #### Parameters

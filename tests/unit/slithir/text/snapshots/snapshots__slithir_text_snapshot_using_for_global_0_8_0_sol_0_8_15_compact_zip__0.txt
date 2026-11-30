@@ -1,6 +1,8 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
 slithir.struct @Data(%flags: mapping<uint256, bool>)
+slithir.using [contract @L1] for Data
+slithir.using [func @d(Data, uint256)] for Data
 
 slithir.contract @C {
   slithir.state @knownValues : Data {visibility = internal}

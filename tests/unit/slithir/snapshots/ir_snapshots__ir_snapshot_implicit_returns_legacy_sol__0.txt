@@ -1,5 +1,6 @@
 slithir.module {version = 1, language = solidity, compiler = "0.7.6", via_ir = false, ssa}
 
+slithir.pragma ["abicoder", "v2"]
 slithir.struct @St(%value: uint256)
 
 slithir.contract @WithExplicitReturn {

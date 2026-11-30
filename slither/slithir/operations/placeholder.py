@@ -8,6 +8,8 @@ class Placeholder(Operation):
     Its STATE results (Operation.ssa_results) are the state variables the body may change.
     """
 
+    __slots__ = ()
+
     @property
     def read(self) -> list[SourceMapping]:
         return []

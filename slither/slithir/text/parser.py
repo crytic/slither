@@ -31,11 +31,13 @@ from slither.slithir.text.syntax import (
     NoneType,
     Operand,
     OperationSyntax,
+    PragmaSyntax,
     RawType,
     SignatureOperand,
     SignatureRef,
     StateVariableSyntax,
     StructSyntax,
+    UsingForSyntax,
     TupleTypeSyntax,
     TypeInformationSyntax,
     TypeOperand,
@@ -972,8 +974,33 @@ class Parser:
             if self._mnemonic() == "const":
                 result.constants.append(self._constant_declaration())
                 continue
+            if self._mnemonic() == "pragma":
+                line = self._advance().line
+                literals = self._bracket_list(lambda: self._expect_string("a pragma literal"))
+                result.pragmas.append(PragmaSyntax(literals, line))
+                self._end_of_line()
+                continue
+            if self._mnemonic() == "using":
+                result.usings.append(self._using_for())
+                continue
             result.contracts.append(self.parse_contract())
         return result
+
+    def _using_target(self) -> "tuple[str, str] | FunctionRef":
+        """contract @L or func @f(T)"""
+        if self._accept("func"):
+            return self.function_ref()
+        self._expect("contract")
+        return ("contract", self._symbol())
+
+    def _using_for(self) -> UsingForSyntax:
+        """slithir.using [contract @L, func @f(T)] for T|any (any: `using L for *`)"""
+        line = self._advance().line
+        targets = self._bracket_list(self._using_target)
+        self._expect("for")
+        for_type = None if self._accept("any") else self.parse_type()
+        self._end_of_line()
+        return UsingForSyntax(targets, for_type, line)
 
     def _constant_declaration(self) -> VariableDeclaration:
         line = self._advance().line

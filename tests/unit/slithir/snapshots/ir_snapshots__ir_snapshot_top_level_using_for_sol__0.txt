@@ -1,5 +1,9 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.24", via_ir = false, ssa}
 
+slithir.pragma ["solidity", "0.8", ".24"]
+slithir.using [func @Lib.a(uint256)] for uint256
+slithir.using [func @c(uint256)] for uint256
+
 slithir.library @Lib {
   slithir.func public @a(%q: uint256) {
     slithir.ssa_signature(%q#0) -> ()

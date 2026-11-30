@@ -8,12 +8,11 @@ from abc import abstractmethod, ABCMeta
 from collections import namedtuple
 from enum import Enum
 from itertools import groupby
-from typing import Any, Generic, Protocol, TYPE_CHECKING, Optional, TypeVar, Union
+from typing import Any, Protocol, TYPE_CHECKING, Optional, TypeVar, Union
 from collections.abc import Callable
 
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import (
-    SolidityFunction,  # re-exported: imported from here by other modules
     SolidityVariable,
 )
 from slither.core.solidity_types.type import Type
@@ -66,17 +65,17 @@ class _ExpressionVisitorWithResult(Protocol):
     def result(self) -> list[Any]: ...
 
 
-class ModifierStatements(Generic[_ModifierT]):
+class ModifierStatements[ModifierT: ("Contract", "Function")]:
     def __init__(
         self,
-        modifier: _ModifierT,
+        modifier: ModifierT,
         entry_point: "Node",
         nodes: list["Node"],
         in_inheritance_list: bool = False,
     ) -> None:
         """in_inheritance_list: a base constructor call whose arguments the contract gives in its
         inheritance list (contract B is A(1)), not on its constructor"""
-        self._modifier: _ModifierT = modifier
+        self._modifier: ModifierT = modifier
         self._entry_point = entry_point
         self._nodes = nodes
         self._in_inheritance_list = in_inheritance_list
@@ -86,7 +85,7 @@ class ModifierStatements(Generic[_ModifierT]):
         return self._in_inheritance_list
 
     @property
-    def modifier(self) -> _ModifierT:
+    def modifier(self) -> ModifierT:
         return self._modifier
 
     @property
@@ -131,7 +130,7 @@ class FunctionLanguage(Enum):
     Vyper = 2
 
 
-def _ordered_merge(values: list[_T]) -> list[_T]:
+def _ordered_merge[T](values: list[T]) -> list[T]:
     """Values without duplicates, in a deterministic order (by SSA name)"""
     unique = {id(value): value for value in values}
     return sorted(unique.values(), key=str)

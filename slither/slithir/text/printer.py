@@ -26,6 +26,8 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.pragma_directive import Pragma
+from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.event_contract import EventContract
@@ -1056,7 +1058,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
-            _locals_in(list(vars(op).values()), found)
+            _locals_in([value for _, value in op.attributes()], found)
         if ssa:
             _locals_in(node.ssa_entry_args or [], found)
     listed = function.variables + function.parameters + function.returns
@@ -1224,8 +1226,32 @@ def _contract_declarations(contract: Contract) -> list[str]:
     return lines
 
 
+def _pragma(pragma: Pragma) -> str:
+    return f"{DIALECT}pragma [" + ", ".join(json.dumps(p) for p in pragma.directive) + "]"
+
+
+def _using_target(target: object) -> str:
+    """A library (contract @L) or a function (func @f(T)) attached by a using for directive"""
+    if isinstance(target, UserDefinedType) and isinstance(target.type, Contract):
+        return f"contract @{contract_text_name(target.type)}"
+    if isinstance(target, Function):
+        return "func " + function_ref(target)
+    raise IRTextPrintError(f"Unsupported using for target {target!r}")
+
+
+def _using_for(directive: UsingForTopLevel) -> list[str]:
+    lines = []
+    for for_type, targets in directive.using_for.items():
+        type_text = "any" if for_type == "*" else format_type(for_type)
+        listed = ", ".join(_using_target(t) for t in targets)
+        lines.append(f"{DIALECT}using [{listed}] for {type_text}")
+    return lines
+
+
 def _top_level_declarations(compilation_unit: SlitherCompilationUnit) -> list[str]:
-    lines = _common_declarations(
+    # The pragma directives come first, as in a source file
+    lines = [_pragma(pragma) for pragma in compilation_unit.pragma_directives]
+    lines += _common_declarations(
         list(compilation_unit.type_aliases.values()),
         compilation_unit.structures_top_level,
         compilation_unit.enums_top_level,
@@ -1235,6 +1261,8 @@ def _top_level_declarations(compilation_unit: SlitherCompilationUnit) -> list[st
     for variable in compilation_unit.variables_top_level:
         text = f"{DIALECT}const @{quote_name(text_name(variable))} : {format_type(variable.type)}"
         lines.append(text + attribute_dict(_real_name(variable)))
+    for directive in compilation_unit.using_for_top_level:
+        lines += _using_for(directive)
     return lines
 
 

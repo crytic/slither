@@ -1,5 +1,7 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = false, ssa}
 
+slithir.pragma ["solidity", "^", "0.8", ".0"]
+
 slithir.contract @DiamondA {
   slithir.state @valueA : uint256 {visibility = public}
   slithir.func public @setValue(%_value: uint256) attributes {virtual} {

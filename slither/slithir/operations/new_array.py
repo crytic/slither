@@ -5,6 +5,8 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 
 
 class NewArray(Call, OperationWithLValue):
+    __slots__ = ("_array_type",)
+
     def __init__(
         self,
         array_type: "ArrayType",

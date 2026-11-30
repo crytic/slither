@@ -3,6 +3,8 @@ from slither.slithir.operations.operation import Operation
 
 
 class Argument(Operation):
+    __slots__ = ("_argument", "_callid")
+
     def __init__(self, argument: CallArgument) -> None:
         """argument is the IR value of the argument, moved to Call.arguments by convert"""
         super().__init__()

@@ -7,6 +7,8 @@ from slither.slithir.variables.reference import ReferenceVariable
 
 
 class Length(OperationWithLValue):
+    __slots__ = ("_value",)
+
     def __init__(
         self,
         value: Variable | SolidityVariable,

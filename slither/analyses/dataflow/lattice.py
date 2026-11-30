@@ -8,7 +8,7 @@ reachable states.
 
 from collections.abc import Hashable, Iterable
 from dataclasses import dataclass, field
-from typing import Generic, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 L = TypeVar("L", bound="Lattice")
 K = TypeVar("K", bound=Hashable)
@@ -49,7 +49,7 @@ def leq_optional(left: L | None, right: L | None) -> bool:
 
 
 @dataclass(eq=True)
-class SetMap(Generic[K, V]):
+class SetMap[K: Hashable, V: Hashable]:
     """Map from keys to finite sets, ordered pointwise by inclusion.
 
     Missing keys are the empty set. The lattice has finite height for a finite key

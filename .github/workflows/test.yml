@@ -34,8 +34,8 @@ jobs:
         os: ["ubuntu-latest", "windows-2025"]
         type: ["unit", "integration", "tool"]
         python: >-
-          ${{ (github.event_name == 'pull_request' && fromJSON('["3.10", "3.14"]'))
-          || fromJSON('["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+          ${{ (github.event_name == 'pull_request' && fromJSON('["3.12", "3.14"]'))
+          || fromJSON('["3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -96,7 +96,7 @@ jobs:
           echo "$INSTALLDIR" >> "$GITHUB_PATH"
       - name: Install Vyper 0.5
         # The tests of Vyper 0.5 features run with the compiler that SLITHER_TEST_VYPER_05
-        # names; Vyper 0.5 needs Python >= 3.11, so it gets its own venv
+        # names; it gets its own venv so it does not shadow the Vyper 0.4 binary in PATH
         if: ${{ runner.os == 'Linux' && matrix.type == 'unit' }}
         env:
           VYPER_05_VERSION: "0.5.0b2"
@@ -129,7 +129,7 @@ jobs:
         uses: ./.github/actions/upload-coverage
         # only aggregate test coverage over linux-based tests to avoid any OS-specific filesystem information stored in
         # coverage metadata.
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.10' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
 
   coverage:
     needs:
@@ -144,7 +144,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa  # v10.3.1
         with:
-          python-version: "3.10"
+          python-version: "3.12"
           activate-environment: true
           enable-cache: true
 

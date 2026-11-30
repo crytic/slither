@@ -25,6 +25,8 @@ from slither.core.declarations.event_contract import EventContract
 from slither.core.declarations.event_top_level import EventTopLevel
 from slither.core.declarations.function import FunctionLanguage, FunctionType as FunctionKind
 from slither.core.declarations.function_top_level import FunctionTopLevel
+from slither.core.declarations.pragma_directive import Pragma
+from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.declarations.structure import Structure
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.declarations.structure_top_level import StructureTopLevel
@@ -32,7 +34,8 @@ from slither.core.dominators.utils import compute_dominance_frontier, compute_do
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
 from slither.core.expressions.literal import Literal
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.event_variable import EventVariable
@@ -52,6 +55,7 @@ from slither.slithir.text.syntax import (
     Declarations,
     EventSyntax,
     FileSyntax,
+    FunctionRef,
     FunctionSyntax,
     StructSyntax,
     VariableDeclaration,
@@ -64,6 +68,19 @@ _CONSTRUCTOR_VARIABLES = {
     FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
 }
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
+
+
+def _share_sources(copy: Function, original: Function) -> None:
+    """Give the copy of a function, its nodes and its variables the source of the original"""
+    copy.source_mapping = original.source_mapping
+    nodes = {node.node_id: node for node in original.nodes}
+    for node in copy.nodes:
+        if node.node_id in nodes:
+            node.source_mapping = nodes[node.node_id].source_mapping
+    variables = {variable.name: variable for variable in original.variables}
+    for variable in copy.variables:
+        if variable.name in variables:
+            variable.source_mapping = variables[variable.name].source_mapping
 
 
 class CompilationUnitBuilder:
@@ -570,6 +587,46 @@ class CompilationUnitBuilder:
                 f.is_implemented for f in functions
             )
 
+    def _declare_directives(self) -> None:
+        """The pragma directives and the top level using for directives"""
+        for syntax in self.syntax.pragmas:
+            pragma = Pragma(list(syntax.literals), self.file_scope)
+            self._locate(pragma, syntax.line)
+            self.file_scope.pragmas.add(pragma)
+            self.compilation_unit.pragma_directives.append(pragma)
+        for using in self.syntax.usings:
+            directive = UsingForTopLevel(self.file_scope)
+            self._locate(directive, using.line)
+            for_type: Type | str = (
+                "*" if using.for_type is None else self.symbols.solidity_type(using.for_type)
+            )
+            directive.using_for[for_type] = [
+                self._using_target(t, using.line) for t in using.targets
+            ]
+            self.file_scope.using_for_directives.add(directive)
+            self.compilation_unit.using_for_top_level.append(directive)
+
+    def _using_target(
+        self, target: "tuple[str, str] | FunctionRef", line: int
+    ) -> UserDefinedType | Function:
+        if isinstance(target, FunctionRef):
+            return self.symbols.function(target)
+        return UserDefinedType(self.symbols.contract(target[1], line))
+
+    def _share_inherited_sources(self) -> None:
+        """The copy of an inherited function is the declaration's code: it maps to the source of
+        the declaring contract's function, as when compiled (each copy is printed in the text
+        with the contract inheriting it)."""
+        for contract in self.compilation_unit.contracts:
+            for function in contract.functions + list(contract.modifiers):
+                declarer = function.contract_declarer
+                if declarer is contract:
+                    continue
+                declared = {f.full_name: f for f in declarer.functions_and_modifiers_declared}
+                original = declared.get(function.full_name)
+                if original is not None:
+                    _share_sources(function, original)
+
     def build(self) -> SlitherCompilationUnit:
         self._declare_contracts()
         self._set_inheritance()
@@ -578,9 +635,11 @@ class CompilationUnitBuilder:
         self._declare_events_and_errors()
         self._declare_variables()
         self._declare_functions()
+        self._declare_directives()
         self._link_overrides()
         self._set_fully_implemented()
         self._build_bodies()
+        self._share_inherited_sources()
         self._analyze(self.syntax.ssa)
         self.core.add_compilation_unit(self.compilation_unit)
         return self.compilation_unit

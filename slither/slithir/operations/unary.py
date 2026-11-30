@@ -26,6 +26,8 @@ class UnaryType(Enum):
 
 
 class Unary(OperationWithLValue):
+    __slots__ = ("_type", "_variable")
+
     def __init__(
         self,
         result: TemporaryVariableSSA | TemporaryVariable,

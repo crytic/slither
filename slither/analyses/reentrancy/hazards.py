@@ -23,7 +23,7 @@ state-based guards are proven by analysis rather than recognized by name.
 """
 
 from collections.abc import Hashable, Iterable, Iterator
-from typing import Generic, TypeVar
+from typing import TypeVar
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cached_property
@@ -258,13 +258,13 @@ class ReentrySet:
 _A = TypeVar("_A", Access, AccessKey)
 
 
-class _PathIndex(Generic[_A]):
+class _PathIndex[A: (Access, AccessKey)]:
     """Accesses grouped by path, and paths grouped by root and first step: a query compares
     a path only with the paths that may alias it at their root and first step (see
     roots_may_alias and steps_may_alias); may_alias decides the rest."""
 
-    def __init__(self, accesses: Iterable[_A]) -> None:
-        self.groups: dict[AccessPath, list[_A]] = _by_path(accesses)
+    def __init__(self, accesses: Iterable[A]) -> None:
+        self.groups: dict[AccessPath, list[A]] = _by_path(accesses)
         self._buckets: dict[Hashable, dict[Hashable, list[AccessPath]]] = {}
         for path in self.groups:
             by_step = self._buckets.setdefault(_root_bucket(path.root), {})
@@ -292,7 +292,7 @@ class _PathIndex(Generic[_A]):
             self._kinds[path] = kinds
         return kinds
 
-    def aliasing(self, path: AccessPath) -> list[_A]:
+    def aliasing(self, path: AccessPath) -> list[A]:
         if path.root is ANY_ROOT:
             candidates: Iterable[AccessPath] = self.groups
         else:
@@ -892,9 +892,9 @@ def _by_provenance(writes: Iterable[Access]) -> dict[Provenance, list[Access]]:
     return grouped
 
 
-def _by_path(accesses: Iterable[_A]) -> dict[AccessPath, list[_A]]:
+def _by_path[A: (Access, AccessKey)](accesses: Iterable[A]) -> dict[AccessPath, list[A]]:
     """Accesses grouped by path: many accesses (chains) share one path."""
-    grouped: dict[AccessPath, list[_A]] = {}
+    grouped: dict[AccessPath, list[A]] = {}
     for access in accesses:
         grouped.setdefault(access.path, []).append(access)
     return grouped

@@ -24,6 +24,8 @@ def _is_hex(value: str, digits: int) -> bool:
 
 @total_ordering
 class Constant(SlithIRVariable):
+    __slots__ = ("_index", "_original_value", "_subdenomination", "_val")
+
     def __init__(
         self,
         val: str,
@@ -33,6 +35,7 @@ class Constant(SlithIRVariable):
     ) -> None:
         """`original_value` is the source text when it is not `val` (e.g. a folded expression)."""
         super().__init__()
+        self._index = 0
         assert isinstance(val, str)
         # A bytesN constant given as a number (e.g. a selector) is stored in hex, like the hex
         # literals of the source. A dynamic bytes constant written in hex (a literal that is not

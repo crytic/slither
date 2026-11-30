@@ -85,6 +85,8 @@ def binary_type_operand(
 
 
 class Binary(OperationWithLValue):
+    __slots__ = ("_type", "_variables")
+
     def __init__(
         self,
         result: Variable,

@@ -44,7 +44,7 @@ from slither.slithir.operations.event_call import EventCall
 from slither.slithir.operations.operation import Operation
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
 
 class AccessKind(Enum):

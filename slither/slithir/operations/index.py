@@ -7,6 +7,8 @@ from slither.slithir.variables.reference import ReferenceVariable
 
 
 class Index(OperationWithLValue):
+    __slots__ = ("_variable_left", "_variable_right")
+
     def __init__(
         self,
         result: ReferenceVariable,

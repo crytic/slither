@@ -1,5 +1,6 @@
 slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
 
+slithir.pragma ["solidity", "^", "0.8", ".4"]
 slithir.struct @St(%v: uint256)
 slithir.error @ErrorSimple()
 slithir.error @ErrorWithArgs(uint256, uint256)
