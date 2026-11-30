@@ -137,6 +137,10 @@ class ExpressionControlFlow:
         self.offset = 0
         # The statement's node when it remains (its expression reads what the others compute)
         self.statement: Node | None = None
+        # The text of the statement's expression as written, before the lowering split it
+        self.source_text: str | None = None
+        # The variables holding the values the lowering computes (short_circuit_0...)
+        self.variables: set[LocalVariable] = set()
         # The decisions the statement's conditionals add to the source-level control flow, as
         # splitting the statement on each made them: one, two for a branching condition (both
         # copies branch), none for a return (each copy returns)
@@ -559,6 +563,18 @@ class Node(SourceMapping):
         Expression: Expression of the node
         """
         return self._expression
+
+    @property
+    def source_text(self) -> str:
+        """The text of the node's expression as written, "" without expression. A node made by
+        lowering the control flow of an expression (`x = a && f()` is `t = a; IF(t) -> t = f();
+        x = t`) that names a variable of the lowering is described by its statement."""
+        group = self.expression_control_flow
+        if group is not None and group.source_text is not None:
+            used = {*self.local_variables_read, *self.local_variables_written}
+            if used & group.variables:
+                return group.source_text
+        return str(self._expression) if self._expression is not None else ""
 
     def add_expression(self, expression: Expression, bypass_verif_empty: bool = False) -> None:
         assert self._expression is None or bypass_verif_empty

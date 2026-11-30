@@ -61,7 +61,7 @@ class CheatcodePrinter(AbstractPrinter):
                             found_function = True
                             function_info += (
                                 f"\t\t{called.name} - ({source_of(node).to_detailed_str()})\n"
-                                f"\t\t{node.expression}\n\n"
+                                f"\t\t{node.source_text}\n\n"
                             )
 
                 if found_function:
