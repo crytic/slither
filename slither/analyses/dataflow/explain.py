@@ -391,10 +391,10 @@ def _definitions(function: Function) -> dict[object, SSAStep]:
 def _versions(function: Function, variable: Variable) -> list[object]:
     if isinstance(variable, _SSA_VERSIONS + (ReferenceVariable,)):
         return []
-    return sorted(
-        (v for v in _definitions(function) if _non_ssa(v) is variable),
-        key=lambda v: str(v),
-    )
+    # Entry versions (parameters, storage at entry) are only read
+    read = (v for node in function.nodes for ir in node.irs_ssa for v in ir.read)
+    versions = {v for v in [*_definitions(function), *read] if _non_ssa(v) is variable}
+    return sorted(versions, key=str)
 
 
 def _returned(function: Function) -> Iterator[tuple[object, Node]]:

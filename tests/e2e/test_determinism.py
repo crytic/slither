@@ -114,6 +114,28 @@ contract Left is Base {}
 contract Right is Base {}
 """
 
+# Taint flows: several writers of the same slot and several callers passing a tainted
+# argument; the one printed is chosen by source location
+FLOWS = """
+pragma solidity 0.8.30;
+contract Base {
+    uint256 internal deadline;
+    address internal target;
+    function _now() internal view returns (uint256) { return block.timestamp; }
+    function extend(uint256 d) external { deadline = _now() + d; }
+    function extendTwice(uint256 d) external { deadline = _now() + 2 * d; }
+    function setTarget(address t) external { target = t; }
+    function setTargetFrom(bytes calldata data) external { target = abi.decode(data, (address)); }
+    function _gate(uint256 at) internal view returns (bool) { return at > deadline; }
+    function a() external view returns (bool) { return _gate(block.timestamp); }
+    function b() external view returns (bool) { return _gate(block.timestamp + 1); }
+    function run() external { (bool ok, ) = target.delegatecall(""); require(ok); }
+    function lucky() external view returns (uint256) { return deadline % 10; }
+}
+contract Left is Base {}
+contract Right is Base {}
+"""
+
 DETECTORS = ",".join(
     [
         "reentrancy-eth",
@@ -124,6 +146,11 @@ DETECTORS = ",".join(
         "transaction-order-dependence",
         "incorrect-return",
         "arbitrary-send-eth",
+        "timestamp",
+        "incorrect-equality",
+        "controlled-delegatecall",
+        "missing-zero-check",
+        "weak-prng",
     ]
 )
 
@@ -138,8 +165,8 @@ def _run(target: Path, solc: str, seed: str, out: Path) -> bytes:
 
 @pytest.mark.parametrize(
     "source",
-    [SOURCE, TIED_NODE_IDS, OVERLOADED_WRITERS],
-    ids=["vault", "tied-node-ids", "overloaded-writers"],
+    [SOURCE, TIED_NODE_IDS, OVERLOADED_WRITERS, FLOWS],
+    ids=["vault", "tied-node-ids", "overloaded-writers", "flows"],
 )
 def test_json_output_is_independent_of_hash_seed(
     tmp_path: Path, solc_binary_path, source: str
@@ -150,3 +177,5 @@ def test_json_output_is_independent_of_hash_seed(
     outputs = {_run(target, solc, seed, tmp_path / f"{seed}.json") for seed in ("1", "2", "3", "4")}
     assert all(b'"success": true' in output for output in outputs)
     assert len(outputs) == 1
+    if source is FLOWS:
+        assert b'"flow_kind"' in next(iter(outputs))
