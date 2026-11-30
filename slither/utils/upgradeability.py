@@ -193,7 +193,7 @@ def tainted_external_contracts(funcs: list[Function]) -> list[TaintedExternalCon
 
     for func in funcs:
         for contract, ir in func.all_high_level_calls():
-            target = ir.function
+            target = ir.called_function
             if contract.is_library:
                 # Not interested in library calls
                 continue

@@ -742,7 +742,7 @@ def _high_level_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable |
     if target is not None:
         if not isinstance(target, (Function, StateVariable)):
             raise _fail(op, "a function or state variable target", target)
-        ir.function = target
+        ir.set_target(target)
     b.set_call_options(ir, op)
     return ir
 

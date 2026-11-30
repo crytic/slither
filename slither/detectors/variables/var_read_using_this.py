@@ -52,11 +52,12 @@ contract C {
     def _detect_var_read_using_this(func: Function) -> list[Node]:
         results: list[Node] = []
         for _, ir in func.high_level_calls:
+            target = ir.called_function or ir.called_getter
             if (
                 ir.destination == SolidityVariable("this")
                 and ir.is_static_call()
-                and ir.function is not None
-                and ir.function.visibility == "public"
+                and target is not None
+                and target.visibility == "public"
             ):
                 results.append(ir.node)
         return sorted(results, key=lambda x: x.node_id)

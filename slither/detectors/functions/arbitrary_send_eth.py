@@ -62,8 +62,9 @@ def arbitrary_send(func: Function) -> bool | list[Node]:
                     return False
             if isinstance(ir, (HighLevelCall, LowLevelCall, Transfer, Send)):
                 if isinstance(ir, (HighLevelCall)):
-                    if isinstance(ir.function, Function):
-                        if ir.function.full_name == "transferFrom(address,address,uint256)":
+                    called = ir.called_function
+                    if called is not None:
+                        if called.full_name == "transferFrom(address,address,uint256)":
                             return False
                 if ir.call_value is None:
                     continue

@@ -384,9 +384,10 @@ def get_declared_param_names(
             [x.name for x in ins.structure.elems_ordered if not isinstance(x.type, MappingType)]
         ]
     if isinstance(ins, (InternalCall, LibraryCall, HighLevelCall)):
-        if isinstance(ins.function, Function):
-            res: list[list[str | None]] = [[p.name for p in ins.function.parameters]]
-            for f in ins.function.overrides:
+        called = ins.function if isinstance(ins, InternalCall) else ins.called_function
+        if isinstance(called, Function):
+            res: list[list[str | None]] = [[p.name for p in called.parameters]]
+            for f in called.overrides:
                 res.append([p.name for p in f.parameters])
             return res
         return None
@@ -1301,7 +1302,7 @@ def _extract_library_call_on_function(
     lib_call.set_node(ins.node)
     lib_call.call_gas = ins.call_gas
     lib_call.call_id = ins.call_id
-    lib_call.function = lib_func
+    lib_call.set_target(lib_func)
     lib_call.arguments.append(ori_left)
     return lib_call
 
@@ -2018,7 +2019,7 @@ def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> Librar
     func = _find_library_call_target(ir, lib_contract)
     if func is None:
         return None
-    ir.function = func
+    ir.set_target(func)
     if isinstance(func, Function) and ir.names is not None:
         # The target was unknown when the arguments were attached, in call order
         ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
@@ -2151,7 +2152,8 @@ def convert_type_of_high_and_internal_level_call(
     """
     func: Function | StateVariable | None
     # The arguments of a call without target were attached in call order
-    in_call_order = ir.function is None and ir.names is not None
+    resolved = ir.function is not None if isinstance(ir, InternalCall) else ir.is_resolved
+    in_call_order = not resolved and ir.names is not None
     if isinstance(ir, InternalCall):
         func = _find_internal_call_target(ir, contract)
     else:
@@ -2171,7 +2173,7 @@ def convert_type_of_high_and_internal_level_call(
         assert isinstance(func, Function), "internal calls only target functions"
         ir.function = func
     else:
-        ir.function = func
+        ir.set_target(func)
     if in_call_order and isinstance(func, Function):
         assert ir.names is not None
         ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
@@ -2437,7 +2439,7 @@ def _retype_event_arguments(ir: EventCall) -> bool:
 
 
 def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
-    func = ir.function
+    func = ir.function if isinstance(ir, InternalCall) else ir.called_function or ir.called_getter
     types: list[Type] | list[Type | list[Type] | Function | None]
     if isinstance(func, StateVariable):
         types = export_nested_types_from_variable(func)
@@ -2522,7 +2524,7 @@ def _find_source_mapping_references(irs: list[Operation]) -> None:
             ir.contract_created.references.append(expression.source_mapping)
 
         if isinstance(ir, HighLevelCall):
-            function = ir.function
+            function = ir.called_function or ir.called_getter
             # None if the target of the call was not resolved
             if function is not None:
                 function.references.append(expression.source_mapping)

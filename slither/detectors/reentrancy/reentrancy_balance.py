@@ -148,7 +148,8 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
 
     @staticmethod
     def custom_read_high_level_call(ir: HighLevelCall) -> bool:
-        if isinstance(ir.function, Function) and ir.function.full_name == "balanceOf(address)":
+        called = ir.called_function
+        if called is not None and called.full_name == "balanceOf(address)":
             return True
 
         return False

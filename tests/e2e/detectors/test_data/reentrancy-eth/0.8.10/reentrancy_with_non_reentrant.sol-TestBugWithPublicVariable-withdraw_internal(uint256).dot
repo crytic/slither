@@ -1,0 +1,13 @@
+digraph{
+0[label="ENTRY_POINT
+id: 0"];
+1[label="EXPRESSION require(bool)(amount <= balances[msg.sender])
+id: 1"];
+0->1;
+2[label="EXPRESSION Receiver(msg.sender).send_funds{value: amount}()
+id: 2"];
+1->2;
+3[label="EXPRESSION balances[msg.sender] -= amount
+id: 3"];
+2->3;
+}

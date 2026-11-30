@@ -10,6 +10,11 @@ class LibraryCall(HighLevelCall):
     High level message call
     """
 
+    @property
+    def function(self) -> Function | None:
+        """The library function called, None until the IR conversion resolves it"""
+        return self.called_function
+
     # Development function, to be removed once the code is stable
     def _check_destination(self, destination: Variable | SolidityVariable | Contract) -> None:
         assert isinstance(destination, Contract)
@@ -23,7 +28,7 @@ class LibraryCall(HighLevelCall):
             return False
         function = self.function
         # A getter on a library variable (or an unresolved target) cannot reenter
-        if not isinstance(function, Function):
+        if function is None:
             return False
         # In case of recursion, return False
         callstack_local = [] if callstack is None else callstack
@@ -48,9 +53,8 @@ class LibraryCall(HighLevelCall):
         txt = "{}LIBRARY_CALL, dest:{}, function:{}, arguments:{} {}"
 
         function_name: Constant | str = self.function_name
-        if self.function:
-            if isinstance(self.function, Function):
-                function_name = self.function.canonical_name
+        if self.function is not None:
+            function_name = self.function.canonical_name
         return txt.format(
             lvalue,
             self.destination,

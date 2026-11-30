@@ -266,7 +266,7 @@ def _copy_high_level_call(ir: HighLevelCall, instances: SSAInstances) -> Operati
     new_ir.call_default = get(ir.call_default, instances)
     new_ir.skip_contract_check = ir.skip_contract_check
     new_ir.arguments = _get_traversal(ir.arguments, instances)
-    new_ir.function = ir.function
+    new_ir.set_target(ir.called_function or ir.called_getter)
     return new_ir
 
 

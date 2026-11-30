@@ -234,8 +234,10 @@ def _convert_index(ir: Index, converter: _Converter) -> Operation:
 
 def _parameter_types(ir: Operation) -> list[object] | None:
     function: Function | None = None
-    if isinstance(ir, (InternalCall, HighLevelCall)) and isinstance(ir.function, Function):
+    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
         function = ir.function
+    elif isinstance(ir, HighLevelCall) and ir.called_function is not None:
+        function = ir.called_function
     elif isinstance(ir, NewContract):
         function = ir.contract_created.constructor
     elif isinstance(ir, NewStructure):

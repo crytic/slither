@@ -1,0 +1,16 @@
+digraph{
+0[label="ENTRY_POINT
+id: 0"];
+1[label="EXPRESSION require(bool)(! locked)
+id: 1"];
+0->1;
+2[label="EXPRESSION locked = true
+id: 2"];
+1->2;
+3[label="_
+id: 3"];
+2->3;
+4[label="EXPRESSION locked = false
+id: 4"];
+3->4;
+}

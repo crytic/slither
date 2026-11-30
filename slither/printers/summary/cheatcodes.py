@@ -51,15 +51,16 @@ class CheatcodePrinter(AbstractPrinter):
                 found_function: bool = False
                 for node in func.nodes:
                     for op in node.all_slithir_operations():
+                        # A cheatcode is an external function of the vm (a getter is public)
+                        called = op.called_function if isinstance(op, HighLevelCall) else None
                         if (
-                            isinstance(op, HighLevelCall)
-                            and isinstance(op.function, (FunctionContract, StateVariable))
-                            and op.function.contract == vm
-                            and op.function.visibility == "external"
+                            isinstance(called, FunctionContract)
+                            and called.contract == vm
+                            and called.visibility == "external"
                         ):
                             found_function = True
                             function_info += (
-                                f"\t\t{op.function.name} - ({source_of(node).to_detailed_str()})\n"
+                                f"\t\t{called.name} - ({source_of(node).to_detailed_str()})\n"
                                 f"\t\t{node.expression}\n\n"
                             )
 

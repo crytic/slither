@@ -1,0 +1,13 @@
+digraph{
+0[label="ENTRY_POINT
+id: 0"];
+1[label="NEW VARIABLE amount = balances[msg.sender]
+id: 1"];
+0->1;
+2[label="EXPRESSION balances[msg.sender] = 0
+id: 2"];
+1->2;
+3[label="EXPRESSION Receiver(msg.sender).send_funds{value: amount}()
+id: 3"];
+2->3;
+}

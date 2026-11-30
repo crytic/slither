@@ -1,0 +1,10 @@
+digraph{
+0[label="ENTRY_POINT
+id: 0"];
+1[label="NEW VARIABLE amount = balances[msg.sender]
+id: 1"];
+0->1;
+2[label="RETURN amount
+id: 2"];
+1->2;
+}

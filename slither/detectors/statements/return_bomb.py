@@ -82,12 +82,13 @@ Callee unexpectedly makes the caller OOG.
                 # Only interested if the target address is controlled/tainted
                 continue
 
-            if isinstance(ir, HighLevelCall) and isinstance(ir.function, Function):
+            if isinstance(ir, HighLevelCall) and ir.called_function is not None:
+                called = ir.called_function
                 # in normal highlevel calls return bombs are _possible_
                 # if the return type is dynamic and the caller tries to copy and decode large data
                 has_dyn = False
-                if ir.function.return_type is not None and len(ir.function.return_type) > 0:
-                    has_dyn = any(self.is_dynamic_type(ty) for ty in ir.function.return_type)
+                if called.return_type is not None and len(called.return_type) > 0:
+                    has_dyn = any(self.is_dynamic_type(ty) for ty in called.return_type)
 
                 if not has_dyn:
                     continue

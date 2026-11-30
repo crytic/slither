@@ -93,8 +93,8 @@ def _extract_solidity_variable_usage(
 
 def _is_constant_high_level_call(ir: HighLevelCall, f: Function) -> bool:
     """Whether an external call keeps f constant: a getter, view or pure function call"""
-    called = ir.function
-    if called is None or not (isinstance(called, Variable) or called.view or called.pure):
+    called = ir.called_function
+    if ir.called_getter is None and (called is None or not (called.view or called.pure)):
         return False
     # External call to constant functions are ensured to be constant only for solidity >= 0.5
     return not f.compilation_unit.solc_version.startswith("0.4")

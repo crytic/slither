@@ -57,7 +57,9 @@ def _is_balance_of(called: object) -> bool:
 def _reads_balance(ir: Operation) -> bool:
     if isinstance(ir, SolidityCall):
         return ir.function == SolidityFunction("balance(address)")
-    return isinstance(ir, HighLevelCall) and _is_balance_of(ir.function)
+    if not isinstance(ir, HighLevelCall):
+        return False
+    return _is_balance_of(ir.called_function or ir.called_getter)
 
 
 class IncorrectStrictEquality(AbstractDetector):

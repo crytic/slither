@@ -25,15 +25,11 @@ def is_division(ir: Operation) -> TypeGuard[Binary | LibraryCall]:
             return True
 
     if isinstance(ir, LibraryCall):
-        if (
-            ir.function is not None
-            and ir.function.name is not None
-            and ir.function.name.lower()
-            in [
-                "div",
-                "safediv",
-            ]
-        ):
+        called = ir.function
+        if called is not None and called.name.lower() in [
+            "div",
+            "safediv",
+        ]:
             if len(ir.arguments) == 2:
                 if ir.lvalue:
                     return True
@@ -46,15 +42,11 @@ def is_multiplication(ir: Operation) -> TypeGuard[Binary | LibraryCall]:
             return True
 
     if isinstance(ir, LibraryCall):
-        if (
-            ir.function is not None
-            and ir.function.name is not None
-            and ir.function.name.lower()
-            in [
-                "mul",
-                "safemul",
-            ]
-        ):
+        called = ir.function
+        if called is not None and called.name.lower() in [
+            "mul",
+            "safemul",
+        ]:
             if len(ir.arguments) == 2:
                 if ir.lvalue:
                     return True

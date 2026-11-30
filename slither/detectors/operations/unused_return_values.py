@@ -106,11 +106,11 @@ contract MyConc{
             isinstance(ir, HighLevelCall)
             and (
                 (
-                    isinstance(ir.function, Function)
-                    and ir.function.solidity_signature
+                    ir.called_function is not None
+                    and ir.called_function.solidity_signature
                     not in ["transfer(address,uint256)", "transferFrom(address,address,uint256)"]
                 )
-                or not isinstance(ir.function, Function)
+                or ir.called_function is None
             )
         ) or (ir.node.type is NodeType.CATCH_NORMAL and isinstance(ir, (Assignment, Unpack)))
 

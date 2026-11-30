@@ -163,22 +163,24 @@ def _process_external_call(
 ) -> None:
     external_contract, ir = external_call
 
-    if external_contract not in all_contracts or ir.function is None:
+    target = ir.called_function or ir.called_getter
+    if external_contract not in all_contracts or target is None:
         return
 
     # add variable as node to respective contract
-    if isinstance(ir.function, (Variable)):
+    getter = ir.called_getter
+    if getter is not None:
         contract_functions[external_contract].add(
             _node(
-                _function_node(external_contract, ir.function),
-                ir.function.solidity_signature,  # Use signature for consistency with node ID
+                _function_node(external_contract, getter),
+                getter.solidity_signature,  # Use signature for consistency with node ID
             )
         )
 
     external_calls.add(
         _edge(
             _function_node(contract, function),
-            _function_node(external_contract, ir.function),
+            _function_node(external_contract, target),
         )
     )
 
