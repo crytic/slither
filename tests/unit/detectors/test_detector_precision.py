@@ -165,11 +165,10 @@ def test_ecrecover_library_wrapper(slither_from_solidity_source) -> None:
     assert reported == ["L.viaLibrary", "L.viaUsingFor"]
 
 
-UNINITIALIZED_FIELDS = """
+UNINITIALIZED_ZEROED = """
 pragma solidity 0.8.30;
 contract U {
     struct S { uint x; uint y; }
-    function writeOnly() external pure returns (uint) { S memory s; s.x = 1; return s.x; }
     function readOther() external pure returns (uint) { S memory s; s.x = s.y + 1; return s.x; }
     function compound() external pure returns (uint) { S memory s; s.x += 1; return s.x; }
     function element() external pure returns (uint) {
@@ -177,17 +176,26 @@ contract U {
         a[0] = a[1] + 1;
         return a[0];
     }
+    function filledInLoop() external pure returns (address[8] memory foo) {
+        address[8] memory bar;
+        for (uint i = 0; i < 8; i++) { bar[i] = address(1); }
+        return bar;
+    }
+    function scalar() external pure returns (uint) {
+        uint z;
+        return z;
+    }
 }
 """
 
 
-def test_uninitialized_local_field_write_reading_the_struct(slither_from_solidity_source) -> None:
-    """Writing a field does not use the struct, but reading another field (or the same one,
-    in a compound assignment) in the same statement does."""
-    with slither_from_solidity_source(UNINITIALIZED_FIELDS, "0.8.30") as slither:
+def test_uninitialized_local_zero_allocated(slither_from_solidity_source) -> None:
+    """crytic/slither#884: memory structs and fixed-size memory arrays are allocated and zeroed
+    at their declaration, whatever path reaches their reads."""
+    with slither_from_solidity_source(UNINITIALIZED_ZEROED, "0.8.30") as slither:
         descriptions = _descriptions(slither, UninitializedLocalVars)
     reported = sorted(d.split(" ")[0] for d in descriptions)
-    assert reported == ["U.compound().s", "U.element().a", "U.readOther().s"]
+    assert reported == ["U.scalar().z"]
 
 
 REQUIRE_CUSTOM_ERROR = """
@@ -540,13 +548,9 @@ contract T {
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reentrancy engine: the next iteration reads and checks the balance again after "
-    "the call, but a write after a call is stale whenever the slot was read before it "
-    "(OpenZeppelin ERC3643.batch*)",
-)
 def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_source) -> None:
+    """The next iteration loads and checks the balance again after the call (OpenZeppelin
+    ERC3643.batch*): the reads of the previous iteration do not make its writes stale."""
     with slither_from_solidity_source(BATCH_OF_CEI_TRANSFERS, "0.8.30") as slither:
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
@@ -683,6 +687,127 @@ def test_timestamp_judges_compared_values(slither_from_solidity_source) -> None:
     assert sorted(d.split("(")[0] for d in descriptions) == ["T.expired", "T.stale"]
 
 
+TIMESTAMP_LENGTHS = """
+pragma solidity 0.8.30;
+contract V {
+    struct P { uint256 t; uint256 n; }
+    uint256[] times;
+    P[] ps;
+    function addTime() external { times.push(block.timestamp); }
+    function addP() external { ps.push(P(block.timestamp, 0)); }
+    function lenTimes(uint256 i) external view { require(i < times.length); }
+    function lenPs(uint256 i) external view { require(i < ps.length); }
+    function fieldN(uint256 i) external view { require(ps[i].n > 3); }
+    function fieldT(uint256 i) external view { require(ps[i].t > 3); }
+}
+"""
+
+
+def test_timestamp_not_in_lengths_nor_other_fields(slither_from_solidity_source) -> None:
+    """crytic/slither#1436: pushing timestamps does not make the length depend on them, and a
+    pushed struct literal keeps its fields apart."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_LENGTHS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["V.fieldT"]
+
+
+TIMESTAMP_CALL_SITES = """
+pragma solidity 0.8.30;
+contract C {
+    function _isZero(uint256 v) internal pure returns (bool) { return v == 0; }
+    function _expired(uint256 deadline) internal view returns (bool) {
+        return deadline < block.timestamp;
+    }
+    function withNow() external view returns (bool) { return _isZero(block.timestamp); }
+    function withInput(uint256 x) external pure returns (bool) { return _isZero(x); }
+    function check(uint256 d) external view returns (bool) { return _expired(d); }
+}
+"""
+
+
+def test_timestamp_reports_the_call_site_passing_it(slither_from_solidity_source) -> None:
+    """crytic/slither#2425: a comparison of a parameter is judged in its function, whatever
+    its callers pass; a caller passing the timestamp is reported at the call."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+    from slither.detectors.statements.incorrect_strict_equality import IncorrectStrictEquality
+
+    with slither_from_solidity_source(TIMESTAMP_CALL_SITES, "0.8.30") as slither:
+        timestamp = _descriptions(slither, Timestamp)
+        equality = _descriptions(slither, IncorrectStrictEquality)
+    assert sorted(d.split("(")[0] for d in timestamp) == ["C._expired", "C.withNow"]
+    assert [d.split("(")[0] for d in equality] == ["C.withNow"]
+    (with_now,) = [d for d in timestamp if d.startswith("C.withNow")]
+    assert "Calls passing a timestamp-dependent argument" in with_now
+    assert "_isZero(block.timestamp)" in with_now
+
+
+TIMESTAMP_OVERRIDE = """
+pragma solidity 0.8.30;
+contract Base {
+    function clock() internal view virtual returns (uint256) { return block.number; }
+    function _isLatest(uint256 key) internal pure returns (bool) { return key == 7; }
+    function push() external view returns (bool) { return _isLatest(clock()); }
+}
+contract TimestampClock is Base {
+    function clock() internal view override returns (uint256) { return block.timestamp; }
+}
+contract OtherTimestampClock is Base {
+    function clock() internal view override returns (uint256) { return block.timestamp; }
+}
+"""
+
+
+def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> None:
+    """A call site sees the timestamp only in the copies of push whose clock() returns it:
+    it is reported once, under the declared function."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_OVERRIDE, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["Base.push"]
+    assert descriptions[0].count("_isLatest(clock())") == 1
+
+
+TIMESTAMP_LIBRARY_CHAIN = """
+pragma solidity 0.8.30;
+library Checkpoints {
+    struct Trace { uint48[] keys; }
+    function push(Trace storage self, uint48 key) internal returns (bool) {
+        return _insert(self.keys, key);
+    }
+    function _insert(uint48[] storage keys, uint48 key) private returns (bool) {
+        uint256 len = keys.length;
+        if (len > 0 && keys[len - 1] == key) { return false; }
+        keys.push(key);
+        return true;
+    }
+}
+abstract contract Votes {
+    using Checkpoints for Checkpoints.Trace;
+    Checkpoints.Trace store;
+    function clock() public view virtual returns (uint48) { return uint48(block.number); }
+    function _push() internal returns (bool) { return store.push(clock()); }
+    function touch() external returns (bool) { return _push(); }
+}
+contract TimestampVotes is Votes {
+    function clock() public view override returns (uint48) { return uint48(block.timestamp); }
+}
+"""
+
+
+def test_timestamp_call_site_through_library_calls(slither_from_solidity_source) -> None:
+    """The key compared in a library's private function comes from a library call's argument:
+    the call site passing clock() is reported, through the library's own internal call."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_LIBRARY_CHAIN, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["Votes._push"]
+    assert "store.push(clock())" in descriptions[0]
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external
@@ -702,3 +827,31 @@ def test_locked_ether_sees_value_of_vyper_creations(slither_from_vyper_source) -
     snekmate's create mocks show)."""
     with slither_from_vyper_source(CREATE_WITH_VALUE) as slither:
         assert _descriptions(slither, LockedEther) == []
+
+
+CHEATCODE_CALLS = """
+pragma solidity 0.8.30;
+interface Vm { function label(address a, string calldata n) external; }
+contract Base {
+    address internal constant VM_ADDRESS = address(uint160(uint256(keccak256("hevm cheat code"))));
+    Vm internal constant vm = Vm(VM_ADDRESS);
+}
+contract T is Base {
+    uint256 x;
+    function f() public {
+        uint256 y = x;
+        vm.label(address(this), "t");
+        x = y + 1;
+    }
+    function g() public { x = 0; }
+}
+"""
+
+
+def test_reentrancy_cheatcode_calls_do_not_reenter(slither_from_solidity_source) -> None:
+    """The Foundry/HEVM cheatcodes run in the test environment, not in a contract: a call to
+    them cannot call back."""
+    with slither_from_solidity_source(CHEATCODE_CALLS, "0.8.30") as slither:
+        slither.register_detector(ReentrancyReadBeforeWritten)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []

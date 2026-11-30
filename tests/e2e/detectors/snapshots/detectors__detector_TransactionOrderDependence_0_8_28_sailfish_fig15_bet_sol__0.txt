@@ -1,0 +1,8 @@
+Transaction order dependence in Bet.settle(bool) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig15_bet.sol#14-19):
+	Ether transfers:
+	- address(msg.sender).transfer(total) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig15_bet.sol#18)
+	depend on state variables that other users can write first:
+	- pools, written by:
+		- Bet.bet(bool,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig15_bet.sol#9-12)
+		- Bet.settle(bool) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig15_bet.sol#14-19)
+

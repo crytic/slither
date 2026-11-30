@@ -1,0 +1,14 @@
+Transaction order dependence in Rewards.claimAll() (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#15-22):
+	Ether transfers:
+	- msg.sender.call.value(amount)() (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#19)
+	depend on state variables that other users can write first:
+	- amounts, written by:
+		- Rewards.move(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#24-29)
+
+Transaction order dependence in Rewards.claimOnce() (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#31-38):
+	Ether transfers:
+	- msg.sender.transfer(amount) (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#36)
+	depend on state variables that other users can write first:
+	- amounts, written by:
+		- Rewards.move(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.4.24/sailfish_cross_function.sol#24-29)
+

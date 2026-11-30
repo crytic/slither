@@ -4,7 +4,6 @@ Module detecting dead code
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract
-from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -26,9 +25,35 @@ def _imported_vyper_modules(compilation_unit: SlitherCompilationUnit) -> set[Con
     }
 
 
+def _used_directly(function: Function) -> list[Function]:
+    """Functions that function calls, its modifiers, and functions it reads as values
+    (assigned to a function-type variable, passed as an argument, returned)."""
+    callees = [ir.function for ir in function.internal_calls + function.library_calls]
+    referenced = [value for node in function.nodes for ir in node.irs for value in ir.read]
+    return [f for f in [*callees, *function.modifiers, *referenced] if isinstance(f, Function)]
+
+
+def _reachable_functions(contracts: list[Contract]) -> set[Function]:
+    """Functions reachable from the entry points, constructors and state variable
+    initializers of contracts through calls and function values."""
+    to_explore: list[Function] = []
+    for contract in contracts:
+        to_explore += contract.functions_entry_points
+        to_explore += [
+            f for f in contract.functions if f.is_constructor or f.is_constructor_variables
+        ]
+    reached: set[Function] = set(to_explore)
+    while to_explore:
+        for callee in _used_directly(to_explore.pop()):
+            if callee not in reached:
+                reached.add(callee)
+                to_explore.append(callee)
+    return reached
+
+
 class DeadCode(AbstractDetector):
     """
-    Unprotected function detector
+    Dead code detector
     """
 
     ARGUMENT = "dead-code"
@@ -39,7 +64,9 @@ class DeadCode(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#dead-code"
 
     WIKI_TITLE = "Dead-code"
-    WIKI_DESCRIPTION = """Functions that are not used.
+    WIKI_DESCRIPTION = """Functions that are not used: not reachable from an entry point,
+a constructor or a state variable initializer through calls or function values (a function
+assigned to a function-type variable, passed as an argument or returned is used).
 
 In Vyper, the internal functions of a module that another module imports are the interface of
 that module to its importers (Vyper has no private functions): they are not reported, like the
@@ -60,22 +87,9 @@ contract Contract{
     def _detect(self) -> list[Output]:
         results: list[Output] = []
 
-        functions_used: set[str] = set()
-        for contract in self.compilation_unit.contracts_derived:
-            all_functionss_called = [
-                f.all_internal_calls() for f in contract.functions_entry_points
-            ]
-            all_functions_called = [
-                item.function for sublist in all_functionss_called for item in sublist
-            ]
-            functions_used |= {
-                f.canonical_name for f in all_functions_called if isinstance(f, Function)
-            }
-            all_libss_called = [f.all_library_calls() for f in contract.functions_entry_points]
-            all_libs_called: list[Function | Variable | None] = [
-                item.function for sublist in all_libss_called for item in sublist
-            ]
-            functions_used |= {f.canonical_name for f in all_libs_called if isinstance(f, Function)}
+        functions_used = {
+            f.canonical_name for f in _reachable_functions(self.compilation_unit.contracts_derived)
+        }
         imported_modules = _imported_vyper_modules(self.compilation_unit)
         for function in sorted(self.compilation_unit.functions, key=lambda x: x.canonical_name):
             if (

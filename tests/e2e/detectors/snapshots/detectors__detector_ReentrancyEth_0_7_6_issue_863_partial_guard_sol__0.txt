@@ -1,0 +1,8 @@
+Reentrancy in Bank.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.7.6/issue_863_partial_guard.sol#36-40):
+	External calls:
+	- Receiver(msg.sender).receiveFunds{value: amount}() (tests/e2e/detectors/test_data/reentrancy-eth/0.7.6/issue_863_partial_guard.sol#38)
+	State variables written after the call(s):
+	- balances[msg.sender] -= amount (tests/e2e/detectors/test_data/reentrancy-eth/0.7.6/issue_863_partial_guard.sol#39)
+	Bank.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.7.6/issue_863_partial_guard.sol#34) can be used in cross function reentrancies:
+	- Bank.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.7.6/issue_863_partial_guard.sol#42-46)
+

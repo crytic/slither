@@ -1,0 +1,10 @@
+Transaction order dependence in Pool.withdraw(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/read_only_pool.sol#29-37):
+	Ether transfers:
+	- (ok,None) = msg.sender.call{value: value}() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/read_only_pool.sol#34)
+	depend on state variables that other users can write first:
+	- reserve, written by:
+		- Pool.withdraw(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/read_only_pool.sol#29-37)
+	- totalShares, written by:
+		- Pool.deposit() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/read_only_pool.sol#22-27)
+		- Pool.withdraw(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/read_only_pool.sol#29-37)
+

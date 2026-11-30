@@ -1,0 +1,8 @@
+Reentrancy in Open.claim(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.24/owner_set_view_target.sol#42-47):
+	External calls:
+	- limit = token.balanceOf(this) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.24/owner_set_view_target.sol#44)
+	State variables written after the call(s):
+	- withdrawn = used + amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.24/owner_set_view_target.sol#46)
+	Open.withdrawn (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.24/owner_set_view_target.sol#36) can be used in cross function reentrancies:
+	- Open.claim(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.24/owner_set_view_target.sol#42-47)
+

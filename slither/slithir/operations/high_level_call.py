@@ -9,6 +9,7 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
+from weakref import WeakKeyDictionary
 
 
 class HighLevelCall(Call, OperationWithLValue):
@@ -161,6 +162,8 @@ class HighLevelCall(Call, OperationWithLValue):
         if isinstance(self.destination, Variable):
             if not self.destination.is_reentrant:
                 return False
+            if _is_cheatcode_address(self.destination):
+                return False
 
         return True
 
@@ -222,3 +225,26 @@ class HighLevelCall(Call, OperationWithLValue):
             value,
             gas,
         )
+
+
+# Foundry's and HEVM's cheatcodes: address(uint160(uint256(keccak256("hevm cheat code")))). They
+# are implemented by the test environment, which does not call back the caller
+_CHEATCODES = 0x7109709ECFA91A80626FF3989D68F67F5B1DD12D
+
+
+_cheatcode_variables: "WeakKeyDictionary[Variable, bool]" = WeakKeyDictionary()
+
+
+def _is_cheatcode_address(destination: Variable) -> bool:
+    """A constant state variable holding the cheatcode address (forge-std's `vm`)."""
+    from slither.analyses.storage_pointer.propagation import folded_constant
+    from slither.core.variables.state_variable import StateVariable
+
+    if not isinstance(destination, StateVariable) or not destination.is_constant:
+        return False
+    known = _cheatcode_variables.get(destination)
+    if known is None:
+        value = folded_constant(destination)
+        known = value is not None and value & ((1 << 160) - 1) == _CHEATCODES
+        _cheatcode_variables[destination] = known
+    return known

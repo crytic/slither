@@ -18,7 +18,6 @@ from slither.slithir.operations import (
     Operation,
     OperationWithLValue,
 )
-from slither.slithir.variables import TupleVariable
 from slither.utils.output import Output
 
 
@@ -29,44 +28,18 @@ def _reported_node(node: Node) -> Node:
     return node
 
 
-def _tuple_size(variable: Variable) -> int:
-    if isinstance(variable, TupleVariable) and isinstance(variable.type, list):
-        return len(variable.type)
-    return 0
-
-
 def _record_returned(
     ir: OperationWithLValue,
-    values_returned: list[tuple[Variable, int | None]],
+    values_returned: list[Variable],
     nodes_origin: dict[Variable, Operation],
 ) -> None:
-    """Track the value returned by ir, and each element of a returned tuple"""
+    """Track the value returned by ir"""
     lvalue = ir.lvalue
     # if a return value is stored in a state variable, it's ok
     if not lvalue or isinstance(lvalue, StateVariable):
         return
-    values_returned.append((lvalue, None))
+    values_returned.append(lvalue)
     nodes_origin[lvalue] = ir
-    values_returned.extend((lvalue, index) for index in range(_tuple_size(lvalue)))
-
-
-def _mark_used(
-    ir: Operation, read: Variable, values_returned: list[tuple[Variable, int | None]]
-) -> None:
-    remove = (read, ir.index) if isinstance(ir, Unpack) else (read, None)
-    if remove not in values_returned:
-        return
-    # the tuple variable itself is used once one of its elements is
-    if remove[1] is not None and (read, None) in values_returned:
-        values_returned.remove((read, None))
-    values_returned.remove(remove)
-    if remove[1] is not None:
-        return
-    # When a tuple is used as a whole (e.g., return A()), remove all
-    # individual tuple element entries to avoid false positives
-    for index in range(_tuple_size(read)):
-        if (read, index) in values_returned:
-            values_returned.remove((read, index))
 
 
 class UnusedReturnValues(AbstractDetector):
@@ -83,7 +56,9 @@ class UnusedReturnValues(AbstractDetector):
 
     WIKI_TITLE = "Unused return"
     WIKI_DESCRIPTION = (
-        "The return value of an external call is not stored in a local or state variable."
+        "The return value of an external call is not stored in a local or state variable. "
+        "Elements left out of a destructuring assignment (`(a, ) = c.f()`) are discarded on "
+        "purpose and not reported."
     )
 
     # region wiki_exploit_scenario
@@ -122,7 +97,7 @@ contract MyConc{
         Returns:
             list(Node)
         """
-        values_returned: list[tuple[Variable, int | None]] = []
+        values_returned: list[Variable] = []
         nodes_origin: dict[Variable, Operation] = {}
 
         for n in f.nodes:
@@ -130,11 +105,12 @@ contract MyConc{
                 # The operations matched by _is_instance all have an lvalue
                 if self._is_instance(ir) and isinstance(ir, OperationWithLValue):
                     _record_returned(ir, values_returned, nodes_origin)
+                # Destructuring a returned tuple uses it: an element left out of the
+                # pattern, as in `(a, ) = f()`, is an explicit discard
                 for read in ir.read:
-                    # Only variables can be in values_returned
-                    if isinstance(read, Variable):
-                        _mark_used(ir, read, values_returned)
-        return [_reported_node(nodes_origin[value].node) for (value, _) in values_returned]
+                    if isinstance(read, Variable) and read in values_returned:
+                        values_returned.remove(read)
+        return [_reported_node(nodes_origin[value].node) for value in values_returned]
 
     def _detect(self) -> list[Output]:
         """Detect high level calls which return a value that are never used"""

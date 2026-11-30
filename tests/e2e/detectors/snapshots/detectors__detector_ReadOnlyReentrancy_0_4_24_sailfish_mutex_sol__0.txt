@@ -1,0 +1,8 @@
+Read-only reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.4.24/sailfish_mutex.sol#20-29):
+	External calls:
+	- msg.sender.call.value(amount)() (tests/e2e/detectors/test_data/read-only-reentrancy/0.4.24/sailfish_mutex.sol#24)
+	State variables written after the call(s):
+	- credit[msg.sender] = credit[msg.sender] - amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.4.24/sailfish_mutex.sol#25)
+	Vault.credit (tests/e2e/detectors/test_data/read-only-reentrancy/0.4.24/sailfish_mutex.sol#5) can be read during the call(s) by:
+	- Vault.balanceOf(address) (tests/e2e/detectors/test_data/read-only-reentrancy/0.4.24/sailfish_mutex.sol#12-14)
+

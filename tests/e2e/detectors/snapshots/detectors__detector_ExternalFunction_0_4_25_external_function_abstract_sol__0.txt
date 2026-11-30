@@ -1,0 +1,3 @@
+setW(uint256[]) should be declared external:
+	- Concrete.setW(uint256[]) (tests/e2e/detectors/test_data/external-function/0.4.25/external_function_abstract.sol#18-20)
+

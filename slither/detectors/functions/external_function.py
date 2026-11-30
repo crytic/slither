@@ -20,6 +20,14 @@ from slither.slithir.operations import InternalDynamicCall
 from slither.utils.output import Output
 
 
+def _is_uninherited_base(contract: Contract) -> bool:
+    """An abstract contract that nothing in scope inherits: it is written for contracts outside
+    the analyzed code, which may call its public functions internally. Before solc 0.6 a
+    contract is abstract when some function is not implemented."""
+    is_abstract = contract.is_abstract or not contract.is_fully_implemented
+    return is_abstract and not contract.is_interface and not contract.derived_contracts
+
+
 class ExternalFunction(AbstractDetector):
     """
     Detect public function that could be declared as external
@@ -36,7 +44,12 @@ class ExternalFunction(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#public-function-that-could-be-declared-external"
 
     WIKI_TITLE = "Public function that could be declared external"
-    WIKI_DESCRIPTION = "`public` functions that are never called by the contract should be declared `external`, and its immutable parameters should be located in `calldata` to save gas."
+    WIKI_DESCRIPTION = (
+        "`public` functions that are never called by the contract should be declared `external`, "
+        "and its immutable parameters should be located in `calldata` to save gas. Abstract "
+        "contracts that nothing in the analyzed code inherits are skipped: the contracts "
+        "inheriting them may call their functions internally."
+    )
     WIKI_RECOMMENDATION = "Use the `external` attribute for functions never called from the contract, and change the location of immutable parameters to `calldata` to save gas."
 
     VULNERABLE_SOLC_VERSIONS = (
@@ -241,7 +254,7 @@ class ExternalFunction(AbstractDetector):
         completed_functions: set[Function] = set()
 
         for contract in self.contracts:
-            if contract in dynamic_call_contracts:
+            if contract in dynamic_call_contracts or _is_uninherited_base(contract):
                 continue
 
             for function in contract.functions_declared:

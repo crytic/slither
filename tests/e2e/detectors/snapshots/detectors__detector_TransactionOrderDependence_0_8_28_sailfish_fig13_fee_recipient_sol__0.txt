@@ -1,0 +1,7 @@
+Transaction order dependence in Market.buy(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig13_fee_recipient.sol#19-22):
+	Ether transfers:
+	- item.creator.transfer(item.fee) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig13_fee_recipient.sol#21)
+	depend on state variables that other users can write first:
+	- item, written by:
+		- Market.setItem(address,address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_fig13_fee_recipient.sol#24-27)
+

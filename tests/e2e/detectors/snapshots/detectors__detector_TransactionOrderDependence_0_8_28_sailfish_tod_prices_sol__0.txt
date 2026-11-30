@@ -1,0 +1,7 @@
+Transaction order dependence in SupplyPrice.sell(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_tod_prices.sol#33-36):
+	Ether transfers:
+	- address(msg.sender).transfer((amount * 1e18) / (totalSupply + 1)) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_tod_prices.sol#35)
+	depend on state variables that other users can write first:
+	- totalSupply, written by:
+		- SupplyPrice.buy() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/sailfish_tod_prices.sol#28-31)
+
