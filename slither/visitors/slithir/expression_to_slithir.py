@@ -711,20 +711,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if isinstance(left, list):  # tuple expression:
             if isinstance(right, list):  # unbox assignment
                 self._convert_unbox_assignment(left, right, expression)
-                set_val(expression, None)
             else:
                 assert isinstance(right, TupleVariable)
-                # Stored right to left (see _convert_unbox_assignment)
-                indices = list(range(len(left)))
-                if _targets_may_alias(left):
-                    indices.reverse()
-                for idx in indices:
-                    if left[idx] is not None:
-                        index = idx
-                        operation = Unpack(left[idx], right, index)
-                        operation.set_expression(expression)
-                        self._result.append(operation)
-                set_val(expression, None)
+                self._unpack_into_targets(left, right, expression)
+            set_val(expression, None)
         # Tuple with only one element. We need to convert the assignment to a Unpack
         # Ex:
         # (uint a,,) = g()
@@ -737,54 +727,68 @@ class ExpressionToSlithIR(ExpressionVisitor):
             operation.set_expression(expression)
             self._result.append(operation)
             set_val(expression, None)
+        # For `InitArray`, the rhs is a list or singleton of `TupleExpression` elements.
+        # Init of array e.g. uint8[2] var = [1,2];
+        elif isinstance(right, list):
+            operation = InitArray(right, left)
+            operation.set_expression(expression)
+            self._result.append(operation)
+            set_val(expression, left)
+        elif (
+            isinstance(left.type, UserDefinedType)
+            and isinstance(left.type.type, Structure)
+            and isinstance(right, TupleVariable)
+        ):
+            self._structure_from_tuple(left, left.type.type, right, expression)
         else:
-            # For `InitArray`, the rhs is a list or singleton of `TupleExpression` elements.
-            # Init of array e.g. uint8[2] var = [1,2];
-            if isinstance(right, list):
-                operation = InitArray(right, left)
-                operation.set_expression(expression)
-                self._result.append(operation)
-                set_val(expression, left)
+            operation = convert_assignment(
+                left, right, expression.type, expression.expression_return_type
+            )
+            operation.set_expression(expression)
+            self._result.append(operation)
+            # Return left to handle
+            # a = b = 1;
+            set_val(expression, left)
 
-            elif (
-                isinstance(left.type, UserDefinedType)
-                and isinstance(left.type.type, Structure)
-                and isinstance(right, TupleVariable)
-            ):
-                # This will result in a `NewStructure` operation where
-                # each field is assigned the value unpacked from the tuple
-                # (see `slither.vyper_parsing.type_parsing.parse_type`)
-                args = []
-                for idx, elem in enumerate(left.type.type.elems.values()):
-                    temp = TemporaryVariable(self._node)
-                    elem_type = elem.type
-                    assert isinstance(elem_type, Type)
-                    temp.type = elem_type
-                    args.append(temp)
-                    operation = Unpack(temp, right, idx)
-                    operation.set_expression(expression)
-                    self._result.append(operation)
-
-                for arg in args:
-                    op = Argument(arg)
-                    op.set_expression(expression)
-                    self._result.append(op)
-
-                operation = TmpCall(
-                    left.type.type, len(left.type.type.elems), left, left.type.type.name
-                )
+    def _unpack_into_targets(
+        self, left: list[Any], right: TupleVariable, expression: AssignmentOperation
+    ) -> None:
+        # Stored right to left (see _convert_unbox_assignment)
+        indices = list(range(len(left)))
+        if _targets_may_alias(left):
+            indices.reverse()
+        for index in indices:
+            if left[index] is not None:
+                operation = Unpack(left[index], right, index)
                 operation.set_expression(expression)
                 self._result.append(operation)
 
-            else:
-                operation = convert_assignment(
-                    left, right, expression.type, expression.expression_return_type
-                )
-                operation.set_expression(expression)
-                self._result.append(operation)
-                # Return left to handle
-                # a = b = 1;
-                set_val(expression, left)
+    def _structure_from_tuple(
+        self,
+        left: Any,
+        structure: Structure,
+        right: TupleVariable,
+        expression: AssignmentOperation,
+    ) -> None:
+        """A `NewStructure` whose fields are unpacked from the tuple (see
+        `slither.vyper_parsing.type_parsing.parse_type`)"""
+        args = []
+        for idx, elem in enumerate(structure.elems.values()):
+            temp = TemporaryVariable(self._node)
+            elem_type = elem.type
+            assert isinstance(elem_type, Type)
+            temp.type = elem_type
+            args.append(temp)
+            operation = Unpack(temp, right, idx)
+            operation.set_expression(expression)
+            self._result.append(operation)
+        for arg in args:
+            op = Argument(arg)
+            op.set_expression(expression)
+            self._result.append(op)
+        call = TmpCall(structure, len(structure.elems), left, structure.name)
+        call.set_expression(expression)
+        self._result.append(call)
 
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
         if self._folds(expression):
