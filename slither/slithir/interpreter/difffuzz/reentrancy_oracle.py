@@ -172,7 +172,7 @@ class ReentrancyOracle(Interpreter):
             super().execute(frame, ir)
         finally:
             self._stack.pop()
-        if isinstance(ir, (Index, Member, Length)) and isinstance(ir.lvalue, ReferenceVariable):
+        if isinstance(ir, (Index, Member, Length)):
             self._record_slot(frame, ir.lvalue)
         plan = self._plan
         if plan is not None and plan.returned and frame.instance.address == self._victim:
@@ -274,7 +274,7 @@ def _covers(hazards: _Hazards, variable: str, reentered: str, written_after: boo
 
 def _written_state(frame: Frame, ir: Operation) -> StateVariable | None:
     """The state variable `ir` writes (directly or through a storage reference)."""
-    lvalue = getattr(ir, "lvalue", None)
+    lvalue = ir.lvalue
     if isinstance(lvalue, StateVariable):
         return lvalue
     if not isinstance(lvalue, ReferenceVariable):

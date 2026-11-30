@@ -116,7 +116,7 @@ def test_every_detector_and_printer_runs_on_hand_written_ir(tmp_path: Path) -> N
     slither.run_printers()
 
 
-def _subclasses(module: ModuleType, base: type[T]) -> list[type[T]]:
+def _subclasses[T](module: ModuleType, base: type[T]) -> list[type[T]]:
     return [c for _, c in inspect.getmembers(module, inspect.isclass) if issubclass(c, base)]
 
 

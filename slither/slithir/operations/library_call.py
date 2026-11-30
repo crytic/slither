@@ -10,6 +10,8 @@ class LibraryCall(HighLevelCall):
     High level message call
     """
 
+    __slots__ = ()
+
     @property
     def function(self) -> Function | None:
         """The library function called, None until the IR conversion resolves it"""

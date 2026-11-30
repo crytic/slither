@@ -41,6 +41,9 @@ from slither.core.solidity_types import (
     ElementaryType,
     FunctionType,
     TypeAlias,
+    ContractType,
+    EnumType,
+    StructureType,
     UserDefinedType,
 )
 from slither.core.solidity_types.type import Type
@@ -214,7 +217,7 @@ def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> No
     """
     common_type = expression.common_type
     lvalue = operation.lvalue
-    if common_type is None or lvalue is None:
+    if common_type is None:
         return
     if BinaryType.return_bool(operation.type) or BinaryType.keeps_left_type(operation.type):
         return
@@ -264,8 +267,8 @@ def _literal_text(expression: Expression) -> str:
 def _is_value_type(t: Any) -> bool:
     if isinstance(t, ElementaryType):
         return t.name not in ("string", "bytes")
-    if isinstance(t, UserDefinedType):
-        return isinstance(t.type, (Contract, Enum))
+    if isinstance(t, (ContractType, EnumType)):
+        return True
     return isinstance(t, TypeAlias)
 
 
@@ -734,11 +737,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             operation.set_expression(expression)
             self._result.append(operation)
             set_val(expression, left)
-        elif (
-            isinstance(left.type, UserDefinedType)
-            and isinstance(left.type.type, Structure)
-            and isinstance(right, TupleVariable)
-        ):
+        elif isinstance(left.type, StructureType) and isinstance(right, TupleVariable):
             self._structure_from_tuple(left, left.type.type, right, expression)
         else:
             operation = convert_assignment(
@@ -1021,11 +1020,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             return
         val = ReferenceVariable(self._node)
 
-        if (
-            isinstance(left, LocalVariable)
-            and isinstance(left.type, UserDefinedType)
-            and isinstance(left.type.type, Structure)
-        ):
+        if isinstance(left, LocalVariable) and isinstance(left.type, StructureType):
             # We rewrite the index access to a tuple variable as
             # an access to its field i.e. the 0th element is the field "_0"
             # (see `slither.vyper_parsing.type_parsing.parse_type`)

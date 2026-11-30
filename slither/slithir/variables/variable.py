@@ -2,9 +2,11 @@ from slither.core.variables.variable import Variable
 
 
 class SlithIRVariable(Variable):
-    def __init__(self) -> None:
-        super().__init__()
-        self._index = 0
+    # No slots of its own: LocalIRVariable and StateIRVariable are also a LocalVariable and a
+    # StateVariable, and only one base of a class can add slots. The subclasses declare and set
+    # _index.
+    __slots__ = ()
+    _index: int
 
     @property
     def ssa_name(self) -> str:

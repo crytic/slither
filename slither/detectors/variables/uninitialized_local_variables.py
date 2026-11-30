@@ -7,8 +7,7 @@ read before being written
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.declarations.structure import Structure
-from slither.core.solidity_types import ArrayType, UserDefinedType
+from slither.core.solidity_types import ArrayType, StructureType
 from slither.core.variables.local_variable import LocalVariable
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.utils.output import Output
@@ -20,7 +19,7 @@ def _is_zero_allocated(variable: LocalVariable) -> bool:
     type_ = variable.type
     if isinstance(type_, ArrayType):
         return type_.is_fixed_array
-    return isinstance(type_, UserDefinedType) and isinstance(type_.type, Structure)
+    return isinstance(type_, StructureType)
 
 
 class UninitializedLocalVars(AbstractDetector):

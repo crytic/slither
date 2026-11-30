@@ -11,7 +11,9 @@ if TYPE_CHECKING:
     from slither.core.solidity_types.user_defined_type import UserDefinedType
 
 
-class TmpNewContract(OperationWithLValue):
+class TmpNewContract(OperationWithLValue[Variable]):
+    __slots__ = ("_call_salt", "_call_value", "_contract_type")
+
     def __init__(self, contract_type: UserDefinedType, lvalue: TemporaryVariable) -> None:
         super().__init__()
         self._contract_type: UserDefinedType = contract_type

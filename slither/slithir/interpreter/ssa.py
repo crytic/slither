@@ -26,7 +26,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.interpreter.errors import SSAError
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.values import StorageRef, Value
-from slither.slithir.operations import Operation, OperationWithLValue, ResultKind
+from slither.slithir.operations import Operation, ResultKind
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.state_variable import StateIRVariable
 
@@ -175,7 +175,7 @@ def before_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None
 def after_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     """Record the storage value of the state versions `ir` defines (writes, deletes, calls),
     and define the versions of the locals a write through a storage pointer may alias."""
-    if isinstance(ir, OperationWithLValue) and isinstance(ir.lvalue, StateIRVariable):
+    if isinstance(ir.lvalue, StateIRVariable):
         record_state(interp, frame, ir.lvalue)
     record_results(interp, frame, ir)
 

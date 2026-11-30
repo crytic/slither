@@ -29,7 +29,6 @@ from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
-    OperationWithLValue,
     InternalCall,
     LibraryCall,
     Operation,
@@ -720,11 +719,11 @@ def compute_dependency_function(function: Function) -> None:
     is_protected = function.is_protected()
     for node in function.nodes:
         for param in block_parameters(node):
-            if not (isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage):
+            if not param.lvalue.is_storage_pointer:
                 add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue:
-                if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:
+            if ir.lvalue:
+                if ir.lvalue.is_storage_pointer:
                     continue
                 if isinstance(ir.lvalue, ReferenceVariable):
                     lvalue = ir.lvalue.points_to

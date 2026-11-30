@@ -15,6 +15,18 @@ if TYPE_CHECKING:
 
 
 class Variable(SourceMapping):
+    __slots__ = (
+        "_initial_expression",
+        "_initialized",
+        "_is_constant",
+        "_is_immutable",
+        "_is_reentrant",
+        "_name",
+        "_type",
+        "_visibility",
+        "_write_protection",
+    )
+
     def __init__(self) -> None:
         super().__init__()
         self._name: str | None = None
@@ -30,6 +42,16 @@ class Variable(SourceMapping):
     @property
     def is_scalar(self) -> bool:
         return isinstance(self.type, ElementaryType)
+
+    @property
+    def non_ssa_version(self) -> "Variable":
+        """The variable an SSA version is a version of: the variable itself outside SSA"""
+        return self
+
+    @property
+    def is_storage_pointer(self) -> bool:
+        """A local variable or parameter located in storage, in SSA or not"""
+        return False
 
     @property
     def expression(self) -> Optional["Expression"]:

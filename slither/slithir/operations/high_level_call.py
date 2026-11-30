@@ -12,10 +12,22 @@ from slither.slithir.variables.constant import Constant
 from weakref import WeakKeyDictionary
 
 
-class HighLevelCall(Call, OperationWithLValue):
+class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     """
     High level message call
     """
+
+    __slots__ = (
+        "_call_gas",
+        "_call_value",
+        "_destination",
+        "_function_instance",
+        "_function_name",
+        "_nbr_arguments",
+        "_type_call",
+        "call_default",
+        "skip_contract_check",
+    )
 
     def __init__(
         self,

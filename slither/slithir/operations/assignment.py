@@ -10,7 +10,9 @@ from slither.slithir.variables import TupleVariable, ReferenceVariable
 logger = logging.getLogger("AssignmentOperationIR")
 
 
-class Assignment(OperationWithLValue):
+class Assignment(OperationWithLValue[Variable]):
+    __slots__ = ("_rvalue", "_variable_return_type")
+
     def __init__(
         self,
         left_variable: LVALUE,
@@ -54,8 +56,7 @@ class Assignment(OperationWithLValue):
         else:
             rvalue_type = f"{self.rvalue.type}"
 
-        assert lvalue
-        if lvalue and isinstance(lvalue, ReferenceVariable):
+        if isinstance(lvalue, ReferenceVariable):
             points = lvalue.points_to
             while isinstance(points, ReferenceVariable):
                 points = points.points_to

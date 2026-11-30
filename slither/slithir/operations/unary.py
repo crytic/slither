@@ -1,6 +1,7 @@
 import logging
 from enum import Enum
 
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, RVALUE
 from slither.slithir.exceptions import SlithIRError
@@ -25,7 +26,9 @@ class UnaryType(Enum):
         raise SlithIRError(f"get_type: Unknown operation type {operation_type}")
 
 
-class Unary(OperationWithLValue):
+class Unary(OperationWithLValue[Variable]):
+    __slots__ = ("_type", "_variable")
+
     def __init__(
         self,
         result: TemporaryVariableSSA | TemporaryVariable,

@@ -11,7 +11,9 @@ from slither.core.variables.variable import Variable
 MemberLeft = RVALUE | Contract | Enum | Function | Event | CustomError | ElementaryType
 
 
-class Member(OperationWithLValue):
+class Member(OperationWithLValue[ReferenceVariable]):
+    __slots__ = ("_gas", "_value", "_variable_left", "_variable_right")
+
     def __init__(
         self,
         variable_left: MemberLeft,
@@ -81,5 +83,4 @@ class Member(OperationWithLValue):
 
     def __str__(self) -> str:
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) -> {self.variable_left}.{self.variable_right}"

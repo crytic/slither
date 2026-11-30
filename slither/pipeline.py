@@ -20,7 +20,7 @@ variable SLITHER_VERIFY_IR=1 (the test suite sets it). A verifier failure raises
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from slither.exceptions import SlitherException
 from slither.utils.timing import PhaseTimer
@@ -32,13 +32,11 @@ if TYPE_CHECKING:
     from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
     from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 
-F = TypeVar("F")
-
 VERIFY_ENVIRONMENT_VARIABLE = "SLITHER_VERIFY_IR"
 
 
 @dataclass(frozen=True)
-class Pass(Generic[F]):
+class Pass[F]:
     """One step of a frontend's pipeline; run's docstring says what it does."""
 
     name: str
@@ -61,7 +59,7 @@ def verify_ir_enabled(requested: bool = False) -> bool:
     return requested or os.environ.get(VERIFY_ENVIRONMENT_VARIABLE, "") not in ("", "0")
 
 
-def run_pipeline(
+def run_pipeline[F](
     passes: Sequence[Pass[F]],
     frontends: Sequence[F],
     *,

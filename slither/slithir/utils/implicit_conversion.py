@@ -14,9 +14,15 @@ is used as. The common type of a binary operation is the one solc reports when i
 from typing import TYPE_CHECKING, TypeVar
 
 from slither.core.cfg.scope import Scope
-from slither.core.declarations import Contract, Function
+from slither.core.declarations import Function
 from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    MappingType,
+    UserDefinedType,
+    ContractType,
+)
 from slither.core.solidity_types.elementary_type import Int, MaxValues, MinValues, Uint
 from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
@@ -34,7 +40,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.utils.utils import LVALUE, RVALUE
-from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable, TupleVariable
+from slither.slithir.variables import Constant, TemporaryVariable, TupleVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 
 if TYPE_CHECKING:
@@ -72,13 +78,8 @@ def is_implicitly_convertible(source: Type, target: Type) -> bool:
     """Return true if Solidity converts a non-literal value of type source to target implicitly"""
     if isinstance(source, ElementaryType) and isinstance(target, ElementaryType):
         return _is_widening(source, target)
-    if isinstance(source, UserDefinedType) and isinstance(target, UserDefinedType):
-        derived, base = source.type, target.type
-        return (
-            isinstance(derived, Contract)
-            and isinstance(base, Contract)
-            and (base in derived.inheritance)
-        )
+    if isinstance(source, ContractType) and isinstance(target, ContractType):
+        return target.type in source.type.inheritance
     return False
 
 
@@ -224,7 +225,7 @@ def _index_type(container: object) -> Type | None:
 
 def _convert_index(ir: Index, converter: _Converter) -> Operation:
     lvalue, container = ir.lvalue, ir.variable_left
-    if not isinstance(lvalue, ReferenceVariable) or not isinstance(container, Variable):
+    if not isinstance(container, Variable):
         return ir
     right = converter.convert(ir.variable_right, _index_type(container.type), trusted=True)
     if right is ir.variable_right:

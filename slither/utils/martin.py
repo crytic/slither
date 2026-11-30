@@ -111,35 +111,9 @@ class MartinMetrics:
         for contract in self.contracts:
             external_calls = []
             for func in contract.functions:
-                high_level_calls = [
-                    ir
-                    for node in func.nodes
-                    for ir in node.irs_ssa
-                    if isinstance(ir, HighLevelCall)
+                new_external_calls = [
+                    called.name for called, _ in func.high_level_calls if called is not contract
                 ]
-                # convert irs to string with target function and contract name
-                # Get the target contract name for each high level call
-                new_external_calls = []
-                for high_level_call in high_level_calls:
-                    if isinstance(high_level_call.destination, Contract):
-                        new_external_call = high_level_call.destination.name
-                    elif isinstance(high_level_call.destination, str):
-                        new_external_call = high_level_call.destination
-                    elif not hasattr(high_level_call.destination, "type"):
-                        continue
-                    elif isinstance(high_level_call.destination.type, Contract):
-                        new_external_call = high_level_call.destination.type.name
-                    elif isinstance(high_level_call.destination.type, str):
-                        new_external_call = high_level_call.destination.type
-                    elif not hasattr(high_level_call.destination.type, "type"):
-                        continue
-                    elif isinstance(high_level_call.destination.type.type, Contract):
-                        new_external_call = high_level_call.destination.type.type.name
-                    elif isinstance(high_level_call.destination.type.type, str):
-                        new_external_call = high_level_call.destination.type.type
-                    else:
-                        continue
-                    new_external_calls.append(new_external_call)
                 external_calls.extend(new_external_calls)
             dependencies[contract.name] = set(external_calls)
         dependents = {}

@@ -23,7 +23,7 @@ and are timed apart from them (`--timing`); one they do not name runs on first u
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from slither.exceptions import SlitherException
 from slither.utils.timing import PhaseTimer
@@ -31,11 +31,9 @@ from slither.utils.timing import PhaseTimer
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
 
-T = TypeVar("T")
-
 
 @dataclass(frozen=True, eq=False)
-class Analysis(Generic[T]):
+class Analysis[T]:
     """A computation over a compilation unit's IR whose result the manager caches.
 
     name: how --timing and errors name it.
@@ -72,7 +70,7 @@ class AnalysisManager:
         # The analyses being computed, innermost last
         self._running: list[Analysis[Any]] = []
 
-    def get(self, analysis: Analysis[T]) -> T:
+    def get[T](self, analysis: Analysis[T]) -> T:
         """The result of analysis, computed now if it is not cached."""
         if analysis in self._results:
             return cast("T", self._results[analysis])

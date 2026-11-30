@@ -18,7 +18,6 @@ from slither.slithir.operations import (
     Assignment,
     Unpack,
     Operation,
-    OperationWithLValue,
 )
 from slither.utils.output import Output
 
@@ -31,7 +30,7 @@ def _reported_node(node: Node) -> Node:
 
 
 def _record_returned(
-    ir: OperationWithLValue,
+    ir: Operation,
     values_returned: list[Variable],
     nodes_origin: dict[Variable, Operation],
 ) -> None:
@@ -105,13 +104,12 @@ contract MyConc{
 
         for n in f.nodes:
             for ir in n.irs:
-                # The operations matched by _is_instance all have an lvalue
-                if self._is_instance(ir) and isinstance(ir, OperationWithLValue):
+                if self._is_instance(ir):
                     _record_returned(ir, values_returned, nodes_origin)
                 # Destructuring a returned tuple uses it: an element left out of the
                 # pattern, as in `(a, ) = f()`, is an explicit discard
-                for read in ir.read:
-                    if isinstance(read, Variable) and read in values_returned:
+                for read in ir.read_variables:
+                    if read in values_returned:
                         values_returned.remove(read)
         return [_reported_node(nodes_origin[value].node) for value in values_returned]
 

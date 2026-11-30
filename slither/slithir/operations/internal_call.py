@@ -3,11 +3,14 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.variables.constant import Constant
 
 
-class InternalCall(Call, OperationWithLValue):
+class InternalCall(Call, OperationWithLValue[Variable | None]):
+    __slots__ = ("_contract_name", "_function", "_function_name", "_nbr_arguments", "_type_call")
+
     def __init__(
         self,
         function: Function | tuple[str | Constant, str],

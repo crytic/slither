@@ -50,7 +50,6 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     NewContract,
     Operation,
-    OperationWithLValue,
     ResultKind,
     SSAResult,
 )
@@ -111,9 +110,7 @@ def _defined_lvalue(ir: SSAStep) -> object | None:
     they write is their WEAK result)"""
     if isinstance(ir, (BlockParameter, SSAResult)):
         return ir.lvalue
-    if not isinstance(ir, OperationWithLValue) or is_store(ir):
-        return None
-    return ir.lvalue
+    return None if is_store(ir) else ir.lvalue
 
 
 def _defined_version(ir: SSAStep) -> tuple[Family, int] | None:

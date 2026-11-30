@@ -7,7 +7,9 @@ from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.utils.utils import is_valid_lvalue
 
 
-class NewContract(Call, OperationWithLValue):
+class NewContract(Call, OperationWithLValue[Variable]):
+    __slots__ = ("_call_salt", "_call_value", "_contract_name")
+
     def __init__(
         self,
         contract_name: UserDefinedType,
@@ -108,5 +110,4 @@ class NewContract(Call, OperationWithLValue):
             options += f"salt:{self.call_salt} "
         args = [str(a) for a in self.arguments]
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = new {self.contract_name}({','.join(args)}) {options}"

@@ -532,7 +532,7 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         location = _contract_member(interp, frame, left, name)
     else:
         base = interp.read(frame, left)
-        function = ir.lvalue.type if ir.lvalue is not None else None
+        function = ir.lvalue.type
         if isinstance(function, Function) and isinstance(base, int):
             # this.f, c.f: an external function pointer
             location = ValueLocation(external_pointer(base, function))
@@ -735,9 +735,25 @@ HANDLERS: dict[type, Handler] = {
 }
 
 
-def execute_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+# The handler of each operation class, found through its MRO once
+_RESOLVED_HANDLERS: dict[type, Handler] = {}
+
+
+def _handler(operation_type: type) -> Handler | None:
+    handler = _RESOLVED_HANDLERS.get(operation_type)
+    if handler is not None:
+        return handler
     from slither.slithir.interpreter.calls import CALL_HANDLERS
 
+    for cls in operation_type.__mro__:
+        handler = HANDLERS.get(cls) or CALL_HANDLERS.get(cls)
+        if handler is not None:
+            _RESOLVED_HANDLERS[operation_type] = handler
+            return handler
+    return None
+
+
+def execute_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     scope = ir.node.scope
     if isinstance(scope, Scope) and scope.is_yul:
         from slither.slithir.interpreter.yul import YUL_HANDLERS
@@ -746,9 +762,7 @@ def execute_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> Non
         if yul_handler is not None:
             yul_handler(interp, frame, ir)
             return
-    for cls in type(ir).__mro__:
-        handler = HANDLERS.get(cls) or CALL_HANDLERS.get(cls)
-        if handler is not None:
-            handler(interp, frame, ir)
-            return
-    raise Unsupported(f"operation {type(ir).__name__}: {ir}")
+    handler = _handler(type(ir))
+    if handler is None:
+        raise Unsupported(f"operation {type(ir).__name__}: {ir}")
+    handler(interp, frame, ir)

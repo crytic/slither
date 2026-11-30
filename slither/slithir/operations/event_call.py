@@ -4,6 +4,8 @@ from slither.slithir.variables.constant import Constant
 
 
 class EventCall(Call):
+    __slots__ = ("_name",)
+
     def __init__(self, name: str | Constant, names: list[str] | None = None) -> None:
         super().__init__(names)
         # The IR conversion passes the event name either as a str or as a string Constant

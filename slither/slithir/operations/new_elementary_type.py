@@ -1,10 +1,13 @@
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.slithir.operations.call import Call
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue
 
 
-class NewElementaryType(Call, OperationWithLValue):
+class NewElementaryType(Call, OperationWithLValue[Variable]):
+    __slots__ = ("_type",)
+
     def __init__(self, new_type, lvalue):
         assert isinstance(new_type, ElementaryType)
         assert is_valid_lvalue(lvalue)

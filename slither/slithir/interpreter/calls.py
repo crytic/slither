@@ -325,7 +325,7 @@ def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         _vyper_raw_call_results(interp, frame, ir, success, output)
     elif isinstance(ir.lvalue, TupleVariable):
         interp.write(frame, ir.lvalue, (success, BytesValue(output)))
-    elif ir.lvalue is not None:
+    else:
         interp.write(frame, ir.lvalue, success)
 
 
@@ -341,13 +341,12 @@ def _vyper_raw_call_results(
         bound = _bytes_bound(types[1]) if isinstance(types, list) and len(types) == 2 else None
         interp.write(frame, lvalue, (success, BytesValue(output[:bound])))
         return
-    if lvalue is not None and isinstance(lvalue.type, Type) and is_bool(lvalue.type):
+    if isinstance(lvalue.type, Type) and is_bool(lvalue.type):
         interp.write(frame, lvalue, success)
         return
     if not success:
         raise Revert(output, "raw_call failed")
-    if lvalue is not None:
-        interp.write(frame, lvalue, BytesValue(output[: _bytes_bound(lvalue.type)]))
+    interp.write(frame, lvalue, BytesValue(output[: _bytes_bound(lvalue.type)]))
 
 
 def _bytes_bound(t: object) -> int | None:
@@ -367,7 +366,7 @@ def _send(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if isinstance(ir, Transfer):
         if not success:
             raise Revert(output, "transfer failed")
-    elif ir.lvalue is not None:
+    else:
         interp.write(frame, ir.lvalue, success)
 
 

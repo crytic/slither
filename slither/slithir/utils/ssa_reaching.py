@@ -18,7 +18,7 @@ only the entry and declarations without value may reach it.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
@@ -29,7 +29,6 @@ from slither.slithir.operations import (
     Length,
     Member,
     Operation,
-    OperationWithLValue,
     ResultKind,
     SSAResult,
 )
@@ -55,7 +54,7 @@ T = TypeVar("T")
 
 
 @dataclass
-class ForwardFlow(Generic[T]):
+class ForwardFlow[T]:
     """The states before and after each node of a forward analysis on the CFG"""
 
     into: dict[Node, dict[Family, frozenset[T]]] = field(default_factory=dict)
@@ -98,20 +97,16 @@ def solve_forward(
 
 
 def _family(variable: object) -> Family | None:
-    if isinstance(variable, StateIRVariable):
-        return ("state", id(variable.non_ssa_version), variable.canonical_name)
-    if isinstance(variable, LocalIRVariable):
-        return ("local", id(variable.non_ssa_version), variable.name or "")
     if isinstance(variable, StateVariable):
-        return ("state", id(variable), variable.canonical_name)
+        return ("state", id(variable.non_ssa_version), variable.canonical_name)
     if isinstance(variable, LocalVariable):
-        return ("local", id(variable), variable.name or "")
+        return ("local", id(variable.non_ssa_version), variable.name or "")
     return None
 
 
 def _written(ir: Operation) -> tuple[Family, bool] | None:
     """The variable an operation of the non-SSA IR writes, and whether through a reference"""
-    if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+    if isinstance(ir, (Index, Member, Length)):
         return None
     lvalue = ir.lvalue
     if is_store(ir):
@@ -174,7 +169,7 @@ class _ReachingDefinitions:
         if declared in self._function.parameters:
             # A Yul function declares its parameters: they keep the arguments
             return None
-        if any(isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs):
+        if any(ir.lvalue is declared for ir in node.irs):
             return None
         return _family(declared)
 
@@ -222,7 +217,7 @@ class _ReachingDefinitions:
         params: list[BlockParameter] = []
         for node in self._nodes:
             for owner, _, definition in self._defs[node]:
-                lvalue = getattr(owner, "lvalue", None)
+                lvalue = None if owner is None else owner.lvalue
                 if lvalue is not None:
                     self._stands_for[id(lvalue)] = frozenset({definition})
             for step in ssa_sequence(node):

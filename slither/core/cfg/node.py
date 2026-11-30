@@ -15,7 +15,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.expression import Expression
-from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -30,7 +30,6 @@ from slither.slithir.operations import (
     LibraryCall,
     LowLevelCall,
     Member,
-    OperationWithLValue,
     SolidityCall,
     Return,
     Operation,
@@ -165,6 +164,58 @@ class Node(SourceMapping):
     Node class
 
     """
+
+    __slots__ = (
+        "_all_slithir_operations",
+        "_asm_source_code",
+        "_can_reenter",
+        "_can_send_eth",
+        "_dom_successors",
+        "_dominance_frontier",
+        "_expression",
+        "_expression_calls",
+        "_expression_control_flow",
+        "_expression_vars_read",
+        "_expression_vars_written",
+        "_external_calls_as_expressions",
+        "_fathers",
+        "_function",
+        "_high_level_calls",
+        "_immediate_dominator",
+        "_internal_calls",
+        "_internal_calls_as_expressions",
+        "_irs",
+        "_irs_ssa",
+        "_is_reachable",
+        "_library_calls",
+        "_local_vars_read",
+        "_local_vars_written",
+        "_low_level_calls",
+        "_node_id",
+        "_node_type",
+        "_slithir_vars",
+        "_solidity_calls",
+        "_solidity_vars_read",
+        "_sons",
+        "_ssa_block_params",
+        "_ssa_entry_args",
+        "_ssa_jump_args",
+        "_ssa_local_vars_read",
+        "_ssa_local_vars_written",
+        "_ssa_state_vars_read",
+        "_ssa_state_vars_written",
+        "_ssa_vars_read",
+        "_ssa_vars_written",
+        "_state_vars_read",
+        "_state_vars_written",
+        "_try_catch_clause",
+        "_variable_declaration",
+        "_vars_read",
+        "_vars_written",
+        "file_scope",
+        "is_yul",
+        "scope",
+    )
 
     def __init__(
         self,
@@ -986,10 +1037,9 @@ class Node(SourceMapping):
                 if isinstance(v, (ReferenceVariable, TemporaryVariable, TupleVariable))
             }
 
-            if isinstance(ir, OperationWithLValue):
-                var = ir.lvalue
-                if isinstance(var, (ReferenceVariable, TemporaryVariable, TupleVariable)):
-                    self._slithir_vars.add(var)
+            var = ir.lvalue
+            if isinstance(var, (ReferenceVariable, TemporaryVariable, TupleVariable)):
+                self._slithir_vars.add(var)
 
             # Only variables are stored in _vars_read: ir.read can also contain a Contract
             # (library call destination, or member access on a contract name)
@@ -1012,14 +1062,13 @@ class Node(SourceMapping):
                     if self._is_non_slithir_var(origin):
                         self._vars_read.append(origin)
 
-            if isinstance(ir, OperationWithLValue):
-                if isinstance(ir, (Index, Member, Length)):
-                    continue  # Don't consider Member and Index operations -> ReferenceVariable
-                var = ir.lvalue
-                if isinstance(var, ReferenceVariable):
-                    var = var.points_to_origin
-                if var and self._is_non_slithir_var(var):
-                    self._vars_written.append(var)
+            if isinstance(ir, (Index, Member, Length)):
+                continue  # Don't consider Member and Index operations -> ReferenceVariable
+            var = ir.lvalue
+            if isinstance(var, ReferenceVariable):
+                var = var.points_to_origin
+            if var and self._is_non_slithir_var(var):
+                self._vars_written.append(var)
 
             if isinstance(ir, InternalCall):
                 self._internal_calls.append(ir)
@@ -1064,7 +1113,7 @@ class Node(SourceMapping):
         dest_type = (
             destination.type if isinstance(destination, (Variable, SolidityVariable)) else None
         )
-        if isinstance(dest_type, UserDefinedType) and isinstance(dest_type.type, Contract):
+        if isinstance(dest_type, ContractType):
             return dest_type.type
         raise self._unresolved_call(ir, f"the destination has the type {dest_type}, not a contract")
 
@@ -1141,28 +1190,27 @@ class Node(SourceMapping):
 
         """
 
-        if isinstance(ir, OperationWithLValue):
-            if isinstance(ir, (Index, Member, Length)):
-                return  # Don't consider Member and Index operations -> ReferenceVariable
+        if isinstance(ir, (Index, Member, Length)):
+            return  # Don't consider Member and Index operations -> ReferenceVariable
 
-            var = ir.lvalue
-            # "p.a = x" and "delete p.a" write through the storage pointer p, while
-            # "p = s" (or "S storage p = s") only re-points it and writes no storage
-            writes_through_pointer = isinstance(var, ReferenceVariable) or isinstance(ir, Delete)
+        var = ir.lvalue
+        # "p.a = x" and "delete p.a" write through the storage pointer p, while
+        # "p = s" (or "S storage p = s") only re-points it and writes no storage
+        writes_through_pointer = isinstance(var, ReferenceVariable) or isinstance(ir, Delete)
 
-            if isinstance(var, ReferenceVariable):
-                var = var.points_to_origin
+        if isinstance(var, ReferenceVariable):
+            var = var.points_to_origin
 
-            candidates = [var]
+        candidates = [var]
 
-            # If we write through a storage pointer, add everything it points to as target
-            if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
-                candidates += var.refers_to
+        # If we write through a storage pointer, add everything it points to as target
+        if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
+            candidates += var.refers_to
 
-            # Only store non-slithIR variables
-            self._ssa_vars_written += [
-                var for var in candidates if isinstance(var, (StateIRVariable, LocalIRVariable))
-            ]
+        # Only store non-slithIR variables
+        self._ssa_vars_written += [
+            var for var in candidates if isinstance(var, (StateIRVariable, LocalIRVariable))
+        ]
 
     def update_read_write_using_ssa(self) -> None:
         for ir in self.irs_ssa:

@@ -4,7 +4,7 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.variables.local_variable import LocalIRVariable
 
 
-class Catch(OperationWithLValue):
+class Catch(OperationWithLValue[LocalVariable | None]):
     """
     Entry of a catch clause: the try call reverted and the revert data matched the clause.
     lvalue receives the decoded revert data when the clause names a parameter:
@@ -12,6 +12,8 @@ class Catch(OperationWithLValue):
     - Panic: the code of Panic(uint256)
     - any: the raw revert data (bytes), or nothing for `catch { }`
     """
+
+    __slots__ = ("_kind",)
 
     def __init__(
         self, lvalue: LocalVariable | LocalIRVariable | None, kind: TryCatchClauseKind

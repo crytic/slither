@@ -6,8 +6,7 @@ and their functions/modifiers/public variables.
 The output is a dot file named filename.dot
 """
 
-from slither.core.declarations.contract import Contract
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import ContractType
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.output import Output
 from slither.utils.inheritance_analysis import (
@@ -59,7 +58,7 @@ class PrinterInheritanceGraph(AbstractPrinter):
         pattern_shadow = '<TR><TD align="left"><font color="red">    %s</font></TD></TR>'
         pattern_contract_shadow = '<TR><TD align="left"><font color="red">    %s</font><font color="blue" POINT-SIZE="10"> (%s)</font></TD></TR>'
 
-        if isinstance(var.type, UserDefinedType) and isinstance(var.type.type, Contract):
+        if isinstance(var.type, ContractType):
             if var in self.overshadowing_state_variables:
                 return pattern_contract_shadow % (var_name, var.type.type.name)
             return pattern_contract % (var_name, var.type.type.name)

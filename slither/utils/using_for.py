@@ -1,13 +1,13 @@
-from typing import TYPE_CHECKING, TypeAlias, Union
+from typing import TYPE_CHECKING
 from slither.core.solidity_types import Type, UserDefinedType
 
 if TYPE_CHECKING:
     from slither.core.declarations import Function
 
-USING_FOR_KEY: TypeAlias = str | Type  # "*" is wildcard
+type USING_FOR_KEY = str | Type  # "*" is wildcard
 # UserDefinedType.type is a library
-USING_FOR_ITEM: TypeAlias = list[Union[UserDefinedType, "Function"]]
-USING_FOR: TypeAlias = dict[USING_FOR_KEY, USING_FOR_ITEM]
+type USING_FOR_ITEM = list[UserDefinedType | Function]
+type USING_FOR = dict[USING_FOR_KEY, USING_FOR_ITEM]
 
 
 def merge_using_for(uf1: USING_FOR, uf2: USING_FOR) -> USING_FOR:

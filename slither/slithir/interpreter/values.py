@@ -8,7 +8,7 @@ objects shared by reference, as memory pointers are in the EVM.  Storage referen
 
 from collections.abc import MutableMapping, MutableSequence
 from dataclasses import dataclass
-from typing import TypeAlias, final
+from typing import final
 
 from slither.core.declarations.function import Function
 from slither.core.solidity_types.array_type import ArrayType
@@ -99,7 +99,7 @@ class FunctionValue:
         return self.address is not None
 
 
-Value: TypeAlias = (
+type Value = (
     int
     | bool
     | bytes

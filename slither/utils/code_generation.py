@@ -10,6 +10,9 @@ from slither.utils.type import (
 )
 from slither.core.solidity_types import (
     Type,
+    ContractType,
+    EnumType,
+    StructureType,
     UserDefinedType,
     MappingType,
     ArrayType,
@@ -79,7 +82,7 @@ def generate_interface_variable_signature(
 ) -> str | None:
     if var.visibility in ["private", "internal"]:
         return None
-    if isinstance(var.type, UserDefinedType) and isinstance(var.type.type, Structure):
+    if isinstance(var.type, StructureType):
         for elem in var.type.type.elems_ordered:
             if isinstance(elem.type, MappingType):
                 return ""
@@ -129,7 +132,7 @@ def _parameter_structure(parameter_type: object) -> Structure | None:
         parameter_type = parameter_type.type
     while isinstance(parameter_type, MappingType):
         parameter_type = parameter_type.type_to
-    if isinstance(parameter_type, UserDefinedType) and isinstance(parameter_type.type, Structure):
+    if isinstance(parameter_type, StructureType):
         return parameter_type.type
     return None
 
@@ -237,7 +240,7 @@ def generate_interface_function_signature(
     payable = " payable" if func.payable else ""
     # Make sure the function doesn't return a struct with nested mappings
     for ret in func.returns:
-        if isinstance(ret.type, UserDefinedType) and isinstance(ret.type.type, Structure):
+        if isinstance(ret.type, StructureType):
             for elem in ret.type.type.elems_ordered:
                 if isinstance(elem.type, MappingType):
                     return ""
@@ -303,7 +306,7 @@ def _handle_dynamic_struct_elem(elem_type: Type) -> str:
     if isinstance(elem_type, MappingType):
         type_to = elem_type.type_to
         type_from = elem_type.type_from
-        if isinstance(type_from, UserDefinedType) and isinstance(type_from.type, Contract):
+        if isinstance(type_from, ContractType):
             type_from = ElementaryType("address")
         if isinstance(type_to, MappingType):
             return f"mapping({type_from} => {_handle_dynamic_struct_elem(type_to)})"
@@ -324,7 +327,7 @@ def generate_custom_error_interface(
         .replace(")", "")
         if unroll_structs
         else str(arg.type.type)
-        if isinstance(arg.type, UserDefinedType) and isinstance(arg.type.type, (Structure, Enum))
+        if isinstance(arg.type, (StructureType, EnumType))
         else str(arg.type)
         for arg in error.parameters
     ]

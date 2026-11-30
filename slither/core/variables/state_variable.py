@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
 
 class StateVariable(ContractLevel, Variable):
+    __slots__ = ("_contract", "_location", "_node_initialization")
+
     def __init__(self) -> None:
         super().__init__()
         self._node_initialization: Node | None = None
@@ -24,6 +26,10 @@ class StateVariable(ContractLevel, Variable):
 
     def set_location(self, loc: str) -> None:
         self._location = loc
+
+    @property
+    def non_ssa_version(self) -> "StateVariable":
+        return self
 
     @property
     def location(self) -> str | None:

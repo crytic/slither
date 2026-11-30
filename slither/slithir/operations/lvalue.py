@@ -3,22 +3,23 @@ from slither.core.variables import Variable
 from slither.slithir.operations.operation import Operation
 
 
-class OperationWithLValue(Operation):
+class OperationWithLValue[L: Variable | None](Operation):
     """
-    Operation with a lvalue
+    Operation with a lvalue, of type L: each operation states what it writes (a Member always
+    writes a ReferenceVariable, a call may write nothing)
     """
 
-    def __init__(self) -> None:
-        super().__init__()
+    # _lvalue is a slot of Operation (see there)
+    __slots__ = ()
 
-        self._lvalue: Variable | None = None
+    _lvalue: L
 
     @property
-    def lvalue(self) -> Variable | None:
+    def lvalue(self) -> L:
         return self._lvalue
 
     @lvalue.setter
-    def lvalue(self, lvalue: Variable | None) -> None:
+    def lvalue(self, lvalue: L) -> None:
         self._lvalue = lvalue
 
     @property

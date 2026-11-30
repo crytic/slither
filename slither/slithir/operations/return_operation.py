@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any
 
 from slither.core.declarations import Function
 from slither.slithir.operations.operation import Operation
@@ -11,6 +11,8 @@ class Return(Operation):
     Return
     Only present as last operation in RETURN node
     """
+
+    __slots__ = ("_values",)
 
     def __init__(
         self,
@@ -39,10 +41,7 @@ class Return(Operation):
             # Prior Solidity 0.5
             # return (0,)
             # was valid for returns(uint)
-            # ty narrows to intersections like StateVariable & list[Unknown]; the
-            # non-list members of the union are not lists
-            values_list = cast("list[RVALUE | None]", values)
-            self._values = [v for v in values_list if v is not None]
+            self._values = [v for v in values if v is not None]
             self._valid_value(self._values)
         super().__init__()
 

@@ -6,7 +6,9 @@ from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, RVALUE
 from slither.slithir.variables.reference import ReferenceVariable
 
 
-class Index(OperationWithLValue):
+class Index(OperationWithLValue[ReferenceVariable]):
+    __slots__ = ("_variable_left", "_variable_right")
+
     def __init__(
         self,
         result: ReferenceVariable,
@@ -43,5 +45,4 @@ class Index(OperationWithLValue):
 
     def __str__(self) -> str:
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) -> {self.variable_left}[{self.variable_right}]"

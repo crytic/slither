@@ -25,10 +25,10 @@ from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue, 
 from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
-from slither.core.declarations import Contract, SolidityVariable
+from slither.core.declarations import SolidityVariable
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
-from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
@@ -41,7 +41,6 @@ from slither.slithir.operations import (
     Length,
     LibraryCall,
     NewContract,
-    OperationWithLValue,
     ResultKind,
     SSAResult,
     SolidityCall,
@@ -153,7 +152,7 @@ class FunctionValues:
             lvalue
             for node in function.nodes
             for step in ssa_sequence(node)
-            if isinstance(lvalue := getattr(step, "lvalue", None), Variable)
+            if (lvalue := step.lvalue) is not None
         )
 
     @property
@@ -238,7 +237,7 @@ class FunctionValues:
             if refined is None:
                 return None
             values = refined
-        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+        if ir.lvalue is None:
             return values
         result = self._evaluate(node, ir, values)
         if result is None:
@@ -259,7 +258,7 @@ class FunctionValues:
         return self._other(ir)
 
     def _other(self, ir: Operation) -> AbstractValue:
-        if isinstance(ir, Unary) and ir.type is UnaryType.BANG and ir.lvalue is not None:
+        if isinstance(ir, Unary) and ir.type is UnaryType.BANG:
             self.predicates[ir.lvalue] = Logic("!", (ir.rvalue,))
             return BOOL
         return NONZERO if isinstance(ir, NewContract) else TOP
@@ -309,14 +308,12 @@ class FunctionValues:
         lvalue = ir.lvalue
         op = ir.type
         if op in COMPARISONS:
-            if lvalue is not None:
-                self.predicates[lvalue] = Compare(op, ir.variable_left, ir.variable_right)
+            self.predicates[lvalue] = Compare(op, ir.variable_left, ir.variable_right)
             return _compare(
                 op, self.value(ir.variable_left, values), self.value(ir.variable_right, values)
             )
         if op in (BinaryType.ANDAND, BinaryType.OROR):
-            if lvalue is not None:
-                self.predicates[lvalue] = Logic(op.value, (ir.variable_left, ir.variable_right))
+            self.predicates[lvalue] = Logic(op.value, (ir.variable_left, ir.variable_right))
             return BOOL
         left = self.value(ir.variable_left, values)
         right = self.value(ir.variable_right, values)
@@ -519,7 +516,7 @@ def _sub(a: int | None, b: int | None) -> int | None:
 def _fit(ir: Binary, value: AbstractValue) -> AbstractValue | None:
     """Keep a result within its type: checked arithmetic reverts (None if it always does),
     unchecked wraps."""
-    bounds = type_bounds(ir.lvalue.type if ir.lvalue is not None else None)
+    bounds = type_bounds(ir.lvalue.type)
     if bounds is None:
         return TOP
     low, high = bounds
@@ -597,7 +594,7 @@ def _preserves_value(ir: TypeConversion) -> bool:
 
 def _value_type_name(type_: object) -> str:
     """The name of a type, with a contract type and `address payable` as `address`."""
-    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract):
+    if isinstance(type_, ContractType):
         return "address"
     name = str(type_)
     return "address" if name == "address payable" else name
@@ -633,7 +630,7 @@ def _alias_classes(function: Function) -> dict[Variable, tuple[Variable, ...]]:
 def _copies(function: Function) -> Iterable[tuple[Variable, Variable]]:
     for node in function.nodes:
         for ir in node.irs_ssa:
-            lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+            lvalue = ir.lvalue
             if lvalue is None:
                 continue
             if isinstance(ir, Assignment) and _is_plain(ir.rvalue) and _is_copy(ir):
@@ -660,9 +657,9 @@ def _code_owners(function: Function) -> dict[Variable, object]:
             if isinstance(ir, SolidityCall) and ir.function.name == "code(address)":
                 if ir.lvalue is not None and ir.arguments:
                     code_of[ir.lvalue] = ir.arguments[0]
-            elif isinstance(ir, Length) and ir.value in code_of and ir.lvalue is not None:
+            elif isinstance(ir, Length) and ir.value in code_of:
                 owners[ir.lvalue] = code_of[ir.value]
-            elif isinstance(ir, CodeSize) and ir.lvalue is not None:
+            elif isinstance(ir, CodeSize):
                 owners[ir.lvalue] = ir.value
     return owners
 

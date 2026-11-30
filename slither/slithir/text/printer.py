@@ -43,6 +43,7 @@ from slither.core.solidity_types import (
     MappingType,
     TypeAlias,
     TypeInformation,
+    ContractType,
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -77,7 +78,6 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
-    OperationWithLValue,
     Placeholder,
     SSAResult,
     Return,
@@ -343,7 +343,7 @@ FOREIGN_SEPARATOR = "::"
 
 
 def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
-    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    base = variable.non_ssa_version
     names = _LOCAL_NAMES.get()
     text = None if names is None else names.get(base)
     if text is not None and variable.name != base.name:
@@ -680,7 +680,7 @@ def format_operation(op: Operation) -> str:
         raise IRTextPrintError(f"Unsupported operation {type(op).__name__}: {op}")
     text, attributes = formatter(op)
     text = DIALECT + text
-    lvalue = op.lvalue if isinstance(op, OperationWithLValue) else None
+    lvalue = op.lvalue
     results = op.ssa_results
     names = [format_operand(r.lvalue) for r in results]
     if lvalue is not None:
@@ -1058,7 +1058,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
-            _locals_in(list(vars(op).values()), found)
+            _locals_in([value for _, value in op.attributes()], found)
         if ssa:
             _locals_in(node.ssa_entry_args or [], found)
     listed = function.variables + function.parameters + function.returns
@@ -1232,7 +1232,7 @@ def _pragma(pragma: Pragma) -> str:
 
 def _using_target(target: object) -> str:
     """A library (contract @L) or a function (func @f(T)) attached by a using for directive"""
-    if isinstance(target, UserDefinedType) and isinstance(target.type, Contract):
+    if isinstance(target, ContractType):
         return f"contract @{contract_text_name(target.type)}"
     if isinstance(target, Function):
         return "func " + function_ref(target)

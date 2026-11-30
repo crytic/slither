@@ -41,7 +41,6 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.operation import Operation
-from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.utils.output import Output
 from slither.utils.type import is_underlying_type_address
 
@@ -157,7 +156,7 @@ contract Crowdsale{
         for func in functions:
             for node in func.nodes:
                 for ir in node.irs_ssa:
-                    if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+                    if ir.lvalue is None:
                         continue
                     if _reads_balance(ir) or (
                         isinstance(ir, Assignment) and ir.rvalue in self.sources_taint
