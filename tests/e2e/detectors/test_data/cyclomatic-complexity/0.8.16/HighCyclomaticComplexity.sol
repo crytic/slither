@@ -27,6 +27,6 @@ contract HighCyclomaticComplexity
                                         if (bool9)
                                             if (bool10)
                                                 if (bool11)
-                                                    revert();
+                                                    require(bool1);
     }
 }

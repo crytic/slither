@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 from collections import Counter
@@ -9,6 +10,8 @@ from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
 from slither.printers.call.call_graph import PrinterCallGraph
+from slither.printers.functions.cfg import CFG
+from slither.printers.guidance.echidna import Echidna
 from slither.printers.inheritance.inheritance import PrinterInheritance
 from slither.printers.inheritance.inheritance_graph import PrinterInheritanceGraph
 from slither.printers.inheritance.c3_linearization import PrinterC3Linearization
@@ -239,3 +242,33 @@ def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
         '^bb0(%val#0: uint256) entry_point {entry_args = [[%"A.f(uint256)::x"#0]]}:' in description
     )
     assert "slithir.mul %val#0, %val#0" in description
+
+
+def test_cfg_printer_free_functions(solc_binary_path, tmp_path, monkeypatch) -> None:
+    """crytic/slither#1199: the cfg printer wrote no dot file for free functions"""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_slithir_ssa", "free_function.sol").as_posix(),
+        solc=solc_path,
+    )
+    monkeypatch.chdir(tmp_path)
+    slither.register_printer(CFG)
+    output = slither._printers[0].output("")
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["A-f(uint256).dot", "square(uint256).dot"]
+    assert "val * val" in Path(tmp_path, "square(uint256).dot").read_text()
+    assert "Export square(uint256).dot" in output.data["description"]
+
+
+def test_echidna_printer_receive_fallback(solc_binary_path) -> None:
+    """crytic/slither#1331: receive and fallback were both named "()" """
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "receive_fallback.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    payable = json.loads(output.data["description"])["payable"]
+    assert sorted(payable["ReceiveFallback"]) == ["deposit()", "fallback()", "receive()"]

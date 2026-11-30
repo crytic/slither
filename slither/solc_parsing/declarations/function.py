@@ -45,6 +45,18 @@ def link_underlying_nodes(node1: NodeSolc | YulNode, node2: NodeSolc | YulNode) 
     link_nodes(node1.underlying_node, node2.underlying_node)
 
 
+def _link_loop_jumps(jumps: list[NodeSolc], end_loop: NodeSolc, continue_target: NodeSolc) -> None:
+    """Make the end of the loop the only successor of each break, and `continue_target` the one
+    of each continue: the statements after a jump were linked to it as if it fell through"""
+    for jump in jumps:
+        underlying = jump.underlying_node
+        for son in underlying.sons:
+            son.remove_father(underlying)
+        underlying.set_sons([])
+        target = end_loop if underlying.type is NodeType.BREAK else continue_target
+        link_underlying_nodes(jump, target)
+
+
 def _reference_to(declaration: n.VariableDeclaration) -> n.Identifier:
     """An identifier referring to declaration, for expressions synthesized by the parser"""
     return n.Identifier(
@@ -65,6 +77,35 @@ _JUMP_NODE_TYPES: dict[type[n.Statement], NodeType] = {
     n.Break: NodeType.BREAK,
     n.Throw: NodeType.THROW,
 }
+
+
+def _is_builtin_call(expression: n.Expression, name: str) -> bool:
+    """A call of the builtin `name`: a declaration of that name would have a positive id"""
+    if not isinstance(expression, n.FunctionCall):
+        return False
+    callee = expression.expression
+    return (
+        isinstance(callee, n.Identifier)
+        and callee.name == name
+        and (callee.referenced_declaration is None or callee.referenced_declaration < 0)
+    )
+
+
+def _always_reverts(statement: n.Statement) -> bool:
+    """`revert E()`, `revert(...)`, `require(false, ...)` and `assert(false)`: the statements
+    after it are unreachable"""
+    if isinstance(statement, n.RevertStatement):
+        return True
+    if not isinstance(statement, n.ExpressionStatement):
+        return False
+    expression = statement.expression
+    if _is_builtin_call(expression, "revert"):
+        return True
+    if not (_is_builtin_call(expression, "require") or _is_builtin_call(expression, "assert")):
+        return False
+    assert isinstance(expression, n.FunctionCall)
+    condition = expression.arguments[0] if expression.arguments else None
+    return isinstance(condition, n.Literal) and condition.value == "false"
 
 
 def _expression_statement(statement: n.Statement) -> tuple[NodeType, n.Expression | None]:
@@ -118,8 +159,10 @@ class FunctionSolc(CallerContextExpression):
         self._analyze_declared_attributes()
 
         self._node_to_nodesolc: dict[Node, NodeSolc] = {}
-        # Where a continue jumps, for each loop header that _find_if_loop returns
-        self._continue_targets: dict[Node, Node] = {}
+        # The break and continue nodes of each loop being parsed, innermost last
+        self._loop_jumps: list[list[NodeSolc]] = []
+        # The nodes of statements that always revert: no statement runs after them
+        self._reverting_nodes: set[Node] = set()
         self._node_to_yulobject: dict[Node, YulBlock] = {}
 
         self._local_variables_parser: list[LocalVariableSolc | LocalVariableInitFromTupleSolc] = []
@@ -406,7 +449,9 @@ class FunctionSolc(CallerContextExpression):
         condition = while_statement.condition
         node_condition = self._new_node(NodeType.IFLOOP, condition.src, scope)
         node_condition.add_unparsed_expression(condition)
+        self._loop_jumps.append([])
         statement = self._parse_statement(while_statement.body, node_condition, body_scope)
+        jumps = self._loop_jumps.pop()
 
         node_endWhile = self._new_node(NodeType.ENDLOOP, while_statement.src, scope)
 
@@ -415,6 +460,7 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(statement, node_condition)
         link_underlying_nodes(node_condition, node_endWhile)
 
+        _link_loop_jumps(jumps, node_endWhile, node_condition)
         return node_endWhile
 
     def _parse_for(
@@ -452,15 +498,16 @@ class FunctionSolc(CallerContextExpression):
 
         body_scope = Scope(scope.is_checked, False, last_scope)
         last_scope = body_scope
+        self._loop_jumps.append([])
         node_body = self._parse_statement(statement.body, node_beforeBody, body_scope)
+        jumps = self._loop_jumps.pop()
 
+        # A continue runs the loop expression, then the condition
+        continue_target = node_beforeBody
         if post is not None:
             node_loopexpression = self._parse_statement(post, node_body, last_scope)
             link_underlying_nodes(node_loopexpression, node_beforeBody)
-            # A continue runs the loop expression, then the condition
-            self._continue_targets[node_beforeBody.underlying_node] = (
-                node_loopexpression.underlying_node
-            )
+            continue_target = node_loopexpression
         else:
             link_underlying_nodes(node_body, node_beforeBody)
 
@@ -471,6 +518,7 @@ class FunctionSolc(CallerContextExpression):
                 node_startLoop, node_endLoop
             )  # this is an infinite loop but we can't break our cfg
 
+        _link_loop_jumps(jumps, node_endLoop, continue_target)
         return node_endLoop
 
     def _parse_dowhile(
@@ -482,14 +530,14 @@ class FunctionSolc(CallerContextExpression):
         condition = do_while_statement.condition
         node_condition = self._new_node(NodeType.IFLOOP, condition.src, condition_scope)
         node_condition.add_unparsed_expression(condition)
+        self._loop_jumps.append([])
         statement = self._parse_statement(do_while_statement.body, node_condition, condition_scope)
+        jumps = self._loop_jumps.pop()
 
         body_scope = Scope(scope.is_checked, False, condition_scope)
         node_endDoWhile = self._new_node(NodeType.ENDLOOP, do_while_statement.src, body_scope)
 
         link_underlying_nodes(node, node_startDoWhile)
-        # The body is entered from the start: a continue found from there goes to the condition
-        self._continue_targets[node_startDoWhile.underlying_node] = node_condition.underlying_node
         # empty block, loop from the start to the condition
         if not node_condition.underlying_node.sons:
             link_underlying_nodes(node_startDoWhile, node_condition)
@@ -500,6 +548,7 @@ class FunctionSolc(CallerContextExpression):
             )
         link_underlying_nodes(statement, node_condition)
         link_underlying_nodes(node_condition, node_endDoWhile)
+        _link_loop_jumps(jumps, node_endDoWhile, node_condition)
         return node_endDoWhile
 
     def _parse_try_catch(
@@ -703,7 +752,8 @@ class FunctionSolc(CallerContextExpression):
     ) -> NodeSolc:
         """
         Statements that become a single node.
-        The successors of Continue / Break / Return / Throw are fixed later
+        The successors of Continue / Break are fixed at the end of their loop, the ones of
+        Return / Throw / reverts in _remove_incorrect_edges
         """
         node_type = _JUMP_NODE_TYPES.get(type(statement))
         expression: n.Expression | None = None
@@ -713,6 +763,12 @@ class FunctionSolc(CallerContextExpression):
         if expression is not None:
             new_node.add_unparsed_expression(expression)
         link_underlying_nodes(node, new_node)
+        if node_type in (NodeType.BREAK, NodeType.CONTINUE):
+            if not self._loop_jumps:
+                raise ParsingError(f"{node_type} outside of a loop in {self._function}")
+            self._loop_jumps[-1].append(new_node)
+        if _always_reverts(statement):
+            self._reverting_nodes.add(new_node.underlying_node)
         return new_node
 
     def _parse_statement(
@@ -793,95 +849,6 @@ class FunctionSolc(CallerContextExpression):
             self._parse_block(cfg, node, self.underlying_function)
             self._remove_incorrect_edges()
             self._remove_alone_endif()
-
-    # endregion
-    ###################################################################################
-    ###################################################################################
-    # region Loops
-    ###################################################################################
-    ###################################################################################
-
-    def _find_end_loop(self, node: Node, visited: list[Node], counter: int) -> Node | None:
-        # counter allows to explore nested loop
-        if node in visited:
-            return None
-
-        if node.type == NodeType.ENDLOOP:
-            if counter == 0:
-                return node
-            counter -= 1
-
-        # nested loop
-        if node.type == NodeType.STARTLOOP:
-            counter += 1
-
-        visited = visited + [node]
-        for son in node.sons:
-            ret = self._find_end_loop(son, visited, counter)
-            if ret:
-                return ret
-
-        return None
-
-    def _find_if_loop(self, node: Node, visited: list[Node], skip_if_loop: int) -> Node | None:
-        if node in visited:
-            return None
-
-        # If skip_if_loop is not 0 it means we are in a nested situation
-        # and we have to skip the closer n loop headers.
-        # The loop header maps to the target of a continue: the loop expression of a for loop
-        if node.type == NodeType.IFLOOP:
-            if skip_if_loop == 0:
-                return self._continue_targets.get(node, node)
-
-        # skip_if_loop works as explained above.
-        # This handle when a for loop doesn't have a condition
-        # e.g. for (;;) {}
-        # and decrement skip_if_loop since we are out of the nested loop
-        if node.type == NodeType.STARTLOOP:
-            if skip_if_loop == 0:
-                return self._continue_targets.get(node, node)
-            skip_if_loop -= 1
-
-        # If we find an ENDLOOP means we are in a nested loop
-        # we increment skip_if_loop counter
-        if node.type == NodeType.ENDLOOP:
-            skip_if_loop += 1
-
-        visited = visited + [node]
-        for father in node.fathers:
-            ret = self._find_if_loop(father, visited, skip_if_loop)
-            if ret:
-                return ret
-
-        return None
-
-    def _fix_break_node(self, node: Node) -> None:
-        end_node = self._find_end_loop(node, [], 0)
-
-        if not end_node:
-            # If there is not end condition on the loop
-            # The exploration will reach a STARTLOOP before reaching the endloop
-            # We start with -1 as counter to catch this corner case
-            end_node = self._find_end_loop(node, [], -1)
-            if not end_node:
-                raise ParsingError(f"Break in no-loop context {node.function}")
-
-        for son in node.sons:
-            son.remove_father(node)
-        node.set_sons([end_node])
-        end_node.add_father(node)
-
-    def _fix_continue_node(self, node: Node) -> None:
-        if_loop_node = self._find_if_loop(node, [], 0)
-
-        if not if_loop_node:
-            raise ParsingError(f"Continue in no-loop context {node.node_id}")
-
-        for son in node.sons:
-            son.remove_father(node)
-        node.set_sons([if_loop_node])
-        if_loop_node.add_father(node)
 
     # endregion
     ###################################################################################
@@ -996,7 +963,7 @@ class FunctionSolc(CallerContextExpression):
 
         return_node = self._new_node(NodeType.RETURN, return_params.src, self.underlying_function)
         for node, node_solc in self._node_to_nodesolc.items():
-            if len(node.sons) == 0 and node.type not in [NodeType.RETURN, NodeType.THROW]:
+            if len(node.sons) == 0 and not self._ends_path(node):
                 link_underlying_nodes(node_solc, return_node)
 
         for _, yul_block in self._node_to_yulobject.items():
@@ -1036,20 +1003,17 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _remove_incorrect_edges(self):
+    def _ends_path(self, node: Node) -> bool:
+        return node.type in (NodeType.RETURN, NodeType.THROW) or node in self._reverting_nodes
+
+    def _remove_incorrect_edges(self) -> None:
         for node in self._node_to_nodesolc:
-            if node.type in [NodeType.RETURN, NodeType.THROW]:
+            if self._ends_path(node):
                 for son in node.sons:
                     son.remove_father(node)
                 node.set_sons([])
-            if node.type in [NodeType.BREAK]:
-                self._fix_break_node(node)
-            if node.type in [NodeType.CONTINUE]:
-                self._fix_continue_node(node)
 
-        # this step needs to happen after all of the break statements are fixed
-        # really, we should be passing some sort of context down so the break statement doesn't
-        # need to be fixed out-of-band in the first place
+        # A for loop without condition only exits through a break, linked at the end of the loop
         for node in self._node_to_nodesolc:
             if node.type in [NodeType.STARTLOOP]:
                 # can we prune? only if after pruning, we have at least one son that isn't itself

@@ -35,10 +35,9 @@ from slither.visitors.expression.constants_folding import ConstantFolding, NotCo
 
 
 def _get_name(f: Function | Variable) -> str:
-    # Return the name of the function or variable
-    if isinstance(f, Function):
-        if f.is_fallback or f.is_receive:
-            return "()"
+    """The signature of a function or of the getter of a variable; receive() or fallback()"""
+    if isinstance(f, Function) and (f.is_fallback or f.is_receive):
+        return f"{f.name}()"
     return f.solidity_signature
 
 

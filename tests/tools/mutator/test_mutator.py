@@ -13,6 +13,7 @@ from slither.tools.mutator.__main__ import _get_mutators, main, parse_target_sel
 from slither.tools.mutator.utils.testing_generated_mutant import run_test_cmd
 from slither.tools.mutator.utils.file_handling import get_sol_file_list, backup_source_file
 from slither.utils.function import get_function_id
+from slither.tools.mutator.mutators.ROR import ROR
 from slither.tools.mutator.mutators.RR import RR
 
 
@@ -283,3 +284,51 @@ def test_should_mutate_function_includes_modifier(solc_binary_path):
         for mod in contract.modifiers:
             if mod.name == "onlyOwner":
                 assert mutator.should_mutate_function(mod) is True
+
+
+ZERO_COMPARISONS = """
+pragma solidity ^0.8.0;
+contract Zero {
+    function unsignedRight(uint256 amount) external pure returns (bool) { return amount == 0; }
+    function unsignedLeft(uint256 amount) external pure returns (bool) { return 0 != amount; }
+    function signed(int256 v) external pure returns (bool) { return v == 0; }
+}
+"""
+
+
+def test_ror_skips_equivalent_unsigned_mutants(slither_from_solidity_source, tmp_path):
+    """crytic/slither#2674: `amount == 0 ==> amount <= 0` is the same comparison on a uint"""
+    with slither_from_solidity_source(ZERO_COMPARISONS) as sl:
+        contract = sl.get_contract_from_name("Zero")[0]
+        mutator = ROR(
+            sl.compilation_units[0],
+            timeout=30,
+            testing_command="true",
+            testing_directory=None,
+            contract_instance=contract,
+            solc_remappings=None,
+            verbose=False,
+            output_folder=tmp_path,
+            dont_mutate_line=[],
+        )
+        patches = [p for ps in mutator._mutate()["patches"].values() for p in ps]
+
+    mutants = {
+        p["old_string"]: sorted(
+            q["new_string"] for q in patches if q["old_string"] == p["old_string"]
+        )
+        for p in patches
+    }
+    assert mutants["return amount == 0"] == [
+        "return amount != 0",
+        "return amount < 0",
+        "return amount > 0",
+        "return amount >= 0",
+    ]
+    assert mutants["return 0 != amount"] == [
+        "return 0 <= amount",
+        "return 0 == amount",
+        "return 0 > amount",
+        "return 0 >= amount",
+    ]
+    assert len(mutants["return v == 0"]) == 5

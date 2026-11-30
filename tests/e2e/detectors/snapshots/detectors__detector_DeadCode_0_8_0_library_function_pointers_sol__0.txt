@@ -1,0 +1,2 @@
+Interpreter.unused() (tests/e2e/detectors/test_data/dead-code/0.8.0/library_function_pointers.sol#24-26) is never used and should be removed
+
