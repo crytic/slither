@@ -18,7 +18,6 @@ VYPER_FILES = sorted(VYPER_DATA.glob("*.vy")) + [VYPER_DATA / "modules" / "main.
 
 # Vyper constructs the text format does not represent yet
 UNSUPPORTED = {
-    "nonreentrant.vy": "the lock modifier of @nonreentrant is not declared by its contract",
     "main.vy": "modules: events and state variables shared with included modules",
 }
 
