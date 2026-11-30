@@ -52,6 +52,24 @@ def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
         assert check_slither(slither).problems == {}
 
 
+# solc semanticTests array/delete/memory_bytes_delete_element.sol: the delete redefined the
+# temporary bytes(s)
+DELETE_THROUGH_CONVERSION = """
+contract C {
+    function f() external pure returns (string memory) {
+        string memory s = "abcdefgh";
+        delete bytes(s)[2];
+        return s;
+    }
+}
+"""
+
+
+def test_delete_through_conversion_is_well_formed(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(DELETE_THROUGH_CONVERSION, "0.8.28") as slither:
+        assert check_slither(slither).problems == {}
+
+
 # Minimized from the real code whose IR text did not round trip
 ROUND_TRIPS = {
     # solady JSONParserLib.decodeString: a Yul function was rebuilt without its parameters

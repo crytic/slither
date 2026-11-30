@@ -2581,8 +2581,13 @@ def convert_delete(irs: list[Operation]) -> None:
     """
     for ir in irs:
         if isinstance(ir, Delete):
-            if isinstance(ir.lvalue, ReferenceVariable):
-                ir.lvalue = ir.lvalue.points_to
+            lvalue = ir.lvalue
+            # A temporary is defined once: `delete bytes(s)[i]` writes through the reference,
+            # like `bytes(s)[i] = 0`
+            if isinstance(lvalue, ReferenceVariable) and not isinstance(
+                lvalue.points_to, TemporaryVariable
+            ):
+                ir.lvalue = lvalue.points_to
 
 
 # endregion
