@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow import def_use
 from slither.analyses.dataflow.dependency import DependencyDriver
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
 GraphNode = Variable | AccessPath
 State = tuple[GraphNode, tuple[SSAStep, ...]]
 MAX_CALL_DEPTH = 8
-KEY_FLOW_GRAPH = "DATA_FLOW_GRAPH"
 
 
 @dataclass
@@ -144,13 +144,9 @@ def _chain(parents: dict[State, tuple[FlowEdge, State] | None], state: State) ->
     return chain
 
 
-def data_flow_graph(compilation_unit: "SlitherCompilationUnit") -> DataFlowGraph:
-    """The data flow graph of the compilation unit (needs the default data dependency)."""
-    from slither.analyses.data_dependency.context_sensitive import driver_of
+def _data_flow_graph(compilation_unit: "SlitherCompilationUnit") -> DataFlowGraph:
+    from slither.analyses.data_dependency.context_sensitive import all_functions, driver_of
 
-    cached = compilation_unit.context.get(KEY_FLOW_GRAPH)
-    if isinstance(cached, DataFlowGraph):
-        return cached
     driver = driver_of(compilation_unit)
     if driver is None:
         raise ValueError(
@@ -158,11 +154,16 @@ def data_flow_graph(compilation_unit: "SlitherCompilationUnit") -> DataFlowGraph
             "run Slither without --context-insensitive-data-dependency"
         )
     # The dependency tables do not need the flow edges: analyze again, recording them
-    from slither.analyses.data_dependency.context_sensitive import all_functions
-
     flow = DependencyDriver(driver.strategy, driver.k, record_flow=True)
     for function in all_functions(compilation_unit):
         flow.analyze(function)
-    graph = DataFlowGraph.from_driver(flow)
-    compilation_unit.context[KEY_FLOW_GRAPH] = graph
-    return graph
+    return DataFlowGraph.from_driver(flow)
+
+
+# The data flow graph of a compilation unit (needs the default data dependency)
+DATA_FLOW_GRAPH: Analysis[DataFlowGraph] = Analysis("data-flow-graph", _data_flow_graph)
+
+
+def data_flow_graph(compilation_unit: "SlitherCompilationUnit") -> DataFlowGraph:
+    """The data flow graph of the compilation unit (needs the default data dependency)."""
+    return compilation_unit.analyses.get(DATA_FLOW_GRAPH)

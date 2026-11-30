@@ -11,7 +11,9 @@ comparison with a constant equal to zero.
 
 from collections import defaultdict
 
+from slither.analyses.dataflow.value_analysis import VALUE_ANALYSIS
 from slither.analyses.data_dependency.data_dependency import (
+    DATA_DEPENDENCY,
     get_dependencies_ssa,
     is_tainted,
     taint_sources,
@@ -210,6 +212,8 @@ class MissingZeroAddressValidation(AbstractDetector):
     """
     Missing zero address validation
     """
+
+    ANALYSES = (DATA_DEPENDENCY, VALUE_ANALYSIS)
 
     ARGUMENT = "missing-zero-check"
     HELP = "Missing Zero Address Validation"

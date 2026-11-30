@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DETECTOR_INFO,
@@ -12,6 +14,8 @@ class PythUnchecked(AbstractDetector):
     """
     Documentation: This detector finds deprecated Pyth function calls
     """
+
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     # To be overridden in the derived class
     PYTH_FUNCTIONS = []
@@ -48,29 +52,26 @@ class PythUnchecked(AbstractDetector):
                         nodes.append(son)
         return False
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-
-        for contract in self.compilation_unit.contracts_derived:
-            for target_contract, ir in contract.all_high_level_calls:
-                if target_contract.name != "IPyth" or ir.function_name not in self.PYTH_FUNCTIONS:
-                    continue
-                # We know for sure the last IR in the node is an Assignment operation of the TMP variable. Example:
-                # 	Expression: price = pyth.getEmaPriceNoOlderThan(id,age)
-                #   IRs:
-                #      TMP_0(PythStructs.Price) = HIGH_LEVEL_CALL, dest:pyth(IPyth), function:getEmaPriceNoOlderThan, arguments:['id', 'age']
-                #      price(PythStructs.Price) := TMP_0(PythStructs.Price)
-                last_ir = ir.node.irs[len(ir.node.irs) - 1]
-                assert isinstance(last_ir, Assignment)
-                if self._is_checked(ir.node, last_ir.lvalue):
-                    continue
-                info: DETECTOR_INFO = [
-                    f"Pyth price {self.PYTH_FIELD} field is not checked in ",
-                    ir.node.function,
-                    "\n\t- ",
-                    ir.node,
-                    "\n",
-                ]
-                results.append(self.generate_result(info))
-
+        for target_contract, ir in contract.all_high_level_calls:
+            if target_contract.name != "IPyth" or ir.function_name not in self.PYTH_FUNCTIONS:
+                continue
+            # We know for sure the last IR in the node is an Assignment operation of the TMP variable. Example:
+            # 	Expression: price = pyth.getEmaPriceNoOlderThan(id,age)
+            #   IRs:
+            #      TMP_0(PythStructs.Price) = HIGH_LEVEL_CALL, dest:pyth(IPyth), function:getEmaPriceNoOlderThan, arguments:['id', 'age']
+            #      price(PythStructs.Price) := TMP_0(PythStructs.Price)
+            last_ir = ir.node.irs[len(ir.node.irs) - 1]
+            assert isinstance(last_ir, Assignment)
+            if self._is_checked(ir.node, last_ir.lvalue):
+                continue
+            info: DETECTOR_INFO = [
+                f"Pyth price {self.PYTH_FIELD} field is not checked in ",
+                ir.node.function,
+                "\n\t- ",
+                ir.node,
+                "\n",
+            ]
+            results.append(self.generate_result(info))
         return results

@@ -5,6 +5,7 @@ Module detecting state changes in assert calls
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -55,6 +56,7 @@ class AssertStateChange(AbstractDetector):
     Assert state change
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "assert-state-change"
     HELP = "Assert state change"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -82,22 +84,19 @@ The assert in `bad()` increments the state variable `s_a` while checking for the
 
     WIKI_RECOMMENDATION = """Use `require` for invariants modifying the state."""
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect assert calls that change state from within the invariant
         """
-        results = []
-        for contract in self.contracts:
-            assert_state_change = detect_assert_state_change(contract)
-            for func, node in assert_state_change:
-                info: DETECTOR_INFO = [
-                    func,
-                    " has an assert() call which possibly changes state.\n",
-                ]
-                info += ["\t-", node, "\n"]
-                info += [
-                    "Consider using require() or change the invariant to not modify the state.\n"
-                ]
-                res = self.generate_result(info)
-                results.append(res)
+        results: list[Output] = []
+        assert_state_change = detect_assert_state_change(contract)
+        for func, node in assert_state_change:
+            info: DETECTOR_INFO = [
+                func,
+                " has an assert() call which possibly changes state.\n",
+            ]
+            info += ["\t-", node, "\n"]
+            info += ["Consider using require() or change the invariant to not modify the state.\n"]
+            res = self.generate_result(info)
+            results.append(res)
         return results

@@ -4,6 +4,7 @@ depends on state that another user's transaction can change first (SAILFISH's TO
 see slither.analyses.reentrancy)
 """
 
+from slither.analyses.reentrancy.hazards import REENTRANCY_HAZARDS
 from slither.analyses.reentrancy.hazards import OrderDependence, order_dependencies
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
@@ -31,6 +32,7 @@ def _writers(dependencies: list[OrderDependence]) -> dict[str, set[FunctionContr
 
 
 class TransactionOrderDependence(AbstractDetector):
+    ANALYSES = (REENTRANCY_HAZARDS,)
     ARGUMENT = "transaction-order-dependence"
     HELP = "Ether transfers depending on state that other users can change first"
     IMPACT = DetectorClassification.MEDIUM

@@ -7,6 +7,7 @@ the writes and events after send, transfer or a call with a gas stipend.
 
 from abc import abstractmethod
 
+from slither.analyses.reentrancy.hazards import REENTRANCY_HAZARDS
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
 from slither.core.declarations.function_contract import FunctionContract
@@ -28,6 +29,8 @@ Selection = tuple[set[Access], set[EventAccess]]
 
 
 class AfterCallReentrancy(AbstractDetector):
+    ANALYSES = (REENTRANCY_HAZARDS,)
+
     @abstractmethod
     def select(self, hazards: CallSiteHazards) -> Selection:
         """The writes and events after the call site to report."""

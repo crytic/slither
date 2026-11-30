@@ -2,6 +2,7 @@
 Module detecting usage of low level calls
 """
 
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -19,6 +20,7 @@ class LowLevelCalls(AbstractDetector):
     Detect usage of low level calls
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "low-level-calls"
     HELP = "Low level calls"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -40,22 +42,20 @@ class LowLevelCalls(AbstractDetector):
                 ret.append((f, low_level_nodes))
         return ret
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the functions that use low level calls"""
-        results = []
-        for c in self.contracts:
-            values = self.detect_low_level_calls(c)
-            for func, nodes in values:
-                info: DETECTOR_INFO = ["Low level call in ", func, ":\n"]
+        results: list[Output] = []
+        values = self.detect_low_level_calls(contract)
+        for func, nodes in values:
+            info: DETECTOR_INFO = ["Low level call in ", func, ":\n"]
 
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x.node_id)
+            # sort the nodes to get deterministic results
+            nodes.sort(key=lambda x: x.node_id)
 
-                for node in nodes:
-                    info += ["\t- ", node, "\n"]
+            for node in nodes:
+                info += ["\t- ", node, "\n"]
 
-                res = self.generate_result(info)
+            res = self.generate_result(info)
 
-                results.append(res)
-
+            results.append(res)
         return results

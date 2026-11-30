@@ -2,6 +2,7 @@
 Module detecting bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
@@ -12,6 +13,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
 )
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import BinaryType, Binary
 from slither.slithir.operations import SolidityCall
@@ -102,6 +104,9 @@ class BadPRNG(AbstractDetector):
     Detect weak PRNG due to a modulo operation on block.timestamp, now or blockhash
     """
 
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
+
     ARGUMENT = "weak-prng"
     HELP = "Weak PRNG"
     IMPACT = DetectorClassification.HIGH
@@ -132,26 +137,24 @@ As a result, Eve wins the game."""
         "Do not use `block.timestamp`, `now` or `blockhash` as a source of randomness"
     )
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness"""
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            values = detect_bad_PRNG(c)
-            sources: list[object] = [
-                SolidityVariableComposed("block.timestamp"),
-                SolidityVariable("now"),
-            ]
-            for f in c.functions:
-                sources += collect_return_values_of_bad_PRNG_functions(f)
-            for func, nodes in values:
-                for node in nodes:
-                    info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
-                    flow = _modulo_flow(node, sources)
-                    additional_fields = None
-                    if flow is not None:
-                        info += [flow_description(flow)]
-                        additional_fields = {"flow": [flow_element(flow, node)]}
-                    res = self.generate_result(info, additional_fields)
-                    results.append(res)
-
+        results: list[Output] = []
+        values = detect_bad_PRNG(contract)
+        sources: list[object] = [
+            SolidityVariableComposed("block.timestamp"),
+            SolidityVariable("now"),
+        ]
+        for f in contract.functions:
+            sources += collect_return_values_of_bad_PRNG_functions(f)
+        for func, nodes in values:
+            for node in nodes:
+                info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
+                flow = _modulo_flow(node, sources)
+                additional_fields = None
+                if flow is not None:
+                    info += [flow_description(flow)]
+                    additional_fields = {"flow": [flow_element(flow, node)]}
+                res = self.generate_result(info, additional_fields)
+                results.append(res)
         return results

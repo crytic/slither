@@ -18,6 +18,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeVar
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
@@ -30,12 +31,10 @@ from slither.core.variables.variable import Variable
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
 
-KEY_DRIVER = "DATA_DEPENDENCY_DRIVER"
-
 
 def compute_context_sensitive(
     compilation_unit: "SlitherCompilationUnit", keys: tuple[str, str]
-) -> None:
+) -> DependencyDriver:
     """Store the SSA dependency tables under `keys` (all functions, unprotected functions).
 
     The tables are read-only mappings whose entries are computed when first read: most
@@ -45,7 +44,6 @@ def compute_context_sensitive(
     """
     key_ssa, key_unprotected = keys
     driver = DependencyDriver()
-    compilation_unit.context[KEY_DRIVER] = driver
     functions = all_functions(compilation_unit)
     protected = {f: f.is_protected() for f in functions}
     formals = _Formals()
@@ -60,7 +58,7 @@ def compute_context_sensitive(
     # A library's internal functions run on the storage of the contracts calling them: its
     # storage reads resolve against the writes of those contracts and of the libraries they
     # (or the library) call
-    worlds = _library_worlds(compilation_unit)
+    worlds = compilation_unit.analyses.get(LIBRARY_WORLDS)
     library_storage: dict[tuple[frozenset[Contract], bool], _StorageResolver] = {}
 
     def library_resolver(library: Contract, with_protected: bool) -> _StorageResolver:
@@ -93,6 +91,7 @@ def compute_context_sensitive(
             table = ContractTable(unprotected, formals, storage)
         contract.context[key_unprotected] = table
     driver.release_summaries()
+    return driver
 
 
 def _called_libraries(contract: Contract) -> set[Contract]:
@@ -134,6 +133,12 @@ def _library_worlds(
         for library in reached[contract]:
             worlds[library].update({contract, *reached[contract]})
     return {library: frozenset(world) for library, world in worlds.items()}
+
+
+# For each library, the contracts whose storage its code may run on (_library_worlds)
+LIBRARY_WORLDS: Analysis[dict[Contract, frozenset[Contract]]] = Analysis(
+    "library-worlds", _library_worlds
+)
 
 
 def _in_world(function: Function, world: frozenset[Contract]) -> bool:
@@ -507,40 +512,38 @@ def _direct_sources(marker: StorageRead, writes: dict[AccessPath, set[Dep]]) -> 
     return variables, nested
 
 
-KEY_OPAQUE_DRIVER = "DATA_DEPENDENCY_OPAQUE_CALLS_DRIVER"
+class _OpaqueCalls:
+    """The analyses in which external call results depend on nothing, computed when first
+    asked (DependencyDriver.opaque_calls), and the storage tables built on them."""
+
+    def __init__(self) -> None:
+        self.driver = DependencyDriver(opaque_calls=True)
+        self.tables: dict[Contract, ContractTable] = {}
+
+
+OPAQUE_CALLS: Analysis[_OpaqueCalls] = Analysis(
+    "data-dependency-opaque-calls", lambda _unit: _OpaqueCalls()
+)
 
 
 def _opaque_replay(function: Function) -> Replay | None:
-    """function's analysis with external call results depending on nothing, computed when
-    first asked (DependencyDriver.opaque_calls)."""
+    """function's analysis with external call results depending on nothing."""
     if not function.is_implemented or not function.nodes:
         return None
-    context = function.compilation_unit.context
-    driver = context.get(KEY_OPAQUE_DRIVER)
-    if not isinstance(driver, DependencyDriver):
-        driver = DependencyDriver(opaque_calls=True)
-        context[KEY_OPAQUE_DRIVER] = driver
-    return driver.analyze(function)
-
-
-KEY_OPAQUE_TABLE = "DATA_DEPENDENCY_OPAQUE_CALLS_TABLE"
-KEY_LIBRARY_WORLDS = "DATA_DEPENDENCY_LIBRARY_WORLDS"
+    return function.compilation_unit.analyses.get(OPAQUE_CALLS).driver.analyze(function)
 
 
 def opaque_contract_table(contract: Contract) -> ContractTable:
     """contract's storage, written by the analyses in which external call results depend on
     nothing: what the opaque queries' storage reads resolve against (a library's, against
     the contracts calling it). Computed when first asked."""
-    cached = contract.context.get(KEY_OPAQUE_TABLE)
-    if isinstance(cached, ContractTable):
-        return cached
     unit = contract.compilation_unit
+    tables = unit.analyses.get(OPAQUE_CALLS).tables
+    cached = tables.get(contract)
+    if cached is not None:
+        return cached
     if contract.is_library:
-        worlds = unit.context.get(KEY_LIBRARY_WORLDS)
-        if not isinstance(worlds, dict):
-            worlds = _library_worlds(unit)
-            unit.context[KEY_LIBRARY_WORLDS] = worlds
-        world = worlds.get(contract, frozenset({contract}))
+        world = unit.analyses.get(LIBRARY_WORLDS).get(contract, frozenset({contract}))
         members = [f for f in all_functions(unit) if _in_world(f, world)]
     else:
         members = contract.functions + list(contract.modifiers)
@@ -551,7 +554,7 @@ def opaque_contract_table(contract: Contract) -> ContractTable:
         if replay is not None:
             instances.append(_Instance(function, replay, {}, formals))
     table = ContractTable(instances, formals)
-    contract.context[KEY_OPAQUE_TABLE] = table
+    tables[contract] = table
     return table
 
 
@@ -623,6 +626,7 @@ def replay_of(function: Function, through_external_calls: bool = True) -> Replay
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:
-    """The driver of the context-sensitive analysis, if it ran on `compilation_unit`."""
-    driver = compilation_unit.context.get(KEY_DRIVER)
-    return driver if isinstance(driver, DependencyDriver) else None
+    """The driver of the context-sensitive analysis, None with the context-insensitive one."""
+    from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+
+    return compilation_unit.analyses.get(DATA_DEPENDENCY)

@@ -1,7 +1,9 @@
 from slither.core.cfg.node import Node
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.declarations import Contract
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import Type
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -30,6 +32,8 @@ def _destination_flow(node: Node) -> Flow | None:
 
 
 class ReturnBomb(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "return-bomb"
     HELP = "A low level callee may consume all callers gas unexpectedly."
     IMPACT = DetectorClassification.LOW
@@ -120,27 +124,24 @@ Callee unexpectedly makes the caller OOG.
 
         return nodes
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        for function in contract.functions_declared:
+            nodes = self.get_nodes_for_function(function, contract)
+            if nodes:
+                info: DETECTOR_INFO = [
+                    function,
+                    " tries to limit the gas of an external call that controls implicit decoding\n",
+                ]
 
-        for contract in self.compilation_unit.contracts:
-            for function in contract.functions_declared:
-                nodes = self.get_nodes_for_function(function, contract)
-                if nodes:
-                    info: DETECTOR_INFO = [
-                        function,
-                        " tries to limit the gas of an external call that controls implicit decoding\n",
-                    ]
+                flows = []
+                for node in sorted(nodes, key=lambda x: x.node_id):
+                    info += ["\t", node, "\n"]
+                    flow = _destination_flow(node)
+                    if flow is not None:
+                        info += [flow_description(flow)]
+                        flows.append(flow_element(flow, node))
 
-                    flows = []
-                    for node in sorted(nodes, key=lambda x: x.node_id):
-                        info += ["\t", node, "\n"]
-                        flow = _destination_flow(node)
-                        if flow is not None:
-                            info += [flow_description(flow)]
-                            flows.append(flow_element(flow, node))
-
-                    res = self.generate_result(info, {"flow": flows} if flows else None)
-                    results.append(res)
-
+                res = self.generate_result(info, {"flow": flows} if flows else None)
+                results.append(res)
         return results

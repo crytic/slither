@@ -3,6 +3,7 @@ Read-only reentrancy: during an external call, a view function exposes a state
 variable whose update is still pending (see slither.analyses.reentrancy)
 """
 
+from slither.analyses.reentrancy.hazards import REENTRANCY_HAZARDS
 from slither.analyses.reentrancy.hazards import Target
 from slither.analyses.reentrancy.state import Access, CallSiteId
 from slither.core.declarations.function_contract import FunctionContract
@@ -26,6 +27,7 @@ from slither.utils.output import Output
 
 
 class ReadOnlyReentrancy(AbstractDetector):
+    ANALYSES = (REENTRANCY_HAZARDS,)
     ARGUMENT = "read-only-reentrancy"
     HELP = "View functions returning state whose update is pending during an external call"
     IMPACT = DetectorClassification.MEDIUM

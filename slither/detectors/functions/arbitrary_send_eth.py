@@ -13,6 +13,7 @@ TODO: dont report if the value is tainted by msg.value
 from typing import Any
 
 from slither.analyses.data_dependency.data_dependency import (
+    DATA_DEPENDENCY,
     is_dependent,
     is_tainted,
     taint_sources,
@@ -27,6 +28,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
 )
 from slither.core.variables import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import (
     HighLevelCall,
@@ -126,6 +128,8 @@ def detect_arbitrary_send(
 
 
 class ArbitrarySendEth(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "arbitrary-send-eth"
     HELP = "Functions that send Ether to arbitrary destinations"
     IMPACT = DetectorClassification.HIGH
@@ -155,29 +159,25 @@ Bob calls `setDestination` and `withdraw`. As a result he withdraws the contract
 
     WIKI_RECOMMENDATION = "Ensure that an arbitrary user cannot withdraw unauthorized funds."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
-        results = []
+        results: list[Output] = []
+        arbitrary_send_result = detect_arbitrary_send(contract)
+        for func, nodes in arbitrary_send_result:
+            info = [func, " sends eth to arbitrary user\n"]
+            info += ["\tDangerous calls:\n"]
 
-        for c in self.contracts:
-            arbitrary_send_result = detect_arbitrary_send(c)
-            for func, nodes in arbitrary_send_result:
-                info = [func, " sends eth to arbitrary user\n"]
-                info += ["\tDangerous calls:\n"]
+            # sort the nodes to get deterministic results
+            nodes.sort(key=lambda x: x.node_id)
 
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x.node_id)
+            flows = []
+            for node in nodes:
+                info += ["\t- ", node, "\n"]
+                flow = _destination_flow(node)
+                if flow is not None:
+                    info += [flow_description(flow)]
+                    flows.append(flow_element(flow, node))
 
-                flows = []
-                for node in nodes:
-                    info += ["\t- ", node, "\n"]
-                    flow = _destination_flow(node)
-                    if flow is not None:
-                        info += [flow_description(flow)]
-                        flows.append(flow_element(flow, node))
-
-                res = self.generate_result(info, {"flow": flows} if flows else None)
-
-                results.append(res)
-
+            res = self.generate_result(info, {"flow": flows} if flows else None)
+            results.append(res)
         return results

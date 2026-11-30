@@ -2,7 +2,10 @@
 Module detecting usage of more than one dynamic type in abi.encodePacked() arguments which could lead to collision
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.utils.output import Output
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract, Function, SolidityFunction
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -69,6 +72,9 @@ class EncodePackedCollision(AbstractDetector):
     Detect usage of more than one dynamic type in abi.encodePacked() arguments which could to collision
     """
 
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.CONTRACTS
+
     ARGUMENT = "encode-packed-collision"
     HELP = "ABI encodePacked Collision"
     IMPACT = DetectorClassification.HIGH
@@ -96,23 +102,21 @@ Eve creates a collision with the ID using (`bo`, `bThis is the content`) and com
 (see the [Solidity documentation](https://solidity.readthedocs.io/en/v0.5.10/abi-spec.html?highlight=abi.encodePacked#non-standard-packed-modeDynamic)).
 Use `abi.encode()`, preferably."""
 
-    def _detect(self):
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect usage of more than one dynamic type in abi.encodePacked(..) arguments which could lead to collision"""
-        results = []
-        for c in self.compilation_unit.contracts:
-            values = _detect_abi_encodePacked_collision(c)
-            for func, node, arguments in values:
-                info = [
-                    func,
-                    " calls abi.encodePacked() with multiple dynamic arguments:\n\t- ",
-                    node,
-                    "\n",
-                ]
-                flows = []
-                for flow in _argument_flows(node, arguments):
-                    info += [flow_description(flow)]
-                    flows.append(flow_element(flow, node))
-                json = self.generate_result(info, {"flow": flows} if flows else None)
-                results.append(json)
-
+        results: list[Output] = []
+        values = _detect_abi_encodePacked_collision(contract)
+        for func, node, arguments in values:
+            info = [
+                func,
+                " calls abi.encodePacked() with multiple dynamic arguments:\n\t- ",
+                node,
+                "\n",
+            ]
+            flows = []
+            for flow in _argument_flows(node, arguments):
+                info += [flow_description(flow)]
+                flows.append(flow_element(flow, node))
+            json = self.generate_result(info, {"flow": flows} if flows else None)
+            results.append(json)
         return results

@@ -5,6 +5,7 @@ Some contracts do not return a bool on transfer/transferFrom/approve, which may 
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -18,6 +19,7 @@ class IncorrectERC20InterfaceDetection(AbstractDetector):
     Incorrect ERC20 Interface
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "erc20-interface"
     HELP = "Incorrect ERC20 interfaces"
     IMPACT = DetectorClassification.MEDIUM
@@ -101,25 +103,23 @@ contract Token{
 
         return functions
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect incorrect erc20 interface
 
         Returns:
             dict: [contract name] = set(str)  events
         """
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            functions = IncorrectERC20InterfaceDetection.detect_incorrect_erc20_interface(c)
-            if functions:
-                for function in functions:
-                    info: DETECTOR_INFO = [
-                        c,
-                        " has incorrect ERC20 function interface:",
-                        function,
-                        "\n",
-                    ]
-                    json = self.generate_result(info)
+        results: list[Output] = []
+        functions = IncorrectERC20InterfaceDetection.detect_incorrect_erc20_interface(contract)
+        if functions:
+            for function in functions:
+                info: DETECTOR_INFO = [
+                    contract,
+                    " has incorrect ERC20 function interface:",
+                    function,
+                    "\n",
+                ]
+                json = self.generate_result(info)
 
-                    results.append(json)
-
+                results.append(json)
         return results

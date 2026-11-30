@@ -396,7 +396,14 @@ def _add_debug_and_analysis_arguments(parser: argparse.ArgumentParser) -> None:
 
     parser.add_argument(
         "--timing",
-        help="Print phase-level timing breakdown",
+        help="Print the time of each pipeline pass, analysis, detector and printer",
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--verify-ir",
+        help="Check the IR after the passes that build it (dominators, SSA); fail on a problem",
         action="store_true",
         default=False,
     )

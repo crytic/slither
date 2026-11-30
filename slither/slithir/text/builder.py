@@ -12,7 +12,6 @@ from pathlib import Path
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
-from slither.analyses.data_dependency.data_dependency import compute_dependency
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract, Modifier
 from slither.core.declarations.custom_error import CustomError
@@ -538,10 +537,10 @@ class CompilationUnitBuilder:
 
     # endregion
     ###############################################################################
-    # region Analyses
+    # region Passes (slither.pipeline.IR_TEXT_PIPELINE)
     ###############################################################################
 
-    def _analyze(self, has_ssa: bool) -> None:
+    def _functions_with_ir(self) -> list[Function]:
         compilation_unit = self.compilation_unit
         # The state variable initializers are not functions of the unit (see _declare_functions)
         functions = compilation_unit.functions_and_modifiers + [
@@ -550,22 +549,20 @@ class CompilationUnitBuilder:
             for f in contract.functions_declared
             if f.function_type in _CONSTRUCTOR_VARIABLES
         ]
-        for function in functions:
-            function.generate_slithir_and_analyze()
-        if has_ssa:
-            for function in functions:
+        return functions
+
+    def build_ssa(self) -> None:
+        """The SSA as written, with its dominators, or built from the IR"""
+        compilation_unit = self.compilation_unit
+        if self.syntax.ssa:
+            for function in self._functions_with_ir():
                 compute_dominators(function.nodes)
                 compute_dominance_frontier(function.nodes)
-        else:
-            for contract in compilation_unit.contracts:
-                contract.convert_expression_to_slithir_ssa()
-            for function in compilation_unit.functions_top_level:
-                function.generate_slithir_ssa({})
-        compilation_unit.finish_ssa(link=not has_ssa)
-        compute_dependency(compilation_unit)
-        if compilation_unit.is_solidity:
-            # Vyper storage slots come from the compiler's layout, which the text does not hold
-            compilation_unit.compute_storage_layout()
+            return
+        for contract in compilation_unit.contracts:
+            contract.convert_expression_to_slithir_ssa()
+        for function in compilation_unit.functions_top_level:
+            function.generate_slithir_ssa({})
 
     # endregion
 
@@ -628,6 +625,14 @@ class CompilationUnitBuilder:
                     _share_sources(function, original)
 
     def build(self) -> SlitherCompilationUnit:
+        from slither.pipeline import IR_TEXT_PIPELINE, run_pipeline
+
+        run_pipeline(IR_TEXT_PIPELINE, [self])
+        self.core.add_compilation_unit(self.compilation_unit)
+        return self.compilation_unit
+
+    def declare(self) -> None:
+        """The declarations of the text, before the function bodies"""
         self._declare_contracts()
         self._set_inheritance()
         self._declare_types()
@@ -638,11 +643,13 @@ class CompilationUnitBuilder:
         self._declare_directives()
         self._link_overrides()
         self._set_fully_implemented()
+
+    def build_ir(self) -> None:
+        """The CFGs and IR of the function bodies, then their read/write and call sets"""
         self._build_bodies()
         self._share_inherited_sources()
-        self._analyze(self.syntax.ssa)
-        self.core.add_compilation_unit(self.compilation_unit)
-        return self.compilation_unit
+        for function in self._functions_with_ir():
+            function.generate_slithir_and_analyze()
 
 
 def _has_ssa_section(syntax: FunctionSyntax) -> bool:

@@ -5,6 +5,7 @@ A suicidal contract is an unprotected function that calls selfdestruct
 """
 
 from slither.core.declarations import Function, Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -14,6 +15,7 @@ from slither.utils.output import Output
 
 
 class ProtectedVariables(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "protected-vars"
     HELP = "Detected unprotected variables"
     IMPACT = DetectorClassification.HIGH
@@ -78,11 +80,9 @@ contract Buggy{
                         results.append(res)
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the suicidal functions"""
         results: list[Output] = []
-        for contract in self.compilation_unit.contracts_derived:
-            for function in contract.functions_entry_points:
-                results += self._analyze_function(function, contract)
-
+        for function in contract.functions_entry_points:
+            results += self._analyze_function(function, contract)
         return results

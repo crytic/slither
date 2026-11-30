@@ -3,6 +3,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.utils.output import Output, flow_description, flow_element
 from slither.detectors.erc.erc20.arbitrary_send_erc20 import ArbitrarySendErc20, origin_of_from
 
@@ -11,6 +12,8 @@ class ArbitrarySendErc20Permit(AbstractDetector):
     """
     Detect when `msg.sender` is not used as `from` in transferFrom along with the use of permit.
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "arbitrary-send-erc20-permit"
     HELP = "transferFrom uses arbitrary from with permit"

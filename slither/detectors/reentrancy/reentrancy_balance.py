@@ -7,6 +7,8 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 
 from collections import namedtuple, defaultdict
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import DetectorClassification, DETECTOR_INFO
@@ -50,6 +52,7 @@ def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | Solidity
 
 
 class ReentrancyBalance(Reentrancy):
+    ANALYSES = (STORAGE_POINTERS, DATA_DEPENDENCY)
     ARGUMENT = "reentrancy-balance"
     HELP = "Reentrancy vulnerabilities leading to outdated balance checks"
     IMPACT = DetectorClassification.HIGH

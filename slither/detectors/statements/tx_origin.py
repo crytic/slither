@@ -5,6 +5,7 @@ Module detecting usage of `tx.origin` in a conditional node
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -18,6 +19,7 @@ class TxOrigin(AbstractDetector):
     Detect usage of tx.origin in a conditional node
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "tx-origin"
     HELP = "Dangerous usage of `tx.origin`"
     IMPACT = DetectorClassification.MEDIUM
@@ -74,15 +76,13 @@ Bob is the owner of `TxOrigin`. Bob calls Eve's contract. Eve's contract calls `
                 ret.append((f, bad_tx_nodes))
         return ret
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the functions that use tx.origin in a conditional node"""
-        results = []
-        for c in self.contracts:
-            values = self.detect_tx_origin(c)
-            for func, nodes in values:
-                for node in nodes:
-                    info: DETECTOR_INFO = [func, " uses tx.origin for authorization: ", node, "\n"]
-                    res = self.generate_result(info)
-                    results.append(res)
-
+        results: list[Output] = []
+        values = self.detect_tx_origin(contract)
+        for func, nodes in values:
+            for node in nodes:
+                info: DETECTOR_INFO = [func, " uses tx.origin for authorization: ", node, "\n"]
+                res = self.generate_result(info)
+                results.append(res)
         return results

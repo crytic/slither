@@ -17,6 +17,7 @@ cross-function view (data flowing into callees, out of returns and through stora
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.core.variables.variable import Variable
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.variables import Constant, ReferenceVariable
@@ -24,7 +25,6 @@ from slither.slithir.variables import Constant, ReferenceVariable
 if TYPE_CHECKING:
     from slither.core.declarations import Function
 
-_KEY_DEF_USE = "DEF_USE_INDEX"
 
 
 @dataclass
@@ -38,15 +38,27 @@ class DefUse:
     versions: dict[Variable, list[Variable]] = field(default_factory=dict)
 
 
+class _DefUseIndexes:
+    """The def-use index of each function of a compilation unit, built on first query."""
+
+    def __init__(self) -> None:
+        self._indexes: dict[Function, DefUse] = {}
+
+    def of(self, function: "Function") -> DefUse:
+        index = self._indexes.get(function)
+        if index is None:
+            index = _build(function)
+            self._indexes[function] = index
+        return index
+
+
+DEF_USE: Analysis[_DefUseIndexes] = Analysis("def-use", lambda _unit: _DefUseIndexes())
+
+
 def _index(function: "Function") -> DefUse:
-    """The def-use index of function, built once. Keyed by the function object: each
-    inherited copy of a function has its own nodes and SSA variables."""
-    cached = function.context.get(_KEY_DEF_USE)
-    if isinstance(cached, DefUse):
-        return cached
-    index = _build(function)
-    function.context[_KEY_DEF_USE] = index
-    return index
+    """The def-use index of function. Keyed by the function object: each inherited copy of
+    a function has its own nodes and SSA variables."""
+    return function.compilation_unit.analyses.get(DEF_USE).of(function)
 
 
 def _build(function: "Function") -> DefUse:

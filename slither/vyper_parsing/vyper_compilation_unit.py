@@ -14,7 +14,6 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from slither.analyses.data_dependency.data_dependency import compute_dependency
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
@@ -68,8 +67,6 @@ def _strip_source_mapping(raw: Any) -> None:
 @dataclass
 class VyperCompilationUnit:
     _compilation_unit: SlitherCompilationUnit
-    _parsed: bool = False
-    _analyzed: bool = False
     _underlying_contract_to_parser: dict[Contract, ContractVyper] = field(default_factory=dict)
     _contracts_by_id: dict[int, Contract] = field(default_factory=dict)
     _modules_by_source_id: dict[int, ContractVyper] = field(default_factory=dict)
@@ -202,11 +199,9 @@ class VyperCompilationUnit:
             self._compilation_unit.contracts.append(contract)
             contract.file_scope.contracts[contract.name] = contract
             parser.declare_functions()
-        self._parsed = True
 
-    def analyze_contracts(self) -> None:
-        if not self._parsed:
-            raise SlitherException("Parse the contract before running analyses")
+    def analyze_bodies(self) -> None:
+        """Constants, types, state variables, function signatures, then function bodies"""
         parsers = list(self._underlying_contract_to_parser.values())
         # Constants can be used in types (array lengths) and in other constants
         for parser in parsers:
@@ -220,13 +215,12 @@ class VyperCompilationUnit:
         for parser in parsers:
             parser.analyze_function_bodies()
 
-        self._convert_to_slithir()
-        compute_dependency(self._compilation_unit)
+    def set_storage_layouts(self) -> None:
+        """The storage slots of the compiler's layout (``vyper -f layout``)"""
         for contract, layout in self._layouts.items():
             self._set_storage_layout(
                 contract, self._underlying_contract_to_parser[contract], layout
             )
-        self._analyzed = True
 
     def _set_storage_layout(
         self, contract: Contract, module: ContractVyper, layout: dict[str, Any]
@@ -249,14 +243,18 @@ class VyperCompilationUnit:
             if imported is not None:
                 self._set_slots(contract, imported, entry)
 
-    def _convert_to_slithir(self) -> None:
+    def lower_to_slithir(self) -> None:
+        """The SlithIR of every function"""
         for contract in self._compilation_unit.contracts:
             contract.add_constructor_variables()
             for func in contract.functions:
                 func.generate_slithir_and_analyze()
-            contract.convert_expression_to_slithir_ssa()
 
-        self._compilation_unit.finish_ssa()
+    def build_ssa(self) -> None:
+        """The SSA of every function, once all the IR is built (it looks at the storage the
+        callees return)"""
+        for contract in self._compilation_unit.contracts:
+            contract.convert_expression_to_slithir_ssa()
 
 
 __all__ = ["MIN_VYPER_VERSION", "VyperCompilationUnit"]

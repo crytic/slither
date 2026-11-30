@@ -5,6 +5,7 @@ Module detecting state variables initializing from an immediate function call (p
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -47,6 +48,7 @@ class FunctionInitializedState(AbstractDetector):
     State variables initializing from an immediate function call (prior to constructor run).
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "function-init-state"
     HELP = "Function initializing state variables"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -92,7 +94,7 @@ Special care must be taken when initializing state variables from an immediate f
 
     WIKI_RECOMMENDATION = "Remove any initialization of state variables via non-constant state variables or function calls. If variables must be set upon contract deployment, locate initialization in the constructor instead."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect state variables defined from an immediate function call (pre-contract deployment).
 
@@ -101,17 +103,15 @@ Special care must be taken when initializing state variables from an immediate f
             list: {'vuln', 'filename,'contract','func', 'shadow'}
 
         """
-        results = []
-        for contract in self.contracts:
-            state_variables = detect_function_init_state_vars(contract)
-            if state_variables:
-                for state_variable in state_variables:
-                    info: DETECTOR_INFO = [
-                        state_variable,
-                        " is set pre-construction with a non-constant function or state variable:\n",
-                    ]
-                    info += [f"\t- {state_variable.expression}\n"]
-                    json = self.generate_result(info)
-                    results.append(json)
-
+        results: list[Output] = []
+        state_variables = detect_function_init_state_vars(contract)
+        if state_variables:
+            for state_variable in state_variables:
+                info: DETECTOR_INFO = [
+                    state_variable,
+                    " is set pre-construction with a non-constant function or state variable:\n",
+                ]
+                info += [f"\t- {state_variable.expression}\n"]
+                json = self.generate_result(info)
+                results.append(json)
         return results

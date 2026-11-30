@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -45,6 +47,7 @@ class MsgValueInLoop(AbstractDetector):
     Detect the use of msg.value inside a loop
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "msg-value-loop"
     HELP = "msg.value inside a loop"
     IMPACT = DetectorClassification.HIGH
@@ -77,14 +80,13 @@ contract MsgValueInLoop{
 Provide an explicit array of amounts alongside the receivers array, and check that the sum of all amounts matches `msg.value`.
 """
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            for node, calls_stack in operations_in_loops(
-                c, _is_reportable_msg_value_use, payable_only=True
-            ):
-                info: DETECTOR_INFO = [node.function, " use msg.value in a loop: ", node, "\n"]
-                info += calls_stack_info(calls_stack)
-                results.append(self.generate_result(info))
+        for node, calls_stack in operations_in_loops(
+            contract, _is_reportable_msg_value_use, payable_only=True
+        ):
+            info: DETECTOR_INFO = [node.function, " use msg.value in a loop: ", node, "\n"]
+            info += calls_stack_info(calls_stack)
+            results.append(self.generate_result(info))
         return results

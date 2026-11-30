@@ -15,6 +15,7 @@ from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilatio
 from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 from slither.utils.output import JsonDict
+from slither.pipeline import SOLIDITY_PIPELINE, VYPER_PIPELINE, run_pipeline
 
 logger = logging.getLogger("Slither")
 logging.basicConfig()
@@ -67,6 +68,8 @@ class Slither(SlitherCore):
             generate_patches (bool): if true, patches are generated (json output only)
             change_line_prefix (str): Change the line prefix (default #)
                 for the displayed source codes (i.e. file.sol#1).
+            verify_ir (bool): check the IR after the passes building it (slither.pipeline);
+                also on with the environment variable SLITHER_VERIFY_IR=1
 
         """
         super().__init__()
@@ -94,7 +97,7 @@ class Slither(SlitherCore):
             self.filename = target
             load_slithir_file(target, core=self)
         else:
-            self._compile_and_parse(target, kwargs)
+            self._compile(target, kwargs)
 
         if kwargs.get("generate_patches", False):
             self.generate_patches = True
@@ -123,16 +126,25 @@ class Slither(SlitherCore):
             "context_insensitive_data_dependency", False
         )
 
-        printers_to_run = kwargs.get("printers_to_run", "")
-        if printers_to_run == "echidna":
-            self.skip_data_dependency = True
-
         # Used in inheritance-graph printer
         self.include_interfaces = kwargs.get("include_interfaces", False)
 
-        self._init_parsing_and_analyses(kwargs.get("skip_analyze", False))
+        self._run_pipelines(kwargs)
 
-    def _compile_and_parse(self, target: str | CryticCompile, kwargs: dict[str, Any]) -> None:
+    def _run_pipelines(self, kwargs: dict[str, Any]) -> None:
+        """Build the IR of each compilation unit (slither.pipeline)"""
+        options = {
+            # skip_analyze (tests only): stop before the IR
+            "stop_before": "ir" if kwargs.get("skip_analyze", False) else None,
+            "no_fail": self.no_fail,
+            "verify": kwargs.get("verify_ir", False),
+        }
+        solidity = [p for p in self._parsers if isinstance(p, SlitherCompilationUnitSolc)]
+        run_pipeline(SOLIDITY_PIPELINE, solidity, **options)
+        vyper = [p for p in self._parsers if isinstance(p, VyperCompilationUnit)]
+        run_pipeline(VYPER_PIPELINE, vyper, **options)
+
+    def _compile(self, target: str | CryticCompile, kwargs: dict[str, Any]) -> None:
         try:
             if isinstance(target, CryticCompile):
                 crytic_compile = target
@@ -155,65 +167,9 @@ class Slither(SlitherCore):
             compilation_unit_slither = SlitherCompilationUnit(self, compilation_unit)
             self._compilation_units.append(compilation_unit_slither)
             if compilation_unit_slither.is_vyper:
-                self._parse_vyper_unit(compilation_unit_slither, compilation_unit)
+                self._parsers.append(VyperCompilationUnit(compilation_unit_slither))
             else:
-                self._parse_solidity_unit(compilation_unit_slither, compilation_unit)
-
-    def _parse_vyper_unit(
-        self, compilation_unit_slither: SlitherCompilationUnit, compilation_unit: CompilationUnit
-    ) -> None:
-        vyper_parser = VyperCompilationUnit(compilation_unit_slither)
-        for path, ast in compilation_unit.asts.items():
-            vyper_parser.parse_module(ast["ast"], path, ast.get("layout"))
-        self._parsers.append(vyper_parser)
-
-    def _parse_solidity_unit(
-        self, compilation_unit_slither: SlitherCompilationUnit, compilation_unit: CompilationUnit
-    ) -> None:
-        assert compilation_unit_slither.is_solidity
-        sol_parser = SlitherCompilationUnitSolc(compilation_unit_slither)
-        self._parsers.append(sol_parser)
-        for path, ast in compilation_unit.asts.items():
-            sol_parser.parse_top_level_items(ast, path)
-            self.add_source_code(path)
-
-        for contract in sol_parser._underlying_contract_to_parser:
-            if contract.name.startswith("SlitherInternalTopLevelContract"):
-                raise SlitherError(
-                    # region multi-line-string
-                    """Your codebase has a contract named 'SlitherInternalTopLevelContract'.
-        Please rename it, this name is reserved for Slither's internals"""
-                    # endregion multi-line
-                )
-            sol_parser._contracts_by_id[contract.id] = contract
-            sol_parser._compilation_unit.contracts.append(contract)
-
-        sol_parser.resolve_names()
-
-    def _init_parsing_and_analyses(self, skip_analyze: bool) -> None:
-        from slither.utils.timing import PhaseTimer
-
-        timer = PhaseTimer.get()
-
-        for parser in self._parsers:
-            try:
-                with timer.phase("parse_contracts"):
-                    parser.parse_contracts()
-            except Exception as e:
-                if self.no_fail:
-                    continue
-                raise e
-
-        # skip_analyze is only used for testing
-        if not skip_analyze:
-            for parser in self._parsers:
-                try:
-                    with timer.phase("analyze_contracts"):
-                        parser.analyze_contracts()
-                except Exception as e:
-                    if self.no_fail:
-                        continue
-                    raise e
+                self._parsers.append(SlitherCompilationUnitSolc(compilation_unit_slither))
 
     @property
     def detectors(self) -> list[AbstractDetector]:
@@ -282,11 +238,20 @@ class Slither(SlitherCore):
         """
         :return: List of registered detectors results (one list per detector).
         """
+        from slither.detectors.scope import visit_shared
         from slither.utils.timing import PhaseTimer
 
         timer = PhaseTimer.get()
 
         self.load_previous_results()
+        applicable = [d for d in self._detectors if d._is_applicable_detector()]
+        for d in applicable:
+            d.require_analyses()
+        # The detectors sharing a traversal scope visit it together, per compilation unit
+        for unit in self.compilation_units:
+            scoped = [d for d in applicable if d.compilation_unit is unit and d.SCOPE]
+            for d, visited in visit_shared(unit, scoped).items():
+                d._visited = visited
         results: list[list[dict[str, Any]]] = []
         for d in self._detectors:
             with timer.phase(f"detector:{d.ARGUMENT}"):
@@ -299,12 +264,20 @@ class Slither(SlitherCore):
         """
         :return: List of registered printers outputs (Output.data).
         """
+        from slither.utils.timing import PhaseTimer
 
+        timer = PhaseTimer.get()
         if self._crytic_compile is not None:
             target = self._crytic_compile.target
         else:
             target = self.filename or ""
-        return [p.output(target).data for p in self._printers]
+        outputs: list[JsonDict] = []
+        for p in self._printers:
+            for analysis in p.ANALYSES:
+                p.compilation_unit.analyses.get(analysis)
+            with timer.phase(f"printer:{p.ARGUMENT}"):
+                outputs.append(p.output(target).data)
+        return outputs
 
     @property
     def triage_mode(self) -> bool:

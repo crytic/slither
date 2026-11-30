@@ -6,6 +6,8 @@ are in the outermost scope, they do not guarantee a revert, so a
 default value can still be returned.
 """
 
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -66,6 +68,7 @@ class ModifierDefaultDetection(AbstractDetector):
     Detector for modifiers that return a default value
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "incorrect-modifier"
     HELP = "Modifiers that can return the default value"
     IMPACT = DetectorClassification.LOW
@@ -92,18 +95,15 @@ If the condition in `myModif` is false, the execution of `get()` will return 0."
 
     WIKI_RECOMMENDATION = "All the paths in a modifier must execute `_` or revert."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-
-        for c in self.contracts:
-            for mod in c.modifiers:
-                if mod.contract_declarer != c or _outer_scope_executes_or_reverts(mod):
-                    continue
-                info: DETECTOR_INFO = [
-                    "Modifier ",
-                    mod,
-                    " does not always execute _; or revert\n",
-                ]
-                results.append(self.generate_result(info))
-
+        for mod in contract.modifiers:
+            if mod.contract_declarer != contract or _outer_scope_executes_or_reverts(mod):
+                continue
+            info: DETECTOR_INFO = [
+                "Modifier ",
+                mod,
+                " does not always execute _; or revert\n",
+            ]
+            results.append(self.generate_result(info))
         return results

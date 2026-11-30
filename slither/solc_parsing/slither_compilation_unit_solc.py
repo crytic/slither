@@ -6,7 +6,6 @@ from typing import Any
 from collections.abc import Callable
 from pathlib import Path
 
-from slither.analyses.data_dependency.data_dependency import compute_dependency
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
@@ -20,7 +19,7 @@ from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import ElementaryType, TypeAliasTopLevel
 from slither.core.variables.top_level_variable import TopLevelVariable
-from slither.exceptions import SlitherException
+from slither.exceptions import SlitherError, SlitherException
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.ast.load import convert_source_unit, is_compact_ast
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
@@ -84,9 +83,9 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         # Typed AST and file scope of each source unit, by absolute path
         self._source_units: dict[str, n.SourceUnit] = {}
         self._file_scopes: dict[str, FileScope] = {}
+        # The source units loaded, in order, with their scope, until they are declared
+        self._loaded: list[tuple[n.SourceUnit, FileScope]] = []
 
-        self._parsed = False
-        self._analyzed = False
         self._is_compact_ast = False
 
         self._underlying_contract_to_parser: dict[Contract, ContractSolc] = {}
@@ -165,7 +164,9 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         scope.enums[name] = enum
         self._declarations.register(top_level_data.id, enum)
 
-    def parse_top_level_items(self, data_loaded: dict[str, Any], filename: str) -> None:
+    def load_source_unit(self, data_loaded: dict[str, Any], filename: str) -> None:
+        """The typed AST of one source unit (slither.solc_parsing.ast), declared later by
+        declare_source_units"""
         if not data_loaded:
             logger.error(
                 "crytic-compile returned an empty AST. "
@@ -196,9 +197,23 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._scope_graph.add_source_unit(path, source_unit)
         self._source_units[path] = source_unit
         self._file_scopes[path] = scope
+        self._loaded.append((source_unit, scope))
 
-        for top_level_data in source_unit.nodes:
-            self._parse_top_level_item(top_level_data, scope)
+    def declare_source_units(self) -> None:
+        """Declare the top level items of the loaded source units, then register the
+        contracts by AST id"""
+        for source_unit, scope in self._loaded:
+            for top_level_data in source_unit.nodes:
+                self._parse_top_level_item(top_level_data, scope)
+        self._loaded = []
+        for contract in self._underlying_contract_to_parser:
+            if contract.name.startswith("SlitherInternalTopLevelContract"):
+                raise SlitherError(
+                    "Your codebase has a contract named 'SlitherInternalTopLevelContract'. "
+                    "Please rename it, this name is reserved for Slither's internals"
+                )
+            self._contracts_by_id[contract.id] = contract
+            self._compilation_unit.contracts.append(contract)
 
     def _parse_top_level_item(self, top_level_data: n.SourceUnitPart, scope: FileScope) -> None:
         match top_level_data:
@@ -414,21 +429,11 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    @property
-    def parsed(self) -> bool:
-        return self._parsed
-
-    @property
-    def analyzed(self) -> bool:
-        return self._analyzed
-
     def parse_contracts(self) -> None:
         if not self._underlying_contract_to_parser:
             logger.info(
                 f"No contracts were found in {self._compilation_unit.core.filename}, check the correct compilation"
             )
-        if self._parsed:
-            raise Exception("Contract analysis can be run only once!")
 
         for contract_parser in self._underlying_contract_to_parser.values():
             self._resolve_inheritance(contract_parser)
@@ -457,9 +462,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._analyze_top_level_using_for()
 
         self._in_inheritance_order(libraries + others, ContractSolc.analyze_using_for)
-
-        self._lower_control_flow()
-        self._parsed = True
 
     def _resolve_inheritance(self, contract_parser: ContractSolc) -> None:
         """Bind the bases of a contract by their AST id"""
@@ -525,37 +527,6 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                     f"inheritance?): {', '.join(_describe_contracts(waiting))}"
                 )
             pending = waiting
-
-    def _lower_control_flow(self) -> None:
-        """Every declaration is analyzed: the control flow inside expressions (conditionals,
-        short-circuiting operators) becomes branches of the CFGs."""
-        from slither.utils.control_flow_lowering import lower_control_flow
-
-        for contract in self._compilation_unit.contracts:
-            for function in [*contract.functions, *contract.modifiers]:
-                lower_control_flow(function)
-        for function in self._compilation_unit.functions_top_level:
-            lower_control_flow(function)
-
-    def analyze_contracts(self) -> None:
-        from slither.utils.timing import PhaseTimer
-
-        if not self._parsed:
-            raise SlitherException("Parse the contract before running analyses")
-
-        timer = PhaseTimer.get()
-
-        with timer.phase("convert_to_slithir"):
-            self._convert_to_slithir()
-
-        if not self._compilation_unit.core.skip_data_dependency:
-            with timer.phase("compute_dependency"):
-                compute_dependency(self._compilation_unit)
-
-        with timer.phase("compute_storage_layout"):
-            self._compilation_unit.compute_storage_layout()
-
-        self._analyzed = True
 
     def _parse_struct_var_modifiers_functions(self, contract: ContractSolc) -> None:
         contract.parse_structs()  # struct can refer another struct
@@ -633,7 +604,8 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         contract.analyze_content_functions()
         self._analyze_content_top_level_function()
 
-    def _convert_to_slithir(self) -> None:
+    def lower_to_slithir(self) -> None:
+        """The SlithIR of every function and modifier"""
         for contract in self._compilation_unit.contracts:
             contract.add_constructor_variables()
 
@@ -671,7 +643,9 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 )
                 raise e
 
-        # SSA construction looks at the storage the callees return: all the IR comes first
+    def build_ssa(self) -> None:
+        """The SSA of every function; it looks at the storage the callees return, so all the
+        IR comes first"""
         for contract in self._compilation_unit.contracts:
             try:
                 contract.convert_expression_to_slithir_ssa()
@@ -691,7 +665,5 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                     f"{func_expressions}"
                 )
                 raise e
-
-        self._compilation_unit.finish_ssa()
 
     # endregion

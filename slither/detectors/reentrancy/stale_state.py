@@ -6,6 +6,7 @@ reentrant call can access it. reentrancy-eth also reports a slot read before and
 after the call to compute a payment while a reentrant call can write it.
 """
 
+from slither.analyses.reentrancy.hazards import REENTRANCY_HAZARDS
 from slither.analyses.reentrancy.effects import classify_call
 from slither.analyses.reentrancy.hazards import CallSiteHazards, Target
 from slither.analyses.reentrancy.state import Access, CallSiteId
@@ -62,6 +63,8 @@ class StaleStateFindings:
 
 class StaleStateReentrancy(AbstractDetector):
     """Base of reentrancy-eth and reentrancy-no-eth."""
+
+    ANALYSES = (REENTRANCY_HAZARDS,)
 
     SENDS_ETH = False
 

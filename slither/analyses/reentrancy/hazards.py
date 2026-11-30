@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import cached_property
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import (
     CALLER,
     OTHER_CALLER,
@@ -73,7 +74,6 @@ _COMMUTING_POST = (
     AccessKind.WRITE_DECREMENT_CHECKED,
 )
 _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
-_CONTEXT_KEY = "ReentrancyHazards"
 
 # An attacker reentering as the same msg.sender, or from another address
 _REENTRANT = (Frame(CALLER, "re:"), Frame(OTHER_CALLER, "re:"))
@@ -927,12 +927,14 @@ class _Cache:
     dependencies: dict[FunctionContract, dict[CallSiteId, OrderDependence]]
 
 
+# The hazards of every call site of the unit's contracts (the reentrancy detectors)
+REENTRANCY_HAZARDS: Analysis[_Cache] = Analysis(
+    "reentrancy-hazards", lambda unit: _analyze_unit(unit)
+)
+
+
 def _unit_cache(compilation_unit: SlitherCompilationUnit) -> _Cache:
-    cached = compilation_unit.context.get(_CONTEXT_KEY)
-    if not isinstance(cached, _Cache):
-        cached = _analyze_unit(compilation_unit)
-        compilation_unit.context[_CONTEXT_KEY] = cached
-    return cached
+    return compilation_unit.analyses.get(REENTRANCY_HAZARDS)
 
 
 def order_dependencies(

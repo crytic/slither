@@ -6,12 +6,14 @@ Module detecting dangerous strict equality
 from collections.abc import Sequence
 from typing import TypeGuard
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.analyses.data_dependency.data_dependency import (
     LocalDependency,
     dependency_in_function,
 )
 from slither.core.declarations import Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -71,6 +73,8 @@ Comparison = tuple[Node, tuple[Node, ...]]
 
 
 class IncorrectStrictEquality(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "incorrect-equality"
     HELP = "Dangerous strict equalities"
     IMPACT = DetectorClassification.MEDIUM
@@ -237,34 +241,29 @@ contract Crowdsale{
                         return flow
         return None
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
+        ret, taints = self.detect_strict_equality(contract)
 
-        for c in self.compilation_unit.contracts_derived:
-            ret, taints = self.detect_strict_equality(c)
+        # sort ret to get deterministic results
+        for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
+            func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
 
-            # sort ret to get deterministic results
-            for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
-                func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
+            # sort the nodes to get deterministic results
+            nodes.sort(key=lambda x: x[0].node_id)
 
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x[0].node_id)
+            # Output each node with the function info header as a separate result.
+            for node, sites in nodes:
+                node_info = func_info + ["\t- ", node, "\n"]
+                # Call sites of several functions: sorted by source location
+                for site in sorted(set(sites), key=lambda x: (str(x.source_mapping), x.node_id)):
+                    node_info += ["\t\t- tainted argument passed at ", site, "\n"]
+                flow = self._flow(node, f, taints, sites)
+                additional_fields = None
+                if flow is not None:
+                    node_info += [flow_description(flow)]
+                    additional_fields = {"flow": [flow_element(flow, node)]}
 
-                # Output each node with the function info header as a separate result.
-                for node, sites in nodes:
-                    node_info = func_info + ["\t- ", node, "\n"]
-                    # Call sites of several functions: sorted by source location
-                    for site in sorted(
-                        set(sites), key=lambda x: (str(x.source_mapping), x.node_id)
-                    ):
-                        node_info += ["\t\t- tainted argument passed at ", site, "\n"]
-                    flow = self._flow(node, f, taints, sites)
-                    additional_fields = None
-                    if flow is not None:
-                        node_info += [flow_description(flow)]
-                        additional_fields = {"flow": [flow_element(flow, node)]}
-
-                    res = self.generate_result(node_info, additional_fields)
-                    results.append(res)
-
+                res = self.generate_result(node_info, additional_fields)
+                results.append(res)
         return results

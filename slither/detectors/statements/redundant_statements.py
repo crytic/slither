@@ -6,6 +6,7 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.contract import Contract
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.identifier import Identifier
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -19,6 +20,7 @@ class RedundantStatements(AbstractDetector):
     Use of Redundant Statements
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "redundant-statements"
     HELP = "Redundant statements"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -75,7 +77,7 @@ Each commented line references types/identifiers, but performs no action with th
 
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect redundant statements
 
         Recursively visit the calls
@@ -83,19 +85,17 @@ Each commented line references types/identifiers, but performs no action with th
             list: {'vuln', 'filename,'contract','func', 'redundant_statements'}
 
         """
-        results = []
-        for contract in self.contracts:
-            redundant_statements = self.detect_redundant_statements_contract(contract)
-            if redundant_statements:
-                for redundant_statement in redundant_statements:
-                    info: DETECTOR_INFO = [
-                        'Redundant expression "',
-                        redundant_statement,
-                        '" in',
-                        contract,
-                        "\n",
-                    ]
-                    json = self.generate_result(info)
-                    results.append(json)
-
+        results: list[Output] = []
+        redundant_statements = self.detect_redundant_statements_contract(contract)
+        if redundant_statements:
+            for redundant_statement in redundant_statements:
+                info: DETECTOR_INFO = [
+                    'Redundant expression "',
+                    redundant_statement,
+                    '" in',
+                    contract,
+                    "\n",
+                ]
+                json = self.generate_result(info)
+                results.append(json)
         return results

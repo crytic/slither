@@ -7,6 +7,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import TOP, Const, Key, ParamRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.core.cfg.node import Node
@@ -45,6 +46,7 @@ from slither.slithir.variables import (
 
 if TYPE_CHECKING:
     from slither.analyses.data_dependency.context_sensitive import ContractTable
+    from slither.analyses.dataflow.dependency import DependencyDriver
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 ###################################################################################
@@ -62,6 +64,17 @@ SUPPORTED_TYPES = Variable | SolidityVariable
 # The deps propagation for top level elements is also not working as expected
 Context_types_API = Contract | Function | Node
 Context_types = Contract | Function
+
+
+def _analyzed(context: Context_types_API) -> Context_types:
+    """The contract or function whose tables answer for context (a node: its function, or
+    the function's contract), once the data dependency is computed."""
+    assert isinstance(context, (Contract, Function, Node))
+    if isinstance(context, Node):
+        func = context.function
+        context = func.contract if isinstance(func, FunctionContract) else func
+    context.compilation_unit.analyses.get(DATA_DEPENDENCY)
+    return context
 
 
 def _get_deps(context: Context_types, key: str) -> Mapping[Variable, set[Variable]]:
@@ -89,10 +102,7 @@ def is_dependent(
     Returns:
         bool
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
 
     if isinstance(variable, Constant):
         return False
@@ -126,10 +136,7 @@ def is_dependent_ssa(
     Returns:
         bool
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     context_dict = context.context
     if isinstance(variable, Constant):
         return False
@@ -240,24 +247,28 @@ def _versions(function: Function, variable: Variable) -> list[Variable]:
     return versions.get(variable, [])
 
 
-KEY_CALL_SITES = "DATA_DEPENDENCY_CALL_SITES"
 CallSites = dict[Function, list[tuple[Node, InternalCall | LibraryCall]]]
+
+
+def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
+    sites: CallSites = {}
+    for caller in unit.functions_and_modifiers:
+        for node in caller.nodes:
+            for ir in node.irs_ssa:
+                if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
+                    ir.function, Function
+                ):
+                    sites.setdefault(ir.function, []).append((node, ir))
+    return sites
+
+
+# The internal and library calls to each function of a compilation unit (SSA)
+INTERNAL_CALL_SITES: Analysis[CallSites] = Analysis("internal-call-sites", _call_sites)
 
 
 def calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
     """The internal and library calls to function in its compilation unit (SSA)."""
-    unit = function.compilation_unit
-    if KEY_CALL_SITES not in unit.context:
-        sites: CallSites = {}
-        for caller in unit.functions_and_modifiers:
-            for node in caller.nodes:
-                for ir in node.irs_ssa:
-                    if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
-                        ir.function, Function
-                    ):
-                        sites.setdefault(ir.function, []).append((node, ir))
-        unit.context[KEY_CALL_SITES] = sites
-    return cast("CallSites", unit.context[KEY_CALL_SITES]).get(function, [])
+    return function.compilation_unit.analyses.get(INTERNAL_CALL_SITES).get(function, [])
 
 
 def _tainting_call_sites(
@@ -363,10 +374,7 @@ def is_tainted(
     Returns:
         bool
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if isinstance(variable, Constant):
         return False
@@ -423,10 +431,7 @@ def is_tainted_ssa(
     Returns:
         bool
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if isinstance(variable, Constant):
         return False
@@ -453,10 +458,7 @@ def get_dependencies(
     :param only_unprotected: True if consider only protected functions
     :return: set(Variable)
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
         return _get_deps(context, KEY_NON_SSA_UNPROTECTED).get(variable, set())
@@ -475,10 +477,7 @@ def get_all_dependencies(
     :param only_unprotected: True if consider only protected functions
     :return: Dict(Variable, set(Variable))
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
         return _get_deps(context, KEY_NON_SSA_UNPROTECTED)
@@ -500,10 +499,7 @@ def get_dependencies_ssa(
     :param only_unprotected: True if consider only protected functions
     :return: set(Variable)
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
         return _get_deps(context, KEY_SSA_UNPROTECTED).get(variable, set())
@@ -522,10 +518,7 @@ def get_all_dependencies_ssa(
     :param only_unprotected: True if consider only protected functions
     :return: Dict(Variable, set(Variable))
     """
-    assert isinstance(context, (Contract, Function, Node))
-    if isinstance(context, Node):
-        func = context.function
-        context = func.contract if isinstance(func, FunctionContract) else func
+    context = _analyzed(context)
     assert isinstance(only_unprotected, bool)
     if only_unprotected:
         return _get_deps(context, KEY_SSA_UNPROTECTED)
@@ -581,11 +574,13 @@ def pprint_dependency(caller_context: Context_types) -> None:
 ###################################################################################
 
 
-def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
-    """Compute the data dependencies of every function and contract of the compilation unit.
+def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> "DependencyDriver | None":
+    """Compute the data dependencies of every function and contract of the compilation unit,
+    and return the driver of the context-sensitive analysis. Request DATA_DEPENDENCY rather
+    than calling this.
 
     The context-sensitive, field-sensitive analysis is used unless the core's
-    `context_insensitive_data_dependency` option is set.
+    `context_insensitive_data_dependency` option is set (no driver then).
     """
     compilation_unit.context[KEY_INPUT] = set()
     compilation_unit.context[KEY_INPUT_SSA] = set()
@@ -593,14 +588,16 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
     if compilation_unit.core.context_insensitive_data_dependency:
         for contract in compilation_unit.contracts:
             compute_dependency_contract(contract, compilation_unit)
-        return
-    _compute_dependency_context_sensitive(compilation_unit)
+        return None
+    return _compute_dependency_context_sensitive(compilation_unit)
 
 
-def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationUnit") -> None:
+def _compute_dependency_context_sensitive(
+    compilation_unit: "SlitherCompilationUnit",
+) -> "DependencyDriver":
     from slither.analyses.data_dependency.context_sensitive import compute_context_sensitive
 
-    compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
+    driver = compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
     contexts: list[Context_types] = list(compilation_unit.contracts)
     for contract in compilation_unit.contracts:
         contexts += contract.functions + list(contract.modifiers)
@@ -617,6 +614,7 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
         if unprotected is not table:
             non_ssa = _lazy_non_ssa(unprotected)
         context.context[KEY_NON_SSA_UNPROTECTED] = non_ssa
+    return driver
 
 
 def _lazy_non_ssa(
@@ -813,3 +811,19 @@ def convert_to_non_ssa(
         ret[var] = ret[var].union({convert_variable_to_non_ssa(v) for v in values})
 
     return ret
+
+
+# The dependency tables of every contract and function, in their contexts (KEY_SSA, ...);
+# the result is the driver of the context-sensitive analysis (None: context-insensitive)
+DATA_DEPENDENCY: "Analysis[DependencyDriver | None]" = Analysis(
+    "data-dependency",
+    compute_dependency,
+    context_keys=(
+        KEY_SSA,
+        KEY_NON_SSA,
+        KEY_SSA_UNPROTECTED,
+        KEY_NON_SSA_UNPROTECTED,
+        KEY_INPUT,
+        KEY_INPUT_SSA,
+    ),
+)

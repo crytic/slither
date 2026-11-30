@@ -13,6 +13,8 @@ includes state the function updates (a nonce) or the function records the digest
 signature as used.
 """
 
+from slither.analyses.dataflow.value_analysis import VALUE_ANALYSIS
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import (
     get_dependencies_ssa,
     is_dependent,
@@ -476,6 +478,8 @@ class Ecrecover(AbstractDetector):
     """
     Detect improper use of ecrecover
     """
+
+    ANALYSES = (DATA_DEPENDENCY, VALUE_ANALYSIS)
 
     ARGUMENT = "ecrecover"
     HELP = "ecrecover result used without a zero check, or signature without replay protection"

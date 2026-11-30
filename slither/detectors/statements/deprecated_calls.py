@@ -10,6 +10,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.expressions.expression import Expression
 from slither.core.variables import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -26,6 +27,7 @@ class DeprecatedStandards(AbstractDetector):
     Use of Deprecated Standards
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "deprecated-standards"
     HELP = "Deprecated Solidity Standards"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -170,7 +172,7 @@ contract ContractWithDeprecatedReferences {
 
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detects if an expression makes use of any deprecated standards.
 
         Recursively visit the calls
@@ -178,21 +180,19 @@ contract ContractWithDeprecatedReferences {
             list: {'vuln', 'filename,'contract','func', 'deprecated_references'}
 
         """
-        results = []
-        for contract in self.contracts:
-            deprecated_references = self.detect_deprecated_references_in_contract(contract)
-            if deprecated_references:
-                for deprecated_reference in deprecated_references:
-                    source_object = deprecated_reference[0]
-                    deprecated_entries = deprecated_reference[1]
-                    info: DETECTOR_INFO = ["Deprecated standard detected ", source_object, ":\n"]
+        results: list[Output] = []
+        deprecated_references = self.detect_deprecated_references_in_contract(contract)
+        if deprecated_references:
+            for deprecated_reference in deprecated_references:
+                source_object = deprecated_reference[0]
+                deprecated_entries = deprecated_reference[1]
+                info: DETECTOR_INFO = ["Deprecated standard detected ", source_object, ":\n"]
 
-                    for _dep_id, original_desc, recommended_disc in deprecated_entries:
-                        info += [
-                            f'\t- Usage of "{original_desc}" should be replaced with "{recommended_disc}"\n'
-                        ]
+                for _dep_id, original_desc, recommended_disc in deprecated_entries:
+                    info += [
+                        f'\t- Usage of "{original_desc}" should be replaced with "{recommended_disc}"\n'
+                    ]
 
-                    res = self.generate_result(info)
-                    results.append(res)
-
+                res = self.generate_result(info)
+                results.append(res)
         return results
