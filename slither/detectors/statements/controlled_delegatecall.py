@@ -1,4 +1,7 @@
 from slither.analyses.data_dependency.data_dependency import is_tainted
+from slither.analyses.dataflow.explain import Flow, explain_tainted
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import LowLevelCall
 from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
@@ -6,7 +9,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 
 
 def controlled_delegatecall(function: FunctionContract) -> list[Node]:
@@ -19,6 +22,17 @@ def controlled_delegatecall(function: FunctionContract) -> list[Node]:
             if is_tainted(ir.destination, function.contract, ignore_constructor_parameters=True):
                 ret.append(ir.node)
     return ret
+
+
+def _destination_flow(node: Node) -> Flow | None:
+    """How the destination of node's delegatecall came to depend on user input, under the
+    rules of the decision."""
+    for ir in node.irs:
+        if isinstance(ir, LowLevelCall) and isinstance(ir.destination, Variable):
+            flow = explain_tainted(ir.destination, node, ignore_constructor_parameters=True)
+            if flow is not None:
+                return flow
+    return None
 
 
 class ControlledDelegateCall(AbstractDetector):
@@ -64,7 +78,12 @@ Bob calls `delegate` and delegates the execution to his malicious contract. As a
 
                     for node in nodes:
                         node_info: DETECTOR_INFO = func_info + ["\t- ", node, "\n"]
-                        res = self.generate_result(node_info)
+                        flow = _destination_flow(node)
+                        additional_fields = None
+                        if flow is not None:
+                            node_info += [flow_description(flow)]
+                            additional_fields = {"flow": [flow_element(flow, node)]}
+                        res = self.generate_result(node_info, additional_fields)
                         results.append(res)
 
         return results

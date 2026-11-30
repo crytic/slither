@@ -12,6 +12,7 @@ comparison with a constant equal to zero.
 from collections import defaultdict
 
 from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_tainted
+from slither.analyses.dataflow.explain import FlowRules, explain
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
@@ -36,7 +37,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, StateIRVariable
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 
 
 def _address_like(type_: object) -> bool:
@@ -238,17 +239,27 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
         results = []
         for function in self._entry_points():
             var_sinks: defaultdict[LocalVariable, dict[Node, tuple[Node, ...]]] = defaultdict(dict)
+            sink_values: dict[tuple[LocalVariable, Node], Variable] = {}
             for node, value, inner in sinks.unchecked(function):
                 for var in _reported_variables(function, value):
                     reached = var_sinks[var].get(node, ())
                     var_sinks[var][node] = reached + tuple(n for n in inner if n not in reached)
+                    sink_values.setdefault((var, node), value)
             for var, nodes in var_sinks.items():
                 info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
+                flows = []
                 for node, inner in nodes.items():
                     info += ["\t\t- ", node, "\n"]
                     for sink in inner:
                         info += ["\t\t\t- ", sink, "\n"]
-                results.append(self.generate_result(info))
+                    # The attribution reads the function's own table: parameters are where
+                    # the flow starts, storage reads depend on the variable read
+                    rules = FlowRules(resolve_storage=False)
+                    flow = explain(sink_values[(var, node)], [var], function, rules, at=node)
+                    if flow is not None:
+                        info += [flow_description(flow, "\t\t\t")]
+                        flows.append(flow_element(flow, node))
+                results.append(self.generate_result(info, {"flow": flows} if flows else None))
         return results
 
     def _entry_points(self) -> list[Function]:

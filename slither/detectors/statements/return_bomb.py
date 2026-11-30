@@ -11,7 +11,22 @@ from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LowLevelCall
 from slither.analyses.data_dependency.data_dependency import is_tainted
-from slither.utils.output import Output
+from slither.analyses.dataflow.explain import Flow, explain_tainted
+from slither.utils.output import Output, flow_description, flow_element
+
+
+def _destination_flow(node: Node) -> Flow | None:
+    """How the destination of node's gas-limited call came to depend on user input."""
+    for ir in node.irs:
+        if (
+            isinstance(ir, (HighLevelCall, LowLevelCall))
+            and ir.call_gas is not None
+            and isinstance(ir.destination, Variable)
+        ):
+            flow = explain_tainted(ir.destination, node)
+            if flow is not None:
+                return flow
+    return None
 
 
 class ReturnBomb(AbstractDetector):
@@ -117,10 +132,15 @@ Callee unexpectedly makes the caller OOG.
                         " tries to limit the gas of an external call that controls implicit decoding\n",
                     ]
 
+                    flows = []
                     for node in sorted(nodes, key=lambda x: x.node_id):
                         info += ["\t", node, "\n"]
+                        flow = _destination_flow(node)
+                        if flow is not None:
+                            info += [flow_description(flow)]
+                            flows.append(flow_element(flow, node))
 
-                    res = self.generate_result(info)
+                    res = self.generate_result(info, {"flow": flows} if flows else None)
                     results.append(res)
 
         return results

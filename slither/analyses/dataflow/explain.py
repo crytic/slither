@@ -28,6 +28,7 @@ from slither.analyses.data_dependency.data_dependency import (
     KEY_SSA,
     KEY_SSA_UNPROTECTED,
     calls_to,
+    taint_sources,
 )
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.ssa import parameter_versions
@@ -117,9 +118,12 @@ def explain(
     witness = _Witness(frozenset(sources), rules, frozenset(call_sites))
     versions = _versions(function, sink)
     if at is not None:
-        # The version read there first; the others still count for a non-SSA decision
-        read = [v for ir in at.irs_ssa for v in ir.read if _non_ssa(v) is sink]
-        versions = list(dict.fromkeys([*read, *versions]))
+        # The versions written or read there first; the others still count for a non-SSA
+        # decision
+        written = [getattr(ir, "lvalue", None) for ir in at.irs_ssa]
+        read = [v for ir in at.irs_ssa for v in ir.read]
+        here = [v for v in [*written, *read] if v is not None and _non_ssa(v) is sink]
+        versions = list(dict.fromkeys([*here, *versions]))
     for version in [sink, *versions]:
         found = witness.walk(function, version, 0)
         if found is not None:
@@ -128,6 +132,23 @@ def explain(
                 return None
             return Flow(_non_ssa(source), tuple(_collapse(path)))
     return None
+
+
+def explain_tainted(
+    variable: Variable,
+    node: Node,
+    only_unprotected: bool = False,
+    ignore_generic_taint: bool = False,
+    ignore_constructor_parameters: bool = False,
+) -> Flow | None:
+    """explain for is_tainted(variable, node, ...): how variable, read at node, came to
+    depend on user input in the contract-level tables."""
+    function = node.function
+    sources = taint_sources(
+        function.compilation_unit, ignore_generic_taint, ignore_constructor_parameters
+    )
+    rules = FlowRules(expand_parameters=True, only_unprotected=only_unprotected)
+    return explain(variable, sources, function, rules, at=node)
 
 
 @dataclass

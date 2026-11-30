@@ -14,8 +14,22 @@ from slither.slithir.operations import Assignment, Length
 from slither.slithir.variables.reference import ReferenceVariable
 from slither.slithir.operations.binary import Binary
 from slither.analyses.data_dependency.data_dependency import is_tainted
+from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.declarations.contract import Contract
-from slither.utils.output import Output, SupportedOutput
+from slither.utils.output import Output, SupportedOutput, flow_description, flow_element
+
+
+def _length_flow(node: Node) -> Flow | None:
+    """How the value node assigns to an array length came to depend on user input, under the
+    rules of the decision."""
+    for ir in node.irs:
+        if isinstance(ir, (Assignment, Binary)):
+            for value in ir.read:
+                if isinstance(value, Variable) and not isinstance(value, ReferenceVariable):
+                    flow = explain_tainted(value, node)
+                    if flow is not None:
+                        return flow
+    return None
 
 
 def detect_array_length_assignment(contract: Contract) -> set[Node]:
@@ -130,7 +144,12 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
                         node,
                         "\n",
                     ]
-                    res = self.generate_result(node_info)
+                    flow = _length_flow(node)
+                    additional_fields = None
+                    if flow is not None:
+                        node_info += [flow_description(flow)]
+                        additional_fields = {"flow": [flow_element(flow, node)]}
+                    res = self.generate_result(node_info, additional_fields)
                     results.append(res)
 
         return results
