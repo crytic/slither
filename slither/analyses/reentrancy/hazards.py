@@ -353,6 +353,9 @@ class ContractReentrancy:
         # One Reentry per function and summary, so its per-path answers are shared
         self._reentry_objects: dict[tuple[Function, int], Reentry] = {}
         self._key_indexes: dict[frozenset[AccessKey], _PathIndex[AccessKey]] = {}
+        self._expanded: dict[
+            FunctionContract, tuple[EffectState, Occurrences, dict[CallSiteId, AfterInfo]]
+        ] = {}
         self._write_indexes: dict[frozenset[Access], _PathIndex[Access]] = {}
 
     @cached_property
@@ -425,9 +428,32 @@ class ContractReentrancy:
         return facts
 
     def analyze(self, function: FunctionContract) -> list[CallSiteHazards]:
-        state = self.entry_state(function)
-        follows = state.occurrences()
-        afters = after_infos(follows)
+        state, follows, afters = self._expansion(function)
+        return self._hazards(function, state, follows, afters)
+
+    def _expansion(
+        self, function: FunctionContract
+    ) -> tuple[EffectState, Occurrences, dict[CallSiteId, AfterInfo]]:
+        """function's entry state with its accesses expanded, kept until forget(function) so
+        that the hazards and the order dependencies share it."""
+        expanded = self._expanded.get(function)
+        if expanded is None:
+            state = self.entry_state(function)
+            follows = state.occurrences()
+            expanded = (state, follows, after_infos(follows))
+            self._expanded[function] = expanded
+        return expanded
+
+    def forget(self, function: FunctionContract) -> None:
+        self._expanded.pop(function, None)
+
+    def _hazards(
+        self,
+        function: FunctionContract,
+        state: EffectState,
+        follows: Occurrences,
+        afters: dict[CallSiteId, AfterInfo],
+    ) -> list[CallSiteHazards]:
         eth_calls = frozenset(c for c, info in state.calls.items() if info.flags.sends_eth)
         results = []
         for call_id, info in state.calls.items():
@@ -455,9 +481,15 @@ class ContractReentrancy:
 
     def order_dependencies(self, function: FunctionContract) -> list["OrderDependence"]:
         """Ether transfers whose target, amount or condition another user can change first."""
-        state = self.entry_state(function)
-        writers = self._front_runners
-        afters = after_infos(state.occurrences())
+        state, _, afters = self._expansion(function)
+        return self._order(function, state, afters)
+
+    def _order(
+        self,
+        function: FunctionContract,
+        state: EffectState,
+        afters: dict[CallSiteId, AfterInfo],
+    ) -> list["OrderDependence"]:
         results = []
         for call_id, info in state.calls.items():
             if not info.flags.sends_eth:
@@ -465,7 +497,7 @@ class ContractReentrancy:
             dependence = OrderDependence(function, call_id)
             locks = _locks(info, afters.get(call_id, AfterInfo()))
             for path in info.depends - locks:
-                changed_by = {w.function for w in writers if _changes(w, path)}
+                changed_by = {w.function for w in self._front_runners if _changes(w, path)}
                 if changed_by:
                     dependence.paths[path] = changed_by
             if dependence.paths:
@@ -627,41 +659,45 @@ def order_dependencies(
 ) -> dict[FunctionContract, dict[CallSiteId, OrderDependence]]:
     """Transaction order dependencies of every entry point, merged over inheriting contracts."""
     cached = compilation_unit.context.get(_ORDER_CONTEXT_KEY)
-    if isinstance(cached, _OrderCache):
-        return cached.dependencies
-    result: dict[FunctionContract, dict[CallSiteId, OrderDependence]] = {}
-    summaries = _shared_summaries(compilation_unit)
-    for contract in _contexts(compilation_unit):
-        analysis = ContractReentrancy(contract, summaries)
-        for function in analysis.entries:
-            by_call = result.setdefault(function, {})
-            for dependence in analysis.order_dependencies(function):
-                if dependence.call_id in by_call:
-                    by_call[dependence.call_id].merge(dependence)
-                else:
-                    by_call[dependence.call_id] = dependence
-    compilation_unit.context[_ORDER_CONTEXT_KEY] = _OrderCache(result)
-    return result
+    if not isinstance(cached, _OrderCache):
+        cached = _analyze_unit(compilation_unit)[1]
+    return cached.dependencies
 
 
 def reentrancy_hazards(
     compilation_unit: SlitherCompilationUnit,
 ) -> dict[FunctionContract, dict[CallSiteId, CallSiteHazards]]:
     """Hazards of every entry point, merged over the contracts that inherit it."""
-    context = compilation_unit.context
-    cached = context.get(_CONTEXT_KEY)
-    if isinstance(cached, _Cache):
-        return cached.hazards
-    result: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]] = {}
+    cached = compilation_unit.context.get(_CONTEXT_KEY)
+    if not isinstance(cached, _Cache):
+        cached = _analyze_unit(compilation_unit)[0]
+    return cached.hazards
+
+
+def _analyze_unit(compilation_unit: SlitherCompilationUnit) -> tuple[_Cache, _OrderCache]:
+    """Compute the hazards and the order dependencies of every entry point together: both
+    come from one expansion of each entry point's accesses."""
+    hazards: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]] = {}
+    orders: dict[FunctionContract, dict[CallSiteId, OrderDependence]] = {}
     summaries = _shared_summaries(compilation_unit)
     for contract in _contexts(compilation_unit):
         analysis = ContractReentrancy(contract, summaries)
         for function in analysis.entries:
-            by_call = result.setdefault(function, {})
-            for hazards in analysis.analyze(function):
-                if hazards.call_id in by_call:
-                    by_call[hazards.call_id].merge(hazards)
+            by_call = hazards.setdefault(function, {})
+            dependencies = orders.setdefault(function, {})
+            found = analysis.analyze(function)
+            ordered = analysis.order_dependencies(function)
+            analysis.forget(function)
+            for hazard in found:
+                if hazard.call_id in by_call:
+                    by_call[hazard.call_id].merge(hazard)
                 else:
-                    by_call[hazards.call_id] = hazards
-    context[_CONTEXT_KEY] = _Cache(result)
-    return result
+                    by_call[hazard.call_id] = hazard
+            for dependence in ordered:
+                if dependence.call_id in dependencies:
+                    dependencies[dependence.call_id].merge(dependence)
+                else:
+                    dependencies[dependence.call_id] = dependence
+    caches = (_Cache(hazards), _OrderCache(orders))
+    compilation_unit.context[_CONTEXT_KEY], compilation_unit.context[_ORDER_CONTEXT_KEY] = caches
+    return caches
