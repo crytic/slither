@@ -622,6 +622,8 @@ class ContractReentrancy:
             if path in held or self._is_released_lock(path, hazards.info.facts_at):
                 continue
             for provenance, group in _by_provenance(writes).items():
+                if _infeasible_after(provenance, hazards.info, reentries, writes_after):
+                    continue
                 plain = [w.plain for w in group]
                 rechecked = _revalidated(provenance.rechecked, depends)
                 kind = self._write_hazard(
@@ -637,7 +639,11 @@ class ContractReentrancy:
                     for write in plain:
                         hazards.stale_writes[write] = targets
                 elif kind is _WriteHazard.BENIGN:
-                    benign.extend(plain)
+                    viewers = frozenset(self._half_updated_viewers(path, hazards.info, reentries))
+                    for write in plain if viewers else []:
+                        hazards.read_only[write] = viewers
+                    if not viewers:
+                        benign.extend(plain)
                 elif kind is _WriteHazard.OBSERVED:
                     viewers = frozenset(self._with_getter(path, reentries.observers(path)))
                     for write in plain if viewers else []:
@@ -688,6 +694,24 @@ class ContractReentrancy:
             ):
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
+
+    def _half_updated_viewers(
+        self, path: AccessPath, info: CallInfo, reentries: ReentrySet
+    ) -> set[Target]:
+        """Views reading the slot written after the call and a slot written before it: during
+        the call they observe the state half updated (the Curve pattern), whether or not the
+        function read the slot before."""
+        before = self._keys_index(info.writes_before.access_keys)
+        if not before.groups:
+            return set()
+        viewers: set[FunctionContract] = set()
+        for reentry in reentries:
+            if not _observes(reentry) or not reentry.accesses(path):
+                continue
+            keys = reentry.state.reads.access_keys
+            if any(not k.path.may_alias(path) and before.aliasing(k.path) for k in keys):
+                viewers.add(reentry.function)
+        return self._with_getter(path, frozenset(viewers)) if viewers else set()
 
     def _is_released_lock(self, path: AccessPath, facts: Facts) -> bool:
         """A bitmask lock restored after the call, or a slot that holds the same value
@@ -789,6 +813,25 @@ def _recurring_updates(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath
         return frozenset()
     before = info.reads_before.occurrences()
     return frozenset(r.path for r in updates if r in before)
+
+
+def _infeasible_after(
+    provenance: Provenance,
+    info: CallInfo,
+    reentries: ReentrySet,
+    writes_after: "_PathIndex[Access]",
+) -> bool:
+    """The write happens under `slot == c` while the call happens under `slot != c` (or
+    the reverse), and nothing can change the slot in between: no reentry writes it, and
+    the function's writes of it after the call all happen under the same contradiction
+    (`if (proxy == 0) { ...; proxy = new P(); }` after a call made only when proxy != 0)."""
+    for path, constant, equal in provenance.guards:
+        if (path, constant, not equal) not in info.branch_at or reentries.write(path):
+            continue
+        guard = (path, constant, equal)
+        if all(guard in w.provenance.guards for w in writes_after.aliasing(path)):
+            return True
+    return False
 
 
 def _revalidated(

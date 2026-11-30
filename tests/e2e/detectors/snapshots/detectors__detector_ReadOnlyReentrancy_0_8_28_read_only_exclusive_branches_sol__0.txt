@@ -1,0 +1,8 @@
+Read-only reentrancy in Registry.update(bytes32,address) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_exclusive_branches.sol#59-66):
+	External calls:
+	- IProxy(proxy).implementation() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_exclusive_branches.sol#63)
+	State variables written after the call(s):
+	- addresses[id] = impl (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_exclusive_branches.sol#64)
+	Registry.addresses (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_exclusive_branches.sol#49) can be read during the call(s) by:
+	- Registry.getAddress(bytes32) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_exclusive_branches.sol#55-57)
+

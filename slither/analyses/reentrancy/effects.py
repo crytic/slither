@@ -43,6 +43,7 @@ from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
     Access,
+    BranchFact,
     AccessKind,
     CallFlags,
     EffectState,
@@ -632,8 +633,21 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
         if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
-        value = NodeTransfer(self.summaries, self.frame, node, post).value(conditions[-1].value)
-        return _branch_successors(son_true, son_false, value, post)
+        transfer = NodeTransfer(self.summaries, self.frame, node, post)
+        value = transfer.value(conditions[-1].value)
+        successors = _branch_successors(son_true, son_false, value, post)
+        compared = transfer.compared_slot(conditions[-1].value)
+        if compared is None or len(successors) != 2:
+            return successors
+        return [(son, _with_branch(state, compared, son is son_true)) for son, state in successors]
+
+
+def _with_branch(state: EffectState, compared: BranchFact, taken: bool) -> EffectState:
+    """The state of a branch on `slot == constant` (or !=): it holds, or its negation."""
+    path, constant, equal = compared
+    branched = state.copy()
+    branched.branch = state.branch | {(path, constant, equal is taken)}
+    return branched
 
 
 def _try_successors(node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
@@ -695,6 +709,22 @@ class NodeTransfer:
             dependencies |= storage_dependencies(self.value(variable))
             dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
+
+    def compared_slot(self, condition: object) -> BranchFact | None:
+        """(slot, constant, True) if condition is `slot == constant` with the slot loaded
+        from storage (False for !=)."""
+        binary = next(
+            (ir for ir in self.node.irs if isinstance(ir, Binary) and ir.lvalue is condition),
+            None,
+        )
+        if binary is None or binary.type not in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
+            return None
+        left, right = self.value(binary.variable_left), self.value(binary.variable_right)
+        for loaded, constant in ((left, right), (right, left)):
+            if isinstance(loaded, Stored) and isinstance(constant, Const):
+                if loaded.path.is_precise:
+                    return (loaded.path, constant, binary.type is BinaryType.EQUAL)
+        return None
 
     def _load_balance(self) -> Stored:
         access = Access(BALANCE, (self.node,), AccessKind.READ, self.feeds_call)
@@ -885,6 +915,8 @@ class NodeTransfer:
                 self.state.stores[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
         self.state.add_accesses(accesses, frozenset(), loads(value))
+        # The write happens under the comparisons of the slot before it, not after
+        self.state.kill_branch(paths)
         if any(_keyed_by(p, self.frame.principal) for p in paths):
             # x += a reads x only to update it
             self._consider(value, paths)
