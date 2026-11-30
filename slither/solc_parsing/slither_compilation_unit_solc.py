@@ -270,6 +270,9 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         scope.imports.add(import_directive)
         if top_level_data.unit_alias is not None:
             import_directive.alias = top_level_data.unit_alias
+        foreign = [alias.foreign for alias in top_level_data.symbol_aliases]
+        if all(name is not None for name in foreign):
+            import_directive.symbols = [name for name in foreign if name is not None]
         import_directive.set_offset(top_level_data.src, self._compilation_unit)
         self._compilation_unit.import_directives.append(import_directive)
         self._declarations.register(top_level_data.id, import_directive)

@@ -1,0 +1,3 @@
+The following unused import(s) in tests/e2e/detectors/test_data/unused-import/0.8.16/NamedImportUnusedTest.sol should be removed:
+	-import {NamedDependency} from "./NamedImportDependency.sol"; (tests/e2e/detectors/test_data/unused-import/0.8.16/NamedImportUnusedTest.sol#7)
+
