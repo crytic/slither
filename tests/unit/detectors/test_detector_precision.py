@@ -691,6 +691,32 @@ def test_timestamp_judges_compared_values(slither_from_solidity_source) -> None:
     assert sorted(d.split("(")[0] for d in descriptions) == ["T.expired", "T.stale"]
 
 
+TIMESTAMP_LENGTHS = """
+pragma solidity 0.8.30;
+contract V {
+    struct P { uint256 t; uint256 n; }
+    uint256[] times;
+    P[] ps;
+    function addTime() external { times.push(block.timestamp); }
+    function addP() external { ps.push(P(block.timestamp, 0)); }
+    function lenTimes(uint256 i) external view { require(i < times.length); }
+    function lenPs(uint256 i) external view { require(i < ps.length); }
+    function fieldN(uint256 i) external view { require(ps[i].n > 3); }
+    function fieldT(uint256 i) external view { require(ps[i].t > 3); }
+}
+"""
+
+
+def test_timestamp_not_in_lengths_nor_other_fields(slither_from_solidity_source) -> None:
+    """crytic/slither#1436: pushing timestamps does not make the length depend on them, and a
+    pushed struct literal keeps its fields apart."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_LENGTHS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["V.fieldT"]
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

@@ -21,6 +21,7 @@ from slither.analyses.access_path import (
     AnyRoot,
     Const,
     Element,
+    Field,
     LocalRoot,
     ParamRoot,
     SlotRoot,
@@ -53,7 +54,11 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    Assignment,
+    Delete,
     Index,
+    Length,
+    NewStructure,
     SolidityCall,
     InternalCall,
     InternalDynamicCall,
@@ -202,8 +207,14 @@ class FunctionDependency:
     def _transfer_ir(self, node: Node, ir: Operation, work: Work) -> None:
         if isinstance(ir, (Phi, PhiCallback)):
             self._merge(node, ir, work)
-        elif isinstance(ir, (Index, Member)):
+        elif isinstance(ir, (Index, Member, Length)):
             self._access(ir, work)
+        elif isinstance(ir, Delete):
+            self._delete(ir, work)
+        elif isinstance(ir, NewStructure) and ir.lvalue is not None:
+            self._new_structure(ir, ir.lvalue, work)
+        elif isinstance(ir, Assignment) and self._copy_fields(ir, work):
+            pass
         elif isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
             self.driver.apply_call(self, ir, work)
         elif isinstance(ir, InternalDynamicCall) and self.driver.apply_dynamic_call(self, ir, work):
@@ -282,8 +293,10 @@ class FunctionDependency:
             work.variables[lvalue] = self.read_all(incoming, work)
         self.record(ir, lvalue, work, incoming)
 
-    def _access(self, ir: Index | Member, work: Work) -> None:
-        base = ir.variable_left
+    def _access(self, ir: Index | Member | Length, work: Work) -> None:
+        """A reference to a field, an element or the length (`x.length`, a location of its
+        own: pushing elements does not make it depend on their values)."""
+        base = ir.value if isinstance(ir, Length) else ir.variable_left
         lvalue = ir.lvalue
         if lvalue is None:
             return
@@ -304,6 +317,76 @@ class FunctionDependency:
         work.variables[lvalue] = deps
         loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
+
+    def _delete(self, ir: Delete, work: Work) -> None:
+        """`delete x` stores the zero value in x's locations: it depends on nothing. The
+        lvalue is the variable x belongs to, which keeps its other contents."""
+        target = ir.variable
+        paths = self.paths_of(target)
+        if paths:
+            self.write(paths, EMPTY, work)
+        elif isinstance(target, Variable) and not isinstance(target, ReferenceVariable):
+            work.variables[target] = EMPTY
+            self._assign_root(ir, target, EMPTY, work)
+        lvalue = ir.lvalue
+        if lvalue is not None:
+            self.record(ir, lvalue, work)
+
+    def _new_structure(self, ir: NewStructure, lvalue: Variable, work: Work) -> None:
+        """A struct literal: each field of the allocated struct holds its own argument."""
+        deps = self.read_all(ir.read, work)
+        work.variables[lvalue] = deps
+        created = tuple(p for p in self.paths_of(lvalue) if _allocated_by(p, ir))
+        fields = ir.structure.elems_ordered
+        if created and len(fields) == len(ir.arguments):
+            self.write(created, EMPTY, work)
+            for elem, argument in zip(fields, ir.arguments, strict=True):
+                name = elem.name
+                assert name is not None, f"unnamed field of {ir.structure.canonical_name}"
+                field_paths = tuple(path.extend(Field(name)) for path in created)
+                self.write(field_paths, self.operand(argument, work), work)
+        elif created:
+            self.write(created, deps, work)
+        self.record(ir, lvalue, work, list(ir.read))
+
+    def _copy_fields(self, ir: Assignment, work: Work) -> bool:
+        """`dst = src` with src a memory object whose fields were written in this function
+        (a struct literal, fields set one by one): copy field by field, so reading a field
+        of dst depends only on what that field holds. False if ir is not such a copy."""
+        source = ir.rvalue
+        lvalue = ir.lvalue
+        if not isinstance(lvalue, (ReferenceVariable, StateIRVariable)):
+            return False
+        targets = self.paths_of(lvalue)
+        sources = self.paths_of(source)
+        if not targets or not sources:
+            return False
+        if not all(isinstance(path.root, AllocRoot) and not path.steps for path in sources):
+            return False
+        fields = [
+            (written, deps)
+            for written, deps in work.paths.items()
+            for path in sources
+            if path.is_prefix_of(written) and written != path
+        ]
+        if not fields:
+            return False
+        whole = frozenset({source}) if isinstance(source, Variable) else EMPTY
+        for path in sources:
+            whole |= work.paths.get(path, EMPTY)
+        self.write(targets, whole, work)
+        for written, deps in fields:
+            relative = written.steps[len(sources[0].steps) :]
+            self.write(tuple(t.extend_all(relative) for t in targets), deps, work)
+        # The variable (and a reference's origin) holds the whole value, as for any store
+        value = self.operand(source, work)
+        work.variables[lvalue] = value
+        if isinstance(lvalue, ReferenceVariable):
+            origin = lvalue.points_to_origin
+            if isinstance(origin, Variable) and not isinstance(origin, ReferenceVariable):
+                self.store_through(origin, value, work)
+        self.record(ir, lvalue, work, list(ir.read))
+        return True
 
     def _yul_access(self, ir: SolidityCall, work: Work) -> None:
         """Assembly storage and memory words: `sstore`/`tstore` write a raw slot, which
