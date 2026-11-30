@@ -66,3 +66,17 @@ def test_vyper_option_selects_the_compiler(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert output.count(f"Vyper compiler not found: {missing}") == 1
     assert "Traceback" not in output
+
+
+def test_unsupported_json_reports_why(tmp_path: Path) -> None:
+    """crytic/slither#2501: a JSON target went to the --solc-ast loader, which failed with an
+    empty "Invalid compilation:" error and a traceback"""
+    target = tmp_path / "ast.json"
+    target.write_text('{"nodeType": "SourceUnit"}')
+    command = [sys.executable, "-m", "slither", target.name]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Traceback" not in output
+    assert "Compilation failed: ast.json is not the expected format" in output

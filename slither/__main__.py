@@ -2,7 +2,6 @@
 
 import argparse
 import cProfile
-import glob
 import json
 import gc
 import logging
@@ -14,7 +13,7 @@ from importlib import metadata
 from typing import Any, NoReturn, TypeVar
 from collections.abc import Iterable, Sequence
 
-from crytic_compile import cryticparser, CryticCompile, InvalidCompilation, is_supported
+from crytic_compile import cryticparser, CryticCompile, InvalidCompilation
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
 from crytic_compile.platform.standard import generate_standard_export
 
@@ -723,13 +722,6 @@ def parse_args(
     )
 
     group_misc.add_argument(
-        "--solc-ast",
-        help="Provide the contract as a json AST",
-        action="store_true",
-        default=False,
-    )
-
-    group_misc.add_argument(
         "--generate-patches",
         help="Generate patches (json output only)",
         action="store_true",
@@ -863,7 +855,9 @@ class FormatterCryticCompile(logging.Formatter):
 
 def _compilation_error_message(error: str, args: argparse.Namespace) -> str:
     """The error of a failed compilation, without the solc diagnostics printed before it"""
-    if error.startswith("Invalid solc compilation") and not args.solc_disable_warnings:
+    if not error.startswith("Invalid solc compilation"):
+        return f"Compilation failed: {error}\n(--debug shows the traceback)"
+    if not args.solc_disable_warnings:
         error = "solc reported the errors above"
     return (
         f"Compilation failed: {error}\n"
@@ -1076,29 +1070,8 @@ def main_impl(
     try:
         filename = args.filename
 
-        # Determine if we are handling ast from solc
-        if args.solc_ast or (filename.endswith(".json") and not is_supported(filename)):
-            globbed_filenames = glob.glob(filename, recursive=True)
-            filenames = glob.glob(os.path.join(filename, "*.json"))
-            if not filenames:
-                filenames = globbed_filenames
-            number_contracts = 0
-
-            slither_instances = []
-            for filename in filenames:
-                (
-                    slither_instance,
-                    results_detectors_tmp,
-                    results_printers_tmp,
-                    number_contracts_tmp,
-                ) = process_single(filename, args, detector_classes, printer_classes)
-                number_contracts += number_contracts_tmp
-                results_detectors += results_detectors_tmp
-                results_printers += results_printers_tmp
-                slither_instances.append(slither_instance)
-
         # SlithIR text is loaded without compilation
-        elif filename.endswith(SLITHIR_EXTENSION):
+        if filename.endswith(SLITHIR_EXTENSION):
             (
                 slither_instance,
                 results_detectors,
