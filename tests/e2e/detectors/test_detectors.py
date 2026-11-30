@@ -1774,6 +1774,11 @@ ALL_TESTS = [
         "0.8.17",
     ),
     Test(
+        all_detectors.CacheArrayLength,
+        "storage_alias.sol",
+        "0.8.17",
+    ),
+    Test(
         all_detectors.IncorrectUsingFor,
         "IncorrectUsingForTopLevel.sol",
         "0.8.17",

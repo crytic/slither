@@ -1,3 +1,4 @@
+from slither.analyses.storage_pointer import points_to
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
 from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
@@ -13,8 +14,17 @@ from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
 
 
+def _may_refer_to(op: Operation, value: object, array: StateVariable) -> bool:
+    """Whether value, read by op, may be array itself or a storage reference to it
+    (a local storage pointer, or a storage parameter bound to it by some caller)."""
+    if value == array:
+        return True
+    function = op.node.function
+    return isinstance(function, Function) and array in points_to(function, value)
+
+
 def _may_reference_length(op: Operation, array: StateVariable) -> bool:
-    if isinstance(op, Length) and op.value == array:
+    if isinstance(op, Length) and _may_refer_to(op, op.value, array):
         # op accesses array.length, not necessarily modifying it
         return True
     if isinstance(op, Delete):
@@ -22,7 +32,7 @@ def _may_reference_length(op: Operation, array: StateVariable) -> bool:
         return (
             isinstance(op.expression, UnaryOperation)
             and isinstance(op.expression.expression, Identifier)
-            and op.expression.expression.value == array
+            and _may_refer_to(op, op.expression.expression.value, array)
         )
     return (
         isinstance(op, HighLevelCall)
