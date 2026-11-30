@@ -35,3 +35,30 @@ slithir.contract @BuiltinTypes {
     slithir.return %a#1, %w#1
   }
 }
+
+slithir.interface @IAnswer {
+  slithir.func external @answer() -> (uint256) attributes {unimplemented}
+}
+
+slithir.contract @TypeMembers {
+  slithir.func external @interfaceId() -> (bytes4) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %6 = slithir.assign "0x85bb7d69":bytes4 : bytes4
+    slithir.return %6
+  ssa:
+    %6 = slithir.assign "0x85bb7d69":bytes4 : bytes4
+    slithir.return %6
+  }
+  slithir.func external @name() -> (string memory) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %8 = slithir.assign "IAnswer":string : string
+    slithir.return %8
+  ssa:
+    %8 = slithir.assign "IAnswer":string : string
+    slithir.return %8
+  }
+}

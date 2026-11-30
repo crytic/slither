@@ -8,3 +8,18 @@ contract BuiltinTypes {
         }
     }
 }
+
+interface IAnswer {
+    function answer() external returns (uint256);
+}
+
+contract TypeMembers {
+    // crytic/slither#1810: type(I) does nothing at runtime once its member is a constant
+    function interfaceId() external pure returns (bytes4) {
+        return type(IAnswer).interfaceId;
+    }
+
+    function name() external pure returns (string memory) {
+        return type(IAnswer).name;
+    }
+}

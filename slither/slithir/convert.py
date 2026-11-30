@@ -2301,7 +2301,7 @@ def find_references_origin(irs: list[Operation]) -> None:
 
 
 def remove_unused(result: list[Operation]) -> list[Operation]:
-    """Remove the member accesses whose value is not used, and type(X) of elementary types"""
+    """Remove the member accesses and the type(X) whose value is not used"""
     removed = True
 
     if not result:
@@ -2333,14 +2333,13 @@ def _used_names(result: list[Operation]) -> list[str]:
 def _is_unused(ins: Operation, to_keep: list[str], last_elem: Operation) -> bool:
     if isinstance(ins, Member):
         return _member_lvalue(ins).name not in to_keep and ins != last_elem
-    # Remove type(X) if X is an elementary type
-    # This assume that type(X) is only used with min/max
-    # If Solidity introduces other operation, we might remove this removal
-    return (
-        isinstance(ins, SolidityCall)
-        and ins.function == SolidityFunction("type()")
-        and isinstance(ins.arguments[0], ElementaryType)
-    )
+    # type(X) does nothing at runtime: its members (min, max, interfaceId, name...) are replaced
+    # by their values, and type(X) of an elementary type only has min and max
+    if not isinstance(ins, SolidityCall) or ins.function != SolidityFunction("type()"):
+        return False
+    lvalue = ins.lvalue
+    unread = lvalue is not None and lvalue.name not in to_keep and ins != last_elem
+    return unread or isinstance(ins.arguments[0], ElementaryType)
 
 
 # endregion
