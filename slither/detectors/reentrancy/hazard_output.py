@@ -62,15 +62,39 @@ def variable_label(access: Access, function: FunctionContract) -> StateVariable 
     return variable if variable else variable_name(access.path)
 
 
-def sorted_accesses(accesses: Iterable[Access]) -> list[Access]:
-    """One access per variable and node chain, ordered by variable name and node."""
-    unique: dict[tuple[str, Node, tuple[Node, ...]], Access] = {}
+def grouped_accesses(accesses: Iterable[Access]) -> list[tuple[Access, list[Access]]]:
+    """The accesses grouped by variable and by node of the analyzed function, each group with
+    a representative: the access whose call chain is the smallest by node_order_key. Ordered
+    by variable name and representative chain."""
+    groups: dict[tuple[str, Node], list[Access]] = {}
     for access in accesses:
-        unique.setdefault((variable_name(access.path), access.node, access.chain), access)
-    return sorted(
-        unique.values(),
-        key=lambda a: (variable_name(a.path), [node_order_key(n) for n in a.chain]),
-    )
+        groups.setdefault((variable_name(access.path), access.node), []).append(access)
+    representatives = [(min(members, key=_access_order), members) for members in groups.values()]
+    return sorted(representatives, key=lambda group: _access_order(group[0]))
+
+
+def sorted_accesses(accesses: Iterable[Access]) -> list[Access]:
+    """One access per variable and node of the analyzed function (see grouped_accesses)."""
+    return [representative for representative, _ in grouped_accesses(accesses)]
+
+
+def sorted_events(events: Iterable[EventAccess]) -> list[EventAccess]:
+    """One event per event and node of the analyzed function: the one whose call chain is the
+    smallest by node_order_key, ordered by event name and chain."""
+    groups: dict[tuple[str, Node], list[EventAccess]] = {}
+    for event in events:
+        groups.setdefault((event.event.name, event.chain[0]), []).append(event)
+    representatives = [min(members, key=_event_order) for members in groups.values()]
+    return sorted(representatives, key=_event_order)
+
+
+def _access_order(access: Access) -> tuple[object, ...]:
+    chain = [node_order_key(n) for n in access.chain]
+    return (variable_name(access.path), chain, str(access.path), access.kind.value)
+
+
+def _event_order(event: EventAccess) -> tuple[object, ...]:
+    return (event.event.name, [node_order_key(n) for n in event.chain])
 
 
 def sorted_targets(targets: Iterable[Target]) -> list[Target]:
