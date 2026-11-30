@@ -4,6 +4,7 @@ import argparse
 import cProfile
 import glob
 import json
+import gc
 import logging
 import os
 import pstats
@@ -859,10 +860,23 @@ def main() -> None:
 
     detectors, printers = get_detectors_and_printers()
 
+    gc.callbacks.append(_freeze_survivors)
     try:
         main_impl(all_detector_classes=detectors, all_printer_classes=printers)
     except SystemExit as exit_request:
         _exit_without_teardown(exit_request.code)
+
+
+def _freeze_survivors(phase: str, info: dict[str, int]) -> None:
+    """After a full collection, exclude the objects that survived it from later ones.
+
+    The analysis keeps most of what it builds until the end, and each full collection
+    traversed the whole heap: about a third of the run time on large codebases. Later
+    full collections then traverse only what was allocated since. A survivor that becomes
+    garbage later is still freed when its last reference goes; only a cycle of them is
+    not, until the process exits (the command line exits after its analysis)."""
+    if phase == "stop" and info["generation"] == 2:
+        gc.freeze()
 
 
 def _exit_without_teardown(code: object) -> NoReturn:
