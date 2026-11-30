@@ -9,7 +9,7 @@ from collections import defaultdict
 from typing import TypeVar
 
 from slither.analyses.storage_pointer import call_state_variable_nodes
-from slither.core.cfg.node import NodeType, Node, node_order_key
+from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
 from slither.core.expressions import UnaryOperation, UnaryOperationType
 from slither.core.variables.variable import Variable
@@ -54,11 +54,6 @@ def is_subset(
         if not new_info[k].issubset(old_info[k]):
             return False
     return True
-
-
-def to_hashable(d: dict[Node, set[Node]]) -> tuple[tuple[Node, tuple[Node, ...]], ...]:
-    list_tuple = [(k, tuple(sorted(values, key=node_order_key))) for k, values in d.items()]
-    return tuple(sorted(list_tuple, key=lambda x: node_order_key(x[0])))
 
 
 class AbstractState:
