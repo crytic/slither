@@ -30,7 +30,6 @@ from slither.slithir.operations import (
     InternalCall,
     LibraryCall,
     LowLevelCall,
-    OperationWithLValue,
     Send,
     Transfer,
 )
@@ -151,7 +150,7 @@ def _only_called(function: Function, sources: set[object], sink: object) -> set[
     reads: dict[object, list[tuple[object, bool]]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
-            if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
+            if ir.lvalue not in sources:
                 continue
             target = ir.destination if isinstance(ir, HighLevelCall) else None
             if isinstance(ir, LibraryCall):

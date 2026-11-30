@@ -12,7 +12,6 @@ from slither.core.variables import Variable
 from slither.slithir.operations import (
     Send,
     Transfer,
-    OperationWithLValue,
     HighLevelCall,
     LowLevelCall,
     InternalCall,
@@ -581,8 +580,7 @@ def get_ir_variables(ir: Operation) -> list[SourceMapping]:
     if isinstance(ir, (HighLevelCall, LowLevelCall)):
         all_vars += [ir.call_gas]
 
-    if isinstance(ir, OperationWithLValue):
-        all_vars += [ir.lvalue]
+    all_vars += [ir.lvalue]
 
     return [v for v in all_vars if v is not None]
 

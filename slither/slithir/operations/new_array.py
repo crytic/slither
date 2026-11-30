@@ -1,10 +1,11 @@
 from slither.core.solidity_types.array_type import ArrayType
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 
-class NewArray(Call, OperationWithLValue):
+class NewArray(Call, OperationWithLValue[Variable]):
     __slots__ = ("_array_type",)
 
     def __init__(
@@ -29,5 +30,4 @@ class NewArray(Call, OperationWithLValue):
     def __str__(self) -> str:
         args = [str(a) for a in self.arguments]
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type})  = new {self.array_type}({','.join(args)})"

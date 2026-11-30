@@ -1,10 +1,11 @@
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 from slither.slithir.variables.tuple import TupleVariable
 from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 
 
-class Unpack(OperationWithLValue):
+class Unpack(OperationWithLValue[Variable]):
     __slots__ = ("_idx", "_tuple")
 
     def __init__(
@@ -35,5 +36,4 @@ class Unpack(OperationWithLValue):
 
     def __str__(self) -> str:
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type})= UNPACK {self.tuple} index: {self.index} "

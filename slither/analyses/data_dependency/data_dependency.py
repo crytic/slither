@@ -28,7 +28,6 @@ from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
-    OperationWithLValue,
     InternalCall,
     LibraryCall,
     Operation,
@@ -726,7 +725,7 @@ def compute_dependency_function(function: Function) -> None:
             if not (isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage):
                 add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue:
+            if ir.lvalue:
                 if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:
                     continue
                 if isinstance(ir.lvalue, ReferenceVariable):

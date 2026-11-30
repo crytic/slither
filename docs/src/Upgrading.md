@@ -135,6 +135,11 @@ Annotations of public APIs are precise (for example, `Node.high_level_calls` is
 `list[tuple[Contract, HighLevelCall]]`, which is what it always returned). Code type checked
 against Slither may need updates.
 
+`OperationWithLValue` is generic in the type of its lvalue: `Member`, `Index`, `Length` and
+`CodeSize` are `OperationWithLValue[ReferenceVariable]`, and only `SolidityCall`,
+`InternalCall`, `HighLevelCall` (and `LibraryCall`), `InternalDynamicCall` and `Catch` have an
+optional lvalue. Annotate a parameter that takes any operation as `Operation`.
+
 ## New features
 
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
@@ -145,6 +150,8 @@ against Slither may need updates.
 - A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and
   an interprocedural storage pointer analysis (see [Architecture](./api/Architecture.md)).
 - `verify_function_ssa`, an SSA verifier.
+- `Operation.lvalue`: None on the operations that write nothing, so reading it needs no
+  `isinstance(ir, OperationWithLValue)`.
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
 
 ## Development

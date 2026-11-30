@@ -73,7 +73,7 @@ class _Recovered:
         found: set[Variable] = set()
         for node in function.nodes:
             for ir in node.irs_ssa:
-                if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+                if ir.lvalue is None:
                     continue
                 if _is_ecrecover(ir) or self._wrapper_call(ir):
                     found.add(ir.lvalue)
@@ -322,9 +322,7 @@ def _state_writes(node: Node) -> list[tuple[Operation, StateIRVariable, list[obj
     writes: dict[object, Operation] = {
         ir.lvalue: ir
         for ir in node.irs_ssa
-        if isinstance(ir, OperationWithLValue)
-        and not isinstance(ir, (Index, Member))
-        and isinstance(ir.lvalue, ReferenceVariable)
+        if not isinstance(ir, (Index, Member)) and isinstance(ir.lvalue, ReferenceVariable)
     }
     paths: dict[object, tuple[Operation, list[object]]] = {
         lvalue: (ir, []) for lvalue, ir in writes.items()

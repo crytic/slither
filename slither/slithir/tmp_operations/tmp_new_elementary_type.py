@@ -3,7 +3,7 @@ from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.variable import Variable
 
 
-class TmpNewElementaryType(OperationWithLValue):
+class TmpNewElementaryType(OperationWithLValue[Variable]):
     __slots__ = ("_type",)
 
     def __init__(self, new_type: ElementaryType, lvalue: Variable) -> None:

@@ -1,9 +1,10 @@
 from slither.core.solidity_types.type import Type
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.variables.temporary import TemporaryVariable
 
 
-class TmpNewArray(OperationWithLValue):
+class TmpNewArray(OperationWithLValue[Variable]):
     __slots__ = ("_array_type",)
 
     def __init__(

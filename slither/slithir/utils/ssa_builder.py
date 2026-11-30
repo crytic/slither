@@ -60,6 +60,7 @@ clause counts as a definition of the state variables the try call defines.
 
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
+from typing import cast
 from dataclasses import dataclass
 
 from slither.core.cfg.node import Node, NodeType
@@ -70,6 +71,7 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
@@ -159,7 +161,7 @@ def declaration_resets(node: Node) -> bool:
 
 def is_store(ir: Operation) -> bool:
     """True if ir writes through a reference (x[i] = v, s.f = v, delete x[i], ...)"""
-    if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+    if isinstance(ir, (Index, Member, Length)):
         return False
     lvalue = ir.lvalue
     return isinstance(lvalue, ReferenceVariable) and lvalue.points_to is not None
@@ -520,7 +522,7 @@ class SSABuilder:
     def _alias_transfer(
         self, ir: Operation, aliases: AliasState, site: tuple[Node, int] | None = None
     ) -> None:
-        if not isinstance(ir, OperationWithLValue) or is_store(ir):
+        if is_store(ir):
             return
         lvalue = ir.lvalue
         if deletes_through_pointer(ir):
@@ -540,9 +542,7 @@ class SSABuilder:
         if (
             isinstance(declared, LocalVariable)
             and declared.is_storage
-            and not any(
-                isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
-            )
+            and not any(ir.lvalue is declared for ir in node.irs)
         ):
             aliases[local_key(declared)] = self._translate(self._pointers.at_slot(0))
 
@@ -569,9 +569,7 @@ class SSABuilder:
         if (
             declared is not None
             and declaration_resets(node)
-            and not any(
-                isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
-            )
+            and not any(ir.lvalue is declared for ir in node.irs)
         ):
             events.append(("decl", self._family(declared) or local_key(declared), -1))
         self._declaration_transfer(node, aliases)
@@ -594,7 +592,7 @@ class SSABuilder:
     def _definition_events(
         self, node: Node, position: int, ir: Operation, aliases: AliasState
     ) -> list[Event]:
-        if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
+        if isinstance(ir, (Index, Member, Length)):
             return []
         lvalue = ir.lvalue
         if not is_store(ir):
@@ -884,7 +882,7 @@ class SSABuilder:
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
     ) -> None:
-        if not isinstance(new_ir, OperationWithLValue) or isinstance(new_ir, (Index, Member)):
+        if isinstance(new_ir, (Index, Member)):
             return
         lvalue = new_ir.lvalue
         if is_store(new_ir):
@@ -897,7 +895,8 @@ class SSABuilder:
         if family is None:
             return
         version = self._new_version(family, locals_, states)
-        new_ir.lvalue = version
+        # A version has the class of the variable it renames, which the lvalue type admits
+        cast("OperationWithLValue[Variable | None]", new_ir).lvalue = version
         targets = self._def_targets.get((node, position))
         if targets is not None and isinstance(version, LocalIRVariable):
             version.refers_to = {self._current(t, locals_, states) for t in targets}
@@ -908,7 +907,7 @@ class SSABuilder:
         self,
         node: Node,
         position: int,
-        store: OperationWithLValue,
+        store: Operation,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
     ) -> None:

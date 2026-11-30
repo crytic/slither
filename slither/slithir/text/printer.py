@@ -77,7 +77,6 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
-    OperationWithLValue,
     Placeholder,
     SSAResult,
     Return,
@@ -680,7 +679,7 @@ def format_operation(op: Operation) -> str:
         raise IRTextPrintError(f"Unsupported operation {type(op).__name__}: {op}")
     text, attributes = formatter(op)
     text = DIALECT + text
-    lvalue = op.lvalue if isinstance(op, OperationWithLValue) else None
+    lvalue = op.lvalue
     results = op.ssa_results
     names = [format_operand(r.lvalue) for r in results]
     if lvalue is not None:

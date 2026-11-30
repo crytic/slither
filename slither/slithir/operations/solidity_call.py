@@ -4,10 +4,11 @@ from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.solidity_types.type import Type
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 
-class SolidityCall(Call, OperationWithLValue):
+class SolidityCall(Call, OperationWithLValue[Variable | None]):
     __slots__ = (
         "_function",
         "_nbr_arguments",

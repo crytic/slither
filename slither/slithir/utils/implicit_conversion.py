@@ -34,7 +34,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.utils.utils import LVALUE, RVALUE
-from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable, TupleVariable
+from slither.slithir.variables import Constant, TemporaryVariable, TupleVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 
 if TYPE_CHECKING:
@@ -224,7 +224,7 @@ def _index_type(container: object) -> Type | None:
 
 def _convert_index(ir: Index, converter: _Converter) -> Operation:
     lvalue, container = ir.lvalue, ir.variable_left
-    if not isinstance(lvalue, ReferenceVariable) or not isinstance(container, Variable):
+    if not isinstance(container, Variable):
         return ir
     right = converter.convert(ir.variable_right, _index_type(container.type), trusted=True)
     if right is ir.variable_right:

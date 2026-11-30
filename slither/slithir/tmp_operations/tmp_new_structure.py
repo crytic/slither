@@ -1,7 +1,8 @@
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 
-class TmpNewStructure(OperationWithLValue):
+class TmpNewStructure(OperationWithLValue[Variable]):
     __slots__ = ("_contract_name",)
 
     def __init__(self, contract_name, lvalue):

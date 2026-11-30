@@ -44,7 +44,7 @@ def _definitions(function: Function) -> dict[object, list[Operation]]:
     definitions: dict[object, list[Operation]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
-            lvalue = getattr(ir, "lvalue", None)
+            lvalue = ir.lvalue
             if lvalue is not None:
                 definitions.setdefault(lvalue, []).append(ir)
     function.context[_KEY_DEFINITIONS] = definitions

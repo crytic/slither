@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.node import Node
     from slither.slithir.operations.ssa_result import SSAResult
+    from slither.core.variables.variable import Variable
     from slither.slithir.variables.state_variable import StateIRVariable
 
 _T = TypeVar("_T")
@@ -75,6 +76,12 @@ class Operation(Context, AbstractOperation):
     @property
     def compilation_unit(self) -> "SlitherCompilationUnit":
         return self.node.compilation_unit
+
+    @property
+    def lvalue(self) -> "Variable | None":
+        """The variable the operation writes: None unless it is an OperationWithLValue, whose
+        lvalue type says whether it can be None"""
+        return None
 
     @property
     def used(self) -> list[SourceMapping | None]:

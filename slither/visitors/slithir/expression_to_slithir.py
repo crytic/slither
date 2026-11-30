@@ -214,7 +214,7 @@ def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> No
     """
     common_type = expression.common_type
     lvalue = operation.lvalue
-    if common_type is None or lvalue is None:
+    if common_type is None:
         return
     if BinaryType.return_bool(operation.type) or BinaryType.keeps_left_type(operation.type):
         return

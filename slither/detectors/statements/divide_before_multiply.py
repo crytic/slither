@@ -110,8 +110,7 @@ def _explore_node(node: Node, divisions: defaultdict[Variable, list[Node]]) -> l
     node_results: list[Node] = []
 
     for ir in node.irs:
-        # The lvalue of an assignment is always set
-        if isinstance(ir, Assignment) and ir.lvalue is not None:
+        if isinstance(ir, Assignment):
             _propagate_assignment(ir, ir.lvalue, node, divisions)
 
         # The lvalue of a division is always set (see is_division)

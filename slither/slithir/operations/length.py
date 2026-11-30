@@ -6,7 +6,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.variables.reference import ReferenceVariable
 
 
-class Length(OperationWithLValue):
+class Length(OperationWithLValue[ReferenceVariable]):
     __slots__ = ("_value",)
 
     def __init__(

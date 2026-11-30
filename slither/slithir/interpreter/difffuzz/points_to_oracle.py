@@ -43,7 +43,7 @@ from slither.slithir.interpreter.errors import InterpreterError
 from slither.slithir.interpreter.frame import Frame, StorageLocation
 from slither.slithir.interpreter.interpreter import Interpreter
 from slither.slithir.interpreter.values import ArrayValue, BytesValue, StorageRef, StructValue
-from slither.slithir.operations import Index, Length, Member, Operation, OperationWithLValue
+from slither.slithir.operations import Index, Length, Member, Operation
 from slither.slithir.variables import LocalIRVariable, ReferenceVariable, TemporaryVariable
 
 # A storage location: slot, byte offset and type
@@ -98,7 +98,7 @@ class PointsToOracle(Interpreter):
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         super().execute(frame, ir)
-        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+        if ir.lvalue is None:
             return
         value = self._held_value(frame, ir.lvalue)
         if isinstance(value, StorageRef):
@@ -147,7 +147,7 @@ class PointsToOracle(Interpreter):
 
     # region Memory
 
-    def _check_memory(self, frame: Frame, ir: OperationWithLValue, value: MemoryObject) -> None:
+    def _check_memory(self, frame: Frame, ir: Operation, value: MemoryObject) -> None:
         function = ir.node.function
         _, defined = self._memory.setdefault(id(frame), (frame, []))
         for other, held in defined:
@@ -162,7 +162,7 @@ class PointsToOracle(Interpreter):
     # endregion
     # region Storage
 
-    def _check_storage(self, frame: Frame, ir: OperationWithLValue, ref: StorageRef) -> None:
+    def _check_storage(self, frame: Frame, ir: Operation, ref: StorageRef) -> None:
         function = ir.node.function
         paths = points_to_paths(function, ir.lvalue)
         self.report.checked += 1

@@ -5,7 +5,7 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 
 
-class Send(Call, OperationWithLValue):
+class Send(Call, OperationWithLValue[Variable]):
     __slots__ = ("_call_value", "_destination")
 
     def __init__(

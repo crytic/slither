@@ -100,7 +100,6 @@ from slither.slithir.operations import (
     Member,
     NewContract,
     Operation,
-    OperationWithLValue,
     ResultKind,
     Return,
     Send,
@@ -488,7 +487,7 @@ class TaintOracle(Interpreter):
         if isinstance(ir, Condition):
             self._control[frame] = self._control.get(frame, EMPTY) | flat(operands)
             return
-        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+        if ir.lvalue is None:
             return
         if isinstance(ir, (Index, Member, Length)):
             return
@@ -501,7 +500,7 @@ class TaintOracle(Interpreter):
         if not isinstance(lvalue, StateIRVariable):
             self._check(frame, ir, lvalue, flat(shadow))
 
-    def _defined_labels(self, frame: Frame, ir: OperationWithLValue, operands: Shadow) -> Shadow:
+    def _defined_labels(self, frame: Frame, ir: Operation, operands: Shadow) -> Shadow:
         lvalue = ir.lvalue
         if isinstance(ir, INTERNAL_CALLS) and not _is_external_pointer(ir):
             results = self._results

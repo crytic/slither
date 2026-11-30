@@ -6,7 +6,7 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_rvalue, CallArgument, CallArgumentValue, LVALUE
 
 
-class InitArray(OperationWithLValue):
+class InitArray(OperationWithLValue[Variable]):
     __slots__ = ("_init_values",)
 
     def __init__(self, init_values: list[CallArgument], lvalue: LVALUE) -> None:
@@ -50,5 +50,4 @@ class InitArray(OperationWithLValue):
 
         init_values = convert(self.init_values)
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = {init_values}"

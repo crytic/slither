@@ -7,7 +7,7 @@ from slither.detectors.abstract_detector import (
 from slither.core.declarations import Contract
 from slither.utils.loops import calls_stack_info, loop_depth_change
 from slither.utils.output import Output
-from slither.slithir.operations import InternalCall, OperationWithLValue
+from slither.slithir.operations import InternalCall
 from slither.core.variables.state_variable import StateVariable
 
 Result = list[tuple[Node, list[str]]]
@@ -42,7 +42,7 @@ def costly_operations_in_loop(
     if in_loop_counter > 0:
         for ir in node.irs:
             # Ignore Array/Mapping/Struct types for now
-            if isinstance(ir, OperationWithLValue) and isinstance(ir.lvalue, StateVariable):
+            if isinstance(ir.lvalue, StateVariable):
                 ret.append((ir.node, calls_stack.copy()))
                 break
             if isinstance(ir, (InternalCall)) and ir.function:

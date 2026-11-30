@@ -41,7 +41,6 @@ from slither.slithir.operations import (
     Length,
     Member,
     Operation,
-    OperationWithLValue,
     Return,
     TypeConversion,
     Unpack,
@@ -131,7 +130,7 @@ class FunctionTargets:
         return True
 
     def _apply(self, ir: Operation) -> bool:
-        if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
+        if ir.lvalue is None:
             return False
         if isinstance(ir, StorageCall):
             return self._call(ir)
@@ -142,7 +141,7 @@ class FunctionTargets:
             return False
         return self._join(ir.lvalue, self._pointer_definition(ir))
 
-    def _pointer_definition(self, ir: OperationWithLValue) -> Targets:
+    def _pointer_definition(self, ir: Operation) -> Targets:
         """Roots of a storage pointer or reference temporary ir defines."""
         if isinstance(ir, Assignment):
             if is_storage_pointer(ir.lvalue):

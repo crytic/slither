@@ -38,7 +38,6 @@ from slither.slithir.operations import (
     NewContract,
     NewElementaryType,
     NewStructure,
-    OperationWithLValue,
     Return,
     Send,
     SolidityCall,
@@ -76,8 +75,9 @@ def transform_slithir_vars_to_ssa(function: Function) -> None:
     variables = []
     for node in function.nodes:
         for ir in node.irs_ssa:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue not in variables:
-                variables += [ir.lvalue]
+            lvalue = ir.lvalue
+            if lvalue is not None and lvalue not in variables:
+                variables += [lvalue]
 
     for kind in (TemporaryVariable, ReferenceVariable, TupleVariable):
         for idx, variable in enumerate(v for v in variables if isinstance(v, kind)):
@@ -242,7 +242,7 @@ def _copy_binary(ir: Binary, instances: SSAInstances) -> Operation:
     # The result keeps the type of the original, which the operands alone do not give (a word
     # in Yul)
     original = ir.lvalue
-    if original is not None and lvalue is not None:
+    if lvalue is not None:
         lvalue.set_type(original.type)
     return copy
 
