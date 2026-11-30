@@ -96,8 +96,8 @@ SOLIDITY_FUNCTIONS: dict[str, list[str]] = {
     "code(address)": ["bytes"],
     "codehash(address)": ["bytes32"],
     # Vyper
-    "create_from_blueprint()": [],
-    "create_minimal_proxy_to()": [],
+    "create_from_blueprint()": ["address"],
+    "create_minimal_proxy_to()": ["address"],
     "empty()": [],
     "unsafe_sub()": [],
     "unsafe_add()": [],

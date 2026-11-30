@@ -232,9 +232,50 @@ def _create_copy_of(
     return address
 
 
+# Vyper's EIP-1167 forwarder: a loader returning the 45 bytes after it, then the runtime code,
+# which delegates every call to the target address put between its two parts
+_PROXY_LOADER = bytes.fromhex("602d3d8160093d39f3")
+_PROXY_PREFIX = bytes.fromhex("363d3d373d3d3d363d73")
+_PROXY_SUFFIX = bytes.fromhex("5af43d82803e903d91602b57fd5bf3")
+
+
+def _create_minimal_proxy_to(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> Value:
+    """create_minimal_proxy_to(target, value=, salt=, revert_on_failure=): an account whose
+    code delegates to target, so it runs the code of target on its own storage."""
+    from slither.slithir.interpreter.machine import ContractInstance
+    from slither.slithir.interpreter.vyper.storage import VyperStorage
+
+    target = _int(args[0])
+    source = interp.world.code_at(target)
+    if source is None:
+        raise Unsupported("create_minimal_proxy_to an account without code")
+    runtime = _PROXY_PREFIX + target.to_bytes(20, "big") + _PROXY_SUFFIX
+    creator = frame.instance.address
+    address = interp.new_address(creator, _salt(interp, frame, ir), _PROXY_LOADER + runtime)
+    value = _int(_option(interp, frame, ir.call_value) or 0)
+    if interp.world.code_at(address) is not None or not interp.world.transfer(
+        creator, address, value
+    ):
+        if not ir.revert_on_failure:
+            return 0
+        raise Revert(b"", "create_minimal_proxy_to failed")
+    # The proxy runs the code of target, whose immutables are in that code
+    proxy = ContractInstance(
+        source.contract, address, VyperStorage(), dict(source.immutables), code=runtime
+    )
+    interp.world.instances[address] = proxy
+    interp.world.nonces[address] = 1
+    interp.world.created.add(address)
+    interp.returned(b"")
+    return address
+
+
 VYPER_BUILTINS: dict[str, Builtin] = {
     "raw_create()": _raw_create,
     "create_copy_of()": _create_copy_of,
+    "create_minimal_proxy_to()": _create_minimal_proxy_to,
     "raw_log()": _raw_log,
     "max_value()": _bound(True),
     "min_value()": _bound(False),
