@@ -1231,32 +1231,15 @@ def _extract_call_to_inherited(
 
 def _extract_call_to_contract_member(
     ins: TmpCall, ori_left: Contract, ori_right: Constant, lvalue: LVALUE
-) -> NewStructure | EventCall | SolidityCall | LibraryCall:
-    """``C.S(...)``, ``emit L.E()``, ``revert L.Error()`` or a library call ``L.f()``"""
-    st = ori_left.get_structure_from_name(str(ori_right))
-    if st is not None:
-        op = NewStructure(st, lvalue, names=ins.names)
-        op.set_expression(ins.expression)
-        op.call_id = ins.call_id
-        return op
-
+) -> EventCall | LibraryCall:
+    """``emit L.E()`` or a library call ``L.f()``. ``C.S(...)`` and ``revert L.Error()`` bind
+    the structure or error when the member access is converted (see ExpressionToSlithIR)."""
     # For event emit through library
     # lib L { event E()}
     # ...
     # emit L.E();
     if str(ori_right) in [f.name for f in ori_left.events]:
         return _event_call(ins, ori_right)
-
-    # lib Lib { error Error()} ... revert Lib.Error()
-    custom_error = ori_left.custom_errors_as_dict.get(str(ori_right))
-    if custom_error is not None:
-        assert isinstance(custom_error, CustomError)
-        sol_function = SolidityCustomRevert(custom_error)
-        solidity_call = SolidityCall(
-            sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names
-        )
-        solidity_call.set_expression(ins.expression)
-        return solidity_call
 
     libcall = LibraryCall(
         ori_left,
