@@ -61,6 +61,24 @@ contract ZeroCheckSinks {
         _setOwner(a);
     }
 
+    function _forward(address a) internal {
+        _setOwner(a);
+    }
+
+    // reported once, here, with the store in _setOwner as the sink
+    function bad_nested_helper(address a) public {
+        _forward(a);
+    }
+
+    // reported once, at bad_public_setter, not again at its caller
+    function bad_public_setter(address a) public {
+        pending = a;
+    }
+
+    function good_calls_public_setter(address a) public {
+        bad_public_setter(a);
+    }
+
     function good_internal_sink(address a) public {
         require(a != address(0));
         _setOwner(a);

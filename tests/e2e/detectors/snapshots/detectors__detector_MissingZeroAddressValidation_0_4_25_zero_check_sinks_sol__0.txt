@@ -3,6 +3,7 @@ ZeroCheckSinks.bad_call(address).a (tests/e2e/detectors/test_data/missing-zero-c
 
 ZeroCheckSinks.bad_internal_sink(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#28) lacks a zero-check on :
 		- _setOwner(a) (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#29)
+			- owner = a (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#19)
 
 ZeroCheckSinks.bad_token(IToken).t (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#38) lacks a zero-check on :
 		- token = t (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#39)
