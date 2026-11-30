@@ -6,7 +6,7 @@ slithir.contract @Counter {
 
   slithir.func public @bump(%step: uint256) -> (%result: uint256) {
     slithir.ssa_signature(%step#0) -> (%result#0)
-  ^bb0(@Counter.count#1: uint256) entry_point {entry_args = [[@Counter.count#0]]}:
+  ^bb0(%step#0: uint256, @Counter.count#1: uint256) entry_point {entry_args = [[], [@Counter.count#0]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 if:
