@@ -17,6 +17,7 @@ from slither.analyses.access_path import (
     TOP,
     Top,
     AccessPath,
+    Hashed,
     AllocRoot,
     AnyRoot,
     Const,
@@ -29,6 +30,7 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.markers import Formal, StorageRead
+from slither.analyses.dataflow.slots import has_hashed_storage, hashed_site
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.interproc import has_body
 from slither.analyses.dataflow.lattice import SetMap
@@ -427,18 +429,22 @@ class FunctionDependency:
             return None
         return slot
 
-    def _slot_key(self, slot: object) -> Const | Top:
-        """A slot operand: a constant, or a state variable (`x.slot`, the slot of x)."""
+    def _slot_key(self, slot: object) -> Const | Top | Hashed:
+        """A slot operand: a constant, a state variable (`x.slot`, the slot of x), or a slot
+        computed by keccak256 (a mapping or array element, an ERC-7201 namespace)."""
         if isinstance(slot, StateIRVariable):
             slot = slot.non_ssa_version
         if isinstance(slot, StateVariable) and not slot.is_constant:
             number = self._slot_of(slot)
             return TOP if number is None else Const(number)
+        site = hashed_site(slot, self.function)
+        if site is not None:
+            return Hashed(site)
         return _slot_key(slot)
 
     def _declared_at(self, path: AccessPath) -> tuple[AccessPath, ...]:
         """The state variables a storage or transient slot may hold (all of them for an
-        unknown slot)."""
+        unknown slot, the ones with hashed storage for a hashed slot)."""
         root = path.root
         contract = getattr(self.function, "contract", None)
         if not isinstance(root, SlotRoot) or not isinstance(contract, Contract):
@@ -449,6 +455,12 @@ class FunctionDependency:
         else:
             variables = contract.storage_variables_ordered
         for variable in variables:
+            if isinstance(root.slot, Hashed):
+                # A hashed slot is never a declared variable's own slot, but may hold the
+                # elements of a mapping or a dynamic array (computed by hand)
+                if has_hashed_storage(variable.type):
+                    found.append(state_path(variable))
+                continue
             slot = self._slot_of(variable)
             if slot is None:
                 continue

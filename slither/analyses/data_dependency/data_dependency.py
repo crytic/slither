@@ -7,6 +7,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from slither.analyses.access_path import TOP, Const, Key, ParamRoot
+from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
     Contract,
@@ -43,6 +45,7 @@ from slither.slithir.variables import (
 )
 
 if TYPE_CHECKING:
+    from slither.analyses.data_dependency.context_sensitive import ContractTable
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 ###################################################################################
@@ -158,21 +161,59 @@ class LocalDependency:
 KEY_SSA_VERSIONS = "DATA_DEPENDENCY_SSA_VERSIONS"
 
 
+def _contract_table(function: Function) -> "ContractTable | None":
+    from slither.analyses.data_dependency.context_sensitive import ContractTable
+
+    if not isinstance(function, FunctionContract):
+        return None
+    table = function.contract.context.get(KEY_SSA)
+    return table if isinstance(table, ContractTable) else None
+
+
+def _with_non_ssa(sources: AbstractSet[object]) -> AbstractSet[object]:
+    """An SSA version stands for its variable too."""
+    return {*sources, *(_non_ssa(s) for s in sources)}
+
+
 def _function_sources(
     function: Function, variables: Iterable[Variable]
-) -> tuple[AbstractSet[object], frozenset[int]]:
-    from slither.analyses.data_dependency.context_sensitive import (
-        ContractTable,
-        local_dependencies,
-    )
+) -> tuple[AbstractSet[object], frozenset[Formal]]:
+    from slither.analyses.data_dependency.context_sensitive import local_dependencies
 
-    storage = None
-    if isinstance(function, FunctionContract):
-        table = function.contract.context.get(KEY_SSA)
-        storage = table if isinstance(table, ContractTable) else None
-    sources, formals = local_dependencies(function, variables, storage)
-    # An SSA version stands for its variable too
-    return {*sources, *(_non_ssa(s) for s in sources)}, formals
+    sources, formals = local_dependencies(function, variables, _contract_table(function))
+    return _with_non_ssa(sources), formals
+
+
+def _argument_sources(
+    caller: Function, argument: object, formal: Formal
+) -> tuple[AbstractSet[object], frozenset[Formal]]:
+    """What the part of argument a callee's formal stands for depends on in caller: the
+    argument itself, or the path below it the formal reads (`self._checkpoints.length` of
+    a storage struct), not everything stored there."""
+    from slither.analyses.data_dependency.context_sensitive import resolve_dependencies
+    from slither.analyses.storage_pointer import points_to_paths
+    from slither.analyses.storage_pointer.domain import map_keys
+
+    if not isinstance(argument, Variable) or isinstance(argument, Constant):
+        return {argument}, frozenset()
+    bases = points_to_paths(caller, argument) if formal.steps else frozenset()
+    if not bases:
+        return _function_sources(caller, [argument])
+    deps: set[Formal | StorageRead] = set()
+    for base in bases:
+        path = map_keys(base.extend_all(formal.steps), _coarse_key)
+        root = path.root
+        if isinstance(root, ParamRoot) and root.function is caller:
+            deps.add(Formal(caller, root.index, path.steps))
+        else:
+            deps.add(StorageRead(path))
+    sources, formals = resolve_dependencies(caller, deps, _contract_table(caller))
+    return _with_non_ssa(sources), formals
+
+
+def _coarse_key(key: Key) -> Key:
+    """Keys other than constants name values of the caller's frame: any key."""
+    return key if isinstance(key, Const) else TOP
 
 
 def _non_ssa(value: object) -> object:
@@ -213,21 +254,25 @@ def _calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall
 
 def _tainting_call_sites(
     function: Function,
-    formals: frozenset[int],
+    formals: frozenset[Formal],
     sources: AbstractSet[object],
     seen: set[Function],
 ) -> list[Node]:
     sites: list[Node] = []
     for node, ir in _calls_to(function):
         caller = node.function
-        arguments = [arg for index, arg in enumerate(ir.arguments) if index in formals]
-        variables = [arg for arg in arguments if isinstance(arg, Variable)]
-        found, caller_formals = _function_sources(caller, variables)
-        if not found.isdisjoint(sources) or any(arg in sources for arg in arguments):
+        found: set[object] = set()
+        caller_formals: set[Formal] = set()
+        for formal in formals:
+            if formal.index < len(ir.arguments):
+                values, more = _argument_sources(caller, ir.arguments[formal.index], formal)
+                found |= values
+                caller_formals |= more
+        if not found.isdisjoint(sources):
             sites.append(node)
         elif caller_formals and caller not in seen:
             seen.add(caller)
-            sites += _tainting_call_sites(caller, caller_formals, sources, seen)
+            sites += _tainting_call_sites(caller, frozenset(caller_formals), sources, seen)
     return sites
 
 

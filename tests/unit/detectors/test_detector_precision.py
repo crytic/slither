@@ -847,6 +847,43 @@ def test_timestamp_skips_range_checks(slither_from_solidity_source) -> None:
     assert "t > deadline" in descriptions[0]
 
 
+STORAGE_ARGUMENT_PATH = """
+pragma solidity 0.8.30;
+library Ck {
+    struct Trace { uint256[] keys; }
+    function isEmpty(Trace storage self) internal view returns (bool) {
+        return self.keys.length == 0;
+    }
+    function isLatest(Trace storage self, uint256 key) internal view returns (bool) {
+        return self.keys[self.keys.length - 1] == key;
+    }
+}
+contract V {
+    using Ck for Ck.Trace;
+    Ck.Trace t;
+    function push() external { t.keys.push(block.timestamp); }
+    function empty() external view returns (bool) { return t.isEmpty(); }
+    function pushThenCheck() external returns (bool) {
+        t.keys.push(block.timestamp);
+        return t.isEmpty();
+    }
+    function latest(uint256 key) external view returns (bool) { return t.isLatest(key); }
+}
+"""
+
+
+def test_call_site_reads_only_the_compared_path(slither_from_solidity_source) -> None:
+    """A storage argument taints a callee's comparison only through the path the callee
+    compares: the length of `t.keys` does not depend on the timestamps pushed into it, its
+    elements do."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(STORAGE_ARGUMENT_PATH, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["Ck.isLatest"]
+    assert "passed at t.isLatest(key)" in descriptions[0]
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

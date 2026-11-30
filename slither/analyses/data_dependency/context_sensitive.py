@@ -23,7 +23,7 @@ from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
 from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Replay, Source
 from slither.analyses.dataflow.ssa import parameter_versions
-from slither.core.declarations import Function
+from slither.core.declarations import Contract, Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 
@@ -57,22 +57,31 @@ def compute_context_sensitive(
         if unprotected is not instances.get(function):
             table = _function_table(unprotected)
         function.context[key_unprotected] = table
-    # A library's internal functions run on the storage of the contracts calling them, which
-    # every function of the unit may write: its storage reads resolve against all their writes
-    library_storage: dict[bool, _StorageResolver] = {}
+    # A library's internal functions run on the storage of the contracts calling them: its
+    # storage reads resolve against the writes of those contracts and of the libraries they
+    # (or the library) call
+    worlds = _library_worlds(compilation_unit)
+    library_storage: dict[tuple[frozenset[Contract], bool], _StorageResolver] = {}
 
-    def library_resolver(with_protected: bool) -> _StorageResolver:
-        if with_protected not in library_storage:
+    def library_resolver(library: Contract, with_protected: bool) -> _StorageResolver:
+        world = worlds.get(library, frozenset({library}))
+        key = (world, with_protected)
+        if key not in library_storage:
             source = instances if with_protected else unprotected_instances
-            writers = [i for f, i in source.items() if with_protected or not protected[f]]
-            library_storage[with_protected] = _StorageResolver(writers, formals)
-        return library_storage[with_protected]
+            writers = [
+                i
+                for f, i in source.items()
+                if (with_protected or not protected[f]) and _in_world(f, world)
+            ]
+            library_storage[key] = _StorageResolver(writers, formals)
+        return library_storage[key]
 
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
         library = contract.is_library
         everyone = [instances.get(f) for f in members]
-        table = ContractTable(everyone, formals, library_resolver(True) if library else None)
+        storage = library_resolver(contract, True) if library else None
+        table = ContractTable(everyone, formals, storage)
         contract.context[key_ssa] = table
         unprotected = [unprotected_instances.get(f) for f in members if not protected[f]]
         if (
@@ -80,10 +89,56 @@ def compute_context_sensitive(
             or len(unprotected) != len(everyone)
             or any(mine is not theirs for mine, theirs in zip(unprotected, everyone, strict=True))
         ):
-            storage = library_resolver(False) if library else None
+            storage = library_resolver(contract, False) if library else None
             table = ContractTable(unprotected, formals, storage)
         contract.context[key_unprotected] = table
     driver.release_summaries()
+
+
+def _called_libraries(contract: Contract) -> set[Contract]:
+    called: set[Contract] = set()
+    for function in contract.functions + list(contract.modifiers):
+        for ir in function.internal_calls + function.library_calls:
+            callee = ir.function
+            if isinstance(callee, FunctionContract) and callee.contract.is_library:
+                called.add(callee.contract)
+    return called
+
+
+def _reached_libraries(contract: Contract, calls: dict[Contract, set[Contract]]) -> set[Contract]:
+    reached: set[Contract] = set()
+    pending = list(calls[contract])
+    while pending:
+        library = pending.pop()
+        if library not in reached:
+            reached.add(library)
+            pending.extend(calls[library])
+    return reached
+
+
+def _library_worlds(
+    compilation_unit: "SlitherCompilationUnit",
+) -> dict[Contract, frozenset[Contract]]:
+    """For each library, the contracts whose storage its code may run on, with the libraries
+    they reach: the contracts calling it (transitively, through other libraries), and the
+    library and the libraries it calls."""
+    contracts = compilation_unit.contracts
+    calls = {contract: _called_libraries(contract) for contract in contracts}
+    reached = {contract: _reached_libraries(contract, calls) for contract in contracts}
+    worlds: dict[Contract, set[Contract]] = {}
+    for library in (c for c in contracts if c.is_library):
+        worlds[library] = {library, *reached[library]}
+    for contract in contracts:
+        if contract.is_library:
+            continue
+        for library in reached[contract]:
+            worlds[library].update({contract, *reached[contract]})
+    return {library: frozenset(world) for library, world in worlds.items()}
+
+
+def _in_world(function: Function, world: frozenset[Contract]) -> bool:
+    """Top-level functions may run on any storage."""
+    return not isinstance(function, FunctionContract) or function.contract in world
 
 
 def all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
@@ -444,11 +499,11 @@ def _direct_sources(marker: StorageRead, writes: dict[AccessPath, set[Dep]]) -> 
 
 def local_dependencies(
     function: Function, variables: Iterable[Variable], storage: ContractTable | None
-) -> tuple[set[Source], frozenset[int]]:
+) -> tuple[set[Source], frozenset[Formal]]:
     """What variables (SSA versions of function) depend on with the function's parameters
     left unknown, whatever its callers pass: the sources, storage read at transaction start
-    resolved by storage (the function's contract table) when given, and the indexes of
-    the parameters they depend on."""
+    resolved by storage (the function's contract table) when given, and the parameters
+    (with the path below them) they depend on."""
     driver = driver_of(function.compilation_unit)
     replay = driver.results.get(function) if driver is not None else None
     if replay is None:
@@ -461,7 +516,16 @@ def local_dependencies(
         for index, parameter in enumerate(function.parameters):
             if variable is parameter or (index < len(entries) and variable is entries[index]):
                 deps.add(Formal(function, index))
-    formals = frozenset(d.index for d in deps if isinstance(d, Formal) and d.function is function)
+    return resolve_dependencies(function, deps, storage)
+
+
+def resolve_dependencies(
+    function: Function, deps: Iterable[Dep], storage: ContractTable | None
+) -> tuple[set[Source], frozenset[Formal]]:
+    """deps of a variable of function: the sources, storage reads resolved by storage when
+    given, and the formals of function among them."""
+    deps = list(deps)
+    formals = frozenset(d for d in deps if isinstance(d, Formal) and d.function is function)
     sources = storage.sources(deps, function) if storage is not None else _finish(None, deps, None)
     return sources, formals
 
