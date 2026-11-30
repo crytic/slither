@@ -14,7 +14,7 @@ from slither.core.declarations.top_level import TopLevel
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.solidity_types import MappingType, ArrayType
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import UserDefinedType, ContractType
 from slither.exceptions import SlitherException
 from slither.utils.source_mapping import source_of
 from slither.slithir.operations import NewContract, TypeConversion, SolidityCall, InternalCall
@@ -317,12 +317,10 @@ class Flattening:
 
         for list_libs in contract.using_for.values():
             for lib_candidate_type in list_libs:
-                if isinstance(lib_candidate_type, UserDefinedType):
-                    lib_candidate = lib_candidate_type.type
-                    if isinstance(lib_candidate, Contract):
-                        self._export_list_used_contracts(
-                            lib_candidate, exported, list_contract, list_top_level
-                        )
+                if isinstance(lib_candidate_type, ContractType):
+                    self._export_list_used_contracts(
+                        lib_candidate_type.type, exported, list_contract, list_top_level
+                    )
 
         # Find all the external contracts use as a base type
         local_vars = []

@@ -3,9 +3,8 @@ from typing import Any
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function, FunctionContract, Contract
 from slither.core.declarations.solidity_variables import SolidityFunction
-from slither.core.declarations.structure import Structure
 from slither.core.solidity_types.array_type import ArrayType
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -144,9 +143,7 @@ class ExternalFunction(AbstractDetector):
         parameter_type = parameter.type
         if isinstance(parameter_type, ArrayType):
             return True
-        if isinstance(parameter_type, UserDefinedType) and isinstance(
-            parameter_type.type, Structure
-        ):
+        if isinstance(parameter_type, StructureType):
             return True
         if str(parameter_type) in ["bytes", "string"]:
             return True

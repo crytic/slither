@@ -1,8 +1,9 @@
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import LVALUE, RVALUE, is_valid_lvalue, is_valid_rvalue
 
 
-class IndexRange(OperationWithLValue):
+class IndexRange(OperationWithLValue[Variable]):
     """lvalue = base[start:end], a slice of a calldata array or of calldata bytes.
 
     A missing start is 0 and a missing end is the length of base. The slice reverts when
@@ -49,5 +50,4 @@ class IndexRange(OperationWithLValue):
         start = "" if self._start is None else str(self._start)
         end = "" if self._end is None else str(self._end)
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = INDEX_RANGE {self._base}[{start}:{end}]"

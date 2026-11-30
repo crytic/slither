@@ -1003,9 +1003,8 @@ class NodeTransfer:
             step = LENGTH
             base = ir.value
         paths = self.paths(base)
-        lvalue = ir.lvalue
-        if paths and isinstance(lvalue, Variable):
-            self.state.refs[lvalue] = frozenset(p.extend(step) for p in paths)
+        if paths:
+            self.state.refs[ir.lvalue] = frozenset(p.extend(step) for p in paths)
 
     def simple(self, ir: Operation) -> None:
         flags = classify_call(ir)
@@ -1042,7 +1041,7 @@ class NodeTransfer:
             return
         if isinstance(ir, Assignment):
             lvalue = ir.lvalue
-            if lvalue is not None and is_storage_pointer(lvalue):
+            if is_storage_pointer(lvalue):
                 self.state.refs[lvalue] = self._pointer_paths(ir.rvalue)
                 return
         if isinstance(ir, Delete):
@@ -1249,7 +1248,7 @@ def _deployment_value(
                 continue
             for node in function.nodes:
                 for ir in node.irs:
-                    if isinstance(ir, OperationWithLValue) and ir.lvalue is variable:
+                    if ir.lvalue is variable:
                         values.add(_fixed_value(node, ir, fixed))
     return next(iter(values)) if len(values) == 1 else None
 
@@ -1396,7 +1395,7 @@ def _local_origin(node: Node, local: LocalVariable, depth: int) -> StateVariable
     origins: set[StateVariable | None] = set()
     for other in function.nodes:
         for ir in other.irs:
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is local:
+            if ir.lvalue is local:
                 value = ir.rvalue if isinstance(ir, Assignment) else None
                 origins.add(_destination_variable(other, value, depth + 1))
     if len(origins) != 1:

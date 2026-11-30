@@ -84,7 +84,7 @@ def binary_type_operand(
     return left
 
 
-class Binary(OperationWithLValue):
+class Binary(OperationWithLValue[Variable]):
     __slots__ = ("_type", "_variables")
 
     def __init__(
@@ -138,7 +138,6 @@ class Binary(OperationWithLValue):
 
     def __str__(self) -> str:
         lvalue = self.lvalue
-        assert lvalue
         if isinstance(lvalue, ReferenceVariable):
             points = lvalue.points_to
             while isinstance(points, ReferenceVariable):

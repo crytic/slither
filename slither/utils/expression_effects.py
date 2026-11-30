@@ -5,7 +5,6 @@ unconditionally (kept as an operator) or only when needed (lowered to branches, 
 slither/utils/control_flow_lowering.py).
 """
 
-from slither.core.declarations.enum import Enum
 from slither.core.expressions.assignment_operation import AssignmentOperation
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
 from slither.core.expressions.call_expression import CallExpression
@@ -22,7 +21,7 @@ from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.mapping_type import MappingType
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import EnumType
 from slither.core.variables.variable import Variable
 from slither.visitors.slithir.evaluation_order import (
     WRITING_UNARY,
@@ -93,7 +92,7 @@ def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]
         return not _index_cannot_revert(expression), list(expression.expressions)
     if isinstance(expression, TypeConversion):
         target = expression.type
-        enum = isinstance(target, UserDefinedType) and isinstance(target.type, Enum)
+        enum = isinstance(target, EnumType)
         return enum, [expression.expression]
     return True, []
 

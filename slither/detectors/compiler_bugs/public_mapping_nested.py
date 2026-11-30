@@ -9,8 +9,7 @@ from slither.detectors.abstract_detector import (
     ALL_SOLC_VERSIONS_04,
 )
 from slither.core.solidity_types.mapping_type import MappingType
-from slither.core.solidity_types.user_defined_type import UserDefinedType
-from slither.core.declarations.structure import Structure
+from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.declarations.contract import Contract
 from slither.core.variables.state_variable import StateVariable
 from slither.utils.output import Output
@@ -36,17 +35,13 @@ def detect_public_nested_mappings(contract: Contract) -> list[StateVariable | An
             continue
 
         # Verify the value type is a user defined type (struct)
-        if not isinstance(state_variable.type.type_to, UserDefinedType) or not isinstance(
-            state_variable.type.type_to.type, Structure
-        ):
+        if not isinstance(state_variable.type.type_to, StructureType):
             continue
 
         # Obtain the struct
         struct_type = state_variable.type.type_to.type
         for struct_member in struct_type.elems.values():
-            if isinstance(struct_member.type, UserDefinedType) and isinstance(
-                struct_member.type.type, Structure
-            ):
+            if isinstance(struct_member.type, StructureType):
                 results.append(state_variable)
                 break
 

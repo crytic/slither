@@ -1,5 +1,6 @@
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 
 from slither.slithir.utils.utils import is_valid_lvalue
@@ -7,7 +8,7 @@ from slither.slithir.utils.utils import is_valid_lvalue
 from slither.core.declarations.structure import Structure
 
 
-class NewStructure(Call, OperationWithLValue):
+class NewStructure(Call, OperationWithLValue[Variable]):
     __slots__ = ("_structure",)
 
     def __init__(
@@ -44,5 +45,4 @@ class NewStructure(Call, OperationWithLValue):
     def __str__(self) -> str:
         args = [str(a) for a in self.arguments]
         lvalue = self.lvalue
-        assert lvalue is not None
         return f"{lvalue}({lvalue.type}) = new {self.structure_name}({','.join(args)})"

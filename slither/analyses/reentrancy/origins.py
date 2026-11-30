@@ -14,7 +14,7 @@ Every write of a state variable on the way must agree (any function may write it
 parameter, a load the codebase does not write, or a cycle is no known instance.
 """
 
-from typing import TypeGuard
+from typing import Any, TypeGuard
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -37,6 +37,8 @@ from slither.slithir.operations import (
 from slither.slithir.variables.reference import ReferenceVariable
 
 Fields = tuple[str, ...]
+# An operation writing any kind of lvalue
+Write = OperationWithLValue[Any]
 # A contract, or None when the origin is not one known instance
 Origin = Contract | None
 
@@ -49,9 +51,9 @@ class Origins:
     def __init__(self) -> None:
         self._states: dict[tuple[StateVariable, Fields], Origin] = {}
         self._returns: dict[tuple[Function, int, Fields], Origin] = {}
-        self._writers: dict[StateVariable, list[tuple[Function, OperationWithLValue]]] = {}
+        self._writers: dict[StateVariable, list[tuple[Function, Write]]] = {}
         self._values: dict[tuple[int, int, Fields], Origin] = {}
-        self._definitions: dict[int, dict[int, list[OperationWithLValue]]] = {}
+        self._definitions: dict[int, dict[int, list[Write]]] = {}
 
     def of_value(
         self, function: Function, value: object, fields: Fields = (), depth: int = 0
@@ -75,7 +77,7 @@ class Origins:
         self._values[key] = origin
         return origin
 
-    def _definitions_of(self, function: Function) -> dict[int, list[OperationWithLValue]]:
+    def _definitions_of(self, function: Function) -> dict[int, list[Write]]:
         """The operations defining each value of function (by id), references excluded
         but for the steps reading them."""
         definitions = self._definitions.get(id(function))
@@ -111,7 +113,7 @@ class Origins:
     def _of_state_write(
         self,
         function: Function,
-        ir: OperationWithLValue,
+        ir: Write,
         variable: StateVariable,
         fields: Fields,
         depth: int,
@@ -222,7 +224,7 @@ class Origins:
                 origins.add(self._of_definition(function, ir, fields[len(written) :], depth))
         return origins
 
-    def _writes(self, variable: StateVariable) -> list[tuple[Function, OperationWithLValue]]:
+    def _writes(self, variable: StateVariable) -> list[tuple[Function, Write]]:
         writes = self._writers.get(variable)
         if writes is None:
             writes = []
@@ -248,7 +250,7 @@ def _single(origins: set[Origin]) -> Origin:
     return next(iter(origins))
 
 
-def _writes_variable(ir: Operation, variable: StateVariable) -> TypeGuard[OperationWithLValue]:
+def _writes_variable(ir: Operation, variable: StateVariable) -> TypeGuard[Write]:
     if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Member, Index, Length)):
         return False
     if ir.lvalue is variable:
@@ -257,7 +259,7 @@ def _writes_variable(ir: Operation, variable: StateVariable) -> TypeGuard[Operat
     return isinstance(lvalue, ReferenceVariable) and lvalue.points_to_origin is variable
 
 
-def _written_fields(function: Function, ir: OperationWithLValue, base: object) -> Fields | None:
+def _written_fields(function: Function, ir: Write, base: object) -> Fields | None:
     """The fields of base the write through a reference writes (`base.a.b = x`), or None if
     it writes an element or something else than base."""
     fields: list[str] = []

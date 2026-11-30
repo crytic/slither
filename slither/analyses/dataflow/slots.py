@@ -11,9 +11,12 @@ from collections.abc import Callable
 from typing import cast
 
 from slither.core.declarations.function import Function
-from slither.core.declarations.structure import Structure
-from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
-from slither.core.solidity_types.type import Type
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    MappingType,
+    StructureType,
+)
 from slither.analyses.access_path import HashInput
 from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.variables.state_variable import StateVariable
@@ -29,7 +32,7 @@ from slither.slithir.operations import (
     Unary,
     UnaryType,
 )
-from slither.slithir.variables import Constant, StateIRVariable
+from slither.slithir.variables import Constant
 
 _HASHES = ("keccak256(", "sha3(")
 # Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element),
@@ -44,7 +47,7 @@ def _definitions(function: Function) -> dict[object, list[Operation]]:
     definitions: dict[object, list[Operation]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
-            lvalue = getattr(ir, "lvalue", None)
+            lvalue = ir.lvalue
             if lvalue is not None:
                 definitions.setdefault(lvalue, []).append(ir)
     function.context[_KEY_DEFINITIONS] = definitions
@@ -213,10 +216,8 @@ def _constant(value: object, function: Function, depth: int) -> int | None:
     if isinstance(value, Constant):
         number = value.value
         return number & _WORD if isinstance(number, int) and not isinstance(number, bool) else None
-    if isinstance(value, StateIRVariable):
-        value = value.non_ssa_version
     if isinstance(value, StateVariable):
-        folded = folded_constant(value)
+        folded = folded_constant(value.non_ssa_version)
         return None if folded is None else folded & _WORD
     definitions = _definitions(function).get(value, [])
     if len(definitions) != 1:
@@ -247,6 +248,6 @@ def has_hashed_storage(type_: object) -> bool:
         return type_.is_dynamic or has_hashed_storage(type_.type)
     if isinstance(type_, ElementaryType):
         return type_.name in ("bytes", "string")
-    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Structure):
+    if isinstance(type_, StructureType):
         return any(has_hashed_storage(elem.type) for elem in type_.type.elems_ordered)
     return False

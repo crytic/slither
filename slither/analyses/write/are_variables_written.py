@@ -11,7 +11,6 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
     Member,
-    OperationWithLValue,
     SolidityCall,
     Length,
 )
@@ -62,8 +61,6 @@ def _visit(
             ]:
                 return []
 
-        if not isinstance(ir, OperationWithLValue):
-            continue
         if isinstance(ir, (Index, Member)):
             refs[ir.lvalue] = ir.variable_left
         if isinstance(ir, Length):

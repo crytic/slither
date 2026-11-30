@@ -8,7 +8,7 @@ from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.slithir.variables.constant import Constant
 
 
-class LowLevelCall(Call, OperationWithLValue):
+class LowLevelCall(Call, OperationWithLValue[Variable]):
     """
     High level message call
     """
@@ -113,7 +113,6 @@ class LowLevelCall(Call, OperationWithLValue):
         if self.arguments:
             arguments = self.arguments
         lvalue = self.lvalue
-        assert lvalue is not None
         return_type = lvalue.type
 
         if isinstance(return_type, list) and return_type:

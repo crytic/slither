@@ -28,6 +28,10 @@ class StateVariable(ContractLevel, Variable):
         self._location = loc
 
     @property
+    def non_ssa_version(self) -> "StateVariable":
+        return self
+
+    @property
     def location(self) -> str | None:
         """
             Variable Location

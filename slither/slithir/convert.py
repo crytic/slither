@@ -28,6 +28,8 @@ from slither.core.solidity_types import (
     ElementaryType,
     FunctionType,
     MappingType,
+    ContractType,
+    StructureType,
     UserDefinedType,
     TypeInformation,
 )
@@ -336,9 +338,9 @@ def is_temporary(ins: Operation) -> bool:
 
 def _set_call_origins(result: list[Operation]) -> None:
     """Link each temporary call to the operation that produced what it calls"""
-    assigments: dict[str | None, OperationWithLValue] = {}
+    assigments: dict[str | None, Operation] = {}
     for i in result:
-        if isinstance(i, OperationWithLValue) and i.lvalue:
+        if i.lvalue:
             assigments[i.lvalue.name] = i
         if isinstance(i, TmpCall):
             if isinstance(i.called, Variable) and i.called.name in assigments:
@@ -493,7 +495,7 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
             del result[idx]
             continue
 
-        lvalue = ins.lvalue if isinstance(ins, OperationWithLValue) else None
+        lvalue = ins.lvalue
         idx = _replace_by_propagated(result, idx, node)
         replaced = result[idx]
         if (
@@ -607,7 +609,6 @@ def _forward_push_value(call: Operation, lowered: list[Operation], later: list[O
         return
     value_kind = Binary if call.arguments else Index
     value = next(ir.lvalue for ir in lowered if isinstance(ir, value_kind))
-    assert value is not None
     for ir in later:
         _replace_in_operation(ir, result, value)
 
@@ -619,7 +620,7 @@ def _code_member(ir: Member, bytecode: str | None) -> Assignment | None:
     typed bytes.
     """
     if bytecode is None:
-        _member_lvalue(ir).set_type(ElementaryType("bytes"))
+        ir.lvalue.set_type(ElementaryType("bytes"))
         return None
     value = Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
     return _constant_member(ir, value, "bytes")
@@ -652,19 +653,12 @@ def _convert_type_contract(ir: Member) -> Assignment | None:
     raise SlithIRError(f"type({contract.name}).{ir.variable_right} is unknown")
 
 
-def _member_lvalue(ir: Member) -> ReferenceVariable:
-    """Return the lvalue of a Member, which is always a reference (checked by Member)"""
-    lvalue = ir.lvalue
-    assert isinstance(lvalue, ReferenceVariable)
-    return lvalue
-
-
 def propagate_types(ir: Operation, node: "Node") -> Operation | list[Operation] | None:
     """
     Type the lvalue of ir if it has no type yet, from its operands or its target.
     Return the operation(s) replacing ir, if any (e.g. a call converted to a library call)
     """
-    lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+    lvalue = ir.lvalue
     if lvalue is None:
         return None
     _retype_binary_with_literal_left(ir, lvalue)
@@ -708,7 +702,7 @@ def _propagate_call_types(
     if isinstance(ir, HighLevelCall):
         return _propagate_high_level_call(ir, node)
     if isinstance(ir, Member):
-        return _propagate_types_member(ir, _member_lvalue(ir))
+        return _propagate_types_member(ir, ir.lvalue)
     if isinstance(ir, LowLevelCall):
         raise SlithIRError(f"Low level call {ir} converted before its type propagation")
     if isinstance(ir, InternalCall):
@@ -721,7 +715,9 @@ def _propagate_call_types(
     return None
 
 
-def _set_return_type(ir: OperationWithLValue, return_type: list[Type] | None) -> None:
+def _set_return_type(
+    ir: InternalCall | InternalDynamicCall, return_type: list[Type] | None
+) -> None:
     """
     Type the lvalue of a call with the types the target returns (not a list for a single one),
     or remove the lvalue of a call returning nothing
@@ -897,7 +893,7 @@ def _propagate_high_level_call(
     new_ir = _convert_using_for_call(ir, node, t)
     if new_ir is not None:
         return new_ir
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Contract):
+    if isinstance(t, ContractType):
         # the target contract of the IR is the t_type (the destination of the call)
         return convert_type_of_high_and_internal_level_call(ir, t.type)
     if _is_address(t) or (isinstance(t, TypeAlias) and _is_address(t.underlying_type)):
@@ -1060,7 +1056,7 @@ def _selector_member(
 
 def _constant_member(ir: Member, value: Constant, value_type: str) -> Assignment:
     """Replace a member access by the assignment of its constant value"""
-    lvalue = _member_lvalue(ir)
+    lvalue = ir.lvalue
     assignment = Assignment(lvalue, value, ElementaryType(value_type))
     assignment.set_expression(ir.expression)
     assignment.set_node(ir.node)
@@ -1345,9 +1341,7 @@ def _function_library_candidates(
             # Using for with list of functions, this is the function called
             if lib_contract_type.name == name:
                 candidates.append(lib_contract_type)
-        elif isinstance(lib_contract_type, UserDefinedType) and isinstance(
-            lib_contract_type.type, Contract
-        ):
+        elif isinstance(lib_contract_type, ContractType):
             lib_contract = lib_contract_type.type
             candidates += [f for f in lib_contract.functions if f.name == name]
     return candidates
@@ -1941,7 +1935,7 @@ def _library_of(destination: object) -> Contract | None:
     """The library of a `using for` target: a library function or a library type"""
     if isinstance(destination, FunctionContract) and destination.contract.is_library:
         return destination.contract
-    if isinstance(destination, UserDefinedType) and isinstance(destination.type, Contract):
+    if isinstance(destination, ContractType):
         return destination.type
     return None
 
@@ -2008,9 +2002,8 @@ def get_type(
     Convert a type to a str
     If the instance is a Contract, return 'address' instead
     """
-    if isinstance(t, UserDefinedType):
-        if isinstance(t.type, Contract):
-            return "address"
+    if isinstance(t, ContractType):
+        return "address"
     return str(t)
 
 
@@ -2101,7 +2094,7 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
     :param return_type:
     :return:
     """
-    if isinstance(return_type, UserDefinedType) and isinstance(return_type.type, Structure):
+    if isinstance(return_type, StructureType):
         ret: list[Type] = []
         for v in return_type.type.elems_ordered:
             elem_type = v.type
@@ -2256,11 +2249,7 @@ def _type_call_result(
     # If the return type is a structure, but the lvalue is a tuple
     # We convert the type of the structure to a list of element
     # TODO: explore to replace all tuple variables by structures
-    if (
-        isinstance(lvalue, TupleVariable)
-        and isinstance(return_type, UserDefinedType)
-        and isinstance(return_type.type, Structure)
-    ):
+    if isinstance(lvalue, TupleVariable) and isinstance(return_type, StructureType):
         return_type = _convert_to_structure_to_list(return_type)
     assert lvalue is not None
     lvalue.set_type(return_type)
@@ -2281,10 +2270,7 @@ def find_references_origin(irs: list[Operation]) -> None:
     """
     for ir in irs:
         if isinstance(ir, (Index, Member)):
-            lvalue = ir.lvalue
-            # Index and Member always write into a reference
-            assert isinstance(lvalue, ReferenceVariable)
-            lvalue.points_to = ir.variable_left
+            ir.lvalue.points_to = ir.variable_left
 
 
 # endregion
@@ -2319,7 +2305,7 @@ def _used_names(result: list[Operation]) -> list[str]:
     to_keep: list[str] = []
     for ins in result:
         to_keep += [str(x) for x in ins.read]
-        if isinstance(ins, OperationWithLValue) and not isinstance(ins, (Index, Member)):
+        if not isinstance(ins, (Index, Member)):
             if isinstance(ins.lvalue, ReferenceVariable):
                 to_keep += [str(ins.lvalue)]
     return to_keep
@@ -2327,7 +2313,7 @@ def _used_names(result: list[Operation]) -> list[str]:
 
 def _is_unused(ins: Operation, to_keep: list[str], last_elem: Operation) -> bool:
     if isinstance(ins, Member):
-        return _member_lvalue(ins).name not in to_keep and ins != last_elem
+        return ins.lvalue.name not in to_keep and ins != last_elem
     # type(X) does nothing at runtime: its members (min, max, interfaceId, name...) are replaced
     # by their values, and type(X) of an elementary type only has min and max
     if not isinstance(ins, SolidityCall) or ins.function != SolidityFunction("type()"):
@@ -2419,8 +2405,7 @@ def _retype_operands(ir: Binary) -> bool:
         right_type = right.type if isinstance(right, Variable) else None
         changed = _retype_literal(left, right_type) if not isinstance(right, Constant) else False
         return _retype_literal(right, left_type) if not isinstance(left, Constant) else changed
-    lvalue = ir.lvalue
-    lvalue_type = lvalue.type if lvalue is not None else None
+    lvalue_type = ir.lvalue.type
     changed = False
     for r in ir.read:
         # A shift amount or an exponent is unsigned, whatever the type of the operation
@@ -2464,8 +2449,7 @@ def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]
 
 def _retype_init_array(ir: InitArray) -> bool:
     """The number literals of an array literal have its element type: `[1, 2]` is a uint8[2]"""
-    lvalue = ir.lvalue
-    lvalue_type = lvalue.type if lvalue is not None else None
+    lvalue_type = ir.lvalue.type
     if not isinstance(lvalue_type, ArrayType) or not isinstance(lvalue_type.type, ElementaryType):
         return False
     elem_type = lvalue_type.type
@@ -2569,7 +2553,7 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
     """
     located: set[ReferenceVariable] = set()
     for idx, ir in enumerate(irs):
-        lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+        lvalue = ir.lvalue
         if not isinstance(lvalue, ReferenceVariable):
             continue
         if isinstance(ir, (Index, Member, Length)):
@@ -2588,7 +2572,7 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
         for later in irs[idx:]:
             _replace_in_operation(later, lvalue, temporary)
             # A reference into the value, as the length of `a.code.length`
-            later_lvalue = later.lvalue if isinstance(later, OperationWithLValue) else None
+            later_lvalue = later.lvalue
             if isinstance(later_lvalue, ReferenceVariable) and later_lvalue.points_to is lvalue:
                 later_lvalue.points_to = temporary
 

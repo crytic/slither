@@ -74,7 +74,6 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     LibraryCall,
     Member,
-    OperationWithLValue,
     SSAResult,
     Return,
     Unpack,
@@ -223,7 +222,7 @@ class FunctionDependency:
             self._access(ir, work)
         elif isinstance(ir, Delete):
             self._delete(ir, work)
-        elif isinstance(ir, NewStructure) and ir.lvalue is not None:
+        elif isinstance(ir, NewStructure):
             self._new_structure(ir, ir.lvalue, work)
         elif isinstance(ir, Assignment) and self._copy_fields(ir, work):
             pass
@@ -239,7 +238,7 @@ class FunctionDependency:
             self._yul_access(ir, work)
         elif self.driver.opaque_calls and _is_external_call(ir):
             self._opaque_call(ir, work)
-        elif isinstance(ir, OperationWithLValue) and ir.lvalue is not None:
+        elif ir.lvalue is not None:
             deps = self.read_all(ir.read, work) | _environment(ir)
             self.assign(ir, ir.lvalue, deps, work)
 
@@ -318,8 +317,6 @@ class FunctionDependency:
         own: pushing elements does not make it depend on their values)."""
         base = ir.value if isinstance(ir, Length) else ir.variable_left
         lvalue = ir.lvalue
-        if lvalue is None:
-            return
         paths = self.paths_of(lvalue)
         if paths:
             # The variables the access goes through, not what they hold elsewhere (fields and
@@ -344,7 +341,7 @@ class FunctionDependency:
         stored there before do not flow into the returndata."""
         if isinstance(ir, SolidityCall):
             work.paths.pop(ASSEMBLY_MEMORY, None)
-        lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+        lvalue = ir.lvalue
         if lvalue is not None:
             self.assign(ir, lvalue, EMPTY, work)
 
@@ -358,9 +355,7 @@ class FunctionDependency:
         elif isinstance(target, Variable) and not isinstance(target, ReferenceVariable):
             work.variables[target] = EMPTY
             self._assign_root(ir, target, EMPTY, work)
-        lvalue = ir.lvalue
-        if lvalue is not None:
-            self.record(ir, lvalue, work)
+        self.record(ir, ir.lvalue, work)
 
     def _new_structure(self, ir: NewStructure, lvalue: Variable, work: Work) -> None:
         """A struct literal: each field of the allocated struct holds its own argument."""
@@ -454,11 +449,11 @@ class FunctionDependency:
         """A slot operand: a constant (also folded from constant state variables), a state
         variable (`x.slot`, the slot of x), or a slot computed by keccak256 (a mapping or
         array element, an ERC-7201 namespace)."""
-        if isinstance(slot, StateIRVariable):
+        if isinstance(slot, StateVariable):
             slot = slot.non_ssa_version
-        if isinstance(slot, StateVariable) and not slot.is_constant:
-            number = self._slot_of(slot)
-            return TOP if number is None else Const(number)
+            if not slot.is_constant:
+                number = self._slot_of(slot)
+                return TOP if number is None else Const(number)
         number = constant_slot(slot, self.function)
         if number is not None:
             return Const(number)
@@ -496,8 +491,6 @@ class FunctionDependency:
 
     def _unpack(self, ir: Unpack, work: Work) -> None:
         lvalue = ir.lvalue
-        if lvalue is None:
-            return
         path = AccessPath(LocalRoot(ir.tuple)).extend(Element(Const(ir.index)))
         written = work.paths.get(path)
         deps = self.operand(ir.tuple, work) if written is None else written | {ir.tuple}
@@ -518,7 +511,7 @@ class FunctionDependency:
         """Bind `lvalue` to `deps`, storing through it if it is a reference."""
         if isinstance(lvalue, ReferenceVariable):
             self._store(lvalue, deps, work)
-        elif isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
+        elif lvalue.is_storage_pointer:
             return
         else:
             work.variables[lvalue] = deps

@@ -3,7 +3,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import Assignment, Operation, OperationWithLValue
+from slither.slithir.operations import Assignment, Operation
 from slither.core.declarations import Function, SolidityVariableComposed
 from slither.utils.output import Output
 from slither.slithir.variables.constant import Constant
@@ -18,12 +18,7 @@ def _is_zero(value: object, function: Function) -> bool:
         return value.value == 0
     if not isinstance(value, LocalVariable):
         return False
-    assignments = [
-        ir
-        for node in function.nodes
-        for ir in node.irs
-        if isinstance(ir, OperationWithLValue) and ir.lvalue == value
-    ]
+    assignments = [ir for node in function.nodes for ir in node.irs if ir.lvalue == value]
     return bool(assignments) and all(
         isinstance(ir, Assignment) and isinstance(ir.rvalue, Constant) and ir.rvalue.value == 0
         for ir in assignments

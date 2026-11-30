@@ -12,7 +12,7 @@ from slither.slithir.variables.constant import Constant
 from weakref import WeakKeyDictionary
 
 
-class HighLevelCall(Call, OperationWithLValue):
+class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     """
     High level message call
     """

@@ -9,6 +9,7 @@ from slither.core.declarations import (
 from slither.core.declarations.custom_error import CustomError
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
+from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.utils import LVALUE
 from slither.slithir.operations.member import MemberLeft
 
@@ -25,7 +26,7 @@ TmpCalled = (
 )
 
 
-class TmpCall(OperationWithLValue):
+class TmpCall(OperationWithLValue[Variable]):
     __slots__ = (
         "_called",
         "_callid",
@@ -73,7 +74,7 @@ class TmpCall(OperationWithLValue):
         self._type_call = type_call
         self._names = names
         self._lvalue = result
-        self._ori: OperationWithLValue | None = None
+        self._ori: Operation | None = None
         self._callid: str | None = None
         self._gas: Variable | SolidityVariable | None = None
         self._value: Variable | SolidityVariable | None = None
@@ -145,14 +146,14 @@ class TmpCall(OperationWithLValue):
         return self._type_call
 
     @property
-    def ori(self) -> OperationWithLValue | None:
+    def ori(self) -> Operation | None:
         """
         The operation that produced the called value
         (ex: TmpNewContract, TmpNewArray, TmpNewElementaryType, TmpCall, Member)
         """
         return self._ori
 
-    def set_ori(self, ori: OperationWithLValue) -> None:
+    def set_ori(self, ori: Operation) -> None:
         self._ori = ori
 
     def __str__(self) -> str:

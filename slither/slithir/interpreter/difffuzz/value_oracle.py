@@ -36,7 +36,7 @@ from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.integers import wrap
 from slither.slithir.interpreter.interpreter import Interpreter
 from slither.slithir.interpreter.types import int_info
-from slither.slithir.operations import Operation, OperationWithLValue
+from slither.slithir.operations import Operation
 from slither.slithir.variables import Constant
 
 # A point where a value is checked: the operation, the variable and whether after the operation
@@ -117,7 +117,7 @@ class ValueOracle(Interpreter):
             for var in ir.read:
                 self._check(frame, node, ir, var, False)
         super().execute(frame, ir)
-        if checked and isinstance(ir, OperationWithLValue) and ir.lvalue is not None:
+        if checked and ir.lvalue is not None:
             if not (node.type is NodeType.THROW and ir is node.irs_ssa[-1]):
                 self._check(frame, node, ir, ir.lvalue, True)
 

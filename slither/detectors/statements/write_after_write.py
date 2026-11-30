@@ -9,7 +9,6 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import (
-    OperationWithLValue,
     HighLevelCall,
     InternalDynamicCall,
     InternalCall,
@@ -46,7 +45,7 @@ def _handle_internal_call(function: Function, written: dict[Variable, Node]) -> 
 
 
 def _record_write(
-    ir: OperationWithLValue,
+    ir: Operation,
     written: dict[Variable, Node],
     ret: list[tuple[Variable, Node, Node]],
 ) -> None:
@@ -81,8 +80,7 @@ def _handle_ir(
     for read in ir.read:
         _forget_if_read(read, written)
 
-    if isinstance(ir, OperationWithLValue):
-        _record_write(ir, written, ret)
+    _record_write(ir, written, ret)
 
 
 def _detect_write_after_write(

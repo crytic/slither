@@ -532,7 +532,7 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         location = _contract_member(interp, frame, left, name)
     else:
         base = interp.read(frame, left)
-        function = ir.lvalue.type if ir.lvalue is not None else None
+        function = ir.lvalue.type
         if isinstance(function, Function) and isinstance(base, int):
             # this.f, c.f: an external function pointer
             location = ValueLocation(external_pointer(base, function))
