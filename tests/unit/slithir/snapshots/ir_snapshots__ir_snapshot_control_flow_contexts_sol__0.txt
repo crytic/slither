@@ -51,19 +51,16 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %ref.1 = slithir.length @ShortCircuits.list#2 {points_to = @ShortCircuits.list#3} : uint256
     %1 = slithir.assign %ref.1 : uint256
     %2 = slithir.add %1, 1:uint256 : uint256
-    @ShortCircuits.list#3 = slithir.phi(@ShortCircuits.list#2) {nodes = [^bb1]}
-    %ref.1 = slithir.assign %2 {points_to = @ShortCircuits.list#3} : uint256
+    %ref.1, @ShortCircuits.list#3 = slithir.assign %2 {points_to = @ShortCircuits.list#3, results = [weak(@ShortCircuits.list#2)]} : uint256
     %ref.2 = slithir.index @ShortCircuits.list#3[%1] {points_to = @ShortCircuits.list#4} : uint256
-    @ShortCircuits.list#4 = slithir.phi(@ShortCircuits.list#3) {nodes = [^bb1]}
-    %ref.2 = slithir.assign 1:uint256 {points_to = @ShortCircuits.list#4} : uint256
+    %ref.2, @ShortCircuits.list#4 = slithir.assign 1:uint256 {points_to = @ShortCircuits.list#4, results = [weak(@ShortCircuits.list#3)]} : uint256
     slithir.exit
   ^bb2 expression:
     %7 = slithir.convert %ternary_0 to uint256 : uint256
     slithir.call @Base.constructor(uint256)(%7)
   ssa:
     %7 = slithir.convert %ternary_0#1 to uint256 : uint256
-    slithir.call @Base.constructor(uint256)(%7)
-    @ShortCircuits.list#2 = slithir.phi_callback(@ShortCircuits.list#1) {nodes = [^bb2], callee = 1, base = @ShortCircuits.list#1}
+    @ShortCircuits.list#2 = slithir.call @Base.constructor(uint256)(%7) {results = [state(@ShortCircuits.list#1)]}
     slithir.br ^bb1
   ^bb3 if:
     %3 = slithir.gt block.number, 0:uint256 : bool
@@ -183,8 +180,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %10 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %10 {rtype = "bool"}
   ssa:
-    %10 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#7 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#5) {nodes = [^bb7], callee = 0, base = @ShortCircuits.n#5}
+    %10, @ShortCircuits.n#7 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#5, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#2 = slithir.assign %10 {rtype = "bool"}
     slithir.br ^bb6(@ShortCircuits.n#7)
   ^bb8 expression:
@@ -270,8 +266,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %15 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_1 = slithir.assign %15 {rtype = "bool"}
   ssa:
-    %15 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#10 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#8) {nodes = [^bb12], callee = 0, base = @ShortCircuits.n#8}
+    %15, @ShortCircuits.n#10 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#8, @ShortCircuits.n#2)]} : bool
     %short_circuit_1#3 = slithir.assign %15 {rtype = "bool"}
     slithir.br ^bb11(@ShortCircuits.n#10, %short_circuit_1#3)
   }
@@ -389,8 +384,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %23 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_1 = slithir.assign %23 {rtype = "bool"}
   ssa:
-    %23 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#13 = slithir.phi_callback(@ShortCircuits.n#11, @ShortCircuits.n#2) {nodes = [^bb11], callee = 0, base = @ShortCircuits.n#11}
+    %23, @ShortCircuits.n#13 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#11, @ShortCircuits.n#2)]} : bool
     %short_circuit_1#3 = slithir.assign %23 {rtype = "bool"}
     slithir.br ^bb10(@ShortCircuits.n#13, %short_circuit_1#3)
   }
@@ -429,8 +423,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %27 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %27 {rtype = "bool"}
   ssa:
-    %27 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#16 = slithir.phi_callback(@ShortCircuits.n#14, @ShortCircuits.n#2) {nodes = [^bb7], callee = 0, base = @ShortCircuits.n#14}
+    %27, @ShortCircuits.n#16 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#14, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %27 {rtype = "bool"}
     slithir.br ^bb6(@ShortCircuits.n#16, %short_circuit_0#3)
   }
@@ -462,8 +455,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %29 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %29 {rtype = "bool"}
   ssa:
-    %29 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#19 = slithir.phi_callback(@ShortCircuits.n#17, @ShortCircuits.n#2) {nodes = [^bb5], callee = 0, base = @ShortCircuits.n#17}
+    %29, @ShortCircuits.n#19 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#17, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %29 {rtype = "bool"}
     slithir.br ^bb4(@ShortCircuits.n#19, %short_circuit_0#3)
   ^bb6 if:
@@ -533,8 +525,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %32 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %32 {rtype = "bool"}
   ssa:
-    %32 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#26 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#20) {nodes = [^bb8], callee = 0, base = @ShortCircuits.n#20}
+    %32, @ShortCircuits.n#26 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#20, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %32 {rtype = "bool"}
     slithir.br ^bb7(@ShortCircuits.n#26, %short_circuit_0#3)
   ^bb9 if:
@@ -548,8 +539,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %33 = slithir.call @ShortCircuits.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %33 {rtype = "uint256"}
   ssa:
-    %33 = slithir.call @ShortCircuits.count(uint256)(%x#0) : uint256
-    @ShortCircuits.n#25 = slithir.phi_callback(@ShortCircuits.n#21, @ShortCircuits.n#4) {nodes = [^bb11], callee = 0, base = @ShortCircuits.n#21}
+    %33, @ShortCircuits.n#25 = slithir.call @ShortCircuits.count(uint256)(%x#0) {results = [state(@ShortCircuits.n#21, @ShortCircuits.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %33 {rtype = "uint256"}
     slithir.br ^bb10(@ShortCircuits.n#25, %ternary_0#2)
   ^bb12 expression:
@@ -575,8 +565,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %short_circuit_1 = slithir.assign %35 {rtype = "bool"}
   ssa:
     %34 = slithir.add %x#0, 1:uint256 : uint256
-    %35 = slithir.call @ShortCircuits.hit(uint256)(%34) : bool
-    @ShortCircuits.n#24 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#22) {nodes = [^bb16], callee = 1, base = @ShortCircuits.n#22}
+    %35, @ShortCircuits.n#24 = slithir.call @ShortCircuits.hit(uint256)(%34) {results = [state(@ShortCircuits.n#22, @ShortCircuits.n#2)]} : bool
     %short_circuit_1#3 = slithir.assign %35 {rtype = "bool"}
     slithir.br ^bb15(@ShortCircuits.n#24, %short_circuit_1#3)
   ^bb17 if:
@@ -859,8 +848,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
   ^bb2 expression:
     slithir.call @ShortCircuits.guarded(bool)(%short_circuit_0)
   ssa:
-    slithir.call @ShortCircuits.guarded(bool)(%short_circuit_0#2)
-    @ShortCircuits.n#29 = slithir.phi_callback(@ShortCircuits.n#28) {nodes = [^bb2], callee = 0, base = @ShortCircuits.n#28}
+    @ShortCircuits.n#29 = slithir.call @ShortCircuits.guarded(bool)(%short_circuit_0#2) {results = [state(@ShortCircuits.n#28)]}
     slithir.br ^bb1
   ^bb3 expression:
     %short_circuit_0 = slithir.assign %a {rtype = "bool"}
@@ -878,8 +866,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %61 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %61 {rtype = "bool"}
   ssa:
-    %61 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#30 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#27) {nodes = [^bb6], callee = 0, base = @ShortCircuits.n#27}
+    %61, @ShortCircuits.n#30 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#27, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %61 {rtype = "bool"}
     slithir.br ^bb5(@ShortCircuits.n#30, %short_circuit_0#3)
   }
@@ -1127,8 +1114,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %80 = slithir.call @ShortCircuits.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %80 {rtype = "uint256"}
   ssa:
-    %80 = slithir.call @ShortCircuits.count(uint256)(%x#0) : uint256
-    @ShortCircuits.n#35 = slithir.phi_callback(@ShortCircuits.n#31, @ShortCircuits.n#4) {nodes = [^bb4], callee = 0, base = @ShortCircuits.n#31}
+    %80, @ShortCircuits.n#35 = slithir.call @ShortCircuits.count(uint256)(%x#0) {results = [state(@ShortCircuits.n#31, @ShortCircuits.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %80 {rtype = "uint256"}
     slithir.br ^bb3(@ShortCircuits.n#35, %ternary_0#2)
   ^bb5 expression:
@@ -1154,8 +1140,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %82 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %82 {rtype = "bool"}
   ssa:
-    %82 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.n#34 = slithir.phi_callback(@ShortCircuits.n#2, @ShortCircuits.n#32) {nodes = [^bb9], callee = 0, base = @ShortCircuits.n#32}
+    %82, @ShortCircuits.n#34 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.n#32, @ShortCircuits.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %82 {rtype = "bool"}
     slithir.br ^bb8(@ShortCircuits.n#34, %short_circuit_0#3)
   }
@@ -1174,8 +1159,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %ref.5 = slithir.assign %operand_0 {rtype = "uint256", points_to = @ShortCircuits.map} : uint256
   ssa:
     %ref.5 = slithir.index @ShortCircuits.map#2[%ternary_0#1] {points_to = @ShortCircuits.map#3} : uint256
-    @ShortCircuits.map#3 = slithir.phi(@ShortCircuits.map#2) {nodes = [^bb1]}
-    %ref.5 = slithir.assign %operand_0#1 {rtype = "uint256", points_to = @ShortCircuits.map#3} : uint256
+    %ref.5, @ShortCircuits.map#3 = slithir.assign %operand_0#1 {rtype = "uint256", points_to = @ShortCircuits.map#3, results = [weak(@ShortCircuits.map#2)]} : uint256
     slithir.br ^bb8
   ^bb2 return:
     %88 = slithir.convert %ternary_1 to uint256 : uint256
@@ -1203,9 +1187,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %85 = slithir.call @ShortCircuits.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %85 {rtype = "uint256"}
   ssa:
-    %85 = slithir.call @ShortCircuits.count(uint256)(%x#0) : uint256
-    @ShortCircuits.list#9 = slithir.phi_callback(@ShortCircuits.list#5) {nodes = [^bb6], callee = 0, base = @ShortCircuits.list#5}
-    @ShortCircuits.map#4 = slithir.phi_callback(@ShortCircuits.map#1) {nodes = [^bb6], callee = 0, base = @ShortCircuits.map#1}
+    %85, @ShortCircuits.list#9, @ShortCircuits.map#4 = slithir.call @ShortCircuits.count(uint256)(%x#0) {results = [state(@ShortCircuits.list#5), state(@ShortCircuits.map#1)]} : uint256
     %ternary_0#2 = slithir.assign %85 {rtype = "uint256"}
     slithir.br ^bb5(@ShortCircuits.list#9, @ShortCircuits.map#4, %ternary_0#2)
   ^bb7 expression:
@@ -1236,8 +1218,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %86 = slithir.call @ShortCircuits.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %86 {rtype = "bool"}
   ssa:
-    %86 = slithir.call @ShortCircuits.hit(uint256)(%x#0) : bool
-    @ShortCircuits.list#8 = slithir.phi_callback(@ShortCircuits.list#6) {nodes = [^bb12], callee = 0, base = @ShortCircuits.list#6}
+    %86, @ShortCircuits.list#8 = slithir.call @ShortCircuits.hit(uint256)(%x#0) {results = [state(@ShortCircuits.list#6)]} : bool
     %short_circuit_0#3 = slithir.assign %86 {rtype = "bool"}
     slithir.br ^bb11(@ShortCircuits.list#8, %short_circuit_0#3)
   ^bb13 if:
@@ -1331,8 +1312,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %93 = slithir.call @ShortCircuits.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %93 {rtype = "uint256"}
   ssa:
-    %93 = slithir.call @ShortCircuits.count(uint256)(%x#0) : uint256
-    @ShortCircuits.n#39 = slithir.phi_callback(@ShortCircuits.n#37, @ShortCircuits.n#4) {nodes = [^bb5], callee = 0, base = @ShortCircuits.n#37}
+    %93, @ShortCircuits.n#39 = slithir.call @ShortCircuits.count(uint256)(%x#0) {results = [state(@ShortCircuits.n#37, @ShortCircuits.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %93 {rtype = "uint256"}
     slithir.br ^bb4(@ShortCircuits.n#39, %ternary_0#2)
   ^bb6 expression:
@@ -1429,6 +1409,8 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %105 = slithir.call.builtin "require(bool,string)"(%ok#0, "guard":string) : none
     slithir.br ^bb2
   ^bb2 placeholder:
+  ssa:
+    slithir.placeholder
     slithir.exit
   }
 }

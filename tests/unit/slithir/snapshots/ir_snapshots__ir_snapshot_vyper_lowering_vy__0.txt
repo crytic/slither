@@ -199,8 +199,7 @@ slithir.contract @vyper_lowering {
     %ref.6 = slithir.index @vyper_lowering.xs#1[%15] {points_to = @vyper_lowering.xs#1} : uint256
     %14 = slithir.assign %ref.6 : uint256
     %ref.7 = slithir.length @vyper_lowering.xs#1 {points_to = @vyper_lowering.xs#2} : uint256
-    @vyper_lowering.xs#2 = slithir.phi(@vyper_lowering.xs#1) {nodes = [^bb1]}
-    %ref.7 = slithir.assign %15 {points_to = @vyper_lowering.xs#2} : uint256
+    %ref.7, @vyper_lowering.xs#2 = slithir.assign %15 {points_to = @vyper_lowering.xs#2, results = [weak(@vyper_lowering.xs#1)]} : uint256
     slithir.return %14
   }
   slithir.func external @append_length() attributes {language = vyper} {
@@ -222,11 +221,9 @@ slithir.contract @vyper_lowering {
     %ref.10 = slithir.length @vyper_lowering.xs#3 {points_to = @vyper_lowering.xs#4} : uint256
     %18 = slithir.assign %ref.10 : uint256
     %19 = slithir.add %18, 1:uint256 : uint256
-    @vyper_lowering.xs#4 = slithir.phi(@vyper_lowering.xs#3) {nodes = [^bb1]}
-    %ref.10 = slithir.assign %19 {points_to = @vyper_lowering.xs#4} : uint256
+    %ref.10, @vyper_lowering.xs#4 = slithir.assign %19 {points_to = @vyper_lowering.xs#4, results = [weak(@vyper_lowering.xs#3)]} : uint256
     %ref.11 = slithir.index @vyper_lowering.xs#4[%18] {points_to = @vyper_lowering.xs#5} : uint256
-    @vyper_lowering.xs#5 = slithir.phi(@vyper_lowering.xs#4) {nodes = [^bb1]}
-    %ref.11 = slithir.assign %17 {points_to = @vyper_lowering.xs#5} : uint256
+    %ref.11, @vyper_lowering.xs#5 = slithir.assign %17 {points_to = @vyper_lowering.xs#5, results = [weak(@vyper_lowering.xs#4)]} : uint256
     slithir.exit
   }
   slithir.func external @guarded_index(%i: uint256) -> (bool) attributes {view, language = vyper} {

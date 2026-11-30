@@ -109,8 +109,7 @@ slithir.contract @C {
   ssa:
     %ref.0 = slithir.index %strAddress#0[%ternary_0#1] {points_to = %strAddress#0} : none
     %ref.1 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#2} : none
-    @C.char#2 = slithir.phi(@C.char#1) {nodes = [^bb1]}
-    %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2} : none
+    %ref.1, @C.char#2 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2, results = [weak(@C.char#1)]} : none
     slithir.exit
   ^bb2 if:
     %2 = slithir.add %padding, 2:uint256 : uint256

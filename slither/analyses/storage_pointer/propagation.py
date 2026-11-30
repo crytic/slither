@@ -25,8 +25,8 @@ Sources of references:
 - inline assembly `x.slot := v`, which SlithIR lowers to `x = v`: slot `v` when v is a
   constant, unknown storage (`ANY`) otherwise.
 
-Block parameters join their arguments. The phis of a storage pointer
-(a new version after a write through it or through an alias) keep the targets of the
+Block parameters join their arguments. A weak or alias update of a storage pointer
+(a new version after a write through it or through an alias) keeps the targets of the
 previous version of the same variable.
 
 Soundness completion (`complete=True`): a storage pointer left without target after
@@ -89,8 +89,8 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
+    SSAResult,
     TypeConversion,
     Unpack,
 )
@@ -386,11 +386,11 @@ class PointsToSolver:
         is unknown storage, a member of a non-reference (`type(C).creationCode`) new memory."""
         pending: list[tuple[object, PathSet]] = []
         for ir in self.operations:
-            if isinstance(ir, BlockParameter):
+            if isinstance(ir, (BlockParameter, SSAResult)):
                 if self._unresolved_pointer(ir.lvalue):
                     pending.append((ir.lvalue, ANY))
                 continue
-            if not isinstance(ir, OperationWithLValue) or isinstance(ir, PhiCallback):
+            if not isinstance(ir, OperationWithLValue):
                 continue
             lvalue = ir.lvalue
             if lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
@@ -441,6 +441,12 @@ class PointsToSolver:
             if ir.is_entry or ir.lvalue in self._seeded or not holds_pointer(ir.lvalue):
                 return []
             return self._join(ir.lvalue, self._join_paths(ir.read))
+        if isinstance(ir, SSAResult):
+            if ir.kind is ResultKind.STATE or ir.lvalue in self._seeded:
+                return []
+            if not holds_pointer(ir.lvalue):
+                return []
+            return self._join(ir.lvalue, self._update(ir))
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return []
         lvalue = ir.lvalue
@@ -484,12 +490,10 @@ class PointsToSolver:
             return self._reference(ir)
         if isinstance(ir, Assignment):
             return self._assignment(ir)
-        if isinstance(ir, (Phi, Unpack)) and not isinstance(ir, PhiCallback):
+        if isinstance(ir, Unpack):
             if not holds_pointer(lvalue):
                 return None
-            if isinstance(ir, Unpack):
-                return self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY)
-            return self._merge(ir)
+            return self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY)
         return self._other(ir)
 
     def _reference(self, ir: Index | Member | Length) -> PathSet:
@@ -554,7 +558,7 @@ class PointsToSolver:
         lvalue = ir.lvalue
         if not is_reference_type(getattr(lvalue, "type", None)) or is_storage_pointer(lvalue):
             return None
-        if isinstance(ir, (Phi, PhiCallback, Unpack, Delete)):
+        if isinstance(ir, (Unpack, Delete)):
             return None
         return allocation(ir, f"{ir.node.function.name}:{lvalue}")
 
@@ -571,15 +575,10 @@ class PointsToSolver:
             return source
         return normalize(aliased | copy)
 
-    def _merge(self, ir: Phi) -> PathSet:
-        rvalues = list(ir.rvalues)
-        lvalue = ir.lvalue
-        assert isinstance(lvalue, LocalIRVariable)
-        family = lvalue.non_ssa_version
-        same = [
-            r for r in rvalues if isinstance(r, LocalIRVariable) and r.non_ssa_version is family
-        ]
-        return self._join_paths(same or rvalues)
+    def _update(self, result: SSAResult) -> PathSet:
+        """A weak or alias update of a storage pointer keeps the targets of its previous
+        version."""
+        return self._join_paths([result.previous])
 
     def _join_paths(self, values: Iterable[object]) -> PathSet:
         joined: set[AccessPath] = set()

@@ -8,22 +8,19 @@ its edge (`Node.ssa_jump_args`). Analyses bind them while following an edge, wit
 reaches the join refined).
 
 The parameters of the entry node are the function's parameters and the state variables
-it reads; what the callers bind to them is `Node.ssa_entry_args`. The remaining `Phi`
-operations are not control-flow joins: the `PhiCallback` of a state variable after a call,
-and the new version of a variable written through a reference.
+it reads; what the callers bind to them is `Node.ssa_entry_args`. An operation defines
+versions besides its lvalue as `SSAResult`s (`Operation.ssa_results`): the variable written
+through a reference, what a storage pointer written through may alias, and the state
+variables a call may change. `slither.slithir.utils.ssa_form.ssa_sequence` lists them
+in execution order with the operations.
 """
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import Phi, PhiCallback
-from slither.slithir.operations.operation import Operation
+from slither.slithir.operations import SSAResult
 from slither.slithir.variables import Constant
-
-
-def is_merge(ir: Operation) -> bool:
-    return isinstance(ir, (Phi, PhiCallback))
 
 
 def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]:
@@ -34,12 +31,11 @@ def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]
     return list(zip(target.ssa_block_params, args, strict=True))
 
 
-def phi_incoming(ir: Phi | PhiCallback) -> list[Variable | SolidityVariableComposed]:
-    """Operands of a phi. The internal functions a parameter receives are values, not
-    variables."""
+def result_incoming(result: SSAResult) -> list[Variable | SolidityVariableComposed]:
+    """The variables a result may take its value from: the previous version and the sources."""
     return [
         v
-        for v in ir.rvalues
+        for v in result.read
         if isinstance(v, (Variable, SolidityVariableComposed)) and not isinstance(v, Constant)
     ]
 

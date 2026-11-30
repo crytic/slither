@@ -521,7 +521,7 @@ class CompilationUnitBuilder:
                 contract.convert_expression_to_slithir_ssa()
             for function in compilation_unit.functions_top_level:
                 function.generate_slithir_ssa({})
-        compilation_unit.finish_ssa(fix_phi=not has_ssa)
+        compilation_unit.finish_ssa(link=not has_ssa)
         compute_dependency(compilation_unit)
         if compilation_unit.is_solidity:
             # Vyper storage slots come from the compiler's layout, which the text does not hold

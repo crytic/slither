@@ -34,7 +34,6 @@ from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
     from slither.core.declarations import Contract, FunctionContract
-    from slither.slithir.operations import Phi
     from slither.core.cfg.node import Node, NodeType
     from slither.core.variables.variable import Variable
     from slither.slithir.variables.variable import SlithIRVariable
@@ -140,7 +139,7 @@ class FunctionLanguage(Enum):
 
 
 def _ordered_merge(values: list[_T]) -> list[_T]:
-    """Phi operands without duplicates, in a deterministic order (by SSA name)"""
+    """Values without duplicates, in a deterministic order (by SSA name)"""
     unique = {id(value): value for value in values}
     return sorted(unique.values(), key=str)
 
@@ -1798,7 +1797,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         target: StateIRVariable or LocalIRVariable
         """
         from slither.slithir.variables import ReferenceVariable
-        from slither.slithir.operations import OperationWithLValue
+        from slither.slithir.utils.ssa_form import ssa_sequence
         from slither.core.cfg.node import NodeType
 
         if not (self.is_implemented or self.is_constructor_variables):
@@ -1818,17 +1817,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
             to_explore = to_explore[1::]
 
             if node.type != NodeType.ENTRYPOINT:
-                for param in node.ssa_block_params:
-                    if isinstance(param, target):
-                        values[param.canonical_name] = {param}
-                for ir_ssa in node.irs_ssa:
-                    if isinstance(ir_ssa, OperationWithLValue):
-                        lvalue = ir_ssa.lvalue
-                        if isinstance(lvalue, ReferenceVariable):
-                            lvalue = lvalue.points_to_origin
-                        # In SSA, state/local lvalues are StateIRVariable/LocalIRVariable
-                        if isinstance(lvalue, target):
-                            values[lvalue.canonical_name] = {lvalue}
+                for step in ssa_sequence(node):
+                    lvalue = getattr(step, "lvalue", None)
+                    if isinstance(lvalue, ReferenceVariable):
+                        lvalue = lvalue.points_to_origin
+                    # In SSA, state/local lvalues are StateIRVariable/LocalIRVariable
+                    if isinstance(lvalue, target):
+                        values[lvalue.canonical_name] = {lvalue}
 
             # Check for fixpoint
             if node in explored:
@@ -1868,16 +1863,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         return self._get_last_ssa_variable_instances(LocalIRVariable)
 
-    @staticmethod
-    def _unchange_phi(ir: "Operation") -> bool:
-        from slither.slithir.operations import Phi, PhiCallback
-
-        if not isinstance(ir, (Phi, PhiCallback)) or len(ir.rvalues) > 1:
-            return False
-        if not ir.rvalues:
-            return True
-        return ir.rvalues[0] == ir.lvalue
-
     def _link_entry(
         self,
         node: "Node",
@@ -1912,15 +1897,19 @@ class Function(SourceMapping, metaclass=ABCMeta):
             version.refers_to = set(version.refers_to) | _storage_targets(arguments, self)
         return arguments
 
-    def fix_phi(
+    def link_ssa(
         self,
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
     ) -> None:
-        from slither.slithir.operations import InternalCall, PhiCallback, Phi
+        """Bind what the SSA of this function receives from other functions, once every
+        function has its SSA: the values of the entry parameters (callers' arguments, state
+        versions at the end of the functions), and the sources of the state results of calls
+        and placeholders (the versions at the end of the callee, or of every function of the
+        contract for a call that may reenter and for a placeholder)."""
         from slither.slithir.utils.ssa_builder import propagate_storage_references
-        from slither.slithir.utils.ssa_form import block_parameters
-        from slither.slithir.variables import StateIRVariable, LocalIRVariable
+        from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
+        from slither.slithir.variables import LocalIRVariable
 
         for node in self.nodes:
             if node == self.entry_point:
@@ -1928,45 +1917,38 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     node, last_state_variables_instances, initial_state_variables_instances
                 )
             for ir in node.irs_ssa:
-                if isinstance(ir, PhiCallback):
-                    callee_ir = ir.callee_ir
-                    lvalue = ir.lvalue
-                    # PhiCallback are only generated for state variables
-                    assert isinstance(lvalue, StateIRVariable)
-                    if isinstance(callee_ir, InternalCall):
-                        # The callee may leave the variable unchanged on some paths
-                        callee = callee_ir.function
-                        assert callee is not None, f"Unresolved internal call {callee_ir}"
-                        last_ssa = callee.get_last_ssa_state_variables_instances()
-                        written = last_ssa.get(lvalue.canonical_name, set())
-                        ir.rvalues = _ordered_merge([ir.rvalue_no_callback, *written])
-                    else:
-                        additional = last_state_variables_instances[lvalue.canonical_name]
-                        ir.rvalues = _ordered_merge(additional + ir.rvalues)
-
-                # Propage storage ref information if it does not exist
-                # This can happen if the refers_to variable was discovered through the phi operator on function parameter
-                # aka you have storage pointer as function parameter
-                # instead of having a storage pointer for which the aliases belong to the function body
-                if (
-                    isinstance(ir, Phi)
-                    and isinstance(ir.lvalue, LocalIRVariable)
-                    and ir.lvalue.is_storage
-                    and not ir.lvalue.refers_to
-                ):
-                    ir.lvalue.refers_to = _storage_targets(ir.rvalues, self)
-
-            node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
-            for param in block_parameters(node):
-                lvalue = param.lvalue
-                if (
-                    isinstance(lvalue, LocalIRVariable)
-                    and lvalue.is_storage
-                    and not lvalue.refers_to
-                ):
-                    lvalue.refers_to = _storage_targets(param.read, self)
+                self._link_state_results(ir, last_state_variables_instances)
+            for step in ssa_sequence(node):
+                # A storage pointer version whose targets come from the callers (a storage
+                # parameter merged with the pointers passed to it)
+                if not isinstance(step, (BlockParameter, SSAResult)):
+                    continue
+                lvalue = step.lvalue
+                if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
+                    if not lvalue.refers_to:
+                        lvalue.refers_to = _storage_targets(step.read, self)
 
         propagate_storage_references(self.nodes)
+
+    @staticmethod
+    def _link_state_results(
+        ir: "Operation", last_state_variables_instances: dict[str, list["StateIRVariable"]]
+    ) -> None:
+        from slither.slithir.operations import InternalCall, ResultKind
+
+        for result in ir.ssa_results:
+            if result.kind is not ResultKind.STATE:
+                continue
+            name = result.lvalue.canonical_name
+            if isinstance(ir, InternalCall):
+                # The callee may leave the variable unchanged on some paths
+                callee = ir.function
+                assert callee is not None, f"Unresolved internal call {ir}"
+                written = list(callee.get_last_ssa_state_variables_instances().get(name, set()))
+            else:
+                written = last_state_variables_instances[name]
+            sources = [v for v in _ordered_merge(written) if v is not result.previous]
+            result.sources = list(sources)
 
     def generate_slithir_and_analyze(self) -> None:
         from slither.utils.control_flow_lowering import lower_control_flow

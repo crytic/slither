@@ -18,11 +18,9 @@ slithir.contract @control_flow_contexts {
     %ref.1 = slithir.length @control_flow_contexts.items#1 {points_to = @control_flow_contexts.items#2} : uint256
     %1 = slithir.assign %ref.1 : uint256
     %2 = slithir.add %1, 1:uint256 : uint256
-    @control_flow_contexts.items#2 = slithir.phi(@control_flow_contexts.items#1) {nodes = [^bb1]}
-    %ref.1 = slithir.assign %2 {points_to = @control_flow_contexts.items#2} : uint256
+    %ref.1, @control_flow_contexts.items#2 = slithir.assign %2 {points_to = @control_flow_contexts.items#2, results = [weak(@control_flow_contexts.items#1)]} : uint256
     %ref.2 = slithir.index @control_flow_contexts.items#2[%1] {points_to = @control_flow_contexts.items#3} : uint256
-    @control_flow_contexts.items#3 = slithir.phi(@control_flow_contexts.items#2) {nodes = [^bb1]}
-    %ref.2 = slithir.assign 1:uint256 {points_to = @control_flow_contexts.items#3} : uint256
+    %ref.2, @control_flow_contexts.items#3 = slithir.assign 1:uint256 {points_to = @control_flow_contexts.items#3, results = [weak(@control_flow_contexts.items#2)]} : uint256
     slithir.exit
   }
   slithir.func internal @hit(%x: uint256) -> (bool) attributes {language = vyper} {
@@ -128,8 +126,7 @@ slithir.contract @control_flow_contexts {
     %7 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
     %short_circuit_1 = slithir.assign %7 {rtype = none}
   ssa:
-    %7 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) : bool
-    @control_flow_contexts.n#7 = slithir.phi_callback(@control_flow_contexts.n#2, @control_flow_contexts.n#5) {nodes = [^bb11], callee = 0, base = @control_flow_contexts.n#5}
+    %7, @control_flow_contexts.n#7 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#5, @control_flow_contexts.n#2)]} : bool
     %short_circuit_1#3 = slithir.assign %7 {rtype = none}
     slithir.br ^bb10(@control_flow_contexts.n#7, %short_circuit_1#3)
   }
@@ -298,8 +295,7 @@ slithir.contract @control_flow_contexts {
     %18 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %18 {rtype = none}
   ssa:
-    %18 = slithir.call @control_flow_contexts.count(uint256)(%x#0) : uint256
-    @control_flow_contexts.n#11 = slithir.phi_callback(@control_flow_contexts.n#4, @control_flow_contexts.n#9) {nodes = [^bb5], callee = 0, base = @control_flow_contexts.n#9}
+    %18, @control_flow_contexts.n#11 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#9, @control_flow_contexts.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %18 {rtype = none}
     slithir.br ^bb4(@control_flow_contexts.n#11, %ternary_0#2)
   ^bb6 expression:
@@ -431,8 +427,7 @@ slithir.contract @control_flow_contexts {
     %28 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %28 {rtype = none}
   ssa:
-    %28 = slithir.call @control_flow_contexts.count(uint256)(%x#0) : uint256
-    @control_flow_contexts.n#16 = slithir.phi_callback(@control_flow_contexts.n#12, @control_flow_contexts.n#4) {nodes = [^bb4], callee = 0, base = @control_flow_contexts.n#12}
+    %28, @control_flow_contexts.n#16 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#12, @control_flow_contexts.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %28 {rtype = none}
     slithir.br ^bb3(@control_flow_contexts.n#16, %ternary_0#2)
   ^bb5 expression:
@@ -458,8 +453,7 @@ slithir.contract @control_flow_contexts {
     %30 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %30 {rtype = none}
   ssa:
-    %30 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) : bool
-    @control_flow_contexts.n#15 = slithir.phi_callback(@control_flow_contexts.n#13, @control_flow_contexts.n#2) {nodes = [^bb9], callee = 0, base = @control_flow_contexts.n#13}
+    %30, @control_flow_contexts.n#15 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#13, @control_flow_contexts.n#2)]} : bool
     %short_circuit_0#3 = slithir.assign %30 {rtype = none}
     slithir.br ^bb8(@control_flow_contexts.n#15, %short_circuit_0#3)
   }
@@ -492,8 +486,7 @@ slithir.contract @control_flow_contexts {
     %33 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
     %short_circuit_0 = slithir.assign %33 {rtype = none}
   ssa:
-    %33 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) : bool
-    @control_flow_contexts.items#6 = slithir.phi_callback(@control_flow_contexts.items#4) {nodes = [^bb5], callee = 0, base = @control_flow_contexts.items#4}
+    %33, @control_flow_contexts.items#6 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.items#4)]} : bool
     %short_circuit_0#3 = slithir.assign %33 {rtype = none}
     slithir.br ^bb4(@control_flow_contexts.items#6, %short_circuit_0#3)
   ^bb6 if:
@@ -653,8 +646,7 @@ slithir.contract @control_flow_contexts {
     %41 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
     %ternary_0 = slithir.assign %41 {rtype = none}
   ssa:
-    %41 = slithir.call @control_flow_contexts.count(uint256)(%x#0) : uint256
-    @control_flow_contexts.n#19 = slithir.phi_callback(@control_flow_contexts.n#17, @control_flow_contexts.n#4) {nodes = [^bb5], callee = 0, base = @control_flow_contexts.n#17}
+    %41, @control_flow_contexts.n#19 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#17, @control_flow_contexts.n#4)]} : uint256
     %ternary_0#2 = slithir.assign %41 {rtype = none}
     slithir.br ^bb4(@control_flow_contexts.n#19, %ternary_0#2)
   ^bb6 expression:

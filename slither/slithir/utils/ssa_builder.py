@@ -60,16 +60,20 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    Placeholder,
+    ResultKind,
+    SSAResult,
     SolidityCall,
 )
-from slither.slithir.operations.phi_callback import StateChange
 from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa_targets
 from slither.analyses.storage_pointer.propagation import is_reference_type
-from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
-from slither.slithir.utils.ssa_form import block_parameters
+from slither.slithir.utils.ssa_form import (
+    BlockParameter,
+    IncomingValue,
+    SSAStep,
+    ssa_sequence,
+)
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
@@ -662,7 +666,9 @@ class SSABuilder:
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
         if node.type is NodeType.PLACEHOLDER:
-            self._add_call_phis(node, len(node.irs), None, states)
+            placeholder = Placeholder()
+            node.add_ssa_ir(placeholder)
+            self._add_state_results(node, len(node.irs), placeholder, states)
         self._pass_jump_args(node, locals_, states)
 
     def _reset_declared(self, node: Node, locals_: dict[LocalKey, LocalIRVariable]) -> None:
@@ -690,15 +696,10 @@ class SSABuilder:
             new_ir = copy_ir(ir, SSAInstances(locals_, states, temporaries, references, tuples))
             if ir.expression is not None:
                 new_ir.set_expression(ir.expression)
-            before, after = self._define(node, position, new_ir, locals_, states)
-            for operation in [*before, new_ir, *after]:
-                node.add_ssa_ir(operation)
+            self._define(node, position, new_ir, locals_, states)
+            node.add_ssa_ir(new_ir)
             if may_modify_state(ir):
-                assert isinstance(
-                    new_ir,
-                    (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall, SolidityCall),
-                )
-                self._add_call_phis(node, position, new_ir, states)
+                self._add_state_results(node, position, new_ir, states)
         if tried is not None:
             self._try_temporaries[node] = (temporaries, tuples)
 
@@ -729,13 +730,14 @@ class SSABuilder:
                 params.append(self._new_version(name, locals_, states))
         return params
 
-    def _add_call_phis(
+    def _add_state_results(
         self,
         node: Node,
         position: int,
-        call: StateChange | None,
+        operation: Operation,
         states: dict[str, StateIRVariable],
     ) -> None:
+        """New versions of the state variables live after a call or a placeholder"""
         live = self._live_after_call[(node, position)]
         for name in self._all_state:
             if name not in live:
@@ -743,8 +745,7 @@ class SSABuilder:
             before = self._current(name, {}, states)
             assert isinstance(before, StateIRVariable)
             after = self._new_version(name, {}, states)
-            assert isinstance(after, StateIRVariable)
-            node.add_ssa_ir(PhiCallback(after, {node}, call, before))
+            operation.add_ssa_result(SSAResult(ResultKind.STATE, after, before))
 
     def _define(
         self,
@@ -753,26 +754,26 @@ class SSABuilder:
         new_ir: Operation,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> tuple[list[Operation], list[Operation]]:
+    ) -> None:
         if not isinstance(new_ir, OperationWithLValue) or isinstance(new_ir, (Index, Member)):
-            return [], []
+            return
         lvalue = new_ir.lvalue
         if is_store(new_ir):
             assert isinstance(lvalue, ReferenceVariable)
-            return self._define_through_reference(node, position, new_ir, locals_, states)
+            self._define_through_reference(node, position, new_ir, locals_, states)
+            return
         if isinstance(new_ir, Length) or not isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
-            return [], []
+            return
         family = self._family(lvalue)
         if family is None:
-            return [], []
+            return
         version = self._new_version(family, locals_, states)
         new_ir.lvalue = version
         targets = self._def_targets.get((node, position))
         if targets is not None and isinstance(version, LocalIRVariable):
             version.refers_to = {self._current(t, locals_, states) for t in targets}
         if deletes_through_pointer(new_ir):
-            return [], self._alias_phis(node, position, version, locals_, states)
-        return [], []
+            self._add_alias_results(node, position, new_ir, version, locals_, states)
 
     def _define_through_reference(
         self,
@@ -781,7 +782,7 @@ class SSABuilder:
         store: OperationWithLValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> tuple[list[Operation], list[Operation]]:
+    ) -> None:
         reference = store.lvalue
         assert isinstance(reference, ReferenceVariable)
         last = reference
@@ -792,44 +793,37 @@ class SSABuilder:
         if family is None or not isinstance(origin, (LocalIRVariable, StateIRVariable)):
             # A write through storage a call returned: what it may point to is updated
             if origin is None or (node, position) not in self._store_aliases:
-                return [], []
+                return
             assert isinstance(origin, (SlithIRVariable, TemporaryVariable))
-            return [], self._alias_phis(node, position, origin, locals_, states)
+            self._add_alias_results(node, position, store, origin, locals_, states)
+            return
         # A call between the creation of the reference and the store may have defined a version
         previous = self._current(family, locals_, states)
         version = self._new_version(family, locals_, states)
         last.points_to = version
-        before: list[Operation] = [_phi(version, node, [previous])]
+        store.add_ssa_result(SSAResult(ResultKind.WEAK, version, previous))
         # The store reads the variable it writes through (root.children[0] = root) after the
-        # phi, which copies the value
+        # weak update, which copies the value
         _replace_reads(store, previous, version)
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
-            return before, self._alias_phis(node, position, version, locals_, states)
-        return before, []
+            self._add_alias_results(node, position, store, version, locals_, states)
 
-    def _alias_phis(
+    def _add_alias_results(
         self,
         node: Node,
         position: int,
-        pointer: PhiRValue,
+        store: Operation,
+        pointer: IncomingValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> list[Operation]:
+    ) -> None:
         """New versions of what a storage pointer may point to, after a write through it"""
-        phis: list[Operation] = []
         for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
             previous = self._current(target, locals_, states)
             updated = self._new_version(target, locals_, states)
-            phis.append(_phi(updated, node, [previous, pointer]))
-        return phis
+            store.add_ssa_result(SSAResult(ResultKind.ALIAS, updated, previous, [pointer]))
 
     # endregion
-
-
-def _phi(lvalue: SSAVariable, node: Node, rvalues: list[PhiRValue]) -> Phi:
-    phi = Phi(lvalue, {node})
-    phi.rvalues = rvalues
-    return phi
 
 
 def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
@@ -855,9 +849,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     return {value}
 
 
-def _pointer_sources(ir: Operation) -> list[object] | None:
-    if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
-        return list(ir.rvalues)
+def _pointer_sources(ir: SSAStep) -> list[object] | None:
+    if isinstance(ir, (BlockParameter, SSAResult)):
+        return list(ir.read)
     if isinstance(ir, Assignment):
         return [ir.rvalue]
     if deletes_through_pointer(ir):
@@ -869,11 +863,8 @@ def _pointer_sources(ir: Operation) -> list[object] | None:
 def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
     definitions: list[tuple[LocalIRVariable, list[object]]] = []
     for node in nodes:
-        for param in block_parameters(node):
-            if isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage:
-                definitions.append((param.lvalue, list(param.read)))
-        for ir in node.irs_ssa:
-            if not isinstance(ir, OperationWithLValue):
+        for ir in ssa_sequence(node):
+            if not isinstance(ir, (OperationWithLValue, BlockParameter, SSAResult)):
                 continue
             lvalue = ir.lvalue
             sources = _pointer_sources(ir)

@@ -219,11 +219,9 @@ slithir.contract @ComplexTypesSsa {
     %ref.2 = slithir.length @ComplexTypesSsa.dynamicArray#1 {points_to = @ComplexTypesSsa.dynamicArray#2} : uint256
     %20 = slithir.assign %ref.2 : uint256
     %21 = slithir.add %20, 1:uint256 : uint256
-    @ComplexTypesSsa.dynamicArray#2 = slithir.phi(@ComplexTypesSsa.dynamicArray#1) {nodes = [^bb1]}
-    %ref.2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray#2} : uint256
+    %ref.2, @ComplexTypesSsa.dynamicArray#2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray#2, results = [weak(@ComplexTypesSsa.dynamicArray#1)]} : uint256
     %ref.3 = slithir.index @ComplexTypesSsa.dynamicArray#2[%20] {points_to = @ComplexTypesSsa.dynamicArray#3} : uint256
-    @ComplexTypesSsa.dynamicArray#3 = slithir.phi(@ComplexTypesSsa.dynamicArray#2) {nodes = [^bb1]}
-    %ref.3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray#3} : uint256
+    %ref.3, @ComplexTypesSsa.dynamicArray#3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray#3, results = [weak(@ComplexTypesSsa.dynamicArray#2)]} : uint256
     slithir.br ^bb2
   ^bb2 expression:
     %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
@@ -236,11 +234,9 @@ slithir.contract @ComplexTypesSsa {
     %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray#3 {points_to = @ComplexTypesSsa.dynamicArray#4} : uint256
     %23 = slithir.assign %ref.5 : uint256
     %24 = slithir.add %23, 1:uint256 : uint256
-    @ComplexTypesSsa.dynamicArray#4 = slithir.phi(@ComplexTypesSsa.dynamicArray#3) {nodes = [^bb2]}
-    %ref.5 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray#4} : uint256
+    %ref.5, @ComplexTypesSsa.dynamicArray#4 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray#4, results = [weak(@ComplexTypesSsa.dynamicArray#3)]} : uint256
     %ref.6 = slithir.index @ComplexTypesSsa.dynamicArray#4[%23] {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
-    @ComplexTypesSsa.dynamicArray#5 = slithir.phi(@ComplexTypesSsa.dynamicArray#4) {nodes = [^bb2]}
-    %ref.6 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
+    %ref.6, @ComplexTypesSsa.dynamicArray#5 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray#5, results = [weak(@ComplexTypesSsa.dynamicArray#4)]} : uint256
     slithir.br ^bb3
   ^bb3 variable {decl = %len}:
     %ref.7 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256

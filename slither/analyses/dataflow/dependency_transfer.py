@@ -35,7 +35,7 @@ from slither.analyses.storage_pointer.domain import map_keys
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     parameter_versions,
-    phi_incoming,
+    result_incoming,
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
@@ -58,13 +58,12 @@ from slither.slithir.operations import (
     LibraryCall,
     Member,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    SSAResult,
     Return,
     Unpack,
 )
 from slither.slithir.operations.operation import Operation
-from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, block_parameters
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -192,18 +191,19 @@ class FunctionDependency:
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
-        for param in block_parameters(node):
-            self._block_parameter(param, work)
-        for ir in node.irs_ssa:
-            self._transfer_ir(node, ir, work)
+        for step in ssa_sequence(node):
+            if isinstance(step, BlockParameter):
+                self._block_parameter(step, work)
+            elif isinstance(step, SSAResult):
+                self._result(step, work)
+            else:
+                self._transfer_ir(node, step, work)
         if self.replay is not None and not node.sons:
             self._record_exit(work)
         return work.freeze()
 
     def _transfer_ir(self, node: Node, ir: Operation, work: Work) -> None:
-        if isinstance(ir, (Phi, PhiCallback)):
-            self._merge(node, ir, work)
-        elif isinstance(ir, (Index, Member)):
+        if isinstance(ir, (Index, Member)):
             self._access(ir, work)
         elif isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
             self.driver.apply_call(self, ir, work)
@@ -282,13 +282,12 @@ class FunctionDependency:
             work.variables[lvalue] = self.read_all(incoming, work)
             self.record(param, lvalue, work, incoming)
 
-    def _merge(self, node: Node, ir: Phi | PhiCallback, work: Work) -> None:
-        lvalue = ir.lvalue
-        if lvalue is None:
-            return
-        incoming = phi_incoming(ir)
-        work.variables[lvalue] = self.read_all(incoming, work)
-        self.record(ir, lvalue, work, incoming)
+    def _result(self, result: SSAResult, work: Work) -> None:
+        """A weak update keeps what the previous version held, an alias update also what the
+        pointer holds, and a state result what the callee (or any function) may leave."""
+        incoming = result_incoming(result)
+        work.variables[result.lvalue] = self.read_all(incoming, work)
+        self.record(result, result.lvalue, work, incoming)
 
     def _access(self, ir: Index | Member, work: Work) -> None:
         base = ir.variable_left

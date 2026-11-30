@@ -14,7 +14,8 @@ Labels propagate along explicit data flows, as data dependency defines them
 - an operation's result carries the labels of every operand it reads (`a + b`, conversions,
   `keccak256(x)`, `abi.encode(x)`), except the index of `a[i]`, an address flow;
 - an internal or library call passes its arguments' labels to the callee's parameters and the
-  returned values' labels to its result; block arguments and phis carry their incoming value's;
+  returned values' labels to its result; block arguments and weak updates carry their incoming
+  value's;
 - a scalar written in storage keeps its labels in a shadow of each account's storage, by slot
   and offset, across transactions; one written in a memory array or struct, in a shadow of that
   element. Reading `s.x` or `m[k]` carries the labels written there, and the state variable `s`.
@@ -100,8 +101,7 @@ from slither.slithir.operations import (
     NewContract,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
     Return,
     Send,
     SolidityCall,
@@ -405,6 +405,7 @@ class TaintOracle(Interpreter):
         if not frame.ssa:
             super().execute(frame, ir)
             return
+        self._local_results(frame, ir, ResultKind.WEAK)
         operands = self._operand_labels(frame, ir)
         storage = frame.storage
         writing = storage.writing if isinstance(storage, ShadowStorage) else EMPTY
@@ -426,6 +427,16 @@ class TaintOracle(Interpreter):
         if isinstance(ir, SolidityCall):
             operands = flat(operands) | self._builtin_labels(frame, ir)
         self._after(frame, ir, operands)
+        self._local_results(frame, ir, ResultKind.ALIAS)
+
+    def _local_results(self, frame: Frame, ir: Operation, kind: ResultKind) -> None:
+        """A weak or alias update of a local carries the labels of its previous version."""
+        for result in ir.ssa_results:
+            lvalue = result.lvalue
+            if result.kind is kind and isinstance(lvalue, LocalIRVariable):
+                labels = flat(self.labels(frame, result.previous))
+                self._set(frame, lvalue, labels)
+                self._check(frame, ir, lvalue, labels)
 
     def _operand_labels(self, frame: Frame, ir: Operation) -> Shadow:
         if isinstance(ir, (*UNION_OPERATIONS, Condition)):
@@ -435,17 +446,9 @@ class TaintOracle(Interpreter):
             if isinstance(shadow, tuple) and ir.index < len(shadow):
                 return shadow[ir.index]
             return flat(shadow)
-        if isinstance(ir, Phi):
-            return self._phi_labels(frame, ir)
         if isinstance(ir, Return):
             return tuple(self._returned_labels(frame, ir))
         return EMPTY
-
-    def _phi_labels(self, frame: Frame, ir: Phi) -> Labels:
-        lvalue = ir.lvalue
-        if not isinstance(lvalue, LocalIRVariable):
-            return EMPTY
-        return flat(self.labels(frame, ir.rvalues[0])) if ir.rvalues else EMPTY
 
     def _returned_labels(self, frame: Frame, ir: Return) -> list[Labels]:
         labels: list[Labels] = []
@@ -487,9 +490,7 @@ class TaintOracle(Interpreter):
             return
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return
-        if isinstance(ir, (PhiCallback, Index, Member, Length)):
-            return
-        if isinstance(ir.lvalue, StateIRVariable) and isinstance(ir, Phi):
+        if isinstance(ir, (Index, Member, Length)):
             return
         shadow = self._defined_labels(frame, ir, operands)
         lvalue = ir.lvalue

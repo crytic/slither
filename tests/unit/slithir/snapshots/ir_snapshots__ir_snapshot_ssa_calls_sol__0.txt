@@ -81,8 +81,7 @@ slithir.contract @SsaPhiCallbacksA {
   ^bb4 expression:
     %3 = slithir.call.external %b, "do_stuff"() {target = func @SsaPhiCallbacksB.do_stuff()} : uint256
   ssa:
-    %3 = slithir.call.external %b#1, "do_stuff"() {target = func @SsaPhiCallbacksB.do_stuff()} : uint256
-    @SsaPhiCallbacksA.my_var_A#4 = slithir.phi_callback(@SsaPhiCallbacksA.my_var_A#1, @SsaPhiCallbacksA.my_var_A#3, @SsaPhiCallbacksA.my_var_A#4) {nodes = [^bb4], callee = 0, base = @SsaPhiCallbacksA.my_var_A#3}
+    %3, @SsaPhiCallbacksA.my_var_A#4 = slithir.call.external %b#1, "do_stuff"() {target = func @SsaPhiCallbacksB.do_stuff(), results = [state(@SsaPhiCallbacksA.my_var_A#3, @SsaPhiCallbacksA.my_var_A#1, @SsaPhiCallbacksA.my_var_A#4)]} : uint256
     slithir.br ^bb5
   ^bb5 expression:
     @SsaPhiCallbacksA.my_var_B = slithir.assign @SsaPhiCallbacksA.my_var_A {rtype = "uint256"}
@@ -281,8 +280,7 @@ slithir.contract @StateReadAfterInternalCallIsDefined {
   ^bb1 expression:
     slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x)
   ssa:
-    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x#1)
-    @StateReadAfterInternalCallIsDefined.x#2 = slithir.phi_callback(@StateReadAfterInternalCallIsDefined.x#1) {nodes = [^bb1], callee = 0, base = @StateReadAfterInternalCallIsDefined.x#1}
+    @StateReadAfterInternalCallIsDefined.x#2 = slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x#1) {results = [state(@StateReadAfterInternalCallIsDefined.x#1)]}
     slithir.br ^bb2
   ^bb2 return:
     %ref.1 = slithir.index @StateReadAfterInternalCallIsDefined.x[0:uint256] {points_to = @StateReadAfterInternalCallIsDefined.x} : uint256
@@ -301,8 +299,7 @@ slithir.contract @StateReadAfterInternalCallIsDefined {
     %ref.2 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.2 = slithir.index %arr#0[0:uint256] {points_to = %arr#1} : uint256
-    %arr#1 = slithir.phi(%arr#0) {nodes = [^bb1]}
-    %ref.2 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#1} : uint256
+    %ref.2, %arr#1 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#1, results = [weak(%arr#0)]} : uint256
     slithir.exit
   }
 }
@@ -344,8 +341,7 @@ slithir.contract @ModifierPlaceholderMayModifyState {
   ^bb2 expression:
     slithir.call @ModifierPlaceholderMayModifyState.track()()
   ssa:
-    slithir.call @ModifierPlaceholderMayModifyState.track()()
-    @ModifierPlaceholderMayModifyState.counter#2 = slithir.phi_callback(@ModifierPlaceholderMayModifyState.counter#1, @ModifierPlaceholderMayModifyState.counter#5) {nodes = [^bb2], callee = 0, base = @ModifierPlaceholderMayModifyState.counter#1}
+    @ModifierPlaceholderMayModifyState.counter#2 = slithir.call @ModifierPlaceholderMayModifyState.track()() {results = [state(@ModifierPlaceholderMayModifyState.counter#1, @ModifierPlaceholderMayModifyState.counter#5)]}
     slithir.br ^bb1
   }
   slithir.modifier internal @track() {
@@ -360,7 +356,7 @@ slithir.contract @ModifierPlaceholderMayModifyState {
     slithir.br ^bb2
   ^bb2 placeholder:
   ssa:
-    @ModifierPlaceholderMayModifyState.counter#5 = slithir.phi_callback(@ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#4, @ModifierPlaceholderMayModifyState.counter#5) {nodes = [^bb2], callee = none, base = @ModifierPlaceholderMayModifyState.counter#4}
+    @ModifierPlaceholderMayModifyState.counter#5 = slithir.placeholder {results = [state(@ModifierPlaceholderMayModifyState.counter#4, @ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#5)]}
     slithir.br ^bb3
   ^bb3 expression:
     %17 = slithir.ge @ModifierPlaceholderMayModifyState.counter, %before : bool
@@ -432,8 +428,7 @@ slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
   ^bb2 expression:
     slithir.call @ImmutableBase.constructor(uint256)(4:uint256)
   ssa:
-    slithir.call @ImmutableBase.constructor(uint256)(4:uint256)
-    @ImmutableBase.i#3 = slithir.phi_callback(@ImmutableBase.i#1, @ImmutableBase.i#2) {nodes = [^bb2], callee = 0, base = @ImmutableBase.i#2}
+    @ImmutableBase.i#3 = slithir.call @ImmutableBase.constructor(uint256)(4:uint256) {results = [state(@ImmutableBase.i#2, @ImmutableBase.i#1)]}
     slithir.br ^bb1
   }
   slithir.func internal @g() {
@@ -453,8 +448,7 @@ slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
   ^bb1 expression:
     slithir.call @CallsKeepConstants.g()()
   ssa:
-    slithir.call @CallsKeepConstants.g()()
-    @CallsKeepConstants.s#4 = slithir.phi_callback(@CallsKeepConstants.s#2, @CallsKeepConstants.s#3) {nodes = [^bb1], callee = 0, base = @CallsKeepConstants.s#3}
+    @CallsKeepConstants.s#4 = slithir.call @CallsKeepConstants.g()() {results = [state(@CallsKeepConstants.s#3, @CallsKeepConstants.s#2)]}
     slithir.br ^bb2
   ^bb2 return:
     %23 = slithir.add @CallsKeepConstants.K, @ImmutableBase.i : uint256

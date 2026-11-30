@@ -489,24 +489,21 @@ slithir.contract @IRCoverage {
     %ref.4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.4 = slithir.index %arr#1[0:uint256] {points_to = %arr#2} : uint256
-    %arr#2 = slithir.phi(%arr#1) {nodes = [^bb2]}
-    %ref.4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr#2} : uint256
+    %ref.4, %arr#2 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr#2, results = [weak(%arr#1)]} : uint256
     slithir.br ^bb3
   ^bb3 expression:
     %ref.5 = slithir.index %arr[1:uint256] {points_to = %arr} : uint256
     %ref.5 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.5 = slithir.index %arr#2[1:uint256] {points_to = %arr#3} : uint256
-    %arr#3 = slithir.phi(%arr#2) {nodes = [^bb3]}
-    %ref.5 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#3} : uint256
+    %ref.5, %arr#3 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#3, results = [weak(%arr#2)]} : uint256
     slithir.br ^bb4
   ^bb4 expression:
     %ref.6 = slithir.index %arr[2:uint256] {points_to = %arr} : uint256
     %ref.6 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.6 = slithir.index %arr#3[2:uint256] {points_to = %arr#4} : uint256
-    %arr#4 = slithir.phi(%arr#3) {nodes = [^bb4]}
-    %ref.6 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr#4} : uint256
+    %ref.6, %arr#4 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr#4, results = [weak(%arr#3)]} : uint256
     slithir.br ^bb5
   ^bb5 return:
     slithir.return %arr

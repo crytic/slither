@@ -78,8 +78,7 @@ slithir.contract @StorageAliases {
     %tuple.0 = slithir.call @StorageAliases.pair()() : (StorageAliases.S, StorageAliases.S)
     %y = slithir.unpack %tuple.0[1]
   ssa:
-    %tuple.0 = slithir.call @StorageAliases.pair()() : (StorageAliases.S, StorageAliases.S)
-    @StorageAliases.second#4 = slithir.phi_callback(@StorageAliases.second#3) {nodes = [^bb2], callee = 0, base = @StorageAliases.second#3}
+    %tuple.0, @StorageAliases.second#4 = slithir.call @StorageAliases.pair()() {results = [state(@StorageAliases.second#3)]} : (StorageAliases.S, StorageAliases.S)
     %y#1{@StorageAliases.second#4} = slithir.unpack %tuple.0[1]
     slithir.br ^bb3
   ^bb3 expression:
@@ -87,9 +86,7 @@ slithir.contract @StorageAliases {
     %ref.0 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %y} : uint256
   ssa:
     %ref.0 = slithir.member %y#1{@StorageAliases.second#4}, "v":string {points_to = %y#2{@StorageAliases.second#4}} : uint256
-    %y#2{@StorageAliases.second#4} = slithir.phi(%y#1{@StorageAliases.second#4}) {nodes = [^bb3]}
-    %ref.0 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %y#2{@StorageAliases.second#4}} : uint256
-    @StorageAliases.second#5 = slithir.phi(%y#2{@StorageAliases.second#4}, @StorageAliases.second#4) {nodes = [^bb3]}
+    %ref.0, %y#2{@StorageAliases.second#4}, @StorageAliases.second#5 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %y#2{@StorageAliases.second#4}, results = [weak(%y#1{@StorageAliases.second#4}), alias(@StorageAliases.second#4, %y#2{@StorageAliases.second#4})]} : uint256
     slithir.exit
   }
   slithir.func external @returned(%c: bool) {
@@ -102,13 +99,9 @@ slithir.contract @StorageAliases {
     %ref.1 = slithir.member %0, "v":string {points_to = %0} : uint256
     %ref.1 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %0} : uint256
   ssa:
-    %0 = slithir.call @StorageAliases.pick(bool)(%c#0) : StorageAliases.S
-    @StorageAliases.first#4 = slithir.phi_callback(@StorageAliases.first#3) {nodes = [^bb1], callee = 0, base = @StorageAliases.first#3}
-    @StorageAliases.second#7 = slithir.phi_callback(@StorageAliases.second#6) {nodes = [^bb1], callee = 0, base = @StorageAliases.second#6}
+    %0, @StorageAliases.first#4, @StorageAliases.second#7 = slithir.call @StorageAliases.pick(bool)(%c#0) {results = [state(@StorageAliases.first#3), state(@StorageAliases.second#6)]} : StorageAliases.S
     %ref.1 = slithir.member %0, "v":string {points_to = %0} : uint256
-    %ref.1 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %0} : uint256
-    @StorageAliases.first#5 = slithir.phi(%0: StorageAliases.S, @StorageAliases.first#4) {nodes = [^bb1]}
-    @StorageAliases.second#8 = slithir.phi(%0: StorageAliases.S, @StorageAliases.second#7) {nodes = [^bb1]}
+    %ref.1, @StorageAliases.first#5, @StorageAliases.second#8 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %0, results = [alias(@StorageAliases.first#4, %0: StorageAliases.S), alias(@StorageAliases.second#7, %0: StorageAliases.S)]} : uint256
     slithir.exit
   }
   slithir.func external @slotOfConstant(%a: address) {
@@ -123,8 +116,7 @@ slithir.contract @StorageAliases {
   ssa:
     %1 = slithir.call.library contract @Slots, "at"(@StorageAliases.OWNER_SLOT#1) {target = func @Slots.at(bytes32)} : Slots.AddressSlot
     %ref.3 = slithir.member %1, "value":string {points_to = %1} : address
-    %ref.3 = slithir.assign %a#0 {rtype = "address", points_to = %1} : address
-    @StorageAliases.owner#2 = slithir.phi(%1: Slots.AddressSlot, @StorageAliases.owner#1) {nodes = [^bb1]}
+    %ref.3, @StorageAliases.owner#2 = slithir.assign %a#0 {rtype = "address", points_to = %1, results = [alias(@StorageAliases.owner#1, %1: Slots.AddressSlot)]} : address
     slithir.exit
   }
   slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {

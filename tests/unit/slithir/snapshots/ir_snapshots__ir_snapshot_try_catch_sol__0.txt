@@ -356,8 +356,7 @@ slithir.contract @T {
   ^bb2 try:
     %12 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
   ssa:
-    %12 = slithir.call.external %i#0, "g"() {target = func @I.g()} : uint256
-    @T.s#4 = slithir.phi_callback(@T.s#1, @T.s#2, @T.s#3, @T.s#5) {nodes = [^bb2], callee = 0, base = @T.s#3}
+    %12, @T.s#4 = slithir.call.external %i#0, "g"() {target = func @I.g(), results = [state(@T.s#3, @T.s#1, @T.s#2, @T.s#5)]} : uint256
     slithir.br ^bb3, ^bb5
   ^bb3 catch_normal {clause = success(%x)}:
     %x = slithir.assign %12

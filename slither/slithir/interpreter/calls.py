@@ -106,7 +106,10 @@ def _modifier_call(
         frame.stopped = False
         interp.restart_body(frame, entry)
         if frame.ssa:
-            # The state versions after the modifier call (PhiCallback) start the body
+            # The state versions the modifier call defines start the body
+            from slither.slithir.interpreter.ssa import record_results
+
+            record_results(interp, frame, ir)
             position = next(i for i, op in enumerate(node.irs_ssa) if op is ir)
             for op in node.irs_ssa[position + 1 :]:
                 interp.execute(frame, op)

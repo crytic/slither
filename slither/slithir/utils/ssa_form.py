@@ -11,31 +11,18 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from slither.core.declarations.function import Function
-from slither.core.declarations.solidity_variables import SolidityVariableComposed
-from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.operations.operation import Operation
-from slither.slithir.variables.reference_ssa import ReferenceVariableSSA
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
+from slither.slithir.operations.ssa_result import (
+    IncomingValue,
+    ResultKind,
+    SSAResult,
+    SSAVersion,
+)
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.state_variable import StateIRVariable
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
-
-SSAVersion = LocalIRVariable | StateIRVariable
-# What a block parameter or a version may receive from outside the function: the arguments
-# of the callers (references, top level constants and internal functions among them) and the
-# versions of state variables at the end of other functions
-IncomingValue = (
-    SolidityVariableComposed
-    | LocalIRVariable
-    | TemporaryVariableSSA
-    | ReferenceVariableSSA
-    | StateIRVariable
-    | TopLevelVariable
-    | Function
-)
 
 
 @dataclass(frozen=True, eq=False)
@@ -88,19 +75,23 @@ def block_parameters(node: "Node") -> list[BlockParameter]:
     ]
 
 
-SSAStep = Operation | BlockParameter
+SSAStep = Operation | BlockParameter | SSAResult
 
 
 def ssa_sequence(node: "Node") -> Iterator[SSAStep]:
-    """The block parameters of node, then its SSA operations, in order."""
+    """The definitions and operations of node in execution order: the block parameters, then
+    each SSA operation, preceded by its WEAK results and followed by its other results."""
     yield from block_parameters(node)
-    yield from node.irs_ssa
+    for ir in node.irs_ssa:
+        results = ir.ssa_results
+        yield from (r for r in results if r.kind is ResultKind.WEAK)
+        yield ir
+        yield from (r for r in results if r.kind is not ResultKind.WEAK)
 
 
 def ssa_definitions(node: "Node") -> Iterator[SSAVersion]:
     """The local and state versions node defines, in order."""
-    yield from node.ssa_block_params
-    for ir in node.irs_ssa:
-        lvalue = getattr(ir, "lvalue", None)
+    for step in ssa_sequence(node):
+        lvalue = getattr(step, "lvalue", None)
         if isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
             yield lvalue

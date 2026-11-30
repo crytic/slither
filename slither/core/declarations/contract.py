@@ -1622,7 +1622,7 @@ class Contract(SourceMapping):
         for func in self.functions + list(self.modifiers):
             func.generate_slithir_ssa(all_ssa_state_variables_instances)
 
-    def fix_phi(self) -> None:
+    def link_ssa(self) -> None:
         last_state_variables_instances: dict[str, list[StateIRVariable]] = {}
         initial_state_variables_instances: dict[str, StateIRVariable] = {}
         for v in self._initial_state_variables:
@@ -1636,7 +1636,7 @@ class Contract(SourceMapping):
                 last_state_variables_instances[variable_name] += list(instances)
 
         for func in self.functions + list(self.modifiers):
-            func.fix_phi(last_state_variables_instances, initial_state_variables_instances)
+            func.link_ssa(last_state_variables_instances, initial_state_variables_instances)
 
     # endregion
     ###################################################################################

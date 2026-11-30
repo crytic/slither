@@ -208,15 +208,12 @@ class OperationSyntax:
     type_call: TypeSyntax | None = None
     nargs: int | None = None
     number: int | None = None
-    nodes: list[int] | None = None
     call_id: str | None = None
     flags: set[str] = field(default_factory=set)
-    # PHI_CALLBACK of a modifier's placeholder: "callee none"
-    no_callee: bool = False
-    # Types of the IR variables among PHI operands, by position
-    operand_types: dict[int, "TypeSyntax"] = field(default_factory=dict)
-    # What the references among PHI operands point to, by position
-    operand_points_to: dict[int, "Operand"] = field(default_factory=dict)
+    # SSA results (Operation.ssa_results): the versions after the lvalue, and for each its
+    # kind and values (the previous version, then the sources)
+    result_refs: list[VariableRef] = field(default_factory=list)
+    results: list[tuple[str, "ValueListSyntax"]] = field(default_factory=list)
 
 
 # endregion

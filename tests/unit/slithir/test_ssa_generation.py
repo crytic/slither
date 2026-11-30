@@ -16,7 +16,6 @@ from slither.slithir.operations import (
     Length,
     Member,
     OperationWithLValue,
-    Phi,
 )
 from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
@@ -78,6 +77,10 @@ def ssa_basic_properties(function: Function) -> None:
             ssa_lvalues.add(param)
 
         for ssa in n.irs_ssa:
+            for result in ssa.ssa_results:
+                assert result.lvalue not in ssa_lvalues
+                assert result.lvalue.index > 0
+                ssa_lvalues.add(result.lvalue)
             if isinstance(ssa, OperationWithLValue) and ssa.lvalue and not _is_store(ssa):
                 # 1
                 assert ssa.lvalue not in ssa_lvalues

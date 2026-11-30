@@ -78,7 +78,7 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
-    Phi,
+    Placeholder,
     Return,
     TypeConversion,
     Unary,
@@ -240,7 +240,7 @@ def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
             raise InterpreterError("placeholder outside of a modifier")
         frame.placeholder()
         if frame.ssa:
-            # The state versions after the body of the modified function (PhiCallback)
+            # The state versions after the body of the modified function (Placeholder)
             for ir in node.irs_ssa:
                 interp.execute(frame, ir)
         return
@@ -712,14 +712,6 @@ def _init_array(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     interp.write(frame, ir.lvalue, ArrayValue(target.type, items))
 
 
-def _phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
-    from slither.slithir.interpreter.ssa import execute_phi
-
-    if not frame.ssa:
-        raise InterpreterError(f"phi {ir} outside of SSA mode")
-    execute_phi(interp, frame, ir)
-
-
 HANDLERS: dict[type, Handler] = {
     Assignment: _assignment,
     Binary: _binary,
@@ -738,7 +730,7 @@ HANDLERS: dict[type, Handler] = {
     NewElementaryType: _new_elementary_type,
     NewStructure: _new_structure,
     InitArray: _init_array,
-    Phi: _phi,
+    Placeholder: _nop,
 }
 
 

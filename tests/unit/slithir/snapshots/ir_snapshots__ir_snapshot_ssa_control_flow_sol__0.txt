@@ -231,8 +231,7 @@ slithir.contract @Issue434 {
   ^bb1 expression:
     slithir.call @Issue434.g()()
   ssa:
-    slithir.call @Issue434.g()()
-    @Issue434.a#2 = slithir.phi_callback(@Issue434.a#1) {nodes = [^bb1], callee = 0, base = @Issue434.a#1}
+    @Issue434.a#2 = slithir.call @Issue434.g()() {results = [state(@Issue434.a#1)]}
     slithir.br ^bb2
   ^bb2 expression:
     @Issue434.a = slithir.add @Issue434.a, 1:int256

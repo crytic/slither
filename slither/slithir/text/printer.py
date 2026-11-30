@@ -75,8 +75,8 @@ from slither.slithir.operations import (
     Nop,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    Placeholder,
+    SSAResult,
     Return,
     Send,
     SolidityCall,
@@ -595,16 +595,10 @@ def _value_list(values: list[Any]) -> str:
     return "[" + ", ".join(sorted(_phi_operand(v) for v in values)) + "]"
 
 
-def _format_phi(op: Phi) -> Formatted:
-    values = ", ".join(sorted(_phi_operand(v) for v in op.rvalues))
-    nodes = ", ".join(f"^bb{n}" for n in sorted(n.node_id for n in op.nodes))
-    attributes = [f"nodes = [{nodes}]"]
-    if not isinstance(op, PhiCallback):
-        return f"phi({values})", attributes
-    # A modifier's placeholder has no call: the modified function's body runs there
-    callee = "none" if op.callee_ir is None else op.node.irs_ssa.index(op.callee_ir)
-    attributes += [f"callee = {callee}", f"base = {format_operand(op.rvalue_no_callback)}"]
-    return f"phi_callback({values})", attributes
+def _format_result(result: SSAResult) -> str:
+    """kind(previous, sources...): the sources come from sets, they are sorted"""
+    values = [format_operand(result.previous), *sorted(_phi_operand(v) for v in result.sources)]
+    return f"{result.kind.value}({', '.join(values)})"
 
 
 def _format_event_call(op: EventCall) -> Formatted:
@@ -673,8 +667,7 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., Formatted]] = {
     NewElementaryType: lambda op: _plain(
         f"new_elementary {op.type}{_format_arguments(op.arguments)}"
     ),
-    Phi: _format_phi,
-    PhiCallback: _format_phi,
+    Placeholder: lambda _op: _plain("placeholder"),
     Nop: lambda _op: _plain("nop"),
     Catch: lambda op: _plain(f"catch {op.kind.value}"),
 }
@@ -687,13 +680,19 @@ def format_operation(op: Operation) -> str:
     text, attributes = formatter(op)
     text = DIALECT + text
     lvalue = op.lvalue if isinstance(op, OperationWithLValue) else None
-    if lvalue is None:
-        return text + attribute_dict(attributes)
-    points_to = getattr(lvalue, "points_to", None)
-    if isinstance(lvalue, ReferenceVariable) and points_to is not None:
-        attributes.append(f"points_to = {format_operand(points_to)}")
-    text = f"{format_operand(lvalue)} = {text}{attribute_dict(attributes)}"
-    if _is_ir_variable(lvalue):
+    results = op.ssa_results
+    names = [format_operand(r.lvalue) for r in results]
+    if lvalue is not None:
+        names.insert(0, format_operand(lvalue))
+        points_to = getattr(lvalue, "points_to", None)
+        if isinstance(lvalue, ReferenceVariable) and points_to is not None:
+            attributes.append(f"points_to = {format_operand(points_to)}")
+    if results:
+        attributes.append("results = [" + ", ".join(_format_result(r) for r in results) + "]")
+    text += attribute_dict(attributes)
+    if names:
+        text = f"{', '.join(names)} = {text}"
+    if lvalue is not None and _is_ir_variable(lvalue):
         text += f" : {format_type(lvalue.type)}"
     return text
 
@@ -1027,6 +1026,8 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
     if isinstance(value, (list, tuple, set)):
         for item in value:
             _locals_in(item, found)
+    elif isinstance(value, SSAResult):
+        _locals_in([value.lvalue, value.previous, value.sources], found)
     elif isinstance(value, LocalIRVariable):
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
         # The placeholders a storage pointer refers to name the parameter they stand for
