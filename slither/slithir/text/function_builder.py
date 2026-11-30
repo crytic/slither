@@ -41,7 +41,6 @@ from slither.slithir.operations import (
     Assignment,
     Binary,
     BinaryType,
-    BlockArgumentPhi,
     Catch,
     Condition,
     Delete,
@@ -485,16 +484,9 @@ class FunctionBodyBuilder:
             raise IRTextBuildError("block parameters and arguments are SSA variables", line)
         return variable
 
-    def _block_params(self, node: Node, syntax: NodeSyntax) -> list[Operation]:
-        """Set the block parameters of node; return their phi view, which starts its SSA IR"""
+    def _block_params(self, node: Node, syntax: NodeSyntax) -> None:
         params = [self._block_variable(ref, syntax.line) for ref in syntax.block_params or []]
         node.set_ssa_block_params(params)
-        phis: list[Operation] = []
-        for param in params:
-            phi = BlockArgumentPhi(param, node)
-            phi.set_node(node)
-            phis.append(phi)
-        return phis
 
     def _jump_args(self) -> None:
         for syntax in self.syntax.nodes:
@@ -536,12 +528,13 @@ class FunctionBodyBuilder:
             node = self.nodes[syntax.node_id]
             self.current_node = node
             operations = syntax.irs_ssa if ssa else syntax.irs
+            if ssa:
+                self._block_params(node, syntax)
             if operations is None:
                 continue
             irs: list[Operation] = []
             if ssa:
                 # PHI_CALLBACK finds its call in node.irs_ssa while the list is being built
-                irs = self._block_params(node, syntax)
                 node.irs_ssa = irs
             else:
                 node.irs = irs

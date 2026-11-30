@@ -21,7 +21,7 @@ from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow.dependency import DependencyDriver
 from slither.analyses.dataflow.dependency_transfer import FlowEdge
 from slither.core.variables.variable import Variable
-from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import SSAStep
 from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariableSSA,
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 GraphNode = Variable | AccessPath
-State = tuple[GraphNode, tuple[Operation, ...]]
+State = tuple[GraphNode, tuple[SSAStep, ...]]
 MAX_CALL_DEPTH = 8
 KEY_FLOW_GRAPH = "DATA_FLOW_GRAPH"
 
@@ -43,7 +43,7 @@ KEY_FLOW_GRAPH = "DATA_FLOW_GRAPH"
 class DataFlowGraph:
     edges: list[FlowEdge] = field(default_factory=list)
     _incoming: dict[GraphNode, list[FlowEdge]] = field(default_factory=dict)
-    _definitions: dict[Variable, list[Operation]] = field(default_factory=dict)
+    _definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
 
     @staticmethod
     def from_driver(driver: DependencyDriver) -> "DataFlowGraph":
@@ -62,8 +62,9 @@ class DataFlowGraph:
     def incoming(self, node: GraphNode) -> list[FlowEdge]:
         return list(self._incoming.get(node, []))
 
-    def definitions(self, variable: Variable) -> list[Operation]:
-        """Operations that assign `variable` (every SSA version for a non-SSA variable)."""
+    def definitions(self, variable: Variable) -> list[SSAStep]:
+        """Operations (or block parameters) defining `variable` (every SSA version for a
+        non-SSA variable)."""
         direct = self._definitions.get(variable)
         if direct is not None:
             return list(direct)
@@ -100,7 +101,7 @@ class DataFlowGraph:
             return [node]
         return [target for target in self._incoming if matches(target, node)]
 
-    def _predecessors(self, state: State) -> Iterable[tuple[FlowEdge, tuple[Operation, ...]]]:
+    def _predecessors(self, state: State) -> Iterable[tuple[FlowEdge, tuple[SSAStep, ...]]]:
         node, stack = state
         for edge in self._incoming.get(node, []):
             if edge.kind == "return":

@@ -12,13 +12,13 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
-    BlockArgumentPhi,
     Index,
     Length,
     Member,
     OperationWithLValue,
     Phi,
 )
+from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
     Constant,
@@ -70,6 +70,11 @@ def ssa_basic_properties(function: Function) -> None:
                     lvalue_assignments[name] += 1
                 else:
                     lvalue_assignments[name] = 1
+
+        for param in n.ssa_block_params:
+            assert param not in ssa_lvalues
+            assert param.index > 0
+            ssa_lvalues.add(param)
 
         for ssa in n.irs_ssa:
             if isinstance(ssa, OperationWithLValue) and ssa.lvalue and not _is_store(ssa):
@@ -136,16 +141,10 @@ def ssa_basic_properties(function: Function) -> None:
 
 
 def ssa_phi_node_properties(f: Function) -> None:
-    """Every block parameter receives one argument per predecessor
-
-    This does not apply to the other phi-nodes (function entry, after calls,
-    writes through references), which merge values from other functions or
-    record updates within a node.
-    """
+    """Every block parameter receives one argument per predecessor"""
     for node in f.nodes:
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, BlockArgumentPhi):
-                assert len(set(node.fathers)) == len(ssa.read)
+        for param in block_parameters(node):
+            assert len(set(node.fathers)) == len(param.read)
 
 
 # TODO (hbrodin): This should probably go into another file, not specific to SSA
@@ -224,7 +223,7 @@ def phi_values_inserted(f: Function) -> None:
     def have_phi_for_var(
         node: Node, var: StateIRVariable | LocalIRVariable | TemporaryVariableSSA
     ) -> bool:
-        """Checks if a node has a phi-instruction for var
+        """Checks if a node has a block parameter for var
 
         The ssa version would ideally be checked, but then
         more data flow analysis would be needed, for cases
@@ -232,15 +231,7 @@ def phi_values_inserted(f: Function) -> None:
         DF
         """
         non_ssa = var.non_ssa_version
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, Phi):
-                if non_ssa in (
-                    r.non_ssa_version
-                    for r in ssa.read
-                    if isinstance(r, (StateIRVariable, LocalIRVariable, TemporaryVariableSSA))
-                ):
-                    return True
-        return False
+        return any(param.non_ssa_version is non_ssa for param in node.ssa_block_params)
 
     for node in filter(lambda n: n.dominance_frontier, f.nodes):
         for df in node.dominance_frontier:

@@ -1818,6 +1818,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
             to_explore = to_explore[1::]
 
             if node.type != NodeType.ENTRYPOINT:
+                for param in node.ssa_block_params:
+                    if isinstance(param, target):
+                        values[param.canonical_name] = {param}
                 for ir_ssa in node.irs_ssa:
                     if isinstance(ir_ssa, OperationWithLValue):
                         lvalue = ir_ssa.lvalue
@@ -1942,6 +1945,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ) -> None:
         from slither.slithir.operations import InternalCall, PhiCallback, Phi
         from slither.slithir.utils.ssa_builder import propagate_storage_references
+        from slither.slithir.utils.ssa_form import block_parameters
         from slither.slithir.variables import StateIRVariable, LocalIRVariable
 
         for node in self.nodes:
@@ -1979,6 +1983,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     ir.lvalue.refers_to = _storage_targets(ir.rvalues, self)
 
             node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
+            for param in block_parameters(node):
+                lvalue = param.lvalue
+                if (
+                    isinstance(lvalue, LocalIRVariable)
+                    and lvalue.is_storage
+                    and not lvalue.refers_to
+                ):
+                    lvalue.refers_to = _storage_targets(param.read, self)
 
         propagate_storage_references(self.nodes)
 

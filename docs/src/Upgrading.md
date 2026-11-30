@@ -22,8 +22,9 @@ Code that reads the core model (`Contract`, `Function`, `Node`) is not affected.
   `Node.add_phi_origin_local_variable` and `Node.add_phi_origin_state_variable` are removed.
   Use `Node.ssa_block_params` and `Node.ssa_jump_args(successor)`
   (see [SSA](./api/SlithIR-SSA.md)).
-- The `Phi` operations at control-flow joins are `BlockArgumentPhi` operations, a read-only
-  view of the block parameters.
+- There are no `Phi` operations at control-flow joins: read the block parameters with
+  `slither.slithir.utils.ssa_form.block_parameters(node)`, which pairs each parameter with the
+  (predecessor, argument) pairs it receives.
 - `generate_ssa_irs`, `add_phi_origins`, `fix_phi_rvalues_and_storage_ref`,
   `initiate_all_local_variables_instances`, `last_name` and `update_lvalue` are removed from
   `slither.slithir.utils.ssa`. The construction is `SSABuilder` in
@@ -51,7 +52,7 @@ Detectors and scripts that match IR patterns may see different operations:
   assignments read every component before assigning any.
 - Negative literals are `int256` constants, and Solidity's literal-only arithmetic is folded to
   constants.
-- New operations: `IndexRange` (calldata slices), `Catch`, `BlockArgumentPhi`.
+- New operations: `IndexRange` (calldata slices), `Catch`.
 - The constructor arguments a contract gives its bases in the inheritance list
   (`contract B is A(1)`) are `InternalCall`s at the start of its constructor. A contract
   without a constructor that gives such arguments gets an implicit one

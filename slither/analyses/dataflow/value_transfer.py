@@ -19,7 +19,6 @@ from slither.analyses.dataflow.interproc import CallContext
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     entry_parameter_index,
-    is_block_parameter,
     parameter_entry_versions,
     phi_incoming,
 )
@@ -144,10 +143,15 @@ class FunctionValues:
         self.predicates: dict[Variable, Predicate] = {}
         self.aliases = _alias_classes(function)
         self.defined = frozenset(
-            ir.lvalue
-            for node in function.nodes
-            for ir in node.irs_ssa
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+            [
+                *(param for node in function.nodes for param in node.ssa_block_params),
+                *(
+                    ir.lvalue
+                    for node in function.nodes
+                    for ir in node.irs_ssa
+                    if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+                ),
+            ]
         )
 
     @property
@@ -169,6 +173,9 @@ class FunctionValues:
     def run(self, node: Node, state: ValueState, stop: Operation | None) -> ValueState | None:
         """Apply the node's operations, stopping before `stop` if given."""
         values: dict[Variable, AbstractValue] | None = dict(state.values)
+        for param in node.ssa_block_params:
+            # Bound on the incoming edges; TOP if no predecessor defined an argument yet
+            values.setdefault(param, TOP)
         for ir in node.irs_ssa:
             if ir is stop or values is None:
                 break
@@ -251,9 +258,6 @@ class FunctionValues:
             return TOP
         if isinstance(ir, PhiCallback):
             return TOP
-        if is_block_parameter(ir) and isinstance(ir.lvalue, Variable):
-            # Bound on the incoming edges; TOP if no predecessor defined an argument yet
-            return values.get(ir.lvalue, TOP)
         result: AbstractValue | None = None
         for operand in phi_incoming(ir):
             if operand in self.defined and operand not in values:

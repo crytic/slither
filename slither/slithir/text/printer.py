@@ -53,7 +53,6 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Binary,
-    BlockArgumentPhi,
     Catch,
     Condition,
     Delete,
@@ -895,6 +894,10 @@ def _function_header(function: Function, unlisted: bool) -> str:
     return header
 
 
+def _has_ssa(node: Node) -> bool:
+    return bool(node.irs_ssa or node.ssa_block_params)
+
+
 class IRPrinter:
     """Print the IR of compilation units, contracts and functions.
 
@@ -911,10 +914,8 @@ class IRPrinter:
 
     def _sections(self, node: Node) -> list[list[Operation]]:
         sections: list[list[Operation]] = [list(node.irs)] if self.irs else []
-        if self.ssa and node.irs_ssa:
-            # The phis of the block parameters are restated by the block label
-            ssa = [op for op in node.irs_ssa if not isinstance(op, BlockArgumentPhi)]
-            sections.append(ssa)
+        if self.ssa and _has_ssa(node):
+            sections.append(list(node.irs_ssa))
         return sections
 
     def _block(self, node: Node, indent: str) -> list[str]:
@@ -923,7 +924,7 @@ class IRPrinter:
         last: list[Operation] = sections.pop() if sections else []
         for section in sections:
             lines += [indent + INDENT + format_operation(op) for op in section]
-        if self.irs and self.ssa and node.irs_ssa:
+        if self.irs and self.ssa and _has_ssa(node):
             lines.append(indent + "ssa:")
         lines += [indent + INDENT + line for line in terminator(node, last, self.ssa)]
         return lines

@@ -3,9 +3,7 @@ SlithIR SSA construction with basic-block arguments.
 
 Every CFG node is a block. A node where several definitions of a variable meet
 declares a block parameter for it (Node.ssa_block_params) and each predecessor
-passes one argument per parameter on its edge (Node.ssa_jump_args). The Phi
-operations at the start of node.irs_ssa (BlockArgumentPhi) are a derived view
-of these parameters, kept for the analyses written against phi nodes.
+passes one argument per parameter on its edge (Node.ssa_jump_args).
 
 Construction follows Cytron et al.: parameters are placed on the iterated
 dominance frontier of the definitions of each variable where the variable is
@@ -50,7 +48,6 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
     Assignment,
-    BlockArgumentPhi,
     Delete,
     HighLevelCall,
     Index,
@@ -71,6 +68,7 @@ from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
+from slither.slithir.utils.ssa_form import block_parameters, ssa_definitions
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
@@ -656,8 +654,6 @@ class SSABuilder:
             self._add_entry_phis(locals_, states)
         params = [self._new_version(family, locals_, states) for family in self._params[node]]
         node.set_ssa_block_params(params)
-        for param in params:
-            node.add_ssa_ir(BlockArgumentPhi(param, node))
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
         if node.type is NodeType.PLACEHOLDER:
@@ -869,6 +865,9 @@ def _pointer_sources(ir: Operation) -> list[object] | None:
 def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
     definitions: list[tuple[LocalIRVariable, list[object]]] = []
     for node in nodes:
+        for param in block_parameters(node):
+            if isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage:
+                definitions.append((param.lvalue, list(param.read)))
         for ir in node.irs_ssa:
             if not isinstance(ir, OperationWithLValue):
                 continue
@@ -922,10 +921,7 @@ def shift_versions_down(nodes: list[Node], removed: LocalIRVariable) -> None:
     """Renumber the versions of a local after its version 1 was merged into version 0"""
     shifted: set[int] = set()
     for node in nodes:
-        for ir in node.irs_ssa:
-            if not isinstance(ir, OperationWithLValue):
-                continue
-            lvalue = ir.lvalue
+        for lvalue in ssa_definitions(node):
             if (
                 isinstance(lvalue, LocalIRVariable)
                 and lvalue is not removed

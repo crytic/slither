@@ -5,9 +5,7 @@ Merges at control-flow joins are SSA block parameters: a node declares its param
 (`Node.ssa_block_params`) and each predecessor passes one argument per parameter on
 its edge (`Node.ssa_jump_args`). Analyses bind them while following an edge, with
 `edge_bindings`, which keeps merges edge-sensitive (a value refined on one branch
-reaches the join refined). The `BlockArgumentPhi` operations at the start of a node's
-`irs_ssa` only restate the parameters: `is_block_parameter` tells analyses not to
-recompute them in node transfers.
+reaches the join refined).
 
 The remaining `Phi` operations are not control-flow joins: the entry merge of a
 parameter (the arguments of every call site), the `PhiCallback` of a state variable
@@ -18,18 +16,13 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import BlockArgumentPhi, Phi, PhiCallback
+from slither.slithir.operations import Phi, PhiCallback
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, LocalIRVariable
 
 
 def is_merge(ir: Operation) -> bool:
     return isinstance(ir, (Phi, PhiCallback))
-
-
-def is_block_parameter(ir: Operation) -> bool:
-    """True for the phi view of a block parameter (bound on the incoming edges)."""
-    return isinstance(ir, BlockArgumentPhi)
 
 
 def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]:
@@ -41,16 +34,13 @@ def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]
 
 
 def phi_incoming(ir: Phi | PhiCallback) -> list[Variable | SolidityVariableComposed]:
-    """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi.
-
-    The internal functions a parameter receives are values, not variables.
-    """
-    variables: list[Variable | SolidityVariableComposed] = [
-        v for v in ir.rvalues if isinstance(v, (Variable, SolidityVariableComposed))
+    """Operands of a phi. The internal functions a parameter receives are values, not
+    variables."""
+    return [
+        v
+        for v in ir.rvalues
+        if isinstance(v, (Variable, SolidityVariableComposed)) and not isinstance(v, Constant)
     ]
-    if isinstance(ir, BlockArgumentPhi):
-        return variables
-    return [v for v in variables if not isinstance(v, Constant)]
 
 
 def entry_parameter_index(function: Function, node: Node, ir: Operation) -> int | None:

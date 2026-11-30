@@ -52,6 +52,7 @@ from slither.slithir.operations import (
     Return,
     Unpack,
 )
+from slither.slithir.utils.ssa_form import BlockParameter, ssa_sequence
 from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
@@ -127,11 +128,12 @@ class EffectCollector:
             index = parameters.get(version.non_ssa_version)
             if index is not None and not version.is_storage:
                 dependencies[version] = frozenset({index})
-        definitions = [
+        definitions: list[OperationWithLValue | BlockParameter] = [
             ir
             for node in self._function.nodes
-            for ir in node.irs_ssa
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+            for ir in ssa_sequence(node)
+            if isinstance(ir, BlockParameter)
+            or (isinstance(ir, OperationWithLValue) and ir.lvalue is not None)
         ]
         changed = True
         while changed:
@@ -142,7 +144,7 @@ class EffectCollector:
 
     def _propagate_dependencies(
         self,
-        ir: OperationWithLValue,
+        ir: OperationWithLValue | BlockParameter,
         dependencies: dict[object, frozenset[int]],
         parameters: Mapping[LocalVariable, int],
     ) -> bool:
@@ -164,7 +166,7 @@ class EffectCollector:
 
     @staticmethod
     def _read_dependencies(
-        ir: Operation, dependencies: Mapping[object, frozenset[int]]
+        ir: Operation | BlockParameter, dependencies: Mapping[object, frozenset[int]]
     ) -> frozenset[int]:
         result: frozenset[int] = frozenset()
         for read in ir.read:

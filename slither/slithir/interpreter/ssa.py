@@ -7,8 +7,7 @@ A frame in SSA mode runs `node.irs_ssa` and gives every SSA version a value of i
   to version 0);
 - a version of a state variable records the storage value when it is defined. Reading it checks
   that the storage still holds that value: a read of a stale version is an SSA bug;
-- block parameters are bound on the edges (`Node.ssa_jump_args`); `BlockArgumentPhi` is a view
-  of them and does nothing;
+- block parameters are bound on the edges (`Node.ssa_jump_args`);
 - the phis of the entry node define the parameters (from the arguments) and the state variables
   (from storage), `PhiCallback` the state variables after a call, and the other phis are weak
   updates through a reference, which keep the object the previous version holds.
@@ -24,7 +23,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.interpreter.errors import SSAError
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.values import StorageRef, Value
-from slither.slithir.operations import BlockArgumentPhi, Operation, OperationWithLValue, Phi
+from slither.slithir.operations import Operation, OperationWithLValue, Phi
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.state_variable import StateIRVariable
 
@@ -164,8 +163,8 @@ def reset_declared(frame: Frame, var: LocalVariable) -> None:
 def execute_phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Phi)
     lvalue = ir.lvalue
-    if isinstance(ir, BlockArgumentPhi) or isinstance(lvalue, StateIRVariable):
-        # Block parameters are bound on edges; state versions are recorded after each operation
+    if isinstance(lvalue, StateIRVariable):
+        # State versions are recorded after each operation
         return
     if not isinstance(lvalue, LocalIRVariable):
         raise SSAError(f"phi {ir} defines {lvalue!r}")
@@ -183,7 +182,7 @@ def execute_phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def after_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     """Record the storage value of a state version defined by `ir` (writes, deletes, phis)."""
-    if isinstance(ir, BlockArgumentPhi) or not isinstance(ir, OperationWithLValue):
+    if not isinstance(ir, OperationWithLValue):
         return
     lvalue = ir.lvalue
     if isinstance(lvalue, StateIRVariable):

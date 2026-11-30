@@ -35,7 +35,6 @@ from slither.analyses.storage_pointer.domain import map_keys
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     entry_parameter_index,
-    is_block_parameter,
     parameter_entry_versions,
     phi_incoming,
 )
@@ -66,6 +65,7 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import SSAStep, block_parameters
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -128,7 +128,7 @@ class FlowEdge:
 
     source: Variable | AccessPath
     target: Variable | AccessPath
-    ir: Operation
+    ir: SSAStep
     kind: str
 
 
@@ -141,7 +141,7 @@ class Replay:
     exit_paths: dict[AccessPath, Deps] = field(default_factory=dict)
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
-    definitions: dict[Variable, list[Operation]] = field(default_factory=dict)
+    definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
 
 
 class Work:
@@ -193,6 +193,9 @@ class FunctionDependency:
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
+        for param in block_parameters(node):
+            # Bound on the incoming edges (transfer_edge)
+            self.record(param, param.lvalue, work, param.read)
         for ir in node.irs_ssa:
             self._transfer_ir(node, ir, work)
         if self.replay is not None and not node.sons:
@@ -278,8 +281,7 @@ class FunctionDependency:
             self.record(ir, lvalue, work)
             return
         incoming = phi_incoming(ir)
-        if not is_block_parameter(ir):
-            work.variables[lvalue] = self.read_all(incoming, work)
+        work.variables[lvalue] = self.read_all(incoming, work)
         self.record(ir, lvalue, work, incoming)
 
     def _access(self, ir: Index | Member, work: Work) -> None:
@@ -444,7 +446,7 @@ class FunctionDependency:
     # region recording
 
     def record(
-        self, ir: Operation, lvalue: Variable, work: Work, sources: Iterable[object] = ()
+        self, ir: SSAStep, lvalue: Variable, work: Work, sources: Iterable[object] = ()
     ) -> None:
         replay = self.replay
         if replay is None:
