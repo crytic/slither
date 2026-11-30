@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, TypeVar
 from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
-from slither.analyses.dataflow.dependency_transfer import Dep, Replay, Source
+from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Replay, Source
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -100,9 +100,13 @@ class _Instance:
     """A function's dependencies in all its contexts (formals substituted, then replaced by
     the parameters they stand for), computed per variable when first asked."""
 
-    def __init__(self, replay: Replay, binding: Binding, formals: "_Formals") -> None:
+    def __init__(
+        self, function: Function, replay: Replay, binding: Binding, formals: "_Formals"
+    ) -> None:
+        self.function = function
         self.table = replay.table
         self.exit_paths = replay.exit_paths
+        self.entry_paths = replay.entry_paths
         self._binding = binding
         self._formals = formals
         self._cache: dict[Variable, set[Dep]] = {}
@@ -131,7 +135,7 @@ def _function_instances(
     for function in functions:
         binding = bindings.get(function)
         if binding is not None:
-            instances[function] = _Instance(driver.analyze(function), binding, formals)
+            instances[function] = _Instance(function, driver.analyze(function), binding, formals)
     unprotected_instances: dict[Function, _Instance] = {}
     for function in unprotected:
         binding = unprotected_bindings.get(function)
@@ -141,7 +145,7 @@ def _function_instances(
             unprotected_instances[function] = instances[function]
         else:
             replay = driver.analyze(function)
-            unprotected_instances[function] = _Instance(replay, binding, formals)
+            unprotected_instances[function] = _Instance(function, replay, binding, formals)
     return instances, unprotected_instances
 
 
@@ -242,15 +246,15 @@ class ContractTable(LazyTable[Variable, set[Source]]):
         return holders
 
     def _compute(self, key: Variable) -> set[Source]:
-        merged: set[Dep] = set()
+        values: set[Source] = set()
         for instance in self._keyed()[key]:
-            merged |= instance.deps(key)
-        return _finish(key, merged, self._storage)
+            values |= _finish(key, instance.deps(key), self._storage, instance.function)
+        return values
 
-    def sources(self, deps: Iterable[Dep]) -> set[Source]:
-        """deps with the storage reads resolved through the contract's writes, formals
-        dropped."""
-        return _finish(None, deps, self._storage)
+    def sources(self, deps: Iterable[Dep], function: Function) -> set[Source]:
+        """deps of a variable of function with the storage reads resolved through the
+        contract's writes, formals dropped."""
+        return _finish(None, deps, self._storage, function)
 
 
 class NonSsaTable(LazyTable[SupportedType, set[SupportedType]]):
@@ -284,38 +288,54 @@ class NonSsaTable(LazyTable[SupportedType, set[SupportedType]]):
         }
 
 
+DirectSources = tuple[set[Source], set[StorageRead]]
+
+
 class _StorageResolver:
-    """Variables each storage read may depend on, through any chain of storage writes of the
-    contract's functions: the direct sources of every storage read reachable from it."""
+    """Variables each storage read may depend on, through any chain of storage writes: the
+    direct sources of every storage read reachable from it.
+
+    A read sees what the contract's functions leave in storage at the end of a transaction,
+    and, in a function called internally, what the transaction wrote before each call
+    reaching it (the callers' writes, transitively; an internal call can read a value its
+    caller overwrites afterwards)."""
 
     def __init__(self, members: list[_Instance], formals: "_Formals") -> None:
         self._members = members
         self._formals = formals
         self._writes: dict[AccessPath, set[Dep]] | None = None
-        self._direct: dict[StorageRead, tuple[set[Source], set[StorageRead]]] = {}
-        self._resolved: dict[StorageRead, set[Source]] = {}
+        self._callers: dict[Function, list[tuple[Function, dict[AccessPath, Deps]]]] | None = None
+        self._entries: dict[Function, dict[AccessPath, set[Dep]]] = {}
+        self._direct: dict[tuple[StorageRead, Function | None], DirectSources] = {}
+        self._resolved: dict[tuple[StorageRead, Function | None], set[Source]] = {}
 
-    def resolved(self, marker: StorageRead) -> set[Source]:
-        cached = self._resolved.get(marker)
+    def resolved(self, marker: StorageRead, function: Function | None = None) -> set[Source]:
+        key = (marker, function)
+        cached = self._resolved.get(key)
         if cached is not None:
             return cached
         result: set[Source] = set()
         seen = {marker}
         pending = [marker]
         while pending:
-            variables, nested = self._direct_of(pending.pop())
+            variables, nested = self._direct_of(pending.pop(), function)
             result |= variables
             for other in nested - seen:
                 seen.add(other)
                 pending.append(other)
-        self._resolved[marker] = result
+        self._resolved[key] = result
         return result
 
-    def _direct_of(self, marker: StorageRead) -> tuple[set[Source], set[StorageRead]]:
-        direct = self._direct.get(marker)
+    def _direct_of(self, marker: StorageRead, function: Function | None) -> DirectSources:
+        key = (marker, function)
+        direct = self._direct.get(key)
         if direct is None:
             direct = _direct_sources(marker, self._storage_writes())
-            self._direct[marker] = direct
+            if function is not None:
+                variables, nested = direct
+                entry_variables, entry_nested = _direct_sources(marker, self._entry(function))
+                direct = (variables | entry_variables, nested | entry_nested)
+            self._direct[key] = direct
         return direct
 
     def _storage_writes(self) -> dict[AccessPath, set[Dep]]:
@@ -330,6 +350,32 @@ class _StorageResolver:
                         writes.setdefault(path, set()).update(self._formals.canonical(deps))
             self._writes = writes
         return self._writes
+
+    def _entry(self, function: Function) -> dict[AccessPath, set[Dep]]:
+        """The storage written before the calls reaching function, by any chain of callers
+        among the members."""
+        cached = self._entries.get(function)
+        if cached is not None:
+            return cached
+        if self._callers is None:
+            callers: dict[Function, list[tuple[Function, dict[AccessPath, Deps]]]] = {}
+            for instance in self._members:
+                for callee, written in instance.entry_paths:
+                    callers.setdefault(callee, []).append((instance.function, written))
+            self._callers = callers
+        entry: dict[AccessPath, set[Dep]] = {}
+        # Placed first so that recursive calls end
+        self._entries[function] = entry
+        pending = [function]
+        reached = {function}
+        while pending:
+            for caller, written in self._callers.get(pending.pop(), []):
+                for path, deps in written.items():
+                    entry.setdefault(path, set()).update(self._formals.canonical(deps))
+                if caller not in reached:
+                    reached.add(caller)
+                    pending.append(caller)
+        return entry
 
 
 class _Formals:
@@ -359,7 +405,10 @@ class _Formals:
 
 
 def _finish(
-    var: Variable | None, deps: Iterable[Dep], storage: _StorageResolver | None
+    var: Variable | None,
+    deps: Iterable[Dep],
+    storage: _StorageResolver | None,
+    function: Function | None = None,
 ) -> set[Source]:
     """The sources of var: storage reads resolved (at the contract level), formals dropped."""
     values: set[Source] = set()
@@ -370,7 +419,7 @@ def _finish(
             if isinstance(root, StateRoot):
                 values.add(root.variable)
             if storage is not None:
-                values |= storage.resolved(dep)
+                values |= storage.resolved(dep, function)
         elif not isinstance(dep, Formal):
             values.add(dep)
     if var is not None:
@@ -378,9 +427,7 @@ def _finish(
     return values
 
 
-def _direct_sources(
-    marker: StorageRead, writes: dict[AccessPath, set[Dep]]
-) -> tuple[set[Source], set[StorageRead]]:
+def _direct_sources(marker: StorageRead, writes: dict[AccessPath, set[Dep]]) -> DirectSources:
     """What the writes overlapping a storage read stored: sources and further storage reads."""
     variables: set[Source] = set()
     nested: set[StorageRead] = set()
@@ -415,7 +462,7 @@ def local_dependencies(
             if variable is parameter or (index < len(entries) and variable is entries[index]):
                 deps.add(Formal(function, index))
     formals = frozenset(d.index for d in deps if isinstance(d, Formal) and d.function is function)
-    sources = storage.sources(deps) if storage is not None else _finish(None, deps, None)
+    sources = storage.sources(deps, function) if storage is not None else _finish(None, deps, None)
     return sources, formals
 
 

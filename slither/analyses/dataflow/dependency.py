@@ -26,6 +26,7 @@ from slither.analyses.dataflow.dependency_transfer import (
     FunctionDependency,
     Replay,
     Work,
+    is_storage,
 )
 from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
@@ -174,6 +175,10 @@ class DependencyDriver:
         summary = self.engine.summary(callee)
         args: list[object] = list(ir.arguments)
         instance = _Instance(caller, callee, args, work)
+        if caller.replay is not None:
+            # Recorded even when nothing was written: the callee's callees are reached through it
+            written = {path: deps for path, deps in work.paths.items() if is_storage(path)}
+            caller.replay.entry_paths.append((callee, written))
         lvalue = ir.lvalue
         if lvalue is not None:
             self._bind_result(ir, lvalue, summary, instance)

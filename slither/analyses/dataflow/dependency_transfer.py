@@ -147,6 +147,9 @@ class Replay:
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
     definitions: dict[Variable, list[Operation]] = field(default_factory=dict)
+    # Per internal call: the callee and the storage this transaction wrote before the call,
+    # which the callee's storage reads see
+    entry_paths: list[tuple[Function, dict[AccessPath, Deps]]] = field(default_factory=list)
 
 
 class Work:
@@ -614,6 +617,11 @@ def _environment(ir: Operation) -> Deps:
 def _in_yul(ir: Operation) -> bool:
     scope = getattr(ir.node, "scope", None)
     return bool(getattr(scope, "is_yul", False))
+
+
+def is_storage(path: AccessPath) -> bool:
+    root = path.root
+    return isinstance(root, StateRoot) or (isinstance(root, SlotRoot) and not root.transient)
 
 
 def _origin(path: AccessPath) -> Deps:
