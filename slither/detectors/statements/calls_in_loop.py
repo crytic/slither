@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -22,6 +24,7 @@ def _is_external_call(ir: Operation) -> bool:
 
 
 class MultipleCallsInLoop(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "calls-loop"
     HELP = "Multiple calls in a loop"
     IMPACT = DetectorClassification.LOW
@@ -56,17 +59,16 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
 
     WIKI_RECOMMENDATION = "Favor [pull over push](https://consensysdiligence.github.io/smart-contract-best-practices/development-recommendations/general/external-calls/#favor-pull-over-push-for-external-calls) strategy for external calls."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            for node, calls_stack in operations_in_loops(c, _is_external_call):
-                info: DETECTOR_INFO = [
-                    node.function,
-                    " has external calls inside a loop: ",
-                    node,
-                    "\n",
-                ]
-                info += calls_stack_info(calls_stack)
-                results.append(self.generate_result(info))
+        for node, calls_stack in operations_in_loops(contract, _is_external_call):
+            info: DETECTOR_INFO = [
+                node.function,
+                " has external calls inside a loop: ",
+                node,
+                "\n",
+            ]
+            info += calls_stack_info(calls_stack)
+            results.append(self.generate_result(info))
         return results

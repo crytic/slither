@@ -6,6 +6,8 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -47,6 +49,7 @@ class UnusedReturnValues(AbstractDetector):
     If the return value of a function is never used, it's likely to be bug
     """
 
+    SCOPE = Scope.REACHABLE_FUNCTIONS
     ARGUMENT = "unused-return"
     HELP = "Unused return values"
     IMPACT = DetectorClassification.MEDIUM
@@ -112,18 +115,15 @@ contract MyConc{
                         values_returned.remove(read)
         return [_reported_node(nodes_origin[value].node) for value in values_returned]
 
-    def _detect(self) -> list[Output]:
+    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
         """Detect high level calls which return a value that are never used"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            for f in c.functions_and_modifiers:
-                unused_return = self.detect_unused_return_values(f)
-                if unused_return:
-                    for node in unused_return:
-                        info: DETECTOR_INFO = [f, " ignores return value by ", node, "\n"]
+        unused_return = self.detect_unused_return_values(function)
+        if unused_return:
+            for node in unused_return:
+                info: DETECTOR_INFO = [function, " ignores return value by ", node, "\n"]
 
-                        res = self.generate_result(info)
+                res = self.generate_result(info)
 
-                        results.append(res)
-
+                results.append(res)
         return results

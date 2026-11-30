@@ -3,6 +3,8 @@ from slither.core.declarations import Function
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -111,6 +113,7 @@ def _detect_write_after_write(
 
 
 class WriteAfterWrite(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "write-after-write"
     HELP = "Unused write"
     IMPACT = DetectorClassification.MEDIUM
@@ -138,25 +141,22 @@ class WriteAfterWrite(AbstractDetector):
 
     WIKI_RECOMMENDATION = """Fix or remove the writes."""
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        for function in contract.functions:
+            if function.entry_point:
+                ret: list[tuple[Variable, Node, Node]] = []
+                _detect_write_after_write(function.entry_point, set(), {}, ret)
+                for var, node1, node2 in ret:
+                    info: DETECTOR_INFO = [
+                        var,
+                        " is written in both\n\t",
+                        node1,
+                        "\n\t",
+                        node2,
+                        "\n",
+                    ]
 
-        for contract in self.compilation_unit.contracts_derived:
-            for function in contract.functions:
-                if function.entry_point:
-                    ret: list[tuple[Variable, Node, Node]] = []
-                    _detect_write_after_write(function.entry_point, set(), {}, ret)
-                    for var, node1, node2 in ret:
-                        info: DETECTOR_INFO = [
-                            var,
-                            " is written in both\n\t",
-                            node1,
-                            "\n\t",
-                            node2,
-                            "\n",
-                        ]
-
-                        res = self.generate_result(info)
-                        results.append(res)
-
+                    res = self.generate_result(info)
+                    results.append(res)
         return results

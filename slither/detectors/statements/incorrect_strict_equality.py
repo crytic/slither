@@ -12,6 +12,7 @@ from slither.analyses.data_dependency.data_dependency import (
     dependency_in_function,
 )
 from slither.core.declarations import Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -73,6 +74,7 @@ Comparison = tuple[Node, tuple[Node, ...]]
 
 class IncorrectStrictEquality(AbstractDetector):
     ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "incorrect-equality"
     HELP = "Dangerous strict equalities"
     IMPACT = DetectorClassification.MEDIUM
@@ -217,29 +219,24 @@ contract Crowdsale{
 
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
+        ret = self.detect_strict_equality(contract)
 
-        for c in self.compilation_unit.contracts_derived:
-            ret = self.detect_strict_equality(c)
+        # sort ret to get deterministic results
+        for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
+            func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
 
-            # sort ret to get deterministic results
-            for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
-                func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
+            # sort the nodes to get deterministic results
+            nodes.sort(key=lambda x: x[0].node_id)
 
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x[0].node_id)
+            # Output each node with the function info header as a separate result.
+            for node, sites in nodes:
+                node_info = func_info + ["\t- ", node, "\n"]
+                # Call sites of several functions: sorted by source location
+                for site in sorted(set(sites), key=lambda x: (str(x.source_mapping), x.node_id)):
+                    node_info += ["\t\t- tainted argument passed at ", site, "\n"]
 
-                # Output each node with the function info header as a separate result.
-                for node, sites in nodes:
-                    node_info = func_info + ["\t- ", node, "\n"]
-                    # Call sites of several functions: sorted by source location
-                    for site in sorted(
-                        set(sites), key=lambda x: (str(x.source_mapping), x.node_id)
-                    ):
-                        node_info += ["\t\t- tainted argument passed at ", site, "\n"]
-
-                    res = self.generate_result(node_info)
-                    results.append(res)
-
+                res = self.generate_result(node_info)
+                results.append(res)
         return results

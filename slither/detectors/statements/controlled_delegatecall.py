@@ -2,6 +2,8 @@ from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -24,6 +26,7 @@ def controlled_delegatecall(function: FunctionContract) -> list[Node]:
 
 class ControlledDelegateCall(AbstractDetector):
     ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "controlled-delegatecall"
     HELP = "Controlled delegatecall destination"
     IMPACT = DetectorClassification.HIGH
@@ -48,25 +51,22 @@ Bob calls `delegate` and delegates the execution to his malicious contract. As a
 
     WIKI_RECOMMENDATION = "Avoid using `delegatecall`. Use only trusted destinations."
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        for f in contract.functions:
+            # If its an upgradeable proxy, do not report protected function
+            # As functions to upgrades the destination lead to too many FPs
+            if contract.is_upgradeable_proxy and f.is_protected():
+                continue
+            nodes = controlled_delegatecall(f)
+            if nodes:
+                func_info: DETECTOR_INFO = [
+                    f,
+                    " uses delegatecall to a input-controlled function id\n",
+                ]
 
-        for contract in self.compilation_unit.contracts_derived:
-            for f in contract.functions:
-                # If its an upgradeable proxy, do not report protected function
-                # As functions to upgrades the destination lead to too many FPs
-                if contract.is_upgradeable_proxy and f.is_protected():
-                    continue
-                nodes = controlled_delegatecall(f)
-                if nodes:
-                    func_info: DETECTOR_INFO = [
-                        f,
-                        " uses delegatecall to a input-controlled function id\n",
-                    ]
-
-                    for node in nodes:
-                        node_info: DETECTOR_INFO = func_info + ["\t- ", node, "\n"]
-                        res = self.generate_result(node_info)
-                        results.append(res)
-
+                for node in nodes:
+                    node_info: DETECTOR_INFO = func_info + ["\t- ", node, "\n"]
+                    res = self.generate_result(node_info)
+                    results.append(res)
         return results

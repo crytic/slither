@@ -238,14 +238,20 @@ class Slither(SlitherCore):
         """
         :return: List of registered detectors results (one list per detector).
         """
+        from slither.detectors.scope import visit_shared
         from slither.utils.timing import PhaseTimer
 
         timer = PhaseTimer.get()
 
         self.load_previous_results()
-        for d in self._detectors:
-            if d._is_applicable_detector():
-                d.require_analyses()
+        applicable = [d for d in self._detectors if d._is_applicable_detector()]
+        for d in applicable:
+            d.require_analyses()
+        # The detectors sharing a traversal scope visit it together, per compilation unit
+        for unit in self.compilation_units:
+            scoped = [d for d in applicable if d.compilation_unit is unit and d.SCOPE]
+            for d, visited in visit_shared(unit, scoped).items():
+                d._visited = visited
         results: list[list[dict[str, Any]]] = []
         for d in self._detectors:
             with timer.phase(f"detector:{d.ARGUMENT}"):

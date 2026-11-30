@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -12,6 +14,7 @@ class MultipleConstructorSchemes(AbstractDetector):
     (This was possible prior to Solidity 0.4.23, using old and new constructor schemes).
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "multiple-constructors"
     HELP = "Multiple constructor schemes"
     IMPACT = DetectorClassification.HIGH
@@ -48,26 +51,24 @@ In Solidity [0.4.22](https://github.com/ethereum/solidity/releases/tag/v0.4.23),
 
     WIKI_RECOMMENDATION = "Only declare one constructor, preferably using the new scheme `constructor(...)` instead of `function <contractName>(...)`."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect multiple constructor schemes in the same contract
         :return: Returns a list of contract JSON result, where each result contains all constructor definitions.
         """
-        results = []
-        for contract in self.contracts:
-            # Obtain any constructors defined in this contract
-            constructors = [f for f in contract.constructors if f.contract_declarer == contract]
+        results: list[Output] = []
+        # Obtain any constructors defined in this contract
+        constructors = [f for f in contract.constructors if f.contract_declarer == contract]
 
-            # If there is more than one, we encountered the described issue occurring.
-            if constructors and len(constructors) > 1:
-                info: DETECTOR_INFO = [
-                    contract,
-                    " contains multiple constructors in the same contract:\n",
-                ]
-                for constructor in constructors:
-                    info += ["\t- ", constructor, "\n"]
+        # If there is more than one, we encountered the described issue occurring.
+        if constructors and len(constructors) > 1:
+            info: DETECTOR_INFO = [
+                contract,
+                " contains multiple constructors in the same contract:\n",
+            ]
+            for constructor in constructors:
+                info += ["\t- ", constructor, "\n"]
 
-                res = self.generate_result(info)
-                results.append(res)
-
+            res = self.generate_result(info)
+            results.append(res)
         return results

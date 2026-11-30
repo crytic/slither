@@ -8,6 +8,7 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables import Variable
 from slither.core.variables.local_variable import LocalVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -21,6 +22,7 @@ class BuiltinSymbolShadowing(AbstractDetector):
     Built-in symbol shadowing
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "shadowing-builtin"
     HELP = "Built-in symbol shadowing"
     IMPACT = DetectorClassification.LOW
@@ -179,7 +181,7 @@ contract Bug {
 
         return result
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect shadowing of built-in symbols
 
         Recursively visit the calls
@@ -187,22 +189,19 @@ contract Bug {
             list: {'vuln', 'filename,'contract','func', 'shadow'}
 
         """
+        results: list[Output] = []
+        shadows = self.detect_builtin_shadowing_definitions(contract)
+        if shadows:
+            for shadow in shadows:
+                # Obtain components
+                shadow_type = shadow[0]
+                shadow_object = shadow[1]
 
-        results = []
-        for contract in self.contracts:
-            shadows = self.detect_builtin_shadowing_definitions(contract)
-            if shadows:
-                for shadow in shadows:
-                    # Obtain components
-                    shadow_type = shadow[0]
-                    shadow_object = shadow[1]
+                info: DETECTOR_INFO = [
+                    shadow_object,
+                    f' ({shadow_type}) shadows built-in symbol"\n',
+                ]
 
-                    info: DETECTOR_INFO = [
-                        shadow_object,
-                        f' ({shadow_type}) shadows built-in symbol"\n',
-                    ]
-
-                    res = self.generate_result(info)
-                    results.append(res)
-
+                res = self.generate_result(info)
+                results.append(res)
         return results

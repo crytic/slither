@@ -8,6 +8,8 @@ from slither.slithir.operations import LowLevelCall
 from slither.core.declarations.function import Function
 from slither.core.variables.variable import Variable
 from slither.core.variables.state_variable import StateVariable
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -21,6 +23,7 @@ class UncheckedLowLevel(AbstractDetector):
     If the return value of a low-level call is not checked, it might lead to losing ether
     """
 
+    SCOPE = Scope.REACHABLE_FUNCTIONS
     ARGUMENT = "unchecked-lowlevel"
     HELP = "Unchecked low-level calls"
     IMPACT = DetectorClassification.MEDIUM
@@ -73,18 +76,15 @@ If the low level is used to prevent blocking operations, consider logging failed
 
         return [nodes_origin[value].node for value in values_returned]
 
-    def _detect(self) -> list[Output]:
+    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
         """Detect low level calls where the success value is not checked"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            for f in c.functions_and_modifiers:
-                unused_return = UncheckedLowLevel.detect_unused_return_values(f)
-                if unused_return:
-                    for node in unused_return:
-                        info: DETECTOR_INFO = [f, " ignores return value by ", node, "\n"]
+        unused_return = UncheckedLowLevel.detect_unused_return_values(function)
+        if unused_return:
+            for node in unused_return:
+                info: DETECTOR_INFO = [function, " ignores return value by ", node, "\n"]
 
-                        res = self.generate_result(info)
+                res = self.generate_result(info)
 
-                        results.append(res)
-
+                results.append(res)
         return results

@@ -6,6 +6,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Contract
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -44,6 +45,7 @@ class EnumConversion(AbstractDetector):
     Detect dangerous conversion to enum
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "enum-conversion"
     HELP = "Detect dangerous enum conversion"
     IMPACT = DetectorClassification.MEDIUM
@@ -73,24 +75,21 @@ Attackers can trigger unexpected behaviour by calling `bug(1)`."""
 
     VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 0, 4)
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect dangerous conversion to enum"""
         results: list[Output] = []
-
-        for c in self.compilation_unit.contracts:
-            ret = _detect_dangerous_enum_conversions(c)
-            for node, var in ret:
-                func_info: DETECTOR_INFO = [node, " has a dangerous enum conversion\n"]
-                # Output each node with the function info header as a separate result.
-                # Solidity variables (e.g. msg.value) cannot be added as JSON elements,
-                # so they are reported by name
-                variable_info: DETECTOR_INFO = [
-                    "\t- Variable: ",
-                    var.name if isinstance(var, SolidityVariable) else var,
-                    f" of type: {var.type!s}\n",
-                ]
-                node_info: DETECTOR_INFO = ["\t- Enum conversion: ", node, "\n"]
-                json = self.generate_result(func_info + variable_info + node_info)
-                results.append(json)
-
+        ret = _detect_dangerous_enum_conversions(contract)
+        for node, var in ret:
+            func_info: DETECTOR_INFO = [node, " has a dangerous enum conversion\n"]
+            # Output each node with the function info header as a separate result.
+            # Solidity variables (e.g. msg.value) cannot be added as JSON elements,
+            # so they are reported by name
+            variable_info: DETECTOR_INFO = [
+                "\t- Variable: ",
+                var.name if isinstance(var, SolidityVariable) else var,
+                f" of type: {var.type!s}\n",
+            ]
+            node_info: DETECTOR_INFO = ["\t- Enum conversion: ", node, "\n"]
+            json = self.generate_result(func_info + variable_info + node_info)
+            results.append(json)
         return results

@@ -7,6 +7,7 @@ from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.elementary_type import Int, Uint
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -82,6 +83,7 @@ class TypeBasedTautology(AbstractDetector):
     Type-based tautology or contradiction
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "tautology"
     HELP = "Tautology or contradiction"
     IMPACT = DetectorClassification.MEDIUM
@@ -165,20 +167,18 @@ contract A {
         # Return the resulting set of nodes with tautologies and contradictions
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect tautological (or contradictory) comparisons
         """
         results: list[Output] = []
-        for contract in self.contracts:
-            tautologies = self.detect_type_based_tautologies(contract)
-            if tautologies:
-                for func, nodes in tautologies:
-                    for node in nodes:
-                        info: DETECTOR_INFO = [func, " contains a tautology or contradiction:\n"]
-                        info += ["\t- ", node, "\n"]
+        tautologies = self.detect_type_based_tautologies(contract)
+        if tautologies:
+            for func, nodes in tautologies:
+                for node in nodes:
+                    info: DETECTOR_INFO = [func, " contains a tautology or contradiction:\n"]
+                    info += ["\t- ", node, "\n"]
 
-                        res = self.generate_result(info)
-                        results.append(res)
-
+                    res = self.generate_result(info)
+                    results.append(res)
         return results

@@ -34,6 +34,7 @@ affected. What changed:
 | `VyperCompilationUnit.analyze_contracts` | `analyze_bodies`, `set_storage_layouts`, `lower_to_slithir`, `build_ssa` (`VYPER_PIPELINE`) |
 | `SlitherCore.skip_data_dependency` | removed: nothing is computed unless used |
 | `--timing` phases `parse_contracts`, `analyze_contracts`, `convert_to_slithir`, `compute_dependency` | `pass:<name>`, `analysis:<name>`, `detector:<argument>`, `printer:<argument>` |
+| `AbstractDetector._detect` is abstract | a detector sets `SCOPE` and a visit method, or implements `_detect` (see CONTRIBUTING.md) |
 
 ### SSA has no phi operations
 

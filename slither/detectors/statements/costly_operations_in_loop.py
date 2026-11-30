@@ -1,4 +1,5 @@
 from slither.core.cfg.node import Node
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -57,6 +58,7 @@ def costly_operations_in_loop(
 
 
 class CostlyOperationsInLoop(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "costly-loop"
     HELP = "Costly operations in a loop"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -100,17 +102,15 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
 
     WIKI_RECOMMENDATION = "Use a local variable to hold the loop computation result."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            values = detect_costly_operations_in_loop(c)
-            for node, calls_stack in values:
-                func = node.function
-                info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
-                info += ["\t- ", node, "\n"]
+        values = detect_costly_operations_in_loop(contract)
+        for node, calls_stack in values:
+            func = node.function
+            info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
+            info += ["\t- ", node, "\n"]
 
-                info += calls_stack_info(calls_stack)
-                results.append(self.generate_result(info))
-
+            info += calls_stack_info(calls_stack)
+            results.append(self.generate_result(info))
         return results

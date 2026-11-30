@@ -18,6 +18,7 @@ from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.variables import Variable
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -34,6 +35,7 @@ class UninitializedStateVarsDetection(AbstractDetector):
     """
 
     ANALYSES = (STORAGE_POINTERS,)
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     ARGUMENT = "uninitialized-state"
     HELP = "Uninitialized state variables"
@@ -132,7 +134,7 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
             and variable in read_variables
         ]
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect uninitialized state variables
 
         Recursively visit the calls
@@ -140,15 +142,13 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
             dict: [contract name] = set(state variable uninitialized)
         """
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            ret = self._detect_uninitialized(c)
-            for variable, functions in ret:
-                info: DETECTOR_INFO = [variable, " is never initialized. It is used in:\n"]
+        ret = self._detect_uninitialized(contract)
+        for variable, functions in ret:
+            info: DETECTOR_INFO = [variable, " is never initialized. It is used in:\n"]
 
-                for f in functions:
-                    info += ["\t- ", f, "\n"]
+            for f in functions:
+                info += ["\t- ", f, "\n"]
 
-                json = self.generate_result(info)
-                results.append(json)
-
+            json = self.generate_result(info)
+            results.append(json)
         return results

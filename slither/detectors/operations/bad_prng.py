@@ -12,6 +12,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
 )
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import BinaryType, Binary
 from slither.slithir.operations import SolidityCall
@@ -89,6 +90,7 @@ class BadPRNG(AbstractDetector):
     """
 
     ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     ARGUMENT = "weak-prng"
     HELP = "Weak PRNG"
@@ -120,15 +122,13 @@ As a result, Eve wins the game."""
         "Do not use `block.timestamp`, `now` or `blockhash` as a source of randomness"
     )
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness"""
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            values = detect_bad_PRNG(c)
-            for func, nodes in values:
-                for node in nodes:
-                    info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
-                    res = self.generate_result(info)
-                    results.append(res)
-
+        results: list[Output] = []
+        values = detect_bad_PRNG(contract)
+        for func, nodes in values:
+            for node in nodes:
+                info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
+                res = self.generate_result(info)
+                results.append(res)
         return results

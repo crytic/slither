@@ -3,6 +3,7 @@ Module detecting public mappings with nested variables (returns incorrect values
 """
 
 from typing import Any
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -58,6 +59,7 @@ class PublicMappingNested(AbstractDetector):
     Detects public mappings with nested variables (returns incorrect values prior to 0.5.x)
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "public-mappings-nested"
     HELP = "Public mappings with nested variables"
     IMPACT = DetectorClassification.HIGH
@@ -72,7 +74,7 @@ class PublicMappingNested(AbstractDetector):
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect public mappings with nested variables (returns incorrect values prior to 0.5.x)
 
@@ -80,14 +82,11 @@ class PublicMappingNested(AbstractDetector):
             list: {'vuln', 'filename,'contract','func', 'public_nested_mappings'}
 
         """
-        results = []
-
-        for contract in self.contracts:
-            public_nested_mappings = detect_public_nested_mappings(contract)
-            if public_nested_mappings:
-                for public_nested_mapping in public_nested_mappings:
-                    info = [public_nested_mapping, " is a public mapping with nested variables\n"]
-                    json = self.generate_result(info)
-                    results.append(json)
-
+        results: list[Output] = []
+        public_nested_mappings = detect_public_nested_mappings(contract)
+        if public_nested_mappings:
+            for public_nested_mapping in public_nested_mappings:
+                info = [public_nested_mapping, " is a public mapping with nested variables\n"]
+                json = self.generate_result(info)
+                results.append(json)
         return results

@@ -3,6 +3,7 @@ Module detecting re-used base constructors in inheritance hierarchy.
 """
 
 from typing import Any
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -33,6 +34,7 @@ class ReusedBaseConstructor(AbstractDetector):
     Re-used base constructors
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "reused-constructor"
     HELP = "Reused base constructor"
     IMPACT = DetectorClassification.MEDIUM
@@ -141,39 +143,34 @@ The constructor of `A` is called multiple times in `D` and `E`:
 
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect reused base constructors.
         :return: Returns a list of JSON results.
         """
+        results: list[Output] = []
+        # Detect all locations which all underlying base constructors with arguments were called from.
+        called_base_constructors = self._detect_explicitly_called_base_constructors(contract)
+        for base_constructor, call_list in called_base_constructors.items():
+            # Only report if there are multiple calls to the same base constructor.
+            if len(call_list) <= 1:
+                continue
 
-        results = []
+            # Generate data to output.
+            info: DETECTOR_INFO = [
+                contract,
+                " gives base constructor ",
+                base_constructor,
+                " arguments more than once in inheritance hierarchy:\n",
+            ]
 
-        # Loop for each contract
-        for contract in self.contracts:
-            # Detect all locations which all underlying base constructors with arguments were called from.
-            called_base_constructors = self._detect_explicitly_called_base_constructors(contract)
-            for base_constructor, call_list in called_base_constructors.items():
-                # Only report if there are multiple calls to the same base constructor.
-                if len(call_list) <= 1:
-                    continue
-
-                # Generate data to output.
-                info: DETECTOR_INFO = [
-                    contract,
-                    " gives base constructor ",
-                    base_constructor,
-                    " arguments more than once in inheritance hierarchy:\n",
+            for calling_contract, called_by_constructor in call_list:
+                info += [
+                    "\t- From ",
+                    calling_contract,
+                    f" {'constructor' if called_by_constructor else 'contract'} definition\n",
                 ]
 
-                for calling_contract, called_by_constructor in call_list:
-                    info += [
-                        "\t- From ",
-                        calling_contract,
-                        f" {'constructor' if called_by_constructor else 'contract'} definition\n",
-                    ]
-
-                res = self.generate_result(info)
-                results.append(res)
-
+            res = self.generate_result(info)
+            results.append(res)
         return results

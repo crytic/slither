@@ -6,6 +6,7 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.solidity_types import ElementaryType
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -29,6 +30,7 @@ class BooleanConstantMisuse(AbstractDetector):
     Boolean constant misuse
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "boolean-cst"
     HELP = "Misuse of Boolean constant"
     IMPACT = DetectorClassification.MEDIUM
@@ -113,23 +115,21 @@ Other uses (in complex expressions, as conditionals) indicate either an error or
         # Return the resulting set of nodes with improper uses of Boolean constants
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect Boolean constant misuses
         """
-        results = []
-        for contract in self.contracts:
-            boolean_constant_misuses = self._detect_boolean_constant_misuses(contract)
-            for func, nodes in boolean_constant_misuses:
-                for node in nodes:
-                    info: DETECTOR_INFO = [
-                        func,
-                        " uses a Boolean constant improperly:\n\t-",
-                        node,
-                        "\n",
-                    ]
+        results: list[Output] = []
+        boolean_constant_misuses = self._detect_boolean_constant_misuses(contract)
+        for func, nodes in boolean_constant_misuses:
+            for node in nodes:
+                info: DETECTOR_INFO = [
+                    func,
+                    " uses a Boolean constant improperly:\n\t-",
+                    node,
+                    "\n",
+                ]
 
-                    res = self.generate_result(info)
-                    results.append(res)
-
+                res = self.generate_result(info)
+                results.append(res)
         return results

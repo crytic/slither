@@ -8,6 +8,7 @@ from slither.core.declarations.contract import Contract
 from slither.core.variables.variable import Variable
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types import MappingType, UserDefinedType
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -22,6 +23,7 @@ class MappingDeletionDetection(AbstractDetector):
     Mapping deletion detector
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "mapping-deletion"
     HELP = "Deletion on mapping containing a structure"
     IMPACT = DetectorClassification.MEDIUM
@@ -88,20 +90,18 @@ The mapping `balances` is never deleted, so `remove` does not work as intended."
             for e in st.elems.values():
                 MappingDeletionDetection.check_if_mapping(e, ret, f, node)
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect mapping deletion
 
         Returns:
             list: {'vuln', 'filename,'contract','func','struct''}
         """
-        results = []
-        for c in self.contracts:
-            mapping = MappingDeletionDetection.detect_mapping_deletion(c)
-            for func, struct, node in mapping:
-                info: DETECTOR_INFO = [func, " deletes ", struct, " which contains a mapping:\n"]
-                info += ["\t-", node, "\n"]
+        results: list[Output] = []
+        mapping = MappingDeletionDetection.detect_mapping_deletion(contract)
+        for func, struct, node in mapping:
+            info: DETECTOR_INFO = [func, " deletes ", struct, " which contains a mapping:\n"]
+            info += ["\t-", node, "\n"]
 
-                res = self.generate_result(info)
-                results.append(res)
-
+            res = self.generate_result(info)
+            results.append(res)
         return results

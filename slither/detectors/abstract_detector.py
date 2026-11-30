@@ -1,4 +1,3 @@
-import abc
 import re
 from logging import Logger
 from typing import TYPE_CHECKING, Any
@@ -6,7 +5,8 @@ from collections.abc import Callable, Sequence
 
 from slither.analyses.manager import Analysis
 from slither.core.compilation_unit import SlitherCompilationUnit, Language
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
+from slither.detectors.scope import Scope, visit_scope
 from slither.formatters.exceptions import FormatImpossible
 from slither.formatters.utils.patches import apply_patch, create_diff
 from slither.utils.colors import green, yellow, red
@@ -64,7 +64,7 @@ ALL_SOLC_VERSIONS_07 = make_solc_versions(7, 0, 6)
 DETECTOR_INFO = list[str | SupportedOutput]
 
 
-class AbstractDetector(metaclass=abc.ABCMeta):
+class AbstractDetector:
     ARGUMENT = ""  # run the detector with slither.py --ARGUMENT
     HELP = ""  # help information
     IMPACT: DetectorClassification = DetectorClassification.UNIMPLEMENTED
@@ -90,6 +90,10 @@ class AbstractDetector(metaclass=abc.ABCMeta):
     # apart. One left out still runs, on first use.
     ANALYSES: tuple[Analysis[Any], ...] = ()
 
+    # What the detector visits (slither.detectors.scope), shared with the other detectors
+    # of that scope; None: the detector iterates in _detect
+    SCOPE: Scope | None = None
+
     def __init__(
         self,
         compilation_unit: SlitherCompilationUnit,
@@ -100,6 +104,14 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         self.contracts: list[Contract] = compilation_unit.contracts
         self.slither: Slither = slither
         self.logger = logger
+        # The results of the visits of SCOPE, when the traversal shared with other detectors
+        # already ran them (Slither.run_detectors)
+        self._visited: list[Output] | None = None
+
+        if self.SCOPE is None and type(self)._detect.__qualname__ == "AbstractDetector._detect":
+            raise IncorrectDetectorInitialization(
+                f"{self.__class__.__name__} needs a SCOPE and its visit method, or _detect"
+            )
 
         if not self.HELP:
             raise IncorrectDetectorInitialization(
@@ -193,10 +205,26 @@ class AbstractDetector(metaclass=abc.ABCMeta):
             return self.compilation_unit.language.value == self.LANGUAGE
         return True
 
-    @abc.abstractmethod
     def _detect(self) -> list[Output]:
-        """TODO Documentation"""
-        return []
+        """The results of the detector: by default, of its visits of SCOPE"""
+        assert self.SCOPE is not None
+        visited, self._visited = self._visited, None
+        if visited is not None:
+            return visited
+        return visit_scope(self, self.SCOPE)
+
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        """The results on one contract (SCOPE: CONTRACTS or DERIVED_CONTRACTS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit contracts")
+
+    def visit_function(self, function: Function) -> list[Output]:
+        """The results on one function or modifier declaration (SCOPE: FUNCTION_DECLARATIONS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit functions")
+
+    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
+        """The results on one function or modifier of a most-derived contract, inherited ones
+        included (SCOPE: REACHABLE_FUNCTIONS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit reachable functions")
 
     def require_analyses(self) -> None:
         """Compute the analyses the detector declares (ANALYSES)"""

@@ -8,6 +8,7 @@ from typing import TypeGuard
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -197,6 +198,7 @@ class DivideBeforeMultiply(AbstractDetector):
     Divide before multiply
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "divide-before-multiply"
     HELP = "Imprecise arithmetic operations order"
     IMPACT = DetectorClassification.MEDIUM
@@ -223,27 +225,25 @@ In general, it's usually a good idea to re-arrange arithmetic to perform multipl
 
     WIKI_RECOMMENDATION = """Consider ordering multiplication before division."""
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect divisions before multiplications
         """
-        results = []
-        for contract in self.contracts:
-            divisions_before_multiplications = detect_divide_before_multiply(contract)
-            if divisions_before_multiplications:
-                for func, nodes in divisions_before_multiplications:
-                    info: DETECTOR_INFO = [
-                        func,
-                        " performs a multiplication on the result of a division:\n",
-                    ]
+        results: list[Output] = []
+        divisions_before_multiplications = detect_divide_before_multiply(contract)
+        if divisions_before_multiplications:
+            for func, nodes in divisions_before_multiplications:
+                info: DETECTOR_INFO = [
+                    func,
+                    " performs a multiplication on the result of a division:\n",
+                ]
 
-                    # sort the nodes to get deterministic results
-                    nodes.sort(key=lambda x: x.node_id)
+                # sort the nodes to get deterministic results
+                nodes.sort(key=lambda x: x.node_id)
 
-                    for node in nodes:
-                        info += ["\t- ", node, "\n"]
+                for node in nodes:
+                    info += ["\t- ", node, "\n"]
 
-                    res = self.generate_result(info)
-                    results.append(res)
-
+                res = self.generate_result(info)
+                results.append(res)
         return results

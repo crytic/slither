@@ -2,6 +2,7 @@
 Module detecting uninitialized function pointer calls in constructors
 """
 
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -60,6 +61,7 @@ class UninitializedFunctionPtrsConstructor(AbstractDetector):
     Uninitialized function pointer calls in constructors
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "uninitialized-fptr-cst"
     HELP = "Uninitialized function pointer calls in constructors"
     IMPACT = DetectorClassification.LOW
@@ -109,24 +111,21 @@ The call to `a(10)` will lead to unexpected behavior because function pointer `a
             ]
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect uninitialized function pointer calls in constructors of contracts
         Returns:
             list: ['uninitialized function pointer calls in constructors']
         """
-        results = []
-
-        for contract in self.compilation_unit.contracts:
-            contract_info: DETECTOR_INFO = ["Contract ", contract, " \n"]
-            nodes = self._detect_uninitialized_function_ptr_in_constructor(contract)
-            for node in nodes:
-                node_info: DETECTOR_INFO = [
-                    "\t ",
-                    node,
-                    " is an uninitialized function pointer call in a constructor\n",
-                ]
-                json = self.generate_result(contract_info + node_info)
-                results.append(json)
-
+        results: list[Output] = []
+        contract_info: DETECTOR_INFO = ["Contract ", contract, " \n"]
+        nodes = self._detect_uninitialized_function_ptr_in_constructor(contract)
+        for node in nodes:
+            node_info: DETECTOR_INFO = [
+                "\t ",
+                node,
+                " is an uninitialized function pointer call in a constructor\n",
+            ]
+            json = self.generate_result(contract_info + node_info)
+            results.append(json)
         return results

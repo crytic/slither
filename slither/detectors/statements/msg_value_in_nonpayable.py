@@ -6,6 +6,8 @@ Related to issue #2781.
 from __future__ import annotations
 
 from slither.utils.output import Output
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -25,6 +27,7 @@ class MsgValueInNonPayable(AbstractDetector):
     - execution will always revert
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "msg-value-in-nonpayable"
     HELP = "msg.value used in functions unreachable from payable entry points"
     IMPACT = DetectorClassification.HIGH
@@ -59,36 +62,33 @@ Either mark the function as `payable` if it should receive ETH, or remove the
     # Only applicable to Solidity (Vyper handles payable differently)
     LANGUAGE = "solidity"
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
+        for func in contract.functions:
+            # Skip if not implemented
+            if not func.is_implemented:
+                continue
 
-        for contract in self.compilation_unit.contracts_derived:
-            for func in contract.functions:
-                # Skip if not implemented
-                if not func.is_implemented:
-                    continue
+            # Check if function or its modifiers use msg.value
+            if not self._uses_msg_value(func) and not any(
+                self._uses_msg_value(m) for m in func.modifiers
+            ):
+                continue
 
-                # Check if function or its modifiers use msg.value
-                if not self._uses_msg_value(func) and not any(
-                    self._uses_msg_value(m) for m in func.modifiers
-                ):
-                    continue
+            # Payable functions are valid entry points for msg.value
+            if func.payable:
+                continue
 
-                # Payable functions are valid entry points for msg.value
-                if func.payable:
-                    continue
+            # Get all entry points that can reach this function
+            payable_callers, non_payable_callers = self._get_entry_point_callers(func)
 
-                # Get all entry points that can reach this function
-                payable_callers, non_payable_callers = self._get_entry_point_callers(func)
+            # If any payable entry point reaches this function, msg.value is valid
+            if payable_callers:
+                continue
 
-                # If any payable entry point reaches this function, msg.value is valid
-                if payable_callers:
-                    continue
-
-                # Otherwise, msg.value is unreachable from payable contexts - flag it
-                info: DETECTOR_INFO = self._build_info(func, non_payable_callers)
-                results.append(self.generate_result(info))
-
+            # Otherwise, msg.value is unreachable from payable contexts - flag it
+            info: DETECTOR_INFO = self._build_info(func, non_payable_callers)
+            results.append(self.generate_result(info))
         return results
 
     def _uses_msg_value(self, function: Function) -> bool:

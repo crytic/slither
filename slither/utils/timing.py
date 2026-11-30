@@ -42,6 +42,11 @@ class PhaseTimer:
         finally:
             self.timings[name].append(time.perf_counter() - start)
 
+    def add(self, name: str, seconds: float) -> None:
+        """Record seconds spent in the phase name, measured by the caller."""
+        if self.enabled:
+            self.timings[name].append(seconds)
+
     def report(self) -> dict[str, dict[str, int | float]]:
         """Return timing statistics sorted by total time."""
         return {
