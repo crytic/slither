@@ -15,6 +15,7 @@ from slither.core.declarations.contract import Contract
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions, ProgramGenerator
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport, run_contract
 from slither.slithir.interpreter.difffuzz.vyper_generator import VyperProgramGenerator
+from slither.slithir.interpreter.interpreter import parse_version
 from slither.vyper_parsing.compilation import vyper_platform_for
 
 
@@ -25,11 +26,6 @@ def solc_path(version: str) -> str:
     if not path.exists():
         solc_select.install_artifacts([version])
     return path.as_posix()
-
-
-def parse_version(version: str) -> tuple[int, int, int]:
-    major, minor, patch = (int(part) for part in version.split("."))
-    return major, minor, patch
 
 
 def deployable(contract: Contract, path: Path) -> bool:
