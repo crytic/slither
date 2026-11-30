@@ -21,7 +21,6 @@ from typing import cast
 from slither.analyses.access_path import TOP, AccessPath, Const, SlotRoot, state_path
 from slither.analyses.data_dependency.context_sensitive import (
     ContractTable,
-    opaque_contract_table,
     replay_of,
 )
 from slither.analyses.data_dependency.data_dependency import (
@@ -40,10 +39,12 @@ from slither.core.declarations import Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    HighLevelCall,
     Index,
     InternalCall,
     Length,
     LibraryCall,
+    LowLevelCall,
     Member,
     Operation,
     Return,
@@ -190,7 +191,10 @@ class _Witness:
     # region dependencies
 
     def _raw(self, function: Function, value: object) -> set[object]:
-        replay = replay_of(function, self.rules.through_external_calls)
+        # The tables with external call results: a superset of the opaque ones, which the
+        # walk narrows by not passing through an external call (computing the opaque tables
+        # of every function walked doubled the timestamp detector's time on Aave)
+        replay = replay_of(function)
         deps: set[object] = {value}
         if replay is not None and isinstance(value, Variable):
             deps.update(replay.table.get(value, ()))
@@ -251,8 +255,6 @@ class _Witness:
         if not self.rules.resolve_storage or not isinstance(function, FunctionContract):
             return None
         contract = function.contract
-        if not self.rules.through_external_calls:
-            return opaque_contract_table(contract)
         key = KEY_SSA_UNPROTECTED if self.rules.only_unprotected else KEY_SSA
         table = contract.context.get(key)
         return table if isinstance(table, ContractTable) else None
@@ -336,7 +338,10 @@ class _Witness:
     def _walk_operation(
         self, function: Function, ir: Operation, depth: int
     ) -> tuple[list[FlowStep], object] | None:
-        lvalue = getattr(ir, "lvalue", None)
+        if not self.rules.through_external_calls and _is_external_call(ir):
+            # Its results depend on nothing under the rules
+            return None
+        lvalue = ir.lvalue
         if isinstance(ir, (Index, Member, Length)):
             stored = self._walk_storage(function, lvalue, depth)
             if stored is not None:
@@ -396,6 +401,12 @@ class _Witness:
         return None
 
     # endregion
+
+
+def _is_external_call(ir: Operation) -> bool:
+    if isinstance(ir, LibraryCall):
+        return False
+    return isinstance(ir, (HighLevelCall, LowLevelCall))
 
 
 def _versions(function: Function, variable: Variable) -> list[Variable]:

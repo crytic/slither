@@ -141,6 +141,8 @@ As a result, Eve wins the game."""
         """Detect bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness"""
         results: list[Output] = []
         values = detect_bad_PRNG(contract)
+        if not values:
+            return results
         sources: list[object] = [
             SolidityVariableComposed("block.timestamp"),
             SolidityVariable("now"),
