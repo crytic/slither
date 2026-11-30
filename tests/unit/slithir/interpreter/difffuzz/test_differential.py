@@ -223,7 +223,8 @@ def test_evaluation_order_matches_evm(
         assert report.status == "ok", report
 
 
-CONTROL_FLOW = TEST_DATA / "control_flow"
+# The programs are shared with the IR snapshots (tests/unit/slithir/test_data/ir)
+CONTROL_FLOW = TEST_DATA.parent.parent / "test_data" / "ir"
 
 
 # Conditionals and short-circuiting operators in every statement context, with operands that
@@ -233,7 +234,7 @@ CONTROL_FLOW = TEST_DATA / "control_flow"
 @pytest.mark.parametrize("via_ir", [True, False], ids=["via-ir", "legacy"])
 def test_control_flow_matches_evm(via_ir: bool, ssa: bool, solc_binary_path) -> None:
     solc_binary_path("0.8.28")
-    path = CONTROL_FLOW / "short_circuits.sol"
+    path = CONTROL_FLOW / "control_flow_contexts.sol"
     reports = run_file(path, "0.8.28", 4, 150, via_ir=via_ir, ssa=ssa, every=True)
     assert [r.contract for r in reports] == ["ShortCircuits"], reports
     assert reports[0].status == "ok", reports[0]
@@ -241,6 +242,6 @@ def test_control_flow_matches_evm(via_ir: bool, ssa: bool, solc_binary_path) -> 
 
 @pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
 def test_vyper_control_flow_matches_evm(ssa: bool) -> None:
-    path = CONTROL_FLOW / "short_circuits.vy"
+    path = CONTROL_FLOW / "control_flow_contexts.vy"
     reports = run_file(path, "vyper", 4, 150, ssa=ssa, every=True)
     assert [r.status for r in reports] == ["ok"], reports
