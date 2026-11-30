@@ -6,6 +6,7 @@ objects shared by reference, as memory pointers are in the EVM.  Storage referen
 `StorageRef` slot pointers into the account's storage words.
 """
 
+from collections.abc import MutableMapping, MutableSequence
 from dataclasses import dataclass
 from typing import TypeAlias, final
 
@@ -42,11 +43,12 @@ class BytesValue:
 
 
 class ArrayValue:
-    """Fixed or dynamic array in memory."""
+    """Fixed or dynamic array in memory, or in calldata (whose items are decoded when read, see
+    interpreter.calldata)."""
 
     __slots__ = ("elem_type", "items", "zero_slot")
 
-    def __init__(self, elem_type: Type, items: list["Value"]) -> None:
+    def __init__(self, elem_type: Type, items: MutableSequence["Value"]) -> None:
         self.elem_type = elem_type
         self.items = items
         # A zero dynamic array, which solc points to the zero slot of memory (0x60)
@@ -54,11 +56,11 @@ class ArrayValue:
 
 
 class StructValue:
-    """Struct in memory: member name -> value."""
+    """Struct in memory, or in calldata (see interpreter.calldata): member name -> value."""
 
     __slots__ = ("fields", "struct_type")
 
-    def __init__(self, struct_type: Type, fields: dict[str, "Value"]) -> None:
+    def __init__(self, struct_type: Type, fields: MutableMapping[str, "Value"]) -> None:
         self.struct_type = struct_type
         self.fields = fields
 

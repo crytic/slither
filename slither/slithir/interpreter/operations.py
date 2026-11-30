@@ -1,6 +1,6 @@
 """Semantics of each SlithIR operation and of CFG nodes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, MutableSequence
 from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType
@@ -171,7 +171,7 @@ def _read_global(
     if isinstance(var, StateVariable):
         return interp.read_state(frame, var)
     if isinstance(var, TopLevelVariable):
-        return interp.constant_of(frame.instance, frame.message, var)
+        return interp.read_constant(frame, var)
     return environment(interp, frame, var.name)
 
 
@@ -342,7 +342,7 @@ def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         result = _bytes_bitwise(op, a, b, interp.version < (0, 5, 0))
     elif isinstance(a, int) and isinstance(b, int | bytes):
         right = int.from_bytes(b, "big") if isinstance(b, bytes) else b
-        result = _integer_binary(interp, ir, int(a), right)
+        result = _integer_binary(interp, frame, ir, int(a), right)
     else:
         raise Unsupported(f"binary {op} on {a!r} and {b!r}")
     interp.write(frame, ir.lvalue, result)
@@ -360,7 +360,7 @@ def _is_pop_lowering(ir: Binary) -> bool:
     return isinstance(called, MemberAccess) and called.member_name == "pop"
 
 
-def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
+def _integer_binary(interp: "Interpreter", frame: Frame, ir: Binary, a: int, b: int) -> int:
     op = ir.type.value
     kind = _int_kind(
         _var_type(ir.lvalue), _var_type(ir.variable_left), _var_type(ir.variable_right)
@@ -370,7 +370,7 @@ def _integer_binary(interp: "Interpreter", ir: Binary, a: int, b: int) -> int:
     if op == "-" and a == 0 and _is_pop_lowering(ir):
         # pop() checks for an empty array even in unchecked blocks
         raise Panic(PanicCodes.POP_EMPTY)
-    checked = ir.node.scope.is_checked and interp.version >= (0, 8, 0)
+    checked = frame.is_checked(ir) and interp.version >= (0, 8, 0)
     types = (_var_type(ir.lvalue), _var_type(ir.variable_left), _var_type(ir.variable_right))
     if op in ("*", "/") and any(t is not None and is_decimal(t) for t in types):
         return decimal_arithmetic(op, a, b, kind)
@@ -491,7 +491,7 @@ def _index_range(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, IndexRange)
     base = interp.read(frame, ir.base)
     if isinstance(base, BytesValue):
-        items: bytes | bytearray | list[Value] = base.data
+        items: bytes | bytearray | MutableSequence[Value] = base.data
     elif isinstance(base, ArrayValue):
         items = base.items
     else:
@@ -503,7 +503,8 @@ def _index_range(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if isinstance(base, BytesValue):
         result: Value = BytesValue(base.data[start:end], base.is_string)
     else:
-        result = ArrayValue(base.elem_type, list(base.items[start:end]))
+        # A slice of calldata stays in calldata: its items are checked when read
+        result = ArrayValue(base.elem_type, base.items[start:end])
     interp.write(frame, ir.lvalue, result)
 
 
@@ -512,7 +513,7 @@ def _contract_member(
 ) -> Location:
     for var in contract.state_variables:
         if var.name == name and var.is_constant:
-            return ValueLocation(interp.constant_of(frame.instance, frame.message, var))
+            return ValueLocation(interp.read_constant(frame, var))
     functions = [f for f in contract.functions if f.name == name]
     if len(functions) == 1:
         # `C.f`, as abi.encodeCall takes it

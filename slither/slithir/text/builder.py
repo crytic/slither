@@ -294,7 +294,10 @@ class CompilationUnitBuilder:
     def _declare_contract_events_and_errors(
         self, contract: Contract, syntax: ContractSyntax
     ) -> None:
-        for father in contract.inheritance_reverse:
+        # The bases of a Vyper module are the modules it includes, whose events it does not
+        # declare
+        fathers = contract.inheritance_reverse if self.compilation_unit.is_solidity else []
+        for father in fathers:
             contract.events_as_dict.update(father.events_as_dict)
             contract.custom_errors_as_dict.update(father.custom_errors_as_dict)
         for event_syntax in syntax.declarations.events:
@@ -326,7 +329,16 @@ class CompilationUnitBuilder:
             self.compilation_unit.variables_top_level.append(variable)
             self.file_scope.variables[name] = variable
         for contract in self._contracts_bases_first():
-            self._declare_state_variables(contract, self._contract_syntax[contract])
+            syntax = self._contract_syntax[contract]
+            self._declare_state_variables(contract, syntax)
+            if syntax.storage is not None:
+                storage = [self._storage_variable(name, syntax.line) for name in syntax.storage]
+                contract.add_state_variables_ordered(storage)
+
+    def _storage_variable(self, name: str, line: int) -> StateVariable:
+        if name not in self.symbols.state_variables:
+            raise IRTextBuildError(f"unknown state variable @{name}", line)
+        return self.symbols.state_variables[name]
 
     def _declare_state_variables(self, contract: Contract, syntax: ContractSyntax) -> None:
         for father in contract.inheritance_reverse:
@@ -337,13 +349,16 @@ class CompilationUnitBuilder:
                     if v.visibility != "private"
                 }
             )
-            contract.add_state_variables_ordered(
-                [
-                    v
-                    for v in father.state_variables_ordered
-                    if v not in contract.state_variables_ordered
-                ]
-            )
+            # A Vyper module allocates the storage of the modules it initializes only, which
+            # the text lists (see ContractSyntax.storage)
+            if self.compilation_unit.is_solidity:
+                contract.add_state_variables_ordered(
+                    [
+                        v
+                        for v in father.state_variables_ordered
+                        if v not in contract.state_variables_ordered
+                    ]
+                )
         for declaration in syntax.state_variables:
             variable = StateVariable()
             variable.name = declaration.name
@@ -363,7 +378,8 @@ class CompilationUnitBuilder:
             key = self._key(contract, declaration.name)
             self.symbols.declare(self.symbols.state_variables, key, variable, declaration.line)
             contract.variables_as_dict[declaration.name] = variable
-            contract.add_state_variables_ordered([variable])
+            if syntax.storage is None:
+                contract.add_state_variables_ordered([variable])
 
     # endregion
     ###############################################################################

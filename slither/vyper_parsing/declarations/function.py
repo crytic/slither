@@ -193,17 +193,31 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
             self._add_lock_modifier()
 
     def _add_lock_modifier(self) -> None:
-        contract = self._function.contract
-        compilation_unit = contract.compilation_unit
-        modifier = Modifier(compilation_unit)
-        modifier.name = NONREENTRANT_LOCK
-        modifier.set_offset(self._definition.src, compilation_unit)
-        modifier.set_contract(contract)
-        modifier.set_contract_declarer(contract)
         entry_point = self._function.entry_point
         assert entry_point is not None
         self._function.add_modifier(
-            ModifierStatements(modifier=modifier, entry_point=entry_point, nodes=[entry_point])
+            ModifierStatements(
+                modifier=self._lock_modifier(), entry_point=entry_point, nodes=[entry_point]
+            )
         )
+
+    def _lock_modifier(self) -> Modifier:
+        """The reentrancy lock of the contract, which the contract declares on first use"""
+        contract = self._function.contract
+        modifiers = {modifier.full_name: modifier for modifier in contract.modifiers}
+        lock = modifiers.get(f"{NONREENTRANT_LOCK}()")
+        if lock is not None:
+            return lock
+        compilation_unit = contract.compilation_unit
+        lock = Modifier(compilation_unit)
+        lock.name = NONREENTRANT_LOCK
+        lock.visibility = "internal"
+        lock.set_offset(self._definition.src, compilation_unit)
+        lock.set_contract(contract)
+        lock.set_contract_declarer(contract)
+        modifiers[lock.full_name] = lock
+        contract.set_modifiers(modifiers)
+        compilation_unit.add_modifier(lock)
+        return lock
 
     # endregion

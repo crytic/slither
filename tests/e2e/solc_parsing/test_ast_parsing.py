@@ -195,14 +195,8 @@ ALL_TESTS = [
     ),
     # TODO: currently failing
     # Test("emit-0.4.0.sol", VERSIONS_04),
-    # Test(
-    #     "emit-0.4.8.sol",
-    #     make_version(4, 8, 20)
-    # ),
-    # Test(
-    #     "emit-0.4.21.sol",
-    #     make_version(4, 21, 26)
-    # ),
+    Test("emit-0.4.8.sol", make_version(4, 8, 20)),
+    Test("emit-0.4.21.sol", make_version(4, 21, 26)),
     Test(
         "emit-0.5.0.sol",
         VERSIONS_05 + VERSIONS_06 + VERSIONS_07 + VERSIONS_08,

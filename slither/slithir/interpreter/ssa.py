@@ -79,6 +79,9 @@ def read_version(interp: "Interpreter", frame: Frame, var: SSAVariable) -> Value
 
 
 def _read_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> Value:
+    if var.non_ssa_version.is_constant:
+        # Evaluated where it is read (see Interpreter.read_constant), it has no versions
+        return interp.read_constant(frame, var.non_ssa_version)
     current = interp.read_state(frame, var.non_ssa_version)
     key = version_key(var)
     if key not in frame.versions:
@@ -106,7 +109,8 @@ def write_raw(frame: Frame, var: LocalIRVariable, value: Value) -> None:
 
 
 def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> None:
-    frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
+    if not var.non_ssa_version.is_constant:
+        frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
 
 
 def continue_with_latest(interp: "Interpreter", frame: Frame) -> None:
@@ -132,7 +136,9 @@ def storage_changed(interp: "Interpreter", frame: Frame) -> None:
     resumes once the base constructors ran: the state versions those calls define (and the
     ones before them, which are no longer read) hold the storage the bases left.
     """
-    variables = {v.canonical_name: v for v in frame.instance.contract.state_variables}
+    variables = {
+        v.canonical_name: v for v in frame.instance.contract.state_variables if not v.is_constant
+    }
     for key in list(frame.versions):
         name = key[0]
         if isinstance(name, str) and name in variables:

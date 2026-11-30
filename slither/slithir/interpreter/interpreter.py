@@ -19,6 +19,7 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.interpreter.abi import (
     abi_decode,
@@ -26,6 +27,7 @@ from slither.slithir.interpreter.abi import (
     calldata_offsets,
     selector_of,
 )
+from slither.slithir.interpreter.calldata import decode_arguments, in_calldata
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import (
     InterpreterError,
@@ -179,7 +181,9 @@ class Interpreter:
         self.steps = 0
         # Calls running, internal and external
         self.depth = 0
-        self.constants: dict[Variable, Value] = {}
+        # The value of each constant, read in checked or in unchecked arithmetic
+        self.constants: dict[tuple[Variable, bool], Value] = {}
+        self._top_level_initializers: dict[Variable, tuple[Node, Variable]] = {}
         self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
         self._coder_v1: dict[Contract, bool] = {}
@@ -497,7 +501,11 @@ class Interpreter:
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
         types = [type_of(p) for p in entry.parameters]
-        args = abi_decode(message.data[4:], types, self.coder_v1(instance.contract))
+        if self.coder_v1(instance.contract):
+            args = abi_decode(message.data[4:], types, True)
+        else:
+            locations = [p.location for p in entry.parameters]
+            args = decode_arguments(message.data[4:], locations, types)
         calldata = calldata_offsets(entry.parameters, types, message.data)
         results = self.call(entry, args, instance, message, calldata=calldata)
         results = [self.materialize(instance.storage, value) for value in results]
@@ -520,7 +528,8 @@ class Interpreter:
     def run_getter(self, instance: ContractInstance, var: StateVariable, message: Message) -> bytes:
         params, returns = getter_types(var)
         if var.is_constant:
-            return abi_encode([self.constant_of(instance, message, var)], returns)
+            # The getter is checked code
+            return abi_encode([self.constant_of(instance, message, var, True)], returns)
         if var.is_immutable:
             value = instance.immutables.get(var, default_value(type_of(var)))
             return abi_encode([value], returns)
@@ -735,6 +744,7 @@ class Interpreter:
         self.steps += 1
         if self.steps > self.max_steps:
             raise StepLimitExceeded(f"more than {self.max_steps} operations")
+        frame.operation = ir
         if frame.ssa:
             from slither.slithir.interpreter.ssa import before_operation
 
@@ -888,6 +898,9 @@ class Interpreter:
         if self.vyper:
             # Vyper has no references: assignments copy
             return copy_memory(to_memory_value(frame.storage, value, t))
+        if isinstance(var, LocalVariable) and var.location != "calldata" and in_calldata(value):
+            # A copy to memory, which reads (and checks) every item
+            return copy_memory(value)
         return to_memory_value(frame.storage, value, t)
 
     def write_local(self, frame: Frame, var: Variable, value: Value) -> None:
@@ -932,27 +945,54 @@ class Interpreter:
             return data
         return BytesValue(data, string)
 
-    def constant_of(self, instance: ContractInstance, message: Message, var: Variable) -> Value:
-        if var in self.constants:
-            return self.constants[var]
+    def read_constant(self, frame: Frame, var: Variable) -> Value:
+        """A constant read by the operation frame runs. solc evaluates the initializer of a
+        constant where it is read, its arithmetic checked or not as the reader's (legacy
+        bytecode, and via-IR from 0.8.37: before, via-IR evaluates it in the context of the
+        first read its code generator visits, which this does not model)."""
+        assert frame.operation is not None
+        return self.constant_of(
+            frame.instance, frame.message, var, frame.is_checked(frame.operation)
+        )
+
+    def constant_of(
+        self, instance: ContractInstance, message: Message, var: Variable, checked: bool
+    ) -> Value:
+        """The value of a constant, its initializer evaluated in checked or unchecked
+        arithmetic (constants are pure: one evaluation in each)."""
+        key = (var, checked)
+        if key in self.constants:
+            return self.constants[key]
+        node, target = self._constant_initializer(var)
+        init_frame = Frame(node.function, instance, message)
+        init_frame.checked = checked
+        for ir in node.irs:
+            self.execute(init_frame, ir)
+        self.constants[key] = init_frame.variables[target]
+        return self.constants[key]
+
+    def _constant_initializer(self, var: Variable) -> tuple[Node, Variable]:
+        """The node of slitherConstructorConstantVariables assigning a contract constant, or the
+        one lowering the initializer of a top-level constant (see top_level_initializer), and
+        the variable it assigns."""
+        if isinstance(var, TopLevelVariable):
+            if var not in self._top_level_initializers:
+                self._top_level_initializers[var] = top_level_initializer(var)
+            return self._top_level_initializers[var]
         if not isinstance(var, StateVariable):
-            self.constants[var] = fold_constant(var)
-            return self.constants[var]
+            raise Unsupported(f"constant {var.name} is not a state or top-level variable")
         initializer = var.contract.get_function_from_signature(
             "slitherConstructorConstantVariables()"
         )
         nodes = initializer.nodes if initializer is not None else []
         node = next((n for n in nodes if var in n.state_variables_written), None)
-        if node is None or initializer is None:
+        if node is None:
             raise Unsupported(f"constant {var.canonical_name} has no initializer")
-        init_frame = Frame(initializer, instance, message)
-        for ir in node.irs:
-            self.execute(init_frame, ir)
-        return self.constants[var]
+        return node, var
 
     def read_state(self, frame: Frame, var: StateVariable) -> Value:
         if var.is_constant:
-            return self.constant_of(frame.instance, frame.message, var)
+            return self.read_constant(frame, var)
         if var.is_immutable:
             # An immutable read before its assignment holds the zero value, the same one each time
             return frame.instance.immutables.setdefault(var, default_value(type_of(var)))
@@ -961,9 +1001,7 @@ class Interpreter:
     def write_state(
         self, frame: Frame, var: StateVariable, value: Value, source: Type | None = None
     ) -> None:
-        if var.is_constant:
-            self.constants[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
-        elif var.is_immutable:
+        if var.is_immutable:
             frame.instance.immutables[var] = coerce(value, type_of(var))
         else:
             frame.storage.assign(self.state_ref(frame.instance, var), value, source)
@@ -985,6 +1023,9 @@ class Interpreter:
                 location.storage.assign(location.ref, value, source)
             else:
                 location.store(value)
+        elif isinstance(var, StateVariable) and var.is_constant:
+            # The initializer of a constant (see constant_of)
+            frame.variables[var] = self.materialize(frame.storage, coerce(value, type_of(var)))
         elif isinstance(var, StateVariable):
             self.write_state(frame, var, value, source)
         elif isinstance(var, Variable):
@@ -1041,27 +1082,36 @@ def _lowered_entry(node: Node) -> Node:
     return entries[0] if entries else node
 
 
-def fold_constant(var: Variable) -> Value:
-    """Value of a constant without initializer IR (top-level constants), by constant folding."""
-    from slither.visitors.expression.constants_folding import (
-        CONSTANT_TYPES_OPERATIONS,
-        ConstantFolding,
-        NotConstant,
-    )
+def top_level_initializer(var: TopLevelVariable) -> tuple[Node, LocalVariable]:
+    """The IR of the initializer of a top-level constant, which Slither does not lower: a node
+    assigning a local standing for the constant, in a function of its own (as
+    slitherConstructorConstantVariables holds the initializers of a contract's constants)."""
+    from slither.core.declarations.function import FunctionType
+    from slither.core.declarations.function_top_level import FunctionTopLevel
+    from slither.core.expressions import AssignmentOperation, AssignmentOperationType, Identifier
 
-    t = type_of(var)
-    expression = var.expression
-    if not isinstance(t, ElementaryType) or not isinstance(expression, CONSTANT_TYPES_OPERATIONS):
-        raise Unsupported(f"constant {var.name} of type {t}")
-    try:
-        value = ConstantFolding(expression, t).result().converted_value
-    except NotConstant as error:
-        raise Unsupported(f"constant {var.name} is not a literal expression") from error
-    if isinstance(value, str) and value.startswith("0x") and bytes_n(t) is not None:
-        return coerce(int(value, 16), t)
-    if isinstance(value, str):
-        return coerce(BytesValue(value.encode(), t.name == "string"), t)
-    return coerce(value, t)
+    source = var.source_mapping
+    if var.expression is None or source is None:
+        raise Unsupported(f"constant {var.name} has no initializer")
+    compilation_unit = source.compilation_unit
+    function = FunctionTopLevel(compilation_unit, var.file_scope)
+    function.set_function_type(FunctionType.CONSTRUCTOR_CONSTANT_VARIABLES)
+    function.set_visibility("internal")
+    function.set_offset(source, compilation_unit)
+    node = function.new_node(NodeType.OTHER_ENTRYPOINT, source, function)
+    function.entry_point = node
+    var_type = var.type if isinstance(var.type, Type) else None
+    target = LocalVariable()
+    target.name = var.name or "constant"
+    target.set_type(var_type)
+    target.set_function(function)
+    assignment = AssignmentOperation(
+        Identifier(target), var.expression, AssignmentOperationType.ASSIGN, var_type
+    )
+    assignment.set_offset(source, compilation_unit)
+    node.add_expression(assignment)
+    node.slithir_generation()
+    return node, target
 
 
 def _is_entry_point(function: Function) -> bool:
