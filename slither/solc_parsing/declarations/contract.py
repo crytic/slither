@@ -72,7 +72,7 @@ def _is_constructor(function: n.FunctionDefinition, contract: n.ContractDefiniti
     )
 
 
-def _implicit_constructor(contract: n.ContractDefinition, src: str) -> n.FunctionDefinition:
+def _implicit_constructor(src: str) -> n.FunctionDefinition:
     def empty() -> n.ParameterList:
         return n.ParameterList(src=src, parameters=[])
 
@@ -109,7 +109,7 @@ def with_base_constructor_calls(
     if not calls and constructor is None:
         return functions
     if constructor is None:
-        constructor = _implicit_constructor(contract, calls[0].src)
+        constructor = _implicit_constructor(calls[0].src)
         functions = [*functions, constructor]
     updated = _add_base_constructor_calls(constructor, calls, contract.linearized_base_contracts)
     return [updated if f is constructor else f for f in functions]
