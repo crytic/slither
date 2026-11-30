@@ -49,6 +49,8 @@ class CallExpression(Expression):
         self.default_return_value: Expression | None = None
         # Vyper's raw_call returns at most max_outsize bytes of the returned data
         self.max_outsize: int | None = None
+        # Vyper's raw_create(..., revert_on_failure=False) returns empty(address) on failure
+        self.revert_on_failure = True
 
     @property
     def names(self) -> list[str] | None:

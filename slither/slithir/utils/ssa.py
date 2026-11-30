@@ -355,10 +355,11 @@ def _copy_send(ir: Send, instances: SSAInstances) -> Operation:
 
 def _copy_solidity_call(ir: SolidityCall, instances: SSAInstances) -> Operation:
     lvalue = get(ir.lvalue, instances)
-    new_ir = SolidityCall(ir.function, ir.nbr_arguments, lvalue, ir.type_call)
+    new_ir = SolidityCall(ir.function, ir.nbr_arguments, lvalue, ir.type_call, ir.names)
     new_ir.arguments = _get_traversal(ir.arguments, instances)
     new_ir.call_value = get(ir.call_value, instances)
     new_ir.call_salt = get(ir.call_salt, instances)
+    new_ir.revert_on_failure = ir.revert_on_failure
     return new_ir
 
 

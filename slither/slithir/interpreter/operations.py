@@ -215,6 +215,13 @@ def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> No
     if var in frame.function.parameters:
         # The parameters of a Yul function are declared by the nodes of its entry
         return
+    from slither.slithir.utils.ssa_builder import declaration_resets
+
+    if not declaration_resets(node):
+        # solc < 0.5: zeroed once, the first time (the variables of a function start at zero)
+        if not frame.ssa and var not in frame.variables:
+            frame.variables[var] = interp.initial_local(var)
+        return
     if frame.ssa:
         from slither.slithir.interpreter.ssa import reset_declared
 

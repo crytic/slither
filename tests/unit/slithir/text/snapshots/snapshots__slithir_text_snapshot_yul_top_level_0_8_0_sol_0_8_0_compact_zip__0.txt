@@ -26,14 +26,14 @@ slithir.func internal @top_level_yul(%c: int256) -> (%result: uint256) attribute
 }
 
 slithir.func private @internal_yul(%a_top_level_yul_asm_0_internal_yul: uint256 memory) -> (%b_top_level_yul_asm_0_internal_yul: uint256 memory) attributes {kind = none, language = yul, scope = ["top_level_yul", "asm_0"], unlisted} {
-^bb0 assembly {unchecked, yul, dead}:
+^bb0 assembly {unchecked, yul}:
   slithir.br ^bb1
-^bb1 entry_point {unchecked, yul, dead}:
+^bb1 entry_point {unchecked, yul}:
   slithir.br ^bb2
-^bb2 variable {unchecked, yul, dead, decl = %a_top_level_yul_asm_0_internal_yul}:
+^bb2 variable {unchecked, yul, decl = %a_top_level_yul_asm_0_internal_yul}:
   slithir.br ^bb3
-^bb3 variable {unchecked, yul, dead, decl = %b_top_level_yul_asm_0_internal_yul}:
+^bb3 variable {unchecked, yul, decl = %b_top_level_yul_asm_0_internal_yul}:
   slithir.br ^bb4
-^bb4 expression {unchecked, yul, dead}:
+^bb4 expression {unchecked, yul}:
   slithir.exit
 }

@@ -98,6 +98,9 @@ def analyze_function(
 def _functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
     functions: set[Function] = set(compilation_unit.functions_and_modifiers)
     functions |= set(compilation_unit.functions_top_level)
+    # The compilation unit does not list the functions holding state variable initializers
+    for contract in compilation_unit.contracts:
+        functions |= {f for f in contract.functions_declared if f.is_constructor_variables}
     return sorted(functions, key=lambda f: (f.canonical_name, str(f.source_mapping)))
 
 

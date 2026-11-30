@@ -14,7 +14,7 @@ slithir.interface @I {
 
 slithir.contract @VendingMachine {bases = [@I]} {
   slithir.error @CErrorWithConst(uint256[10] memory)
-  slithir.state @CMAX : uint256 {visibility = internal, constant}
+  slithir.state @CMAX : uint256 {visibility = internal, constant, value = 10}
   slithir.func public @err0() {
   ^bb0 entry_point:
     slithir.br ^bb1

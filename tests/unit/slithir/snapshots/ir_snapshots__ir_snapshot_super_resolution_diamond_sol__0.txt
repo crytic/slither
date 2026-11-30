@@ -3,10 +3,13 @@ slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = 
 slithir.contract @DiamondA {
   slithir.state @valueA : uint256 {visibility = public}
   slithir.func public @setValue(%_value: uint256) attributes {virtual} {
+    slithir.local %"DiamondB.setValue(uint256)::_value": uint256 memory
+    slithir.local %"DiamondC.setValue(uint256)::_value": uint256 memory
+    slithir.local %"DiamondD::DiamondB.setValue(uint256)::_value": uint256 memory
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %_value#1 = slithir.phi(%_value#0, %_value#0, %_value#1, %_value#1) {nodes = []}
+    %_value#1 = slithir.phi(%"DiamondB.setValue(uint256)::_value"#1, %"DiamondC.setValue(uint256)::_value"#1, %"DiamondD::DiamondB.setValue(uint256)::_value"#0, %_value#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
@@ -29,10 +32,11 @@ slithir.contract @DiamondB {bases = [@DiamondA]} {
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows} {
+    slithir.local %"DiamondD::DiamondC.setValue(uint256)::_value": uint256 memory
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %_value#1 = slithir.phi(%_value#0, %_value#0) {nodes = []}
+    %_value#1 = slithir.phi(%"DiamondD::DiamondC.setValue(uint256)::_value"#0, %_value#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @DiamondA.setValue(uint256)(%_value)
@@ -62,10 +66,11 @@ slithir.contract @DiamondC {bases = [@DiamondA]} {
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows} {
+    slithir.local %"DiamondD.setValue(uint256)::_value": uint256 memory
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %_value#1 = slithir.phi(%_value#0, %_value#0) {nodes = []}
+    %_value#1 = slithir.phi(%"DiamondD.setValue(uint256)::_value"#0, %_value#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @DiamondA.setValue(uint256)(%_value)

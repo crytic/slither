@@ -57,7 +57,10 @@ FoldedValue = Union[Operand, "SolidityFunction"]
 
 
 def get_val(expression: Expression) -> FoldedValue:
-    # Only set_val writes this key
+    # Only set_val writes this key: an operand without value (a contract in type(C), a type
+    # alias...) is not a constant
+    if KEY not in expression.context:
+        raise NotConstant
     val = cast("FoldedValue", expression.context[KEY])
     # we delete the item to reduce memory use
     del expression.context[KEY]
@@ -324,10 +327,10 @@ class ConstantFolding(ExpressionVisitor):
             isinstance(expression.called, MemberAccess)
             and isinstance(expression.called.expression, Identifier)
             and isinstance(expression.called.expression.value, TypeAlias)
-            and expression.called.member_name == "wrap"
+            and expression.called.member_name in ("wrap", "unwrap")
             and len(expression.arguments) == 1
         ):
-            # Handle constants in .wrap of user defined type
+            # Handle constants in .wrap and .unwrap of user defined type
             set_val(expression, get_val(expression.arguments[0]))
             return
 

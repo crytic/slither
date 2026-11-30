@@ -344,6 +344,8 @@ class Interpreter:
         instance = self.world.code_at(address)
         if instance is None:
             return b""
+        if instance.code is not None:
+            return instance.code
         return self.contract_code(instance.contract)
 
     def contract_code(self, contract: Contract) -> bytes:

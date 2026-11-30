@@ -311,7 +311,11 @@ class YulFunction(YulScope):
     def block(self) -> "YulBlock":
         return self._root.block
 
-    def convert_body(self) -> None:
+    def convert_signature(self) -> YulNode:
+        """Declare the parameters and return variables; return the last node declaring one.
+
+        It precedes the registration of the function, which keys it by its signature.
+        """
         node = self.new_node(NodeType.ENTRYPOINT, self._ast["src"])
         link_underlying_nodes(self._entrypoint, node)
 
@@ -324,7 +328,9 @@ class YulFunction(YulScope):
         for ret in self._ast.get("returnVariables", []):
             node = convert_yul(self, node, ret, self.node_scope)
             self._function.add_return(self.get_declared_yul_local_variable(ret["name"]).underlying)
+        return node
 
+    def convert_body(self, node: YulNode) -> None:
         convert_yul(self, node, self._ast["body"], self.node_scope)
         # `leave` ends the function: the statements after it are not its successors
         for leave in self._leaves:
@@ -333,6 +339,13 @@ class YulFunction(YulScope):
     def parse_body(self) -> None:
         for node in self._nodes:
             node.analyze_expressions()
+        # Like a Solidity function's, the nodes reachable from the entry (FunctionSolc)
+        worklist = [self._entrypoint.underlying_node]
+        while worklist:
+            current = worklist.pop()
+            if not current.is_reachable:
+                current.set_is_reachable(True)
+                worklist.extend(current.sons)
         for f in self._yul_local_functions:
             if f != self:
                 f.parse_body()
@@ -478,6 +491,7 @@ def convert_yul_function_definition(
 
     func.function_language = FunctionLanguage.Yul
     yul_function = YulFunction(func, root, ast, node_scope)
+    signature_end = yul_function.convert_signature()
 
     if root.contract and isinstance(func, FunctionContract):
         root.contract.add_function(func)
@@ -485,7 +499,7 @@ def convert_yul_function_definition(
     root.compilation_unit.add_function(func)
     root.add_yul_local_function(yul_function)
 
-    yul_function.convert_body()
+    yul_function.convert_body(signature_end)
 
     return parent
 

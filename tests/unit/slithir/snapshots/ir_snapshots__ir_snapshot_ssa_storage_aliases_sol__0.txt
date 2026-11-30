@@ -11,14 +11,14 @@ slithir.library @Slots {
   ^bb2 expression {unchecked, yul}:
     %r = slithir.assign %slot {rtype = "None"}
   ssa:
-    %r#1{%STORAGE_r#0, %slot#0} = slithir.assign %slot#0 {rtype = "None"}
+    %r#1{%STORAGE_r#0} = slithir.assign %slot#0 {rtype = "None"}
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
   ^bb4 return:
     slithir.return %r
   ssa:
-    slithir.return %r#1{%STORAGE_r#0, %slot#0}
+    slithir.return %r#1{%STORAGE_r#0}
   }
 }
 
@@ -27,7 +27,7 @@ slithir.contract @StorageAliases {
   slithir.state @first : StorageAliases.S {visibility = internal}
   slithir.state @second : StorageAliases.S {visibility = internal}
   slithir.state @owner : address {visibility = internal}
-  slithir.state @OWNER_SLOT : bytes32 {visibility = internal, constant}
+  slithir.state @OWNER_SLOT : bytes32 {visibility = internal, constant, value = 2}
   slithir.func internal @pair() -> (StorageAliases.S storage, StorageAliases.S storage) attributes {view} {
   ^bb0 entry_point:
   ssa:
@@ -41,10 +41,11 @@ slithir.contract @StorageAliases {
   }
   slithir.func internal @pick(%c: bool) -> (StorageAliases.S storage) attributes {view} {
     slithir.var %ternary_0: StorageAliases.S storage
+    slithir.local %"StorageAliases.returned(bool)::c": bool memory
     slithir.ssa_signature(%c#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %c#1 = slithir.phi(%c#0) {nodes = []}
+    %c#1 = slithir.phi(%"StorageAliases.returned(bool)::c"#0) {nodes = []}
     @StorageAliases.first#2 = slithir.phi(@StorageAliases.first#0, @StorageAliases.first#5) {nodes = []}
     @StorageAliases.second#2 = slithir.phi(@StorageAliases.second#0, @StorageAliases.second#5, @StorageAliases.second#8) {nodes = []}
     slithir.br ^bb2

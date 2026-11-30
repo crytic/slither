@@ -547,11 +547,11 @@ slithir.contract @vyper_lowering {
     slithir.exit
   }
   slithir.func internal @set_counter(%y: uint256) attributes {language = vyper} {
-    slithir.local %x: uint256
+    slithir.local %"vyper_lowering.internal_callers(uint256)::x": uint256
     slithir.ssa_signature(%y#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %y#1 = slithir.phi(%x#0) {nodes = []}
+    %y#1 = slithir.phi(%"vyper_lowering.internal_callers(uint256)::x"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @vyper_lowering.counter = slithir.assign %y {rtype = none}
@@ -575,11 +575,12 @@ slithir.contract @vyper_lowering {
     slithir.exit
   }
   slithir.func internal @with_default(%y: uint256, %config: bool) attributes {language = vyper} {
-    slithir.local %x: uint256
+    slithir.local %"vyper_lowering.default_argument_given(uint256)::x": uint256
+    slithir.local %"vyper_lowering.default_argument_omitted(uint256)::x": uint256
     slithir.ssa_signature(%y#0, %config#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %y#1 = slithir.phi(%x#0, %x#0) {nodes = []}
+    %y#1 = slithir.phi(%"vyper_lowering.default_argument_given(uint256)::x"#0, %"vyper_lowering.default_argument_omitted(uint256)::x"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @vyper_lowering.counter = slithir.assign %y {rtype = none}

@@ -347,9 +347,9 @@ slithir.contract @YulShadowState {
     slithir.return 0:uint256
   }
   slithir.func private @f() attributes {kind = none, language = yul, scope = ["f", "asm_0"]} {
-  ^bb0 assembly {unchecked, yul, dead}:
+  ^bb0 assembly {unchecked, yul}:
     slithir.br ^bb1
-  ^bb1 entry_point {unchecked, yul, dead}:
+  ^bb1 entry_point {unchecked, yul}:
     slithir.exit
   }
 }

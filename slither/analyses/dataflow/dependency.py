@@ -31,15 +31,19 @@ from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.analyses.dataflow.markers import Formal
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import InternalCall, LibraryCall, Return
+from slither.core.solidity_types import FunctionType
+from slither.slithir.operations import InternalCall, InternalDynamicCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
 
 DEFAULT_CALL_STRING_DEPTH = 3
+
+CallIR = InternalCall | LibraryCall | InternalDynamicCall
 
 Binding = dict[Formal, Deps]
 
@@ -71,6 +75,7 @@ class DependencyDriver:
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
         self._copies: dict[Contract, dict[tuple[Contract, str], Function]] = {}
+        self._taken: dict[SlitherCompilationUnit, list[Function]] = {}
         self._released = False
         self._interned: dict[Deps, Deps] = {}
 
@@ -126,7 +131,46 @@ class DependencyDriver:
         callee = ir.function
         if not isinstance(callee, Function):
             return
-        callee = self._dispatched(caller.function, callee)
+        self._apply_callee(caller, ir, self._dispatched(caller.function, callee), work)
+
+    def apply_dynamic_call(
+        self, caller: FunctionDependency, ir: InternalDynamicCall, work: Work
+    ) -> bool:
+        """Instantiate at `ir` the summary of each internal function the pointer may hold:
+        those of its type whose value the compilation unit takes. False if there is none.
+
+        The result also depends on the pointer, which picks the function.
+        """
+        callees = [
+            self._dispatched(caller.function, f)
+            for f in self._pointer_targets(caller.function)
+            if _matches(f, ir.function_type)
+        ]
+        if not callees:
+            return False
+        lvalue = ir.lvalue
+        result = caller.operand(ir.function, work)
+        for callee in dict.fromkeys(callees):
+            self._apply_callee(caller, ir, callee, work)
+            if lvalue is not None:
+                result |= work.variables.get(lvalue, EMPTY)
+        if lvalue is not None:
+            work.variables[lvalue] = result
+            caller.record(ir, lvalue, work)
+        return True
+
+    def _pointer_targets(self, function: Function) -> list[Function]:
+        """The internal functions with a body the compilation unit uses as values"""
+        unit = function.compilation_unit
+        cached = self._taken.get(unit)
+        if cached is None:
+            cached = _address_taken(unit)
+            self._taken[unit] = cached
+        return cached
+
+    def _apply_callee(
+        self, caller: FunctionDependency, ir: CallIR, callee: Function, work: Work
+    ) -> None:
         summary = self.engine.summary(callee)
         args: list[object] = list(ir.arguments)
         instance = _Instance(caller, callee, args, work)
@@ -160,7 +204,7 @@ class DependencyDriver:
 
     def _bind_result(
         self,
-        ir: InternalCall | LibraryCall,
+        ir: CallIR,
         lvalue: Variable,
         summary: DepSummary,
         instance: "_Instance",
@@ -198,7 +242,7 @@ class DependencyDriver:
             for target in (arg, *_pointed_state_variables(arg)):
                 caller.store_through(target, deps, work)
 
-    def _record_call(self, ir: InternalCall | LibraryCall, instance: "_Instance") -> None:
+    def _record_call(self, ir: CallIR, instance: "_Instance") -> None:
         caller, callee, args = instance.caller, instance.callee, instance.args
         replay = caller.replay
         if replay is None:
@@ -365,3 +409,29 @@ def _all_deps(replay: Replay) -> Iterable[Deps]:
     yield from replay.table.values()
     yield from replay.returns
     yield from replay.exit_paths.values()
+
+
+def _address_taken(unit: SlitherCompilationUnit) -> list[Function]:
+    """The functions with a body read as a value (`g = f`, `h(f)`, `[f, g]`) in the unit"""
+    functions: list[Function] = [*unit.functions_and_modifiers, *unit.functions_top_level]
+    for contract in unit.contracts:
+        functions += [f for f in contract.functions_declared if f.is_constructor_variables]
+    taken: dict[Function, None] = {}
+    for function in functions:
+        for node in function.nodes:
+            for ir in node.irs:
+                for value in ir.read:
+                    if isinstance(value, Function) and value.is_implemented and value.nodes:
+                        taken[value] = None
+    return list(taken)
+
+
+def _matches(function: Function, pointer: FunctionType) -> bool:
+    """Whether an internal function has the parameter and return types of a pointer type"""
+    if pointer.is_external:
+        return False
+    params = [str(p.type) for p in function.parameters]
+    returns = [str(r.type) for r in function.returns]
+    return params == [str(p.type) for p in pointer.params] and returns == [
+        str(r.type) for r in pointer.return_values
+    ]

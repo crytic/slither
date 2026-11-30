@@ -79,12 +79,12 @@ slithir.contract @MemoryArray {
   }
   slithir.func public @accept_array_entry(%val: MemoryArray.A memory) -> (uint256) {
     slithir.var %zero: uint256
-    slithir.local %a: MemoryArray.A[] memory
-    slithir.local %alocal: MemoryArray.A memory
+    slithir.local %"MemoryArray.test_array()::a": MemoryArray.A[] memory
+    slithir.local %"MemoryArray.test_array()::alocal": MemoryArray.A memory
     slithir.ssa_signature(%val#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %val#1 = slithir.phi(%alocal#0, %ref.1: MemoryArray.A {points_to = %a#1}, %ref.2: MemoryArray.A {points_to = %a#1}, %val#0) {nodes = []}
+    %val#1 = slithir.phi(%"MemoryArray.test_array()::alocal"#0, %ref.1: MemoryArray.A {points_to = %"MemoryArray.test_array()::a"#1}, %ref.2: MemoryArray.A {points_to = %"MemoryArray.test_array()::a"#1}, %val#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 variable {decl = %zero}:
     %zero = slithir.assign 0:uint256
@@ -106,12 +106,12 @@ slithir.contract @MemoryArray {
     slithir.return %6
   }
   slithir.func public @b(%arg: uint256) -> (uint256) {
-    slithir.local %val: MemoryArray.A memory
-    slithir.local %zero: uint256
+    slithir.local %"MemoryArray.accept_array_entry(MemoryArray.A)::val": MemoryArray.A memory
+    slithir.local %"MemoryArray.accept_array_entry(MemoryArray.A)::zero": uint256
     slithir.ssa_signature(%arg#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %arg#1 = slithir.phi(%arg#0, %ref.3: uint256 {points_to = %val#1}, %zero#1) {nodes = []}
+    %arg#1 = slithir.phi(%"MemoryArray.accept_array_entry(MemoryArray.A)::zero"#1, %arg#0, %ref.3: uint256 {points_to = %"MemoryArray.accept_array_entry(MemoryArray.A)::val"#1}) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %7 = slithir.add %arg, 1:uint256 : uint256
@@ -182,12 +182,12 @@ slithir.contract @StorageArray {
     slithir.return %12
   }
   slithir.func public @b(%value: uint256) -> (uint256) {
-    slithir.local %val: StorageArray.A storage
-    slithir.local %five: uint256
+    slithir.local %"StorageArray.accept_array_entry(StorageArray.A)::five": uint256
+    slithir.local %"StorageArray.accept_array_entry(StorageArray.A)::val": StorageArray.A storage
     slithir.ssa_signature(%value#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %value#1 = slithir.phi(%five#1, %ref.6: uint256 {points_to = %val#1{%STORAGE_val#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3}}, %value#0) {nodes = []}
+    %value#1 = slithir.phi(%"StorageArray.accept_array_entry(StorageArray.A)::five"#1, %ref.6: uint256 {points_to = %"StorageArray.accept_array_entry(StorageArray.A)::val"#1{%"STORAGE_StorageArray.accept_array_entry(StorageArray.A)::val"#0, @StorageArray.a#1, @StorageArray.a#2, @StorageArray.astorage#3}}, %value#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %13 = slithir.add %value, 1:uint256 : uint256

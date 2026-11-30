@@ -46,11 +46,11 @@ slithir.contract @TestTupleReassign {
     slithir.return 1:int256, 2:int256, 3:int256
   }
   slithir.func internal @twoRet(%z: int256) -> (int256, int256) {
-    slithir.local %b: int256 {from_tuple = 1}
+    slithir.local %"TestTupleReassign.test()::b": int256 {from_tuple = 1}
     slithir.ssa_signature(%z#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %z#1 = slithir.phi(%b#1) {nodes = []}
+    %z#1 = slithir.phi(%"TestTupleReassign.test()::b"#1) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     slithir.return 3:int256, 4:int256
