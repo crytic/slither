@@ -423,7 +423,7 @@ class TaintOracle(Interpreter):
             if isinstance(storage, ShadowStorage):
                 storage.writing = writing
         if memory is not None:
-            self._memory_written(frame, ir, memory)
+            self._memory_written(memory)
         if isinstance(ir, SolidityCall):
             operands = flat(operands) | self._builtin_labels(frame, ir)
         self._after(frame, ir, operands)
@@ -580,7 +580,7 @@ class TaintOracle(Interpreter):
         labels = flat(self.labels(frame, ir.arguments[1]))
         return (-1 if address is None else address), labels
 
-    def _memory_written(self, frame: Frame, ir: Operation, write: tuple[int, Labels]) -> None:
+    def _memory_written(self, write: tuple[int, Labels]) -> None:
         """Raw writes may change any memory object: the labels of their elements are dropped,
         and an `mstore` records its word's."""
         self._memory.clear()

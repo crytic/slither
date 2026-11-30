@@ -121,7 +121,7 @@ class ReentrancyOracle(Interpreter):
         finally:
             self._plan = None
         if result.success and plan.reentered and plan.succeeded:
-            self._compare(plan, start, self._state(), serial)
+            self._compare(plan, self._state(), serial)
         return result
 
     def _new_plan(self, to: int) -> Plan | None:
@@ -193,7 +193,7 @@ class ReentrancyOracle(Interpreter):
     # endregion
     # region Checks
 
-    def _compare(self, plan: Plan, start: Snapshot, reentrant: State, serial: set[State]) -> None:
+    def _compare(self, plan: Plan, reentrant: State, serial: set[State]) -> None:
         if not plan.chain:
             return
         call = plan.chain[-1]

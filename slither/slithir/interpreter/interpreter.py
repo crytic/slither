@@ -689,7 +689,7 @@ class Interpreter:
         if frame.ssa:
             from slither.slithir.interpreter.ssa import continue_with_latest
 
-            continue_with_latest(self, frame)
+            continue_with_latest(frame)
 
     def results(self, frame: Frame) -> list[Value]:
         returns = frame.function.returns

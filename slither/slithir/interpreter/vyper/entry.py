@@ -165,7 +165,7 @@ def validate_argument(value: Value, t: Type) -> None:
             validate_argument(value.fields[name], member_type)
 
 
-def _check_getter_arguments(var: StateVariable, args: list[Value], types: list[Type]) -> None:
+def _check_getter_arguments(args: list[Value], types: list[Type]) -> None:
     """The getter of `var` checks its arguments like a function: keys first, then indices."""
     for value, t in zip(args, types, strict=True):
         validate_argument(value, t)
@@ -254,7 +254,7 @@ def getter(
     assert isinstance(var, StateVariable)
     types = entry_types(entry)
     args = abi_decode(message.data[4:], types)
-    _check_getter_arguments(var, args, types)
+    _check_getter_arguments(args, types)
     if var.is_constant or var.is_immutable:
         if var.is_constant:
             value = interp.constant_of(instance, message, var, True)

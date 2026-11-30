@@ -113,7 +113,7 @@ def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> N
         frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
 
 
-def continue_with_latest(interp: "Interpreter", frame: Frame) -> None:
+def continue_with_latest(frame: Frame) -> None:
     """A body run again from a placeholder by the legacy code generator starts from the latest
     values of the parameters and return variables, not from their entry versions: the CFG has
     no edge from the end of the body back to its start."""
