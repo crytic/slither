@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from slither.core.declarations import Function
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.output import Output
 
@@ -15,19 +18,25 @@ class CFG(AbstractPrinter):
             filename(string)
         """
 
+        functions: list[tuple[str, Function]] = [
+            (f"{contract.name}-{function.full_name}", function)
+            for contract in self.contracts
+            for function in contract.functions + list(contract.modifiers)
+        ]
+        functions += [
+            (function.full_name, function)
+            for unit in self.slither.compilation_units
+            for function in unit.functions_top_level
+        ]
+
         info = ""
         all_files = []
-        for contract in self.contracts:
-            for function in contract.functions + list(contract.modifiers):
-                if filename:
-                    new_filename = f"{filename}-{contract.name}-{function.full_name}.dot"
-                else:
-                    new_filename = f"{contract.name}-{function.full_name}.dot"
-                info += f"Export {new_filename}\n"
-                content = function.slithir_cfg_to_dot_str()
-                with open(new_filename, "w", encoding="utf8") as f:
-                    f.write(content)
-                all_files.append((new_filename, content))
+        for name, function in functions:
+            new_filename = f"{filename}-{name}.dot" if filename else f"{name}.dot"
+            info += f"Export {new_filename}\n"
+            content = function.slithir_cfg_to_dot_str()
+            Path(new_filename).write_text(content, encoding="utf8")
+            all_files.append((new_filename, content))
 
         self.info(info)
 
