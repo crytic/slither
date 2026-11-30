@@ -12,7 +12,7 @@ result never fits its type.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.interproc import CallContext
@@ -64,6 +64,7 @@ NEGATED = {
 }
 COMPARISONS = set(NEGATED)
 MAX_ASSUME_DEPTH = 16
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -265,7 +266,7 @@ class FunctionValues:
     ) -> AbstractValue:
         source = ir.variable
         if isinstance(source, Constant):
-            return _wrap(_constant(source), _type_bounds(ir.type))
+            return _wrap(_constant(source), type_bounds(ir.type))
         if _preserves_value(ir):
             return self.value(source, values)
         return TOP
@@ -311,7 +312,7 @@ class FunctionValues:
             known = values.get(var)
             if known is not None and not known.is_top:
                 return known
-            bounds = _type_bounds(var.type)
+            bounds = type_bounds(var.type)
             return TOP if bounds is None else AbstractValue.interval(*bounds)
         return TOP
 
@@ -325,9 +326,11 @@ class FunctionValues:
             return values
         for member in self.aliases.get(var, (var,)):
             refined = self.value(member, values).meet(constraint)
-            if refined is None:
+            if refined is None and member is var:
                 return None
-            values[member] = refined
+            # A copy defined in a loop keeps the value of the previous iteration where its
+            # definition does not dominate (a loop exit): there it is dead, not contradictory
+            values[member] = TOP if refined is None else refined
         return values
 
     def assume(
@@ -366,10 +369,7 @@ class FunctionValues:
         self, values: dict[Variable, AbstractValue], predicate: Compare, truth: bool
     ) -> dict[Variable, AbstractValue] | None:
         op = predicate.op if truth else NEGATED[predicate.op]
-        left, right = predicate.left, predicate.right
-        if op in (BinaryType.GREATER, BinaryType.GREATER_EQUAL):
-            op = BinaryType.LESS if op is BinaryType.GREATER else BinaryType.LESS_EQUAL
-            left, right = right, left
+        op, left, right = _as_less(op, predicate.left, predicate.right)
         left_value, right_value = self.value(left, values), self.value(right, values)
         left_bound, right_bound = _bounds(op, left_value, right_value)
         result = self.refine(values, left, left_bound)
@@ -391,10 +391,20 @@ class FunctionValues:
     # endregion
 
 
+def _as_less(op: BinaryType, left: T, right: T) -> tuple[BinaryType, T, T]:
+    """`a > b` as `b < a` and `a >= b` as `b <= a`; other comparisons unchanged."""
+    if op is BinaryType.GREATER:
+        return BinaryType.LESS, right, left
+    if op is BinaryType.GREATER_EQUAL:
+        return BinaryType.LESS_EQUAL, right, left
+    return op, left, right
+
+
 def _bounds(
     op: BinaryType, left: AbstractValue, right: AbstractValue
 ) -> tuple[AbstractValue, AbstractValue]:
-    """Constraints implied on each side by `left op right` holding."""
+    """Constraints implied on each side by `left op right` holding (`op` is ==, !=, < or
+    <=, see `_as_less`)."""
     if op is BinaryType.EQUAL:
         return right, left
     if op is BinaryType.NOT_EQUAL:
@@ -413,13 +423,17 @@ def _excluding(value: AbstractValue) -> AbstractValue:
 
 
 def _compare(op: BinaryType, left: AbstractValue, right: AbstractValue) -> AbstractValue:
-    holds = _bounds(op, left, right)
-    if left.meet(holds[0]) is None or right.meet(holds[1]) is None:
+    if _never_holds(op, left, right):
         return AbstractValue.constant(0)
-    negated = _bounds(NEGATED[op], left, right)
-    if left.meet(negated[0]) is None or right.meet(negated[1]) is None:
+    if _never_holds(NEGATED[op], left, right):
         return AbstractValue.constant(1)
     return BOOL
+
+
+def _never_holds(op: BinaryType, left: AbstractValue, right: AbstractValue) -> bool:
+    op, left, right = _as_less(op, left, right)
+    holds = _bounds(op, left, right)
+    return left.meet(holds[0]) is None or right.meet(holds[1]) is None
 
 
 ARITHMETIC = {
@@ -461,7 +475,7 @@ def _sub(a: int | None, b: int | None) -> int | None:
 def _fit(ir: Binary, value: AbstractValue) -> AbstractValue | None:
     """Keep a result within its type: checked arithmetic reverts (None if it always does),
     unchecked wraps."""
-    bounds = _type_bounds(ir.lvalue.type if ir.lvalue is not None else None)
+    bounds = type_bounds(ir.lvalue.type if ir.lvalue is not None else None)
     if bounds is None:
         return TOP
     low, high = bounds
@@ -472,7 +486,7 @@ def _fit(ir: Binary, value: AbstractValue) -> AbstractValue | None:
     return TOP
 
 
-def _type_bounds(type_: object) -> tuple[int, int] | None:
+def type_bounds(type_: object) -> tuple[int, int] | None:
     """Range of an integer or address type (None for every other type)."""
     if not isinstance(type_, ElementaryType):
         return None

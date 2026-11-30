@@ -384,6 +384,7 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
 
 def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationUnit") -> None:
     from slither.analyses.data_dependency.context_sensitive import compute_context_sensitive
+    from slither.analyses.dataflow.ssa import parameter_entry_versions
 
     compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
     contexts: list[Context_types] = list(compilation_unit.contracts)
@@ -393,6 +394,9 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
             if function.visibility in ["public", "external"]:
                 compilation_unit.context[KEY_INPUT].update(function.parameters)
                 compilation_unit.context[KEY_INPUT_SSA].update(function.parameters_ssa)
+                # The body reads the entry merge of a parameter, when there is one
+                entries = parameter_entry_versions(function)
+                compilation_unit.context[KEY_INPUT_SSA].update(v for v in entries if v)
     contexts += compilation_unit.functions_top_level
     for context in contexts:
         table = context.context[KEY_SSA]

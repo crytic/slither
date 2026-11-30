@@ -150,6 +150,10 @@ def _finish(
         values: set[Source] = set()
         for dep in deps:
             if isinstance(dep, StorageRead):
+                # A read of storage depends on the state variable read (through a pointer too)
+                root = dep.path.root
+                if isinstance(root, StateRoot):
+                    values.add(root.variable)
                 if resolved is not None:
                     values |= resolved.get(dep, set())
             elif not isinstance(dep, Formal):

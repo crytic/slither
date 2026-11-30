@@ -31,7 +31,9 @@ from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.analyses.dataflow.markers import Formal
+from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
@@ -62,6 +64,7 @@ class DependencyDriver:
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
+        self._copies: dict[Contract, dict[tuple[Contract, str], Function]] = {}
         self._released = False
 
     # region InterproceduralAnalysis
@@ -113,6 +116,7 @@ class DependencyDriver:
         callee = ir.function
         if not isinstance(callee, Function):
             return
+        callee = self._dispatched(caller.function, callee)
         summary = self.engine.summary(callee)
         args: list[object] = list(ir.arguments)
         instance = _Instance(caller, callee, args, work)
@@ -126,6 +130,23 @@ class DependencyDriver:
             self._apply_write(path, instance.subst(deps), instance)
         if caller.replay is not None:
             self._record_call(ir, instance)
+
+    def _dispatched(self, caller: Function, callee: Function) -> Function:
+        """The copy of `callee` the caller's contract runs: a call through `super` names the
+        base contract's own function, while the derived contract runs its inherited copy."""
+        contract = caller.contract if isinstance(caller, FunctionContract) else None
+        if contract is None or not isinstance(callee, FunctionContract):
+            return callee
+        if callee.contract is contract:
+            return callee
+        copies = self._copies.get(contract)
+        if copies is None:
+            members = contract.functions + list(contract.modifiers)
+            copies: dict[tuple[Contract, str], Function] = {
+                (f.contract_declarer, f.full_name): f for f in members
+            }
+            self._copies[contract] = copies
+        return copies.get((callee.contract_declarer, callee.full_name), callee)
 
     def _bind_result(
         self,

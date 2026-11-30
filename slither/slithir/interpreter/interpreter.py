@@ -517,13 +517,18 @@ class Interpreter:
         The run stops before `until`; it returns the last node it ran.
         """
         from slither.slithir.interpreter.operations import step_node
-        from slither.slithir.interpreter.ssa import bind_block_arguments
 
         while node is not None and node is not until and not frame.stopped:
             if frame.ssa and pred is not None:
-                bind_block_arguments(self, frame, pred, node)
+                self.bind_block_arguments(frame, pred, node)
             pred, node = node, step_node(self, frame, node)
         return pred
+
+    def bind_block_arguments(self, frame: Frame, pred: Node, node: Node) -> None:
+        """SSA mode: pass the jump arguments of the edge `pred -> node` (see interpreter.ssa)."""
+        from slither.slithir.interpreter.ssa import bind_block_arguments
+
+        bind_block_arguments(self, frame, pred, node)
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         from slither.slithir.interpreter.operations import execute_operation
