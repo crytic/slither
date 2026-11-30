@@ -16,20 +16,6 @@ from slither.slithir.text import (
 VYPER_DATA = Path(__file__).parents[3] / "e2e" / "vyper_parsing" / "test_data"
 VYPER_FILES = sorted(VYPER_DATA.glob("*.vy")) + [VYPER_DATA / "modules" / "main.vy"]
 
-# Vyper constructs the text format does not represent yet
-UNSUPPORTED = {
-    "main.vy": "modules: events and state variables shared with included modules",
-}
-
-
-def _params() -> list[object]:
-    return [
-        pytest.param(p, marks=pytest.mark.xfail(strict=True, reason=UNSUPPORTED[p.name]))
-        if p.name in UNSUPPORTED
-        else p
-        for p in VYPER_FILES
-    ]
-
 
 def _assert_round_trip(slither: Slither, name: str, ssa: bool) -> None:
     for compilation_unit in slither.compilation_units:
@@ -41,7 +27,7 @@ def _assert_round_trip(slither: Slither, name: str, ssa: bool) -> None:
 
 @pytest.mark.skipif(shutil.which("vyper") is None, reason="vyper is not installed")
 @pytest.mark.parametrize("ssa", [False, True], ids=["irs", "ssa"])
-@pytest.mark.parametrize("path", _params(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", VYPER_FILES, ids=lambda p: p.name)
 def test_vyper_round_trip(path: Path, ssa: bool) -> None:
     _assert_round_trip(Slither(path.as_posix()), path.name, ssa)
 
