@@ -61,28 +61,6 @@ if TYPE_CHECKING:
 ###################################################################################
 
 
-# The operations of a node grouped by their exact class, each group in IR order
-type _KindIndex = dict[type[Operation], list[Operation]]
-
-
-def _index_by_kind(irs: list[Operation]) -> _KindIndex:
-    index: _KindIndex = {}
-    for ir in irs:
-        index.setdefault(type(ir), []).append(ir)
-    return index
-
-
-def _select_kind[T: Operation](
-    index: _KindIndex, irs: list[Operation], kind: builtins.type[T]
-) -> list[T]:
-    groups = [group for cls, group in index.items() if issubclass(cls, kind)]
-    if not groups:
-        return []
-    # One group keeps IR order; several classes interleave, so filter the IR itself
-    operations = groups[0] if len(groups) == 1 else irs
-    return [ir for ir in operations if isinstance(ir, kind)]
-
-
 def _append_missing(variables: list[Any], variable: Variable) -> None:
     if variable not in variables:
         variables.append(variable)
@@ -208,9 +186,7 @@ class Node(SourceMapping):
         "_internal_calls",
         "_internal_calls_as_expressions",
         "_irs",
-        "_irs_index",
         "_irs_ssa",
-        "_irs_ssa_index",
         "_is_reachable",
         "_library_calls",
         "_local_vars_read",
@@ -288,10 +264,8 @@ class Node(SourceMapping):
         self._external_calls_as_expressions: list[CallExpression] = []
         self._internal_calls_as_expressions: list[CallExpression] = []
         self._irs: list[Operation] = []
-        self._irs_index: _KindIndex | None = None
         self._all_slithir_operations: list[Operation] | None = None
         self._irs_ssa: list[Operation] = []
-        self._irs_ssa_index: _KindIndex | None = None
 
         self._state_vars_written: list[StateVariable] = []
         self._state_vars_read: list[StateVariable] = []
@@ -885,7 +859,6 @@ class Node(SourceMapping):
     def irs(self, irs: list[Operation]) -> None:
         """Set the IR directly, for IR that is not lowered from an expression (e.g. SlithIR text)"""
         self._irs = irs
-        self._irs_index = None
         self._all_slithir_operations = None
 
     @property
@@ -900,31 +873,24 @@ class Node(SourceMapping):
     @irs_ssa.setter
     def irs_ssa(self, irs: list[Operation]) -> None:
         self._irs_ssa = irs
-        self._irs_ssa_index = None
 
     def add_ssa_ir(self, ir: Operation) -> None:
         """Append an operation to the SSA IR of the node (used by the SSA builder)"""
         ir.set_node(self)
         self._irs_ssa.append(ir)
-        self._irs_ssa_index = None
 
     def irs_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
         """The operations of `irs` that are instances of `kind` (subclasses included), in order"""
-        if self._irs_index is None:
-            self._irs_index = _index_by_kind(self._irs)
-        return _select_kind(self._irs_index, self._irs, kind)
+        return [ir for ir in self._irs if isinstance(ir, kind)]
 
     def irs_ssa_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
         """The operations of `irs_ssa` that are instances of `kind` (subclasses included), in order"""
-        if self._irs_ssa_index is None:
-            self._irs_ssa_index = _index_by_kind(self._irs_ssa)
-        return _select_kind(self._irs_ssa_index, self._irs_ssa, kind)
+        return [ir for ir in self._irs_ssa if isinstance(ir, kind)]
 
     def slithir_generation(self) -> None:
         if self.expression:
             expression = self.expression
             self._irs = convert_expression(expression, self)
-            self._irs_index = None
 
         self._find_read_write_call()
 
@@ -934,7 +900,6 @@ class Node(SourceMapping):
         It reads the result of the try call, so the TRY node's IR must be generated first.
         """
         self._irs = try_clause_irs(self)
-        self._irs_index = None
         self._find_read_write_call()
 
     def all_slithir_operations(self) -> list[Operation]:

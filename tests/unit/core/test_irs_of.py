@@ -62,7 +62,7 @@ def test_irs_of_keeps_order_across_subclasses(slither_from_solidity_source) -> N
     assert calls == [HighLevelCall, LibraryCall, HighLevelCall]
 
 
-def test_index_reset_when_ir_replaced(slither_from_solidity_source) -> None:
+def test_views_follow_replaced_ir(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as sl:
         f = sl.get_contract_from_name("C")[0].get_function_from_signature("f(uint256,address)")
         node = next(n for n in f.nodes if n.irs_of(Binary) and n.irs_ssa_of(Binary))
