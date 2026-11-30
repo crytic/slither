@@ -702,3 +702,31 @@ def test_locked_ether_sees_value_of_vyper_creations(slither_from_vyper_source) -
     snekmate's create mocks show)."""
     with slither_from_vyper_source(CREATE_WITH_VALUE) as slither:
         assert _descriptions(slither, LockedEther) == []
+
+
+CHEATCODE_CALLS = """
+pragma solidity 0.8.30;
+interface Vm { function label(address a, string calldata n) external; }
+contract Base {
+    address internal constant VM_ADDRESS = address(uint160(uint256(keccak256("hevm cheat code"))));
+    Vm internal constant vm = Vm(VM_ADDRESS);
+}
+contract T is Base {
+    uint256 x;
+    function f() public {
+        uint256 y = x;
+        vm.label(address(this), "t");
+        x = y + 1;
+    }
+    function g() public { x = 0; }
+}
+"""
+
+
+def test_reentrancy_cheatcode_calls_do_not_reenter(slither_from_solidity_source) -> None:
+    """The Foundry/HEVM cheatcodes run in the test environment, not in a contract: a call to
+    them cannot call back."""
+    with slither_from_solidity_source(CHEATCODE_CALLS, "0.8.30") as slither:
+        slither.register_detector(ReentrancyReadBeforeWritten)
+        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
+    assert descriptions == []
