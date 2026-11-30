@@ -94,10 +94,6 @@ class VyperCompilationUnit:
     def underlying_contract_to_parser(self) -> dict[Contract, ContractVyper]:
         return self._underlying_contract_to_parser
 
-    @property
-    def modules(self) -> list[ContractVyper]:
-        return list(self._modules_by_source_id.values())
-
     def new_contract(self, contract: Contract, parser: ContractVyper) -> None:
         contract.id = self._next_contract_id
         self._next_contract_id += 1

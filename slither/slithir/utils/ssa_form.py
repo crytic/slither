@@ -18,8 +18,6 @@ from slither.slithir.operations.ssa_result import (
     SSAResult,
     SSAVersion,
 )
-from slither.slithir.variables.local_variable import LocalIRVariable
-from slither.slithir.variables.state_variable import StateIRVariable
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
@@ -87,11 +85,3 @@ def ssa_sequence(node: "Node") -> Iterator[SSAStep]:
         yield from (r for r in results if r.kind is ResultKind.WEAK)
         yield ir
         yield from (r for r in results if r.kind is not ResultKind.WEAK)
-
-
-def ssa_definitions(node: "Node") -> Iterator[SSAVersion]:
-    """The local and state versions node defines, in order."""
-    for step in ssa_sequence(node):
-        lvalue = getattr(step, "lvalue", None)
-        if isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
-            yield lvalue
