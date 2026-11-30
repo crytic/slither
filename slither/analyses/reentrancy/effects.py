@@ -637,6 +637,11 @@ class NodeTransfer:
             dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
 
+    def _load_balance(self) -> Stored:
+        access = Access(BALANCE, (self.node,), AccessKind.READ, self.feeds_call)
+        self.state.add_accesses(frozenset({access}), frozenset())
+        return Stored(BALANCE, frozenset(self.state.active))
+
     def _trusted_view(self, ir: Operation) -> bool:
         """A view function (constant before solc 0.5, compiled as a CALL) of an address no
         attacker sets: it does not call back (SAILFISH's owner-set targets)."""
@@ -689,7 +694,7 @@ class NodeTransfer:
             return constant_value(variable)
         if isinstance(variable, SolidityVariable):
             if variable.name == "self.balance":
-                return Stored(BALANCE, frozenset(self.state.active))
+                return self._load_balance()
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             return literal_value(variable) if variable.is_constant else TOP
@@ -892,7 +897,7 @@ class NodeTransfer:
         elif name.startswith("keccak256("):
             self.define(ir.lvalue, Hashed(ir))
         elif name == "balance(address)" and self.value(arguments[0]) == THIS:
-            self.define(ir.lvalue, Stored(BALANCE, frozenset(self.state.active)))
+            self.define(ir.lvalue, self._load_balance())
         else:
             self.define(ir.lvalue, TOP)
 

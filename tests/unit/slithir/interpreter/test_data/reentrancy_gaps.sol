@@ -65,3 +65,22 @@ contract BalanceDerivedWrite {
         last = last * 3 + b;
     }
 }
+
+// pay sends ether, which leaves before the reentry point, then writes trace; a reentrant
+// sweep pays from the lowered balance and writes trace first: neither serial order.
+contract PendingBalance {
+    uint256 public trace;
+
+    function deposit() public payable {}
+
+    function pay(uint256 amt) public {
+        (bool ok, ) = msg.sender.call{value: amt % (address(this).balance + 1)}("");
+        require(ok);
+        trace = trace * 5 + 1;
+    }
+
+    function sweep() public {
+        (bool ok, ) = msg.sender.call{value: address(this).balance / 2}("");
+        trace += ok ? 1 : 2;
+    }
+}

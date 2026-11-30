@@ -68,6 +68,13 @@ def test_balance_derived_write(solc_binary_path) -> None:
     assert not _violations(_gap_reports("BalanceDerivedWrite"))
 
 
+def test_write_after_sending_from_the_balance(solc_binary_path) -> None:
+    """A reentry paying from the balance that the call lowered, and writing what the
+    function writes after the call."""
+    solc_binary_path("0.8.28")
+    assert not _violations(_gap_reports("PendingBalance"))
+
+
 def test_oracle_reports_missing_hazards(solc_binary_path, monkeypatch) -> None:
     """With no hazard reported, the inconsistencies of a classic reentrancy are violations."""
     solc_binary_path("0.8.28")

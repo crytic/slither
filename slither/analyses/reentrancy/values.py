@@ -227,7 +227,7 @@ def literal_value(variable: StateVariable) -> SymValue:
 def _equal(left: SymValue, right: SymValue, attacker: bool) -> SymValue:
     if isinstance(left, Stored) and isinstance(right, Stored) and left.path == right.path:
         return Unchanged(left.path, frozenset(right.epoch ^ left.epoch))
-    if attacker and _is_privileged_check(left, right):
+    if attacker and (_is_privileged_check(left, right) or _is_self_check(left, right)):
         return Const(False)
     flag = _compared_flag(left, right)
     if flag is not None:
@@ -252,6 +252,11 @@ def _equal_symbols(left: Sym, right: Sym) -> SymValue:
     if left.name == right.name:
         return Const(True)
     return TOP if keys_may_alias(left, right) else Const(False)
+
+
+def _is_self_check(left: SymValue, right: SymValue) -> bool:
+    """msg.sender == this: an attacker calling from its own contract is not this one."""
+    return {left, right} in ({CALLER, THIS}, {OTHER_CALLER, THIS})
 
 
 def _is_privileged_check(left: SymValue, right: SymValue) -> bool:

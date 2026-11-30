@@ -131,6 +131,11 @@ class Reentry:
             return True
         return any(info.flags.sends_eth for info in self.state.calls.values())
 
+    @cached_property
+    def pays_from_balance(self) -> bool:
+        """The entry point computes a call (an amount sent) from address(this).balance."""
+        return any(k.path == BALANCE and k.feeds_call for k in self.state.reads.access_keys)
+
     def commutes_at(self, path: AccessPath) -> bool:
         return all(a.kind in _COMMUTING_REENTRANT for a in self.accesses(path))
 
@@ -198,14 +203,34 @@ class ReentrySet:
     def write(self, path: AccessPath) -> bool:
         return bool(self.writers(path))
 
-    def source_writers(self, path: AccessPath, source: AccessPath) -> frozenset[FunctionContract]:
-        """State-changing reentries writing source and accessing path: a value computed from
-        source before the call and written to path after it mixes the states before and
-        after them. A reentry not accessing path runs as if after the analyzed function."""
-        return frozenset(r.function for r in self.relevant(path) if r.writes(source))
+    def source_writers(
+        self, path: AccessPath, source: AccessPath, observed: frozenset[AccessPath]
+    ) -> frozenset[FunctionContract]:
+        """State-changing reentries writing source, and accessing path or writing a slot A
+        reads after the call (observed): a value computed from source before the call and
+        written to path after it mixes the states before and after them. A reentry doing
+        neither runs as if after the analyzed function."""
+        return frozenset(
+            r.function
+            for r in self.reentries
+            if r.changes_state
+            and r.writes(source)
+            and (r.accesses(path) or any(r.writes(p) for p in observed))
+        )
 
-    def stale_source(self, path: AccessPath, sources: frozenset[AccessPath]) -> bool:
-        return any(self.source_writers(path, source) for source in sources)
+    def stale_source(
+        self, path: AccessPath, sources: frozenset[AccessPath], observed: frozenset[AccessPath]
+    ) -> bool:
+        return any(self.source_writers(path, source, observed) for source in sources)
+
+    def balance_readers(self, path: AccessPath) -> frozenset[FunctionContract]:
+        """State-changing reentries writing path that pay an amount computed from the
+        ether balance."""
+        return frozenset(
+            r.function
+            for r in self.reentries
+            if r.changes_state and r.pays_from_balance and r.writes(path)
+        )
 
 
 _A = TypeVar("_A", Access, AccessKey)
@@ -582,6 +607,7 @@ class ContractReentrancy:
         reads_before = self._keys_index(hazards.info.reads_before.access_keys)
         depends = hazards.info.depends
         updates = _recurring_updates(hazards.info, after)
+        observed = frozenset(r.path for r in after.reads)
         benign: list[Access] = []
         for path, writes in writes_after.groups.items():
             if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
@@ -593,10 +619,15 @@ class ContractReentrancy:
                 plain = [w.plain for w in group]
                 rechecked = _revalidated(provenance.rechecked, depends)
                 kind = self._write_hazard(
-                    path, provenance, (rechecked, updates), (writes_after, reads_before), reentries
+                    path,
+                    provenance,
+                    (rechecked, updates, observed),
+                    (writes_after, reads_before),
+                    reentries,
+                    hazards.info.flags.sends_eth,
                 )
                 if kind is _WriteHazard.STALE:
-                    targets = frozenset(self._stale_targets(path, provenance, reentries))
+                    targets = frozenset(self._stale_targets(path, provenance, reentries, observed))
                     for write in plain:
                         hazards.stale_writes[write] = targets
                 elif kind is _WriteHazard.BENIGN:
@@ -620,15 +651,22 @@ class ContractReentrancy:
         self,
         path: AccessPath,
         provenance: Provenance,
-        discounted: tuple[frozenset[AccessPath], frozenset[AccessPath]],
+        slots: tuple[frozenset[AccessPath], frozenset[AccessPath], frozenset[AccessPath]],
         indexes: tuple["_PathIndex[Access]", "_PathIndex[AccessKey]"],
         reentries: ReentrySet,
+        sends_eth: bool,
     ) -> "_WriteHazard":
-        """discounted: the slots rechecked after the call, and those updated in a loop."""
+        """slots: those rechecked after the call, those updated in a loop, and those read
+        after the call; sends_eth: the call sends ether."""
+        rechecked, updates, observed = slots
         writes_after, reads_before = indexes
-        if reentries.stale_source(path, provenance.stale):
+        if reentries.stale_source(path, provenance.stale, observed):
             return _WriteHazard.STALE
-        pre = reads_before.kinds(path, *discounted)
+        if sends_eth and reentries.balance_readers(path):
+            # The ether sent left before the reentry point: a reentry reading the balance
+            # runs after that part of A, and its write of path before A's
+            return _WriteHazard.STALE
+        pre = reads_before.kinds(path, rechecked, updates)
         if not pre:
             # Another contract's write the analyzed code never read is that contract's own
             if isinstance(path.root, RemoteRoot):
@@ -660,14 +698,18 @@ class ContractReentrancy:
             hazards.stale_writes[write.plain] = functions
 
     def _stale_targets(
-        self, path: AccessPath, provenance: Provenance, reentries: ReentrySet
+        self,
+        path: AccessPath,
+        provenance: Provenance,
+        reentries: ReentrySet,
+        observed: frozenset[AccessPath],
     ) -> set[Target]:
         """The reentries accessing the written path, and those writing a slot the written
         value was computed from."""
         targets = self._with_getter(path, reentries.targets(path))
         for source in provenance.stale:
-            targets |= reentries.source_writers(path, source)
-        return targets
+            targets |= reentries.source_writers(path, source, observed)
+        return targets | reentries.balance_readers(path)
 
     def _reads_after(
         self, hazards: CallSiteHazards, after: AfterInfo, reentries: ReentrySet
