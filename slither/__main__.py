@@ -204,11 +204,11 @@ def _process(
 _PluginClass = TypeVar("_PluginClass", AbstractDetector, AbstractPrinter)
 
 
-def _checked_plugin_classes(
-    entry_point: metadata.EntryPoint, classes: Iterable[object], base: type[_PluginClass]
-) -> list[type[_PluginClass]]:
+def _checked_plugin_classes[PluginClass: (AbstractDetector, AbstractPrinter)](
+    entry_point: metadata.EntryPoint, classes: Iterable[object], base: type[PluginClass]
+) -> list[type[PluginClass]]:
     """Check that a plugin returned subclasses of base (a list, a tuple, ...)"""
-    checked: list[type[_PluginClass]] = []
+    checked: list[type[PluginClass]] = []
     for cls in classes:
         if not (isinstance(cls, type) and issubclass(cls, base)):
             raise ValueError(

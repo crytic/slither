@@ -8,6 +8,8 @@ from slither.slithir.utils.utils import is_valid_lvalue
 
 
 class NewContract(Call, OperationWithLValue):
+    __slots__ = ("_call_salt", "_call_value", "_contract_name")
+
     def __init__(
         self,
         contract_name: UserDefinedType,

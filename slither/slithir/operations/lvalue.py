@@ -8,6 +8,9 @@ class OperationWithLValue(Operation):
     Operation with a lvalue
     """
 
+    # _lvalue is a slot of Operation (see there)
+    __slots__ = ()
+
     def __init__(self) -> None:
         super().__init__()
 

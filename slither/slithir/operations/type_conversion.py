@@ -11,6 +11,8 @@ from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
 class TypeConversion(OperationWithLValue):
+    __slots__ = ("_type", "_variable")
+
     def __init__(
         self,
         result: TemporaryVariableSSA | TemporaryVariable,

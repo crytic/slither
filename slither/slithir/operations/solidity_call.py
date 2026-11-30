@@ -8,6 +8,15 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 
 
 class SolidityCall(Call, OperationWithLValue):
+    __slots__ = (
+        "_function",
+        "_nbr_arguments",
+        "_type_call",
+        "call_salt",
+        "call_value",
+        "revert_on_failure",
+    )
+
     def __init__(
         self,
         function: SolidityFunction,

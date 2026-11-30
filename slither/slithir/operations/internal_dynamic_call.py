@@ -8,6 +8,8 @@ from slither.slithir.utils.utils import is_valid_lvalue
 
 
 class InternalDynamicCall(Call, OperationWithLValue):
+    __slots__ = ("_call_gas", "_call_value", "_function", "_function_type")
+
     def __init__(
         self,
         lvalue: LVALUE | None,

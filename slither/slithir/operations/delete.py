@@ -9,6 +9,8 @@ class Delete(OperationWithLValue):
     of its operand
     """
 
+    __slots__ = ("_variable",)
+
     def __init__(
         self,
         lvalue: LVALUE,

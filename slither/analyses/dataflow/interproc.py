@@ -28,7 +28,7 @@ caller asked for them first.
 
 from collections.abc import Hashable
 from dataclasses import dataclass, field
-from typing import Generic, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 from slither.core.declarations.function import Function
 from slither.slithir.operations.operation import Operation
@@ -84,7 +84,7 @@ class EngineStats:
 
 
 @dataclass
-class SummaryEngine(Generic[S]):
+class SummaryEngine[S]:
     analysis: InterproceduralAnalysis[S]
     k: int = 2
     max_contexts: int = 16

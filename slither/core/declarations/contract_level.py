@@ -13,6 +13,11 @@ class ContractLevel(SourceMapping):
 
     """
 
+    # No slots of its own: a StateVariable is also a Variable, and only one base of a class can
+    # add slots. The slotted subclasses declare _contract.
+    __slots__ = ()
+    _contract: "Contract | None"
+
     def __init__(self) -> None:
         super().__init__()
         # TODO remove all the setters for the child objects
@@ -21,7 +26,8 @@ class ContractLevel(SourceMapping):
         self._contract: Contract | None = None
 
     def set_contract(self, contract: "Contract") -> None:
-        self._contract = contract
+        # Every concrete subclass has the slot (StateVariable) or a __dict__
+        self._contract = contract  # ty: ignore[missing-slot]
 
     @property
     def contract(self) -> "Contract":

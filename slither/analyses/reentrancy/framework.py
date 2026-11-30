@@ -8,7 +8,7 @@ fixpoint is computed by dataflow.engine.solve (weak topological ordering).
 """
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from slither.analyses.dataflow.engine import Strategy
 from slither.analyses.dataflow.engine import solve as solve_dataflow
@@ -17,7 +17,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
 
 class Domain(ABC):
@@ -33,7 +33,7 @@ class Domain(ABC):
 D = TypeVar("D", bound=Domain)
 
 
-class ForwardAnalysis(ABC, Generic[D]):
+class ForwardAnalysis[D: Domain](ABC):
     @abstractmethod
     def bottom(self) -> D:
         """The unreachable state, neutral for join."""
@@ -47,7 +47,7 @@ class ForwardAnalysis(ABC, Generic[D]):
         return [(son, post) for son in node.sons]
 
 
-class _Lifted(Generic[D]):
+class _Lifted[D: Domain]:
     """An immutable view of a domain element: operations copy before joining."""
 
     def __init__(self, state: D) -> None:
@@ -67,7 +67,7 @@ class _Lifted(Generic[D]):
         return self.join(other)
 
 
-class _EngineAnalysis(Generic[D]):
+class _EngineAnalysis[D: Domain]:
     def __init__(self, analysis: ForwardAnalysis[D], entry_state: D) -> None:
         self.analysis = analysis
         self.entry_state = entry_state

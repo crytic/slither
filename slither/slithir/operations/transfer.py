@@ -4,6 +4,8 @@ from slither.core.declarations.solidity_variables import SolidityVariable
 
 
 class Transfer(Call):
+    __slots__ = ("_call_value", "_destination")
+
     def __init__(
         self, destination: Variable | SolidityVariable, value: Variable | SolidityVariable
     ) -> None:

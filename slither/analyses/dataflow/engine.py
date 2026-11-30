@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Generic, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 from slither.analyses.dataflow.graph import Direction, FlowGraph, function_graph
 from slither.analyses.dataflow.lattice import Lattice, join_optional, leq_optional
@@ -53,7 +53,7 @@ class SolverStats:
 
 
 @dataclass
-class Solution(Generic[D]):
+class Solution[D: Lattice]:
     graph: FlowGraph
     states_in: dict[Node, D | None] = field(default_factory=dict)
     states_out: dict[Node, D | None] = field(default_factory=dict)
@@ -67,7 +67,7 @@ class Solution(Generic[D]):
         return self.states_out.get(node)
 
 
-class _Solver(Generic[D]):
+class _Solver[D: Lattice]:
     def __init__(self, analysis: Analysis[D], graph: FlowGraph, widening_delay: int) -> None:
         self.analysis = analysis
         self.graph = graph
@@ -147,7 +147,7 @@ class _WorklistSolver(_Solver[D]):
         return self.solution
 
 
-def solve(
+def solve[D: Lattice](
     analysis: Analysis[D],
     function: Function,
     strategy: Strategy = Strategy.WTO,

@@ -17,6 +17,18 @@ class HighLevelCall(Call, OperationWithLValue):
     High level message call
     """
 
+    __slots__ = (
+        "_call_gas",
+        "_call_value",
+        "_destination",
+        "_function_instance",
+        "_function_name",
+        "_nbr_arguments",
+        "_type_call",
+        "call_default",
+        "skip_contract_check",
+    )
+
     def __init__(
         self,
         destination: Variable | SolidityVariable | Contract,

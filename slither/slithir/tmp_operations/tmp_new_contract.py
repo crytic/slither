@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 
 class TmpNewContract(OperationWithLValue):
+    __slots__ = ("_call_salt", "_call_value", "_contract_type")
+
     def __init__(self, contract_type: UserDefinedType, lvalue: TemporaryVariable) -> None:
         super().__init__()
         self._contract_type: UserDefinedType = contract_type

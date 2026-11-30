@@ -11,7 +11,6 @@ recursion limit.
 
 from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import TypeAlias, Union
 
 
 from slither.core.cfg.node import Node
@@ -25,10 +24,10 @@ class Component:
     body: list["WtoElement"] = field(default_factory=list)
 
 
-WtoElement: TypeAlias = Union[Node, "Component"]
+type WtoElement = Node | Component
 
 
-_Visit: TypeAlias = Generator["_Visit", int, int]
+type _Visit = Generator[_Visit, int, int]
 
 
 class _Builder:

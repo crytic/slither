@@ -1,5 +1,3 @@
-from typing import TypeAlias
-
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 
@@ -34,7 +32,7 @@ LVALUE = StateVariable | LocalVariable | TemporaryVariable | ReferenceVariable |
 # - internal functions passed as argument (f(g)),
 # - types (type(C), type(uint), abi.decode(data, (uint, S))),
 # - inline arrays (this.f([1, 2])) and tuples of types (abi.decode), as nested lists
-CallArgument: TypeAlias = (
+type CallArgument = (
     Variable
     | SolidityVariable
     | Function

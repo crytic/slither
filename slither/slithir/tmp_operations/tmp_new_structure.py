@@ -2,6 +2,8 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 
 
 class TmpNewStructure(OperationWithLValue):
+    __slots__ = ("_contract_name",)
+
     def __init__(self, contract_name, lvalue):
         super().__init__()
         self._contract_name = contract_name

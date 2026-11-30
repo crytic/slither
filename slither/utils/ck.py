@@ -139,32 +139,12 @@ class CKContractMetrics:
             if external or public:
                 rfc += 1
 
-            high_level_calls = [
-                ir for node in func.nodes for ir in node.irs_ssa if isinstance(ir, HighLevelCall)
+            # A call to the contract itself (`this.f()`) is one of its own methods, counted above
+            external_calls = [
+                f"{call.function_name}{called.name}"
+                for called, call in func.high_level_calls
+                if called is not self.contract
             ]
-
-            # convert irs to string with target function and contract name
-            external_calls = []
-            for high_level_call in high_level_calls:
-                if isinstance(high_level_call.destination, Contract):
-                    destination_contract = high_level_call.destination.name
-                elif isinstance(high_level_call.destination, str):
-                    destination_contract = high_level_call.destination
-                elif not hasattr(high_level_call.destination, "type"):
-                    continue
-                elif isinstance(high_level_call.destination.type, Contract):
-                    destination_contract = high_level_call.destination.type.name
-                elif isinstance(high_level_call.destination.type, str):
-                    destination_contract = high_level_call.destination.type
-                elif not hasattr(high_level_call.destination.type, "type"):
-                    continue
-                elif isinstance(high_level_call.destination.type.type, Contract):
-                    destination_contract = high_level_call.destination.type.type.name
-                elif isinstance(high_level_call.destination.type.type, str):
-                    destination_contract = high_level_call.destination.type.type
-                else:
-                    continue
-                external_calls.append(f"{high_level_call.function_name}{destination_contract}")
             rfc += len(set(external_calls))
 
             self.public += public

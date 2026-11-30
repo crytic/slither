@@ -8,6 +8,8 @@ from slither.slithir.variables.constant import Constant
 
 
 class InternalCall(Call, OperationWithLValue):
+    __slots__ = ("_contract_name", "_function", "_function_name", "_nbr_arguments", "_type_call")
+
     def __init__(
         self,
         function: Function | tuple[str | Constant, str],

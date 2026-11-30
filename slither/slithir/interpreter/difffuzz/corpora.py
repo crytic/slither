@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
-from typing import Generic, TypeVar, cast
+from typing import TypeVar, cast
 
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport
@@ -349,7 +349,7 @@ def run_corpus(name: str, cache: Path, options: RunOptions) -> Iterator[CaseResu
 
 
 @dataclass
-class _Running(Generic[T, R]):
+class _Running[T, R]:
     item: T
     process: "multiprocessing.process.BaseProcess"
     receiver: "Connection"
@@ -370,7 +370,7 @@ def _start(run: Callable[[T], R], item: T, timeout: float) -> _Running[T, R]:
     return _Running(item, process, receiver, time.monotonic() + timeout)
 
 
-def _finish(running: _Running[T, R]) -> tuple[T, R | None, int | None]:
+def _finish[T, R](running: _Running[T, R]) -> tuple[T, R | None, int | None]:
     try:
         if running.receiver.poll():
             return running.item, cast("R", running.receiver.recv()), None
@@ -385,7 +385,7 @@ def _finish(running: _Running[T, R]) -> tuple[T, R | None, int | None]:
     return running.item, None, running.process.exitcode
 
 
-def _wait_any(running: list[_Running[T, R]]) -> _Running[T, R]:
+def _wait_any[T, R](running: list[_Running[T, R]]) -> _Running[T, R]:
     """The first item to finish or to reach its deadline."""
     while True:
         now = time.monotonic()

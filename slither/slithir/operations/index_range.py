@@ -10,6 +10,8 @@ class IndexRange(OperationWithLValue):
     location: its Solidity type is the calldata slice of that type, e.g. "bytes calldata slice").
     """
 
+    __slots__ = ("_base", "_end", "_start")
+
     def __init__(
         self,
         lvalue: LVALUE,

@@ -7,6 +7,8 @@ from slither.slithir.utils.utils import is_valid_rvalue, CallArgument, CallArgum
 
 
 class InitArray(OperationWithLValue):
+    __slots__ = ("_init_values",)
+
     def __init__(self, init_values: list[CallArgument], lvalue: LVALUE) -> None:
         # init_values can be an array of n dimension
         # reduce was removed in py3
