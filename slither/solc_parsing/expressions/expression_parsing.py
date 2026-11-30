@@ -57,7 +57,14 @@ from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAlias
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.solc_parsing.resolution.binding import bind, bind_static, bind_super
+from slither.solc_parsing.resolution.binding import (
+    bind,
+    bind_static,
+    bind_super,
+    bind_with_site,
+    static_site,
+    super_site,
+)
 from slither.solc_parsing.solidity_types.type_parsing import (
     UnknownType,
     parse_type,
@@ -387,8 +394,9 @@ def _identifier_from_declaration(
     referenced_declaration: int | None,
     caller_context: CallerContextExpression,
 ) -> Identifier:
-    var = bind(referenced_declaration, name, caller_context)
+    var, site = bind_with_site(referenced_declaration, name, caller_context)
     identifier = Identifier(var)
+    identifier.dispatch = site
     identifier.set_offset(node.src, caller_context.compilation_unit)
     _add_reference(var, identifier)
     return identifier
@@ -405,6 +413,7 @@ def parse_modifier_invocation(
     called: Expression
     if static is not None:
         called = Identifier(static)
+        called.dispatch = static_site(name.referenced_declaration, caller_context)
         called.set_offset(name.src, caller_context.compilation_unit)
         _add_reference(static, called)
     elif isinstance(name, n.IdentifierPath):
@@ -689,6 +698,7 @@ def _parse_super_member(
     if var is None:
         raise VariableNotFound(f"super.{super_name} is not declared at {expression.src}")
     sup = SuperIdentifier(var)
+    sup.dispatch = super_site(super_name, caller_context)
     sup.set_offset(expression.src, caller_context.compilation_unit)
     _add_reference(var, sup)
     return sup

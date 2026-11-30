@@ -3,8 +3,9 @@ Node module
 """
 
 import builtins
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, Optional, Union, TYPE_CHECKING
 
 from slither.all_exceptions import SlitherException
@@ -47,6 +48,7 @@ from slither.slithir.variables import (
 )
 
 if TYPE_CHECKING:
+    from slither.core.declarations.dispatch import DispatchSite
     from slither.slithir.variables.variable import SlithIRVariable
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.scope import Scope
@@ -160,6 +162,9 @@ class ExpressionControlFlow:
         return self.exits(nodes) + self.offset
 
 
+_NO_DISPATCH_SITES: "Mapping[Function, DispatchSite | None]" = MappingProxyType({})
+
+
 class Node(SourceMapping):
     """
     Node class
@@ -171,6 +176,7 @@ class Node(SourceMapping):
         "_asm_source_code",
         "_can_reenter",
         "_can_send_eth",
+        "_dispatch_sites",
         "_dom_successors",
         "_dominance_frontier",
         "_expression",
@@ -243,6 +249,9 @@ class Node(SourceMapping):
         # this node passes to the parameters of each successor
         self._ssa_block_params: list[LocalIRVariable | StateIRVariable] = []
         self._ssa_jump_args: dict[Node, list[LocalIRVariable | StateIRVariable]] = {}
+        # The dispatch site of each function or modifier the IR of the node refers to
+        # (slither.core.declarations.dispatch); None for one referred to by different sites
+        self._dispatch_sites: dict[Function, DispatchSite | None] | None = None
         # Entry node: the values the callers bind to each block parameter
         self._ssa_entry_args: list[list[IncomingValue]] | None = None
 
@@ -999,6 +1008,20 @@ class Node(SourceMapping):
 
     def set_ssa_block_params(self, params: list[LocalIRVariable | StateIRVariable]) -> None:
         self._ssa_block_params = params
+
+    @property
+    def dispatch_sites(self) -> "Mapping[Function, DispatchSite | None]":
+        """The dispatch site of each function or modifier the IR of the node refers to, by the
+        function it reaches in this node's function (None: referred to by different sites)."""
+        if self._dispatch_sites is None:
+            return _NO_DISPATCH_SITES
+        return self._dispatch_sites
+
+    def add_dispatch_site(self, function: "Function", site: "DispatchSite") -> None:
+        if self._dispatch_sites is None:
+            self._dispatch_sites = {}
+        known = self._dispatch_sites.get(function, site)
+        self._dispatch_sites[function] = site if known == site else None
 
     def ssa_jump_args(self, successor: "Node") -> list[LocalIRVariable | StateIRVariable] | None:
         """Arguments passed to the block parameters of successor, in the same order.

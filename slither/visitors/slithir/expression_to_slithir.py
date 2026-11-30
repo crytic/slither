@@ -863,6 +863,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             internal_call = InternalCall(
                 called, len(args), val, expression.type_call, names=expression.names
             )
+            called_identifier = unparenthesized(expression_called)
+            if isinstance(called_identifier, Identifier):
+                internal_call.dispatch = called_identifier.dispatch
             internal_call.set_expression(expression)
             self._result.append(internal_call)
             set_val(expression, val)
@@ -993,6 +996,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._result.append(operation)
             set_val(expression, val)
         else:
+            if expression.dispatch is not None and isinstance(value, Function):
+                self._node.add_dispatch_site(value, expression.dispatch)
             set_val(expression, value)
 
     def _post_index_access(self, expression: IndexAccess) -> None:

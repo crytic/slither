@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from slither.core.declarations import Modifier
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -7,9 +9,19 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.variables.constant import Constant
 
+if TYPE_CHECKING:
+    from slither.core.declarations.dispatch import DispatchSite
+
 
 class InternalCall(Call, OperationWithLValue[Variable | None]):
-    __slots__ = ("_contract_name", "_function", "_function_name", "_nbr_arguments", "_type_call")
+    __slots__ = (
+        "_contract_name",
+        "_dispatch",
+        "_function",
+        "_function_name",
+        "_nbr_arguments",
+        "_type_call",
+    )
 
     def __init__(
         self,
@@ -41,6 +53,7 @@ class InternalCall(Call, OperationWithLValue[Variable | None]):
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
+        self._dispatch: DispatchSite | None = None
 
     @property
     def read(self) -> list[CallArgumentValue]:
@@ -59,6 +72,16 @@ class InternalCall(Call, OperationWithLValue[Variable | None]):
             self._contract_name = (
                 f.contract_declarer.name if isinstance(f, FunctionContract) else ""
             )
+
+    @property
+    def dispatch(self) -> "DispatchSite | None":
+        """The binding-invariant form of the target (slither.core.declarations.dispatch): None
+        for a target that is the same in every contract (a free or library function)."""
+        return self._dispatch
+
+    @dispatch.setter
+    def dispatch(self, site: "DispatchSite | None") -> None:
+        self._dispatch = site
 
     @property
     def function_name(self) -> str:

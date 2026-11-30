@@ -935,7 +935,9 @@ class FunctionSolc(CallerContextExpression):
         if not self._function.is_implemented:
             return
 
-        for value in ExportValues(m).result():
+        # What the invocation names: a modifier or a base contract. Its arguments can name
+        # other contracts (`m(Lib.f())`), which are not base constructor calls
+        for value in ExportValues(m.called).result():
             if isinstance(value, Modifier):
                 self._function.add_modifier(
                     self._modifier_statements(modifier, value, self._function.modifiers_statements)
