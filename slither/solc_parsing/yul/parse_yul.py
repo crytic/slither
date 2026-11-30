@@ -36,6 +36,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.exceptions import SlitherException
 from slither.solc_parsing.ast.nodes import ExternalReference
+from slither.solc_parsing.cfg.node import assignment_to_variable
 from slither.solc_parsing.yul.evm_functions import (
     yul_builtin,
     builtins,
@@ -81,7 +82,9 @@ class YulNode:
         variable_declaration = self._node.variable_declaration
         if self._node.type == NodeType.VARIABLE and variable_declaration:
             # Update the expression to be an assignement to the variable
-            expression = self._assignment_to_variable(variable_declaration, expression)
+            expression = assignment_to_variable(
+                variable_declaration, expression, self._node.compilation_unit
+            )
             self._node.add_expression(expression, bypass_verif_empty=True)
         analyze_node_expression(self._node, _is_external_yul_identifier)
 
@@ -97,18 +100,6 @@ class YulNode:
             expression = parse_yul(self._scope, self, self._unparsed_expression)
             if expression:
                 self._node.add_expression(expression)
-
-    def _assignment_to_variable(
-        self, variable: LocalVariable, value: Expression
-    ) -> AssignmentOperation:
-        variable_type = variable.type
-        assert variable_type is None or isinstance(variable_type, Type)
-        assignment = AssignmentOperation(
-            Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
-        )
-        if value.source_mapping is not None:
-            assignment.set_offset(value.source_mapping, self._node.compilation_unit)
-        return assignment
 
 
 def link_underlying_nodes(node1: YulNode, node2: YulNode) -> None:

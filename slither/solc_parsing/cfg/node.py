@@ -10,6 +10,7 @@ from slither.core.expressions.assignment_operation import (
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.solidity_types.type import Type
+from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.expressions.expression_parsing import (
     parse_expression,
@@ -17,6 +18,7 @@ from slither.solc_parsing.expressions.expression_parsing import (
 )
 
 if TYPE_CHECKING:
+    from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.function import FunctionSolc
     from slither.solc_parsing.declarations.modifier import ModifierSolc
 
@@ -48,7 +50,9 @@ class NodeSolc:
             return
         if self._node.type is NodeType.VARIABLE:
             # Update the expression to be an assignement to the variable
-            expression = self._assignment_to_variable(expression)
+            variable = self._node.variable_declaration
+            assert variable is not None
+            expression = assignment_to_variable(variable, expression, self._node.compilation_unit)
             self._node.add_expression(expression, bypass_verif_empty=True)
         analyze_node_expression(self._node)
 
@@ -60,15 +64,17 @@ class NodeSolc:
             return parse_modifier_invocation(self._unparsed_expression, caller_context)
         return parse_expression(self._unparsed_expression, caller_context)
 
-    def _assignment_to_variable(self, value: Expression) -> AssignmentOperation:
-        variable = self._node.variable_declaration
-        assert variable is not None
-        variable_type = variable.type
-        # Solidity variables are typed by parse_type
-        assert variable_type is None or isinstance(variable_type, Type)
-        assignment = AssignmentOperation(
-            Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
-        )
-        if value.source_mapping is not None:
-            assignment.set_offset(value.source_mapping, self._node.compilation_unit)
-        return assignment
+
+def assignment_to_variable(
+    variable: Variable, value: Expression, compilation_unit: "SlitherCompilationUnit"
+) -> AssignmentOperation:
+    """`variable = value`, for the node declaring variable with value as initial value"""
+    variable_type = variable.type
+    # Solidity variables are typed by parse_type
+    assert variable_type is None or isinstance(variable_type, Type)
+    assignment = AssignmentOperation(
+        Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
+    )
+    if value.source_mapping is not None:
+        assignment.set_offset(value.source_mapping, compilation_unit)
+    return assignment
