@@ -1794,6 +1794,11 @@ ALL_TESTS = [
         "0.8.0",
     ),
     Test(
+        all_detectors.Ecrecover,
+        "ecrecover_interprocedural.sol",
+        "0.8.0",
+    ),
+    Test(
         all_detectors.IncorrectReturn,
         "incorrect_return.sol",
         "0.8.10",

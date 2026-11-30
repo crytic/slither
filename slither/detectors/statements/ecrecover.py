@@ -14,10 +14,11 @@ signature as used.
 """
 
 from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_dependent_ssa
+from slither.analyses.dataflow.storage_values import value_with_storage
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import Nullness
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import Contract, Function, SolidityFunction
+from slither.core.declarations import Contract, Function, FunctionContract, SolidityFunction
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
@@ -124,8 +125,12 @@ def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable
         other = ir.variable_right if ir.variable_left is var else ir.variable_left
         other_value = driver.value_before(node, ir, other)
         if other_value is not None and other_value.singleton == 0:
+            # a comparison with zero (a literal or a constant) is the zero check
             return False
-        if _nonzero(driver.value_before(node, ir, var)) or _nonzero(other_value):
+        # a state variable proven non-zero in storage (set once in the constructor) is not
+        # a zero the signer can match; one that is always zero is the bug itself
+        stored = value_with_storage(driver, node, ir, other)
+        if _nonzero(driver.value_before(node, ir, var)) or _nonzero(stored):
             return False
         return not _checked_by_condition(driver, node, var)
     if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
@@ -159,15 +164,6 @@ def unchecked_uses(driver: ValueDriver, recovered: _Recovered, function: Functio
                 nodes.append(node)
                 break
     return nodes
-
-
-def _ecrecover_calls(function: Function) -> list[tuple[Node, SolidityCall]]:
-    return [
-        (node, ir)
-        for node in function.nodes
-        for ir in node.irs_ssa
-        if isinstance(ir, SolidityCall) and _is_ecrecover(ir)
-    ]
 
 
 def _changes_state(function: Function) -> bool:
@@ -229,19 +225,98 @@ def _dependent(var: object, source: object, contract: Contract) -> bool:
     return is_dependent_ssa(var, source, contract)
 
 
-def lacks_replay_protection(function: Function, contract: Contract) -> list[Node]:
-    if function.view or function.pure or not _changes_state(function):
-        return []
-    nodes = []
-    for node, ir in _ecrecover_calls(function):
-        digest = ir.arguments[0] if ir.arguments else None
-        signature: list[object] = list(ir.arguments)
-        if _depends_on_written_state(function, digest):
+class _Replay:
+    """Signature checks without replay protection.
+
+    A check is an ecrecover call, or a call to a verifier: an internal or library function
+    whose checks take the digest from its parameters. A check is protected if its digest
+    depends on state the function writes (a nonce) or if the function records the digest or
+    the signature. An unprotected check in a verifier is decided at each of its call sites,
+    with the arguments the caller passes.
+    """
+
+    def __init__(self) -> None:
+        self._verifiers: dict[Function, tuple[frozenset[int], frozenset[int]]] = {}
+
+    def unprotected(self, function: Function, contract: Contract) -> list[Node]:
+        if _passes_digest_on(function):
+            return []
+        if function.view or function.pure or not _changes_state(function):
+            return []
+        return [
+            node
+            for node, digests, signature in self._checks(function)
+            if not _protected(function, contract, digests, signature)
+        ]
+
+    def _checks(self, function: Function) -> list[tuple[Node, list[object], list[object]]]:
+        """(node, digest values, signature values) of each check in `function`."""
+        checks: list[tuple[Node, list[object], list[object]]] = []
+        for node in function.nodes:
+            for ir in node.irs_ssa:
+                if _is_ecrecover(ir) and isinstance(ir, SolidityCall) and ir.arguments:
+                    checks.append((node, [ir.arguments[0]], list(ir.arguments)))
+                elif isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
+                    ir.function, Function
+                ):
+                    digest_params, signature_params = self.verifier(ir.function)
+                    if not digest_params:
+                        continue
+                    args = list(ir.arguments)
+                    digests: list[object] = [
+                        args[i] for i in sorted(digest_params) if i < len(args)
+                    ]
+                    signature: list[object] = [
+                        args[i] for i in sorted(signature_params) if i < len(args)
+                    ]
+                    checks.append((node, digests, signature))
+        return checks
+
+    def verifier(self, function: Function) -> tuple[frozenset[int], frozenset[int]]:
+        """Indices of the parameters an unprotected check of `function` takes its digest
+        and its signature from; empty unless `function` is internal or in a library."""
+        known = self._verifiers.get(function)
+        if known is not None:
+            return known
+        self._verifiers[function] = (frozenset(), frozenset())
+        if not _passes_digest_on(function) or not function.is_implemented:
+            return self._verifiers[function]
+        digest_params: set[int] = set()
+        signature_params: set[int] = set()
+        contract = function.contract if isinstance(function, FunctionContract) else None
+        for _, digests, signature in self._checks(function):
+            if contract is not None and _protected(function, contract, digests, signature):
+                continue
+            digest_params |= _parameter_indices(function, digests)
+            signature_params |= _parameter_indices(function, digests + signature)
+        result = (frozenset(digest_params), frozenset(signature_params))
+        self._verifiers[function] = result
+        return result
+
+
+def _passes_digest_on(function: Function) -> bool:
+    if isinstance(function, FunctionContract) and function.contract_declarer.is_library:
+        return True
+    return function.visibility in ("internal", "private")
+
+
+def _protected(
+    function: Function, contract: Contract, digests: list[object], signature: list[object]
+) -> bool:
+    if any(_depends_on_written_state(function, digest) for digest in digests):
+        return True
+    return _records_signature(function, contract, signature)
+
+
+def _parameter_indices(function: Function, values: list[object]) -> set[int]:
+    """Indices of the parameters of `function` that any of `values` is computed from."""
+    bases: set[object] = set()
+    for value in values:
+        if not isinstance(value, Variable) or isinstance(value, Constant):
             continue
-        if _records_signature(function, contract, signature):
-            continue
-        nodes.append(node)
-    return nodes
+        for source in {value, *get_dependencies_ssa(value, function)}:
+            bases.add(getattr(source, "non_ssa_version", None) or source)
+    return {i for i, parameter in enumerate(function.parameters) if parameter in bases}
 
 
 class Ecrecover(AbstractDetector):
@@ -290,6 +365,7 @@ vault, because the digest contains no nonce."""
         results = []
         driver = value_analysis(self.compilation_unit)
         recovered = _Recovered()
+        replay = _Replay()
         for contract in self.compilation_unit.contracts:
             for function in contract.functions_and_modifiers_declared:
                 if not function.is_implemented:
@@ -300,7 +376,7 @@ vault, because the digest contains no nonce."""
                         " uses ecrecover's result without a zero check:\n",
                     ),
                     (
-                        lacks_replay_protection(function, contract),
+                        replay.unprotected(function, contract),
                         " verifies a signature without replay protection:\n",
                     ),
                 ):
