@@ -33,6 +33,13 @@ class Revert(Exception):
         self.reason = reason
 
 
+class StackOverflow(Revert):
+    """The calls running surely take more than the 1024 words of the EVM stack."""
+
+    def __init__(self) -> None:
+        super().__init__(b"", "stack overflow")
+
+
 class Panic(Exception):
     """A Solidity panic (Panic(uint256) since 0.8.0, `invalid` before)."""
 
@@ -61,3 +68,11 @@ class PanicCodes:
     OUT_OF_BOUNDS = 0x32
     ALLOCATION = 0x41
     ZERO_FUNCTION = 0x51
+
+
+class YulReturn(Exception):
+    """`return(p, n)` in inline assembly ended the message call successfully with `data`."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(f"return: 0x{data.hex()}")
+        self.data = data

@@ -98,6 +98,11 @@ def _set_local(frame: Frame, var: LocalIRVariable, value: Value) -> None:
         frame.variables[base] = value
 
 
+def write_raw(frame: Frame, var: LocalIRVariable, value: Value) -> None:
+    """Define the version `var` with `value` as it is (a word assembly assigned)."""
+    _set_local(frame, var, value)
+
+
 def record_state(interp: "Interpreter", frame: Frame, var: StateIRVariable) -> None:
     frame.versions[version_key(var)] = interp.read_state(frame, var.non_ssa_version)
 

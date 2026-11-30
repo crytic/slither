@@ -103,6 +103,9 @@ class EvmBackend:
             except RuntimeError as error:
                 output = b""
                 failure = str(error)
+        # Each call is a transaction, at whose end EIP-1153 clears the transient storage (pyrevm
+        # keeps it from one call to the next)
+        self.evm.reset_transient_storage()
         if self.trace:
             self._record(lines)
         if failure is None:

@@ -162,6 +162,8 @@ class FunctionDependency:
         self.driver = driver
         self.replay: Replay | None = None
         self._paths: dict[object, tuple[AccessPath, ...]] = {}
+        # Per reference: the variables it was reached through (`a.b.c` reads a and a.b)
+        self._bases: dict[object, Deps] = {}
 
     @property
     def direction(self) -> Direction:
@@ -278,7 +280,12 @@ class FunctionDependency:
             return
         paths = self.paths_of(lvalue)
         if paths:
-            extra: Deps = frozenset({base}) if isinstance(base, SOURCE_TYPES) else EMPTY
+            # The variables the access goes through, not what they hold elsewhere (fields and
+            # elements are kept apart)
+            extra: Deps = EMPTY
+            if isinstance(base, SOURCE_TYPES):
+                extra = frozenset({base}) | self._bases.get(base, EMPTY)
+            self._bases[lvalue] = extra
             deps = self.read_paths(paths, work) | extra
             if any(isinstance(p.root, (AnyRoot, SlotRoot)) for p in paths):
                 # Storage located by a computed slot: what is read depends on the slot

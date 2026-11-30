@@ -32,7 +32,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
 )
 from slither.slithir.interpreter.frame import Frame
-from slither.slithir.interpreter.conversions import coerce
+from slither.slithir.interpreter.conversions import coerce, convert
 from slither.slithir.interpreter.machine import Log, Message
 from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value, copy_memory
 from slither.slithir.operations import (
@@ -229,6 +229,16 @@ def _message_call(
     return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
 
 
+def _is_static(interp: "Interpreter", ir: HighLevelCall | InternalDynamicCall) -> bool:
+    """solc (>= 0.5.0) calls view and pure functions, getters included, with STATICCALL."""
+    if interp.vyper or interp.version < (0, 5, 0) or not isinstance(ir, HighLevelCall):
+        return False
+    target = ir.function
+    if isinstance(target, StateVariable):
+        return True
+    return isinstance(target, Function) and (target.view or target.pure)
+
+
 def _returned_data(
     interp: "Interpreter",
     frame: Frame,
@@ -239,7 +249,7 @@ def _returned_data(
     """The data the call returns; a failed call reverts (or is caught by try)."""
     value = _value_of(interp, frame, ir.call_value)
     message = Message(frame.instance.address, value, data, frame.message.origin)
-    success, output = interp.message_call(message, destination)
+    success, output = interp.message_call(message, destination, _is_static(interp, ir))
     if not success:
         if _is_try_call(frame, ir):
             raise CalleeReverted(output)
@@ -307,7 +317,7 @@ def _low_level_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             bytes(args[0].data),
             frame.message.origin,
         )
-        success, output = interp.message_call(message, destination)
+        success, output = interp.message_call(message, destination, kind == "staticcall")
     if interp.vyper:
         _vyper_raw_call_results(interp, frame, ir, success, output)
     elif isinstance(ir.lvalue, TupleVariable):
@@ -360,18 +370,20 @@ def _send(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _new_contract(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, NewContract)
-    from slither.slithir.interpreter.machine import create_address
-
-    if ir.call_salt is not None:
-        raise Unsupported("CREATE2 (salted contract creation)")
     contract = ir.contract_created
     params = _types(contract.constructor.parameters) if contract.constructor else []
     args = [interp.materialize(frame.storage, a) for a in _arguments(interp, frame, ir)]
-    args = abi_decode(abi_encode(args, params), params)
+    encoded = abi_encode(args, params)
+    args = abi_decode(encoded, params)
     creator = frame.instance.address
-    nonce = interp.world.nonces.get(creator, 1)
-    interp.world.nonces[creator] = nonce + 1
-    address = create_address(creator, nonce)
+    if ir.call_salt is None:
+        address = interp.new_address(creator, None, b"")
+    else:
+        # A bytes32, or a string literal (`new C{salt: "abc"}()`)
+        salt = convert(interp.read(frame, ir.call_salt), ElementaryType("bytes32"))
+        if not isinstance(salt, bytes):
+            raise Unsupported(f"salt {salt!r}")
+        address = interp.new_address(creator, salt, interp.init_code(contract) + encoded)
     value = _value_of(interp, frame, ir.call_value)
     success, output = interp.create(
         contract, args, Message(creator, value, b"", frame.message.origin), address

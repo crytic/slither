@@ -32,6 +32,7 @@ from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
 from slither.exceptions import SlitherException
 from slither.solc_parsing.ast.nodes import ExternalReference
 from slither.solc_parsing.yul.evm_functions import (
@@ -130,6 +131,8 @@ class YulScope(metaclass=abc.ABCMeta):
     __slots__ = [
         "_contract",
         "_id",
+        "_leaves",
+        "_loop_jumps",
         "_parent_func",
         "_yul_local_functions",
         "_yul_local_variables",
@@ -141,6 +144,30 @@ class YulScope(metaclass=abc.ABCMeta):
         self._yul_local_variables: list[YulLocalVariable] = []
         self._yul_local_functions: list[YulFunction] = []
         self._parent_func: Function = parent_func
+        # The break and continue nodes of each for loop being converted, innermost last
+        self._loop_jumps: list[list[YulNode]] = []
+        # The leave nodes of a Yul function
+        self._leaves: list[YulNode] = []
+
+    def enter_loop(self) -> None:
+        self._loop_jumps.append([])
+
+    def exit_loop(self) -> list["YulNode"]:
+        """The break and continue nodes of the loop whose body was converted."""
+        return self._loop_jumps.pop()
+
+    def add_loop_jump(self, node: "YulNode") -> None:
+        if not self._loop_jumps:
+            raise SlitherException(f"break or continue outside of a loop in {self.parent_func}")
+        self._loop_jumps[-1].append(node)
+
+    def add_leave(self, node: "YulNode") -> None:
+        self._leaves.append(node)
+
+    @property
+    @abc.abstractmethod
+    def nodes(self) -> list["YulNode"]:
+        """The nodes of the scope, in creation order"""
 
     @property
     def id(self) -> list[str]:
@@ -273,6 +300,10 @@ class YulFunction(YulScope):
         return self._function
 
     @property
+    def nodes(self) -> list[YulNode]:
+        return self._nodes
+
+    @property
     def root(self) -> YulScope:
         return self._root
 
@@ -295,6 +326,9 @@ class YulFunction(YulScope):
             self._function.add_return(self.get_declared_yul_local_variable(ret["name"]).underlying)
 
         convert_yul(self, node, self._ast["body"], self.node_scope)
+        # `leave` ends the function: the statements after it are not its successors
+        for leave in self._leaves:
+            _jump_to(leave, None)
 
     def parse_body(self) -> None:
         for node in self._nodes:
@@ -625,15 +659,36 @@ def convert_yul_for_loop(
     condition.add_unparsed_expression(condition_ast)
     link_underlying_nodes(pre, condition)
 
-    link_underlying_nodes(condition, end_loop)
-
+    # The body is the first son of the condition (son_true), the end of the loop the second
+    root.enter_loop()
     body = convert_yul(root, condition, body_ast, node_scope)
+    jumps = root.exit_loop()
 
+    nodes = root.nodes
+    post_start = len(nodes)
     post = convert_yul(root, body, post_ast, node_scope)
+    # continue goes to the post block (to the condition when it is empty)
+    post_entry = nodes[post_start] if len(nodes) > post_start else condition
 
     link_underlying_nodes(post, condition)
 
+    link_underlying_nodes(condition, end_loop)
+
+    for jump in jumps:
+        _jump_to(jump, end_loop if jump.underlying_node.type is NodeType.BREAK else post_entry)
+
     return end_loop
+
+
+def _jump_to(node: YulNode, target: YulNode | None) -> None:
+    """Make `target` the only successor of the jump `node` (none for `leave`): the statements
+    after a jump were linked to it as if it fell through."""
+    underlying = node.underlying_node
+    for son in underlying.sons:
+        son.remove_father(underlying)
+    underlying.set_sons([])
+    if target is not None:
+        link_underlying_nodes(node, target)
 
 
 def convert_yul_break(
@@ -641,6 +696,7 @@ def convert_yul_break(
 ) -> YulNode:
     break_ = root.new_node(NodeType.BREAK, ast["src"])
     link_underlying_nodes(parent, break_)
+    root.add_loop_jump(break_)
     return break_
 
 
@@ -649,6 +705,7 @@ def convert_yul_continue(
 ) -> YulNode:
     continue_ = root.new_node(NodeType.CONTINUE, ast["src"])
     link_underlying_nodes(parent, continue_)
+    root.add_loop_jump(continue_)
     return continue_
 
 
@@ -657,6 +714,7 @@ def convert_yul_leave(
 ) -> YulNode:
     leave = root.new_node(NodeType.RETURN, ast["src"])
     link_underlying_nodes(parent, leave)
+    root.add_leave(leave)
     return leave
 
 
@@ -817,9 +875,11 @@ def parse_yul_function_call(
 
 def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
     """
-    "x.length", "fp.address" and "fp.selector" are the members of the same names. "x.slot" and
-    "x.offset" are the variable itself: SlithIR has no raw access to storage locations, except
-    that a storage pointer is always at the start of its slot.
+    "x.length", "fp.address" and "fp.selector" are the members of the same names, and so is
+    "x.offset" of a state variable (its byte offset in its slot, which the storage layout of the
+    contract defines). Otherwise "x.slot" and "x.offset" are the variable itself: in Yul, a
+    storage variable denotes its slot and a calldata variable its offset in the calldata. A
+    storage pointer is always at the start of its slot.
     """
     if suffix in ("length", "address", "selector"):
         member_type = {"length": "uint256", "address": "address", "selector": "bytes4"}[suffix]
@@ -828,6 +888,8 @@ def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
         variable = identifier.value
         if isinstance(variable, LocalVariable) and variable.is_storage:
             return Literal("0", ElementaryType("uint256"))
+        if isinstance(variable, StateVariable):
+            return MemberAccess("offset", "uint256", identifier)
     return identifier
 
 

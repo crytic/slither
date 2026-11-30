@@ -6,6 +6,8 @@ from collections.abc import Callable, Sequence
 from typing import TypeVar
 from decimal import Decimal
 
+from eth_utils.crypto import keccak
+
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
@@ -18,26 +20,36 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
-from slither.slithir.interpreter.abi import abi_decode, abi_encode, selector_of
+from slither.slithir.interpreter.abi import (
+    abi_decode,
+    abi_encode,
+    calldata_offsets,
+    selector_of,
+)
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import (
     InterpreterError,
     SelfDestructed,
     Panic,
     Revert,
+    StackOverflow,
     StepLimitExceeded,
     Unsupported,
+    YulReturn,
     panic_data,
 )
 from slither.slithir.interpreter.frame import Frame, StorageLocation, to_memory_value
 from slither.slithir.interpreter.machine import (
     BlockEnv,
+    CallContext,
     ContractInstance,
     Message,
     TxResult,
     World,
+    create2_address,
     create_address,
 )
+from slither.slithir.interpreter.precompiles import is_precompile, run_precompile
 from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.vyper.entry import (
     VyperEntry,
@@ -85,6 +97,15 @@ _PYTHON_FRAMES_PER_CALL = 64
 _STACK_BYTES = 1 << 30
 VYPER_SEMANTICS = (0, 8, 0)
 
+
+# The EVM stack holds 1024 words per message call. Solidity code does not say how many words a
+# frame takes: an activation of a function already running takes at least its return address
+# and arguments (neither code generator inlines a recursive function), and a frame at most its
+# return address, its local variables and STACK_SLACK words of temporaries; the dispatcher takes
+# at most STACK_BASE words
+STACK_LIMIT = 1024
+STACK_BASE = 8
+STACK_SLACK = 4
 
 _T = TypeVar("_T")
 
@@ -163,6 +184,15 @@ class Interpreter:
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
         self._coder_v1: dict[Contract, bool] = {}
         self._vyper_entry_points: dict[Contract, dict[bytes, VyperEntry]] = {}
+        # The message calls running (their memory and return data)
+        self.contexts: list[CallContext] = []
+        self._init_codes: list[tuple[bytes, Contract]] | None = None
+
+    @property
+    def context(self) -> CallContext:
+        if not self.contexts:
+            raise InterpreterError("no message call is running")
+        return self.contexts[-1]
 
     # Transactions ------------------------------------------------------------------------
 
@@ -234,13 +264,30 @@ class Interpreter:
             return b""
         return panic_data(error.code) if self.version >= (0, 8, 0) else b""
 
-    def message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
+    def message_call(self, message: Message, to: int, static: bool = False) -> tuple[bool, bytes]:
+        """A call (a STATICCALL with `static`, which fails when it changes the state: the
+        interpreter checks the state after the call, so a change that the callee makes in a
+        call whose failure it catches fails the whole static call)."""
+        before = self.world.snapshot() if static else None
+        success, output = self._message_call(message, to)
+        if before is not None and success and self.world.changed_since(before):
+            self.world.restore(before)
+            success, output = False, b""
+        self.returned(output)
+        return success, output
+
+    def returned(self, output: bytes) -> None:
+        """A call or creation of the running message call returned `output`."""
+        if self.contexts:
+            self.contexts[-1].returndata = output
+
+    def _message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
         snapshot = self.world.snapshot()
         if not self.world.transfer(message.sender, to, message.value):
             return False, b""
         instance = self.world.code_at(to)
         if instance is None:
-            return True, b""
+            return True, run_precompile(to, message.data) if is_precompile(to) else b""
         try:
             return True, self.dispatch(instance, message)
         except SelfDestructed:
@@ -253,9 +300,16 @@ class Interpreter:
         self, instance: ContractInstance, message: Message, to: int
     ) -> tuple[bool, bytes]:
         """Run the code at `to` on the storage of `instance`, keeping the message."""
+        success, output = self._delegate_call(instance, message, to)
+        self.returned(output)
+        return success, output
+
+    def _delegate_call(
+        self, instance: ContractInstance, message: Message, to: int
+    ) -> tuple[bool, bytes]:
         code = self.world.code_at(to)
         if code is None:
-            return True, b""
+            return True, run_precompile(to, message.data) if is_precompile(to) else b""
         view = ContractInstance(code.contract, instance.address, instance.storage, code.immutables)
         snapshot = self.world.snapshot()
         try:
@@ -290,18 +344,89 @@ class Interpreter:
         instance = self.world.code_at(address)
         if instance is None:
             return b""
-        if any(v.is_immutable for v in instance.contract.state_variables):
-            raise Unsupported(f"code of {instance.contract.name}, which has immutables")
-        code = _runtime_bytecode(instance.contract)
+        return self.contract_code(instance.contract)
+
+    def contract_code(self, contract: Contract) -> bytes:
+        """The deployed code of `contract` (the code of its immutables is not modelled)."""
+        if any(v.is_immutable for v in contract.state_variables):
+            raise Unsupported(f"code of {contract.name}, which has immutables")
+        code = _runtime_bytecode(contract)
         if code is None:
-            raise Unsupported(f"no runtime bytecode for {instance.contract.name}")
+            raise Unsupported(f"no runtime bytecode for {contract.name}")
         return bytes.fromhex(code)
+
+    def code_hash(self, address: int) -> bytes:
+        """keccak of the code; keccak("") for existing accounts without code, 0 for empty ones."""
+        code = self.runtime_code(address)
+        exists = self.world.balances.get(address, 0) > 0 or self.world.nonces.get(address, 0) > 0
+        if not code and not exists:
+            return bytes(32)
+        return keccak(code)
+
+    def init_code(self, contract: Contract) -> bytes:
+        """The creation code of `contract`, as the compiler gave it."""
+        code = _init_bytecode(contract)
+        if code is None or "__" in code:
+            raise Unsupported(f"no creation code for {contract.name} (unlinked libraries?)")
+        return bytes.fromhex(code)
+
+    def contract_of_init_code(self, init_code: bytes) -> tuple[Contract, bytes]:
+        """The contract whose creation code starts `init_code`, and the constructor arguments
+        that follow it."""
+        if self._init_codes is None:
+            codes: list[tuple[bytes, Contract]] = []
+            for contract in self.compilation_unit.contracts:
+                code = _init_bytecode(contract)
+                if code is not None and code and "__" not in code:
+                    codes.append((bytes.fromhex(code), contract))
+            self._init_codes = sorted(codes, key=lambda item: -len(item[0]))
+        for code, contract in self._init_codes:
+            if init_code.startswith(code):
+                return contract, init_code[len(code) :]
+        raise Unsupported("creation from code that is not the creation code of a contract")
+
+    def create_from_code(
+        self, frame: Frame, value: int, init_code: bytes, salt: bytes | None
+    ) -> int:
+        """`create` or `create2` in assembly: the address created, 0 on failure."""
+        contract, args_data = self.contract_of_init_code(init_code)
+        creator = frame.instance.address
+        address = self.new_address(creator, salt, init_code)
+        own = contract.constructors_declared
+        types = [type_of(p) for p in own.parameters] if own is not None else []
+        try:
+            args = abi_decode(args_data, types, self.coder_v1(contract))
+        except Revert:
+            self.returned(b"")
+            return 0
+        message = Message(creator, value, b"", frame.message.origin)
+        success, _ = self.create(contract, args, message, address)
+        return address if success else 0
+
+    def new_address(self, creator: int, salt: bytes | None, init_code: bytes) -> int:
+        """The address of a contract `creator` creates (CREATE2 with a salt), which moves the
+        nonce of the creator."""
+        nonce = self.world.nonces.get(creator, 1)
+        self.world.nonces[creator] = nonce + 1
+        if salt is None:
+            return create_address(creator, nonce)
+        return create2_address(creator, salt, init_code)
 
     def create(
         self, contract: Contract, args: list[Value], message: Message, address: int
     ) -> tuple[bool, bytes]:
+        success, output = self._create(contract, args, message, address)
+        self.returned(output)
+        return success, output
+
+    def _create(
+        self, contract: Contract, args: list[Value], message: Message, address: int
+    ) -> tuple[bool, bytes]:
+        if self.world.code_at(address) is not None or self.world.nonces.get(address, 0):
+            # An address collision fails the creation
+            return False, b""
         snapshot = self.world.snapshot()
-        storage = VyperStorage() if self.vyper else Storage()
+        storage = VyperStorage() if self.vyper else Storage(whole_struct_slots=not self.legacy)
         instance = ContractInstance(contract, address, storage, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1
@@ -309,7 +434,11 @@ class Interpreter:
         try:
             if not self.world.transfer(message.sender, address, message.value):
                 raise Revert(b"", "insufficient balance")
-            self.construct(instance, args, message)
+            self.contexts.append(CallContext())
+            try:
+                self.construct(instance, args, message)
+            finally:
+                self.contexts.pop()
             if self.runtime_code_size(contract) > MAX_CODE_SIZE:
                 raise Revert(b"", "code size limit (EIP-170)")
             instance.deployed = True
@@ -345,6 +474,16 @@ class Interpreter:
         return cached
 
     def dispatch(self, instance: ContractInstance, message: Message) -> bytes:
+        """Run the code of `instance` on `message`, in a message call of its own."""
+        self.contexts.append(CallContext())
+        try:
+            return self._dispatch(instance, message)
+        except YulReturn as returned:
+            return returned.data
+        finally:
+            self.contexts.pop()
+
+    def _dispatch(self, instance: ContractInstance, message: Message) -> bytes:
         if self.vyper:
             return vyper_dispatch(self, instance, message)
         entry = self.entry_points(instance.contract).get(message.data[:4])
@@ -357,7 +496,8 @@ class Interpreter:
             return self.run_getter(instance, entry, message)
         types = [type_of(p) for p in entry.parameters]
         args = abi_decode(message.data[4:], types, self.coder_v1(instance.contract))
-        results = self.call(entry, args, instance, message)
+        calldata = calldata_offsets(entry.parameters, types, message.data)
+        results = self.call(entry, args, instance, message, calldata=calldata)
         results = [self.materialize(instance.storage, value) for value in results]
         return abi_encode(results, [type_of(r) for r in entry.returns])
 
@@ -422,11 +562,18 @@ class Interpreter:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
+        *,
+        calldata: dict[object, int] | None = None,
     ) -> list[Value]:
+        """`calldata` gives the calldata offsets of the parameters of the function a message
+        calls (that assembly reads)."""
         if self.depth >= MAX_CALL_DEPTH:
             raise Revert(b"", f"more than {MAX_CALL_DEPTH} nested calls")
         frame = self.enter(function, args, instance, message, placeholder)
+        if calldata is not None:
+            frame.calldata = calldata
         function = frame.function
+        words = self.stack_frame(function, placeholder is not None)
         self.depth += 1
         try:
             if self.vyper and has_lock(function):
@@ -434,9 +581,51 @@ class Interpreter:
                     self.run(frame, function.entry_point)
             else:
                 self.run(frame, function.entry_point)
+        except StackOverflow:
+            raise
+        except Exception as error:
+            if words[2]:
+                raise _stack_unknown(function) from error
+            raise
         finally:
             self.depth -= 1
+            self.leave_stack_frame(function, words)
+        if words[2]:
+            raise _stack_unknown(function)
         return self.results(frame)
+
+    def stack_frame(self, function: Function, modifier: bool) -> tuple[int, int, bool]:
+        """Account for the stack words of a call of `function`: low and high bounds, and
+        whether this call is the first that may overflow the stack.
+
+        From that call on, the calls run until they surely overflow the stack (and fail, like
+        in the EVM), or end: the interpreter cannot tell whether the EVM ran them, and reports
+        that it does not model them.
+        """
+        if self.vyper or not self.contexts:
+            # Vyper keeps its frames in memory, and has no recursion
+            return 0, 0, False
+        context = self.contexts[-1]
+        high = 1 + len(function.local_variables) + STACK_SLACK
+        low = 0
+        if not modifier and context.active.get(function, 0) > 0:
+            low = 1 + len(function.parameters)
+        if context.stack_low + low > STACK_LIMIT:
+            raise StackOverflow()
+        within = STACK_BASE + context.stack_high <= STACK_LIMIT
+        context.stack_low += low
+        context.stack_high += high
+        context.active[function] = context.active.get(function, 0) + 1
+        crosses = within and STACK_BASE + context.stack_high > STACK_LIMIT
+        return low, high, crosses
+
+    def leave_stack_frame(self, function: Function, words: tuple[int, int, bool]) -> None:
+        if self.vyper or not self.contexts:
+            return
+        context = self.contexts[-1]
+        context.stack_low -= words[0]
+        context.stack_high -= words[1]
+        context.active[function] -= 1
 
     def enter(
         self,
@@ -517,13 +706,18 @@ class Interpreter:
         The run stops before `until`; it returns the last node it ran.
         """
         from slither.slithir.interpreter.operations import step_node
-        from slither.slithir.interpreter.ssa import bind_block_arguments
 
         while node is not None and node is not until and not frame.stopped:
             if frame.ssa and pred is not None:
-                bind_block_arguments(self, frame, pred, node)
+                self.bind_block_arguments(frame, pred, node)
             pred, node = node, step_node(self, frame, node)
         return pred
+
+    def bind_block_arguments(self, frame: Frame, pred: Node, node: Node) -> None:
+        """SSA mode: pass the jump arguments of the edge `pred -> node` (see interpreter.ssa)."""
+        from slither.slithir.interpreter.ssa import bind_block_arguments
+
+        bind_block_arguments(self, frame, pred, node)
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         from slither.slithir.interpreter.operations import execute_operation
@@ -655,10 +849,8 @@ class Interpreter:
     def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
         if isinstance(var, StateIRVariable):
             var = var.non_ssa_version
-        if var.is_transient:
-            raise Unsupported(f"transient storage variable {var.name}")
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
-        return StorageRef(type_of(var), slot, offset)
+        return StorageRef(type_of(var), slot, offset, var.is_transient)
 
     def initial_local(self, var: Variable) -> Value:
         t = type_of(var)
@@ -785,6 +977,22 @@ class Interpreter:
             self.write_local(frame, var, value)
         else:
             raise InterpreterError(f"cannot assign to {var!r}")
+
+
+def _stack_unknown(function: Function) -> Unsupported:
+    return Unsupported(
+        f"calls of {function.canonical_name} nested deep enough to overflow the stack, or not "
+        "(the words of a frame are not modelled)"
+    )
+
+
+def _init_bytecode(contract: Contract) -> str | None:
+    """The creation bytecode of `contract` in hex, as the compiler gave it."""
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    for source_unit in unit.source_units.values():
+        if contract.name in source_unit.contracts_names:
+            return source_unit.bytecode_init(contract.name)
+    return None
 
 
 def _runtime_bytecode(contract: Contract) -> str | None:

@@ -19,6 +19,7 @@ from slither.slithir.interpreter.types import (
     is_dynamic_bytes,
     is_string,
     is_value_type,
+    storage_slots,
     struct_layout,
     struct_members,
     struct_of,
@@ -32,10 +33,12 @@ from slither.slithir.interpreter.values import (
     StorageRef,
     StructValue,
     Value,
+    bytes_of,
 )
 
 WORD_MASK = (1 << 256) - 1
 MAX_CLEARED_ELEMENTS = 4096
+MAX_STORED_BYTES = 1 << 20
 
 
 def keccak_int(data: bytes) -> int:
@@ -90,57 +93,89 @@ def mapping_key_bytes(key: Value, key_type: Type) -> bytes:
     raise Unsupported(f"unexpected mapping key {key!r}")
 
 
+def encoded_length(word: int) -> int:
+    """The length of the `bytes` or `string` whose storage slot holds `word`; an invalid
+    encoding (a short array of 32 bytes or more, a long one of less, written by assembly)
+    panics with 0x22."""
+    long = word & 1 == 1
+    length = (word - 1) // 2 if long else (word & 0xFF) // 2
+    if long != (length >= 32):
+        raise Panic(PanicCodes.STORAGE_ENCODING)
+    return length
+
+
 class Storage:
     """The storage words of one account; untouched words read as zero."""
 
-    def __init__(self) -> None:
+    def __init__(self, whole_struct_slots: bool = False) -> None:
+        """`whole_struct_slots`: `delete` of a struct zeroes the slots it spans, the bits no
+        member uses included (via-IR); the legacy code generator zeroes each member."""
+        self.whole_struct_slots = whole_struct_slots
         self.words: dict[int, int] = {}
+        # The number of SSTORE and TSTORE, which a static call may not execute (even when they
+        # write the value already stored)
+        self.writes = 0
+        # The transient storage (EIP-1153), cleared at the end of each transaction
+        self.transient_words: dict[int, int] = {}
 
-    def load(self, slot: int) -> int:
-        return self.words.get(slot & WORD_MASK, 0)
+    def space(self, transient: bool) -> dict[int, int]:
+        return self.transient_words if transient else self.words
 
-    def store(self, slot: int, word: int) -> None:
-        self.words[slot & WORD_MASK] = word & WORD_MASK
+    def load(self, slot: int, transient: bool = False) -> int:
+        return self.space(transient).get(slot & WORD_MASK, 0)
+
+    def store(self, slot: int, word: int, transient: bool = False) -> None:
+        self.writes += 1
+        self.space(transient)[slot & WORD_MASK] = word & WORD_MASK
 
     # Value types -------------------------------------------------------------------------
 
     def read_value(self, ref: StorageRef) -> Value:
         size = value_type_size(ref.type)
-        raw = (self.load(ref.slot) >> (8 * ref.offset)) & ((1 << (8 * size)) - 1)
+        raw = (self.load(ref.slot, ref.transient) >> (8 * ref.offset)) & ((1 << (8 * size)) - 1)
         return decode_value_word(raw, ref.type)
 
     def write_value(self, ref: StorageRef, value: Value) -> None:
         size = value_type_size(ref.type)
         mask = ((1 << (8 * size)) - 1) << (8 * ref.offset)
         raw = encode_value_word(coerce(value, ref.type), ref.type) << (8 * ref.offset)
-        self.store(ref.slot, (self.load(ref.slot) & ~mask) | (raw & mask))
+        word = (self.load(ref.slot, ref.transient) & ~mask) | (raw & mask)
+        self.store(ref.slot, word, ref.transient)
 
     # bytes and string --------------------------------------------------------------------
 
     def read_bytes(self, ref: StorageRef) -> bytes:
-        word = self.load(ref.slot)
+        transient = ref.transient
+        word = self.load(ref.slot, transient)
+        length = encoded_length(word)
         if word & 1 == 0:
-            length = (word & 0xFF) // 2
             return word.to_bytes(32, "big")[:length]
-        length = (word - 1) // 2
+        if length > MAX_STORED_BYTES:
+            raise Unsupported(f"reading {length} bytes from storage")
         base = keccak_int(ref.slot.to_bytes(32, "big"))
-        chunks = [self.load(base + i).to_bytes(32, "big") for i in range((length + 31) // 32)]
+        chunks = [
+            self.load(base + i, transient).to_bytes(32, "big") for i in range((length + 31) // 32)
+        ]
         return b"".join(chunks)[:length]
 
     def write_bytes(self, ref: StorageRef, data: bytes) -> None:
-        word = self.load(ref.slot)
+        transient = ref.transient
+        word = self.load(ref.slot, transient)
+        old_length = encoded_length(word)
         base = keccak_int(ref.slot.to_bytes(32, "big"))
         if word & 1:
-            for i in range(((word - 1) // 2 + 31) // 32):
-                self.store(base + i, 0)
+            if old_length > MAX_STORED_BYTES:
+                raise Unsupported(f"overwriting {old_length} bytes in storage")
+            for i in range((old_length + 31) // 32):
+                self.store(base + i, 0, transient)
         if len(data) < 32:
-            self.store(
-                ref.slot, int.from_bytes(data.ljust(31, b"\0") + bytes([2 * len(data)]), "big")
-            )
+            short = int.from_bytes(data.ljust(31, b"\0") + bytes([2 * len(data)]), "big")
+            self.store(ref.slot, short, transient)
             return
-        self.store(ref.slot, 2 * len(data) + 1)
+        self.store(ref.slot, 2 * len(data) + 1, transient)
         for i in range(0, len(data), 32):
-            self.store(base + i // 32, int.from_bytes(data[i : i + 32].ljust(32, b"\0"), "big"))
+            chunk = int.from_bytes(data[i : i + 32].ljust(32, b"\0"), "big")
+            self.store(base + i // 32, chunk, transient)
 
     # Navigation --------------------------------------------------------------------------
 
@@ -150,7 +185,7 @@ class Storage:
             return len(self.read_bytes(ref))
         if isinstance(t, ArrayType):
             fixed = fixed_length(t)
-            return fixed if fixed is not None else self.load(ref.slot)
+            return fixed if fixed is not None else self.load(ref.slot, ref.transient)
         raise Unsupported(f"no length for storage {t}")
 
     def element(self, ref: StorageRef, index: int) -> StorageRef:
@@ -163,14 +198,14 @@ class Storage:
         if fixed_length(t) is None:
             base = keccak_int(ref.slot.to_bytes(32, "big"))
         delta, offset = element_location(t.type, index)
-        return StorageRef(t.type, base + delta, offset)
+        return ref.at(t.type, base + delta, offset)
 
     def mapping_entry(self, ref: StorageRef, key: Value) -> StorageRef:
         t = unalias(ref.type)
         if not isinstance(t, MappingType):
             raise Unsupported(f"not a mapping: {t}")
         data = mapping_key_bytes(key, t.type_from) + ref.slot.to_bytes(32, "big")
-        return StorageRef(t.type_to, keccak_int(data), 0)
+        return ref.at(t.type_to, keccak_int(data))
 
     def member(self, ref: StorageRef, name: str) -> StorageRef:
         struct = struct_of(unalias(ref.type))
@@ -179,7 +214,7 @@ class Storage:
         layout, _ = struct_layout(struct)
         delta, offset = layout[name]
         member_type = dict(struct_members(struct))[name]
-        return StorageRef(member_type, ref.slot + delta, offset)
+        return ref.at(member_type, ref.slot + delta, offset)
 
     def set_length(self, ref: StorageRef, new_length: int) -> None:
         t = unalias(ref.type)
@@ -191,13 +226,13 @@ class Storage:
             return
         if not isinstance(t, ArrayType) or fixed_length(t) is not None:
             raise Unsupported(f"cannot resize {t}")
-        old_length = self.load(ref.slot)
+        old_length = self.load(ref.slot, ref.transient)
         if old_length - new_length > MAX_CLEARED_ELEMENTS:
             self._clear_slot_range(ref, t.type, new_length, old_length)
         else:
             for index in range(new_length, old_length):
                 self.clear(self.element(ref, index))
-        self.store(ref.slot, new_length)
+        self.store(ref.slot, new_length, ref.transient)
 
     def _clear_slot_range(self, ref: StorageRef, elem: Type, start: int, end: int) -> None:
         """Clear elements [start, end) of a huge array like solc: by slots, which wrap at 2**256
@@ -211,8 +246,9 @@ class Storage:
         base = keccak_int(ref.slot.to_bytes(32, "big"))
         first = (base + first_full) & WORD_MASK
         last = (base - (-end // per_slot)) & WORD_MASK
-        for slot in [s for s in self.words if first <= s < last]:
-            self.words[slot] = 0
+        words = self.space(ref.transient)
+        for slot in [s for s in words if first <= s < last]:
+            words[slot] = 0
 
     # Whole values ------------------------------------------------------------------------
 
@@ -255,7 +291,7 @@ class Storage:
         if is_value_type(t):
             self.write_value(ref, value)
         elif is_dynamic_bytes(t):
-            self.write_bytes(ref, _bytes_of(value))
+            self.write_bytes(ref, bytes_of(value))
         elif isinstance(t, ArrayType):
             self._assign_array(ref, t, value)
         elif struct_of(t) is not None:
@@ -302,11 +338,6 @@ class Storage:
         for name, member_type in struct_members(struct):
             if not isinstance(member_type, MappingType):
                 self.clear(self.member(ref, name))
-
-
-def _bytes_of(value: Value) -> bytes:
-    if isinstance(value, BytesValue):
-        return bytes(value.data)
-    if isinstance(value, bytes):
-        return value
-    raise Unsupported(f"expected bytes, got {value!r}")
+        if self.whole_struct_slots:
+            for slot in range(ref.slot, ref.slot + storage_slots(ref.type)):
+                self.store(slot, 0, ref.transient)

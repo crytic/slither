@@ -53,6 +53,15 @@ class GeneratorOptions:
     # Conditionals and && / || (with operands that have side effects or revert) also in loop
     # conditions, modifier and base constructor arguments and state variable initializers
     expression_control_flow: bool = True
+    # A bank with payouts to msg.sender: external calls preceded by reads and followed by
+    # writes of the same balances, with and without checks-effects-interactions, a lock
+    # modifier, a per-caller lock and a second call computed from a read after the first
+    # (the reentrancy analysis' oracle)
+    reentrancy: bool = False
+    # Locks in transient storage (solc >= 0.8.24)
+    transient_locks: bool = False
+    # Inline assembly snippets (solc >= 0.7.0) and transient state variables (solc >= 0.8.28)
+    assembly: bool = True
 
 
 @dataclass
@@ -727,11 +736,19 @@ class ProgramGenerator:
             (self.external_call, 1),
             *self.ssa_statements(),
             *self.pointer_statements(),
+            *self.assembly_statements(),
         ]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
         generator = self.rng.choices(generators, weights)[0]
         return generator(scope, min(depth, MAX_DEPTH))
+
+    def assembly_statements(self) -> list[tuple[Callable[[Scope, int], list[str]], int]]:
+        if not self.options.assembly:
+            return []
+        from slither.slithir.interpreter.difffuzz.assembly_generator import assembly_statement
+
+        return [(lambda scope, depth: assembly_statement(self, scope, depth), 2)]
 
     # Declarations -------------------------------------------------------------------------
 
@@ -755,6 +772,11 @@ class ProgramGenerator:
         self.slots.append(Slot("fixedArr[{index} % 3]", fixed, "uint256"))
         lines += self.declare_struct()
         lines += ["bytes public bs;", "string public str;", "Kind public ev;"]
+        if self.options.assembly and self.version >= (0, 8, 28):
+            for index in range(self.rng.randint(0, 2)):
+                t = self.value_type()
+                lines.append(f"{t} transient tr{index};")
+                self.state_vars.append((f"tr{index}", t))
         return lines
 
     def declare_struct(self) -> list[str]:
@@ -832,6 +854,99 @@ class ProgramGenerator:
             statement = "return;"
         return [f"if {self.paren(self.bool_expr(scope, 1))} {{ {statement} }}"]
 
+    # Reentrancy ---------------------------------------------------------------------------
+
+    def bank_members(self) -> list[str]:
+        if not self.options.reentrancy or self.version < (0, 6, 2):
+            return []
+        members = [
+            "mapping(address => uint256) public bank;",
+            "mapping(address => uint256) public credit;",
+            "mapping(address => bool) busy;",
+            "uint256 public total;",
+            "uint256 locked;",
+            "modifier nonReentrant() {",
+            "    require(locked == 0);",
+            "    locked = 1;",
+            "    _;",
+            "    locked = 0;",
+            "}",
+            "function deposit() public payable {",
+            "    bank[msg.sender] += msg.value;",
+            "    total += msg.value;",
+            "}",
+            "function addCredit(uint256 x) public {",
+            "    credit[msg.sender] += x % 1000;",
+            "}",
+            "function move(address to, uint256 amt) public {",
+            "    require(bank[msg.sender] >= amt);",
+            "    bank[msg.sender] -= amt;",
+            "    bank[to] += amt;",
+            "}",
+        ]
+        members += self.transient_lock()
+        for index in range(self.rng.randint(2, 4)):
+            members += self.payout(index)
+        return members
+
+    def transient_lock(self) -> list[str]:
+        if not self.options.transient_locks or self.version < (0, 8, 24):
+            return []
+        return [
+            "uint256 transient tlocked;",
+            "modifier tGuard() {",
+            "    require(tlocked == 0);",
+            "    tlocked = 1;",
+            "    _;",
+            "    tlocked = 0;",
+            "}",
+        ]
+
+    def payout(self, index: int) -> list[str]:
+        """A function paying msg.sender out of a balance it read before the call."""
+        balance = self.rng.choice(["bank[msg.sender]", "credit[msg.sender]", "total"])
+        guard = self.rng.choice(["", "", "modifier", "busy", *(["tGuard"] * self.transient())])
+        cei = self.rng.random() < 0.3
+        body = [f"uint256 b = {balance};"]
+        body += self.rng.choice([["require(b >= amt);"], ["if (b < amt) { return; }"], []])
+        effect = self.rng.choice([f"{balance} = b - amt;", f"{balance} -= amt;"])
+        if cei:
+            body.append(effect)
+        body += self.payout_call()
+        after = [
+            effect,
+            "total = total + amt;",
+            "credit[msg.sender] = b;",
+            "trace = trace * 5 + b;",
+        ]
+        if not cei:
+            body.append(self.rng.choice(after))
+        if self.rng.random() < 0.3:
+            body += [
+                f"uint256 again = {balance};",
+                '(bool ok2, ) = msg.sender.call{value: again % (address(this).balance + 1)}("");',
+                "trace += ok2 ? 1 : 2;",
+            ]
+        if guard == "busy":
+            body = ["require(!busy[msg.sender]);", "busy[msg.sender] = true;", *body]
+            body.append("busy[msg.sender] = false;")
+        modifier = {"modifier": " nonReentrant", "tGuard": " tGuard"}.get(guard, "")
+        header = f"function pay{index}(uint256 amt) public{modifier} {{"
+        return [header, *["    " + line for line in body], "}"]
+
+    def transient(self) -> int:
+        return int(self.options.transient_locks and self.version >= (0, 8, 24))
+
+    def payout_call(self) -> list[str]:
+        value = "amt % (address(this).balance + 1)"
+        return self.rng.choice(
+            [
+                [f'(bool ok, ) = msg.sender.call{{value: {value}}}("");', "require(ok);"],
+                ['(bool ok, ) = msg.sender.call("");', "trace += ok ? 1 : 0;"],
+                [f"payable(msg.sender).transfer({value});"],
+            ]
+        )
+
     def pointer_helper(self) -> list[str]:
         if not self.options.ssa_stress:
             return []
@@ -892,6 +1007,7 @@ class ProgramGenerator:
         self.helpers.append(("hb", "uint8", "bool"))
         members += self.pointer_helper()
         members += self.pointer_declarations()
+        members += self.bank_members()
         constructor_scope = Scope()
         visibility = " public" if self.version < (0, 7, 0) else ""
         base_call = ""

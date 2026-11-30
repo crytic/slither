@@ -279,6 +279,10 @@ def _finish(var: Variable, deps: Iterable[Dep], storage: _StorageResolver | None
     values: set[Source] = set()
     for dep in deps:
         if isinstance(dep, StorageRead):
+            # A read of storage depends on the state variable read (through a pointer too)
+            root = dep.path.root
+            if isinstance(root, StateRoot):
+                values.add(root.variable)
             if storage is not None:
                 values |= storage.resolved(dep)
         elif not isinstance(dep, Formal):
