@@ -47,15 +47,9 @@ contract C {
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="slither/slithir/convert.py: a conditional of two calls returning nothing reads "
-    "temporaries no operation defines (v4-core CurrencySettler.take)",
-)
 def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(VOID_TERNARY, "0.8.28") as slither:
-        assert check_slither(slither, ("ssa",)).problems == {}
+        assert check_slither(slither).problems == {}
 
 
 # Minimized from the real code whose IR text did not round trip

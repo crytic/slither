@@ -420,7 +420,11 @@ class _Lowering:
         for value in (conditional.then_expression, conditional.else_expression):
             arm = _Cursor([branch])
             lowered = self._value(value, arm)
-            self._store(arm, self._read(results, conditional), lowered)
+            if results:
+                self._store(arm, self._read(results, conditional), lowered)
+            else:
+                # A conditional of calls returning nothing is evaluated for its effects
+                arm.append(self._node(NodeType.EXPRESSION, lowered))
             arm.link_to(merge)
         cursor.preds = [merge]
         return self._read(results, conditional)
@@ -549,8 +553,10 @@ def _elementary(type_string: str | None) -> ElementaryType | None:
 
 
 def _tuple_components(type_string: str) -> list[str]:
-    """The component types of `tuple(a,b)`, as solc prints them."""
+    """The component types of `tuple(a,b)`, as solc prints them (none for `tuple()`)."""
     inner = type_string[len("tuple(") : -1]
+    if not inner:
+        return []
     components: list[str] = []
     depth, start = 0, 0
     for index, char in enumerate(inner):
