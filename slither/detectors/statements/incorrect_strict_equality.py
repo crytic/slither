@@ -226,7 +226,10 @@ contract Crowdsale{
                 # Output each node with the function info header as a separate result.
                 for node, sites in nodes:
                     node_info = func_info + ["\t- ", node, "\n"]
-                    for site in sorted(set(sites), key=lambda x: x.node_id):
+                    # Call sites of several functions: sorted by source location
+                    for site in sorted(
+                        set(sites), key=lambda x: (str(x.source_mapping), x.node_id)
+                    ):
                         node_info += ["\t\t- tainted argument passed at ", site, "\n"]
 
                     res = self.generate_result(node_info)

@@ -207,7 +207,8 @@ class UnusedImport(AbstractDetector):
         # imports the whole library next to a few constants)
         if len(unused_list) == direct:
             return []
-        return unused_list
+        # scope.imports is a set: sort for a deterministic report
+        return sorted(unused_list)
 
     def _detect(self) -> list[Output]:
         results: list[Output] = []

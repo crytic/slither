@@ -102,6 +102,11 @@ def _compared(node: Node, definitions: Definitions) -> list[object]:
 _TIMESTAMP = (SolidityVariableComposed("block.timestamp"), SolidityVariable("now"))
 
 
+def _location(node: Node) -> tuple[str, int]:
+    """Sort key of nodes from several functions: their source location, then their id."""
+    return str(node.source_mapping), node.node_id
+
+
 class _Uses:
     """Timestamp-dependent comparisons by function, each with the call sites passing the
     timestamp-dependent arguments it compares when it does not read the timestamp itself.
@@ -172,7 +177,7 @@ class Timestamp(AbstractDetector):
             comparisons = sorted(uses.comparisons[key].values(), key=lambda x: x[0].node_id)
             for node, sites in comparisons:
                 info += ["\t- ", node, "\n"]
-                for site in sorted(sites.values(), key=lambda x: x.node_id):
+                for site in sorted(sites.values(), key=_location):
                     info += ["\t\t- timestamp-dependent argument passed at ", site, "\n"]
             results.append(self.generate_result(info))
 
