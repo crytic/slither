@@ -579,8 +579,9 @@ def _format_new_contract(op: NewContract) -> Formatted:
     return text, _attributes(op, ["call_value", "call_salt", "call_id", "names"])
 
 
-def _phi_operand(value: object) -> str:
-    """A phi operand; IR variables carry their type, as they can come from a caller"""
+def _incoming_operand(value: object) -> str:
+    """A value from another function; IR variables carry their type, as they can come from a
+    caller"""
     text = format_operand(value)
     if _is_ir_variable(value):
         text += f": {format_type(getattr(value, 'type', None))}"
@@ -592,12 +593,15 @@ def _phi_operand(value: object) -> str:
 
 def _value_list(values: list[Any]) -> str:
     """[v, ...]: values from other functions, sorted (they come from sets)"""
-    return "[" + ", ".join(sorted(_phi_operand(v) for v in values)) + "]"
+    return "[" + ", ".join(sorted(_incoming_operand(v) for v in values)) + "]"
 
 
 def _format_result(result: SSAResult) -> str:
     """kind(previous, sources...): the sources come from sets, they are sorted"""
-    values = [format_operand(result.previous), *sorted(_phi_operand(v) for v in result.sources)]
+    values = [
+        format_operand(result.previous),
+        *sorted(_incoming_operand(v) for v in result.sources),
+    ]
     return f"{result.kind.value}({', '.join(values)})"
 
 

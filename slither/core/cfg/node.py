@@ -80,7 +80,7 @@ class NodeType(Enum):
     IFLOOP = "IF_LOOP"
 
     # Nodes where control flow merges
-    # Can have phi IR operation
+    # Can have SSA block parameters
     ENDIF = "END_IF"  # ENDIF node source mapping points to the if/else "body"
     STARTLOOP = "BEGIN_LOOP"  # STARTLOOP node source mapping points to the entire loop "body"
     ENDLOOP = "END_LOOP"  # ENDLOOP node source mapping points to the entire loop "body"
@@ -792,9 +792,7 @@ class Node(SourceMapping):
         self._irs_ssa = irs
 
     def add_ssa_ir(self, ir: Operation) -> None:
-        """
-        Use to place phi operation
-        """
+        """Append an operation to the SSA IR of the node (used by the SSA builder)"""
         ir.set_node(self)
         self._irs_ssa.append(ir)
 

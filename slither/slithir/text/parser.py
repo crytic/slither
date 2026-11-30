@@ -455,7 +455,7 @@ class Parser:
 
             def attribute(key: str) -> None:
                 if key != "points_to":
-                    raise self._unknown(key, "phi operand")
+                    raise self._unknown(key, "value")
                 op.operand_points_to[position] = self.parse_operand()
 
             self._attributes(attribute)
