@@ -108,6 +108,9 @@ class ProgramGenerator:
         self.event_types: list[str] = []
         self.error_types: list[str] = []
         self.allow_calls = True
+        # While generating the constructor and the state initializers: they run on fresh zero
+        # state, where checks, divisions and decrements would make most programs not deploy
+        self.in_constructor = False
         self.dyn_elem = "uint256"
 
     @property
@@ -184,6 +187,8 @@ class ProgramGenerator:
             left = self.typed(left, t)
         if op in ("/", "%") and _is_literal(right) and right.strip("()") in ("0", "-0"):
             right = "1"
+        elif op in ("/", "%") and self.in_constructor:
+            right = f"({right} | 1)"
         return f"({left} {op} {right})"
 
     def shift_amount(self, scope: Scope) -> str:
@@ -228,6 +233,10 @@ class ProgramGenerator:
         return f"({kind.replace('x', target)})"
 
     def arithmetic(self, t: str, scope: Scope, depth: int) -> str:
+        if self.in_constructor and self.checked and not scope.in_unchecked:
+            # Checked arithmetic on zero state overflows: a state initializer or base
+            # constructor argument computes without it
+            return self.binary(t, self.rng.choice(["|", "^", "/", "%"]), scope, depth)
         return self.binary(t, self.rng.choice(["+", "-", "*", "/", "%"]), scope, depth)
 
     def bitwise(self, t: str, scope: Scope, depth: int) -> str:
@@ -239,6 +248,11 @@ class ProgramGenerator:
         return f"({base} {operator} {self.shift_amount(scope)})"
 
     def power(self, t: str, scope: Scope, depth: int) -> str:
+        if self.in_constructor and self.checked and not scope.in_unchecked:
+            return self.bitwise(t, scope, depth)
+        if signed(t) and self.version < (0, 6, 0):
+            # solc 0.4 and 0.5 reject a signed base
+            return self.bitwise(t, scope, depth)
         base = self.typed(self.expr(t, scope, depth - 1), t)
         return f"({base} ** {self.rng.choice(['0', '1', '2', '3', '7', '8', 'uint8(5)'])})"
 
@@ -356,6 +370,9 @@ class ProgramGenerator:
         """An assignable value-type location (local, state variable, element or member)."""
         candidates = [(name, vt) for name, vt in scope.locals + self.state_vars]
         for slot in self.slots:
+            if self.in_constructor and slot.template.startswith("dyn["):
+                # The array is empty in the constructor
+                continue
             index = ""
             if slot.index_type is not None:
                 index = self.typed(self.expr(slot.index_type, scope, 1), slot.index_type)
@@ -458,11 +475,17 @@ class ProgramGenerator:
         if roll < 0.4:
             return [f"dyn.push({self.expr(elem, scope, depth)});"]
         if roll < 0.55:
-            return ["dyn.pop();"]
+            if self.version < (0, 5, 0):
+                # Arrays have pop from solc 0.5.0: shrink the length instead
+                return ["if (dyn.length > 0) { dyn.length--; }"]
+            return ["if (dyn.length > 0) { dyn.pop(); }"] if self.in_constructor else ["dyn.pop();"]
         if roll < 0.62:
             return ["delete dyn;"] if self.rng.random() < 0.3 else ["delete fixedArr;"]
         if roll < 0.7:
-            return [f"ev = Kind(uint8({self.typed(self.expr('uint8', scope, 1), 'uint8')}) % 4);"]
+            # Kind has 3 values: % 4 reverts sometimes, but not in the constructor
+            modulus = 3 if self.in_constructor else 4
+            value = self.typed(self.expr("uint8", scope, 1), "uint8")
+            return [f"ev = Kind(uint8({value}) % {modulus});"]
         if roll < 0.85:
             value = self.typed(self.expr("bytes1", scope, 1), "bytes1")
             return [f"bs.push({value});"]
@@ -738,6 +761,10 @@ class ProgramGenerator:
             *self.pointer_statements(),
             *self.assembly_statements(),
         ]
+        if self.in_constructor:
+            # Reverting checks and calls through `this` (no code yet) are left to functions
+            excluded = {self.check, self.external_call}
+            kinds = [(g, w) for g, w in kinds if g not in excluded]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
         generator = self.rng.choices(generators, weights)[0]
@@ -979,6 +1006,31 @@ class ProgramGenerator:
             "}",
         ]
 
+    def constructor(self, has_base: bool) -> list[str]:
+        """The constructor, and the state initializer it runs, which should not revert: then
+        the functions of the program can be called. Checked arithmetic runs unchecked."""
+        self.in_constructor = True
+        constructor_scope = Scope(in_unchecked=self.checked)
+        visibility = " public" if self.version < (0, 7, 0) else ""
+        base_call = ""
+        members = []
+        if self.options.expression_control_flow:
+            members.append(f"uint256 public seeded = {self.controlled('uint256', Scope())};")
+            if has_base:
+                base_call = f" FuzzBase({self.controlled('uint256', Scope())})"
+        members.append(f"constructor(){visibility}{base_call} {{")
+        if self.pointer_statements():
+            members.append("    recArr.push();")
+        body = []
+        for _ in range(self.rng.randint(0, 3)):
+            body += self.statement(constructor_scope, 2)
+        if self.checked and body:
+            body = ["unchecked {", *["    " + line for line in body], "}"]
+        members += ["    " + line for line in body]
+        members.append("}")
+        self.in_constructor = False
+        return members
+
     def program(self) -> str:
         major, minor, patch = self.version
         base = self.base_contract()
@@ -1008,19 +1060,7 @@ class ProgramGenerator:
         members += self.pointer_helper()
         members += self.pointer_declarations()
         members += self.bank_members()
-        constructor_scope = Scope()
-        visibility = " public" if self.version < (0, 7, 0) else ""
-        base_call = ""
-        if self.options.expression_control_flow:
-            members.append(f"uint256 public seeded = {self.controlled('uint256', Scope())};")
-            if base:
-                base_call = f" FuzzBase({self.controlled('uint256', constructor_scope)})"
-        members.append(f"constructor(){visibility}{base_call} {{")
-        if self.pointer_statements():
-            members.append("    recArr.push();")
-        for _ in range(self.rng.randint(0, 3)):
-            members += ["    " + line for line in self.statement(constructor_scope, 2)]
-        members.append("}")
+        members += self.constructor(bool(base))
         for index in range(self.rng.randint(2, 5)):
             members += self.function(index)
         lines = [
