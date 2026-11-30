@@ -1,0 +1,2 @@
+Destructuring.ignored() (tests/e2e/detectors/test_data/unused-return/0.8.15/unused_return_destructuring.sol#22-24) ignores return value by DATA.data() (tests/e2e/detectors/test_data/unused-return/0.8.15/unused_return_destructuring.sol#23)
+

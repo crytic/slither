@@ -8,7 +8,7 @@ contract Bug{
   event Owner(address owner);
 
   modifier onlyAdmin {
-    require(msg.sender != owner);
+    require(msg.sender == owner);
     _;
   }
   

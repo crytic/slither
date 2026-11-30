@@ -324,6 +324,7 @@ ALL_TESTS = [
     Test(all_detectors.Suicidal, "suicidal.sol", "0.5.16"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.6.11"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.7.6"),
+    Test(all_detectors.Suicidal, "suicidal_access_control.sol", "0.8.28"),
     Test(
         all_detectors.ConstantPragma,
         "pragma.0.4.25.sol",
@@ -465,6 +466,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.ArbitrarySendEth,
+        "arbitrary_send_eth_sender_argument.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.Assembly,
         "inline_assembly_contract.sol",
         "0.4.25",
@@ -598,6 +604,16 @@ ALL_TESTS = [
         all_detectors.ExternalFunction,
         "external_function_3.sol",
         "0.4.25",
+    ),
+    Test(
+        all_detectors.ExternalFunction,
+        "external_function_abstract.sol",
+        "0.4.25",
+    ),
+    Test(
+        all_detectors.ExternalFunction,
+        "external_function_abstract.sol",
+        "0.6.8",
     ),
     Test(
         all_detectors.ExternalFunction,
@@ -777,6 +793,11 @@ ALL_TESTS = [
     Test(
         all_detectors.UnusedReturnValues,
         "unused_return_try_catch.sol",
+        "0.8.15",
+    ),
+    Test(
+        all_detectors.UnusedReturnValues,
+        "unused_return_destructuring.sol",
         "0.8.15",
     ),
     Test(
@@ -1437,6 +1458,11 @@ ALL_TESTS = [
         "0.8.0",
     ),
     Test(
+        all_detectors.DeadCode,
+        "function_values.sol",
+        "0.8.0",
+    ),
+    Test(
         all_detectors.WriteAfterWrite,
         "write-after-write.sol",
         "0.8.0",
@@ -1460,6 +1486,11 @@ ALL_TESTS = [
         all_detectors.ShiftParameterMixup,
         "shift_parameter_mixup.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.ShiftParameterMixup,
+        "shift_yul_operands.sol",
+        "0.8.28",
     ),
     Test(
         all_detectors.MissingInheritance,
@@ -1769,6 +1800,11 @@ ALL_TESTS = [
         "0.8.17",
     ),
     Test(
+        all_detectors.CacheArrayLength,
+        "storage_alias.sol",
+        "0.8.17",
+    ),
+    Test(
         all_detectors.IncorrectUsingFor,
         "IncorrectUsingForTopLevel.sol",
         "0.8.17",
@@ -1797,6 +1833,11 @@ ALL_TESTS = [
         all_detectors.IncorrectOperatorExponentiation,
         "incorrect_exp.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.IncorrectOperatorExponentiation,
+        "incorrect_exp_yul.sol",
+        "0.8.28",
     ),
     Test(
         all_detectors.TautologicalCompare,
@@ -1853,191 +1894,206 @@ ALL_TESTS = [
         "unindexed_event_address.sol",
         "0.8.22",
     ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ConstantContractLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ConstantContractLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ConstantTopLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ConstantTopLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ContractUsedInContractTest1.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ContractUsedInContractTest2.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "ContractUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomErrorTopLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomEventContractLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomEventContractLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedInContractTest1.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedInContractTest2.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedInContractTest3.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedInContractTest4.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedTopLevelTest1.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeContractLevelUsedTopLevelTest2.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedInContractTest1.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedInContractTest2.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedInContractTest3.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedInContractTest4.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedTopLevelTest1.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "CustomTypeTopLevelUsedTopLevelTest2.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "EnumContractLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "EnumContractLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "EnumTopLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "EnumTopLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "FunctionContractLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "FunctionContractLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "FunctionTopLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "FunctionTopLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "LibraryUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "LibraryUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "StructContractLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "StructContractLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "StructTopLevelUsedInContractTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "StructTopLevelUsedTopLevelTest.sol",
-    #     "0.8.16",
-    # ),
-    # Test(
-    #     all_detectors.UnusedImport,
-    #     "C.sol",
-    #     "0.8.16",
-    # ),
+    Test(
+        all_detectors.UnusedImport,
+        "ConstantContractLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "NamedImportUnusedTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "AggregatorTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "InheritdocTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ConstantContractLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ConstantTopLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ConstantTopLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ContractUsedInContractTest1.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ContractUsedInContractTest2.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "ContractUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomErrorTopLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomEventContractLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomEventContractLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedInContractTest1.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedInContractTest2.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedInContractTest3.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedInContractTest4.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedTopLevelTest1.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeContractLevelUsedTopLevelTest2.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedInContractTest1.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedInContractTest2.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedInContractTest3.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedInContractTest4.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedTopLevelTest1.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "CustomTypeTopLevelUsedTopLevelTest2.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "EnumContractLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "EnumContractLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "EnumTopLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "EnumTopLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "FunctionContractLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "FunctionContractLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "FunctionTopLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "FunctionTopLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "LibraryUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "LibraryUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "StructContractLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "StructContractLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "StructTopLevelUsedInContractTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "StructTopLevelUsedTopLevelTest.sol",
+        "0.8.16",
+    ),
+    Test(
+        all_detectors.UnusedImport,
+        "C.sol",
+        "0.8.16",
+    ),
     Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.4.25"),
     Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.8.0"),
     # Regressions of issues fixed by the overhaul, named in each program

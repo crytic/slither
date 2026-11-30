@@ -247,6 +247,11 @@ class ContractTable(LazyTable[Variable, set[Source]]):
             merged |= instance.deps(key)
         return _finish(key, merged, self._storage)
 
+    def sources(self, deps: Iterable[Dep]) -> set[Source]:
+        """deps with the storage reads resolved through the contract's writes, formals
+        dropped."""
+        return _finish(None, deps, self._storage)
+
 
 class NonSsaTable(LazyTable[SupportedType, set[SupportedType]]):
     """convert_to_non_ssa(table): each non-SSA variable's sources, over all its versions."""
@@ -353,7 +358,9 @@ class _Formals:
         return result
 
 
-def _finish(var: Variable, deps: Iterable[Dep], storage: _StorageResolver | None) -> set[Source]:
+def _finish(
+    var: Variable | None, deps: Iterable[Dep], storage: _StorageResolver | None
+) -> set[Source]:
     """The sources of var: storage reads resolved (at the contract level), formals dropped."""
     values: set[Source] = set()
     for dep in deps:
@@ -366,7 +373,8 @@ def _finish(var: Variable, deps: Iterable[Dep], storage: _StorageResolver | None
                 values |= storage.resolved(dep)
         elif not isinstance(dep, Formal):
             values.add(dep)
-    values.discard(var)
+    if var is not None:
+        values.discard(var)
     return values
 
 
@@ -385,6 +393,48 @@ def _direct_sources(
             elif not isinstance(dep, Formal):
                 variables.add(dep)
     return variables, nested
+
+
+def local_dependencies(
+    function: Function, variables: Iterable[Variable], storage: ContractTable | None
+) -> tuple[set[Source], frozenset[int]]:
+    """What variables (SSA versions of function) depend on with the function's parameters
+    left unknown, whatever its callers pass: the sources, storage read at transaction start
+    resolved by storage (the function's contract table) when given, and the indexes of
+    the parameters they depend on."""
+    driver = driver_of(function.compilation_unit)
+    replay = driver.results.get(function) if driver is not None else None
+    if replay is None:
+        return set(), frozenset()
+    deps: set[Dep] = set()
+    entries = parameter_entry_versions(function)
+    for variable in variables:
+        deps.update(replay.table.get(variable, ()))
+        # A parameter's entry version is defined by no operation: it is the formal
+        for index, parameter in enumerate(function.parameters):
+            if variable is parameter or (index < len(entries) and variable is entries[index]):
+                deps.add(Formal(function, index))
+    formals = frozenset(d.index for d in deps if isinstance(d, Formal) and d.function is function)
+    sources = storage.sources(deps) if storage is not None else _finish(None, deps, None)
+    return sources, formals
+
+
+def ssa_versions(function: Function) -> Mapping[Variable, list[Variable]]:
+    """The SSA variables of function's dependency table, by the variable they are versions
+    of (SSA variables are their own key too)."""
+    from slither.analyses.data_dependency.data_dependency import convert_variable_to_non_ssa
+
+    driver = driver_of(function.compilation_unit)
+    replay = driver.results.get(function) if driver is not None else None
+    versions: dict[Variable, list[Variable]] = {}
+    if replay is None:
+        return versions
+    for variable in replay.table:
+        versions.setdefault(variable, []).append(variable)
+        original = convert_variable_to_non_ssa(variable)
+        if isinstance(original, Variable) and original is not variable:
+            versions.setdefault(original, []).append(variable)
+    return versions
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:

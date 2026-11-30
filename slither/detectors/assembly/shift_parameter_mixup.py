@@ -7,12 +7,36 @@ from slither.slithir.operations import Binary, BinaryType
 from slither.slithir.variables import Constant
 from slither.core.declarations.function_contract import FunctionContract
 from slither.utils.output import Output
-from slither.core.cfg.node import NodeType
+from slither.slithir.operations.operation import Operation
+
+
+def _is_bit_count(value: Constant) -> bool:
+    """A constant that reads as a number of bits: a multiple of 8 up to 256."""
+    count = value.value
+    return isinstance(count, int) and 0 < count <= 256 and count % 8 == 0
+
+
+def _is_swapped_shift(ir: Operation) -> bool:
+    """`shl(x, 8)` / `shr(x, 8)`: a bit count shifted by a variable amount.
+
+    The IR places the shifted value on the left. A constant there that is not a bit count
+    (`shl(n, 1)`, masks, lookup tables) is a deliberate operand, not a mixup.
+    """
+    if not isinstance(ir, Binary):
+        return False
+    if ir.type not in (BinaryType.LEFT_SHIFT, BinaryType.RIGHT_SHIFT):
+        return False
+    left = ir.variable_left
+    return (
+        isinstance(left, Constant)
+        and _is_bit_count(left)
+        and not isinstance(ir.variable_right, Constant)
+    )
 
 
 class ShiftParameterMixup(AbstractDetector):
     """
-    Check for cases where a return(a,b) is used in an assembly function that also returns two variables
+    Detect inline-assembly shifts whose value and shift amount are swapped
     """
 
     ARGUMENT = "incorrect-shift"
@@ -25,7 +49,11 @@ class ShiftParameterMixup(AbstractDetector):
     )
 
     WIKI_TITLE = "Incorrect shift in assembly."
-    WIKI_DESCRIPTION = "Detect if the values in a shift operation are reversed"
+    WIKI_DESCRIPTION = (
+        "Detect if the values in an inline-assembly shift are reversed: a bit count "
+        "(a multiple of 8 up to 256) is shifted by a variable amount. Constants that are "
+        "shifted on purpose (`shl(n, 1)`, masks, lookup tables) are not reported."
+    )
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -45,35 +73,17 @@ The shift statement will right-shift the constant 8 by `a` bits"""
 
     def _check_function(self, f: FunctionContract) -> list[Output]:
         results = []
-        in_assembly = False
-
         for node in f.nodes:
-            if node.type == NodeType.ASSEMBLY:
-                in_assembly = True
+            if not node.is_yul:
                 continue
-            if node.type == NodeType.ENDASSEMBLY:
-                in_assembly = False
-                continue
-            if not in_assembly:
-                continue
-
-            for ir in node.irs:
-                if isinstance(ir, Binary) and ir.type in [
-                    BinaryType.LEFT_SHIFT,
-                    BinaryType.RIGHT_SHIFT,
-                ]:
-                    if isinstance(ir.variable_left, Constant) and not isinstance(
-                        ir.variable_right, Constant
-                    ):
-                        info: DETECTOR_INFO = [
-                            f,
-                            " contains an incorrect shift operation: ",
-                            node,
-                            "\n",
-                        ]
-                        json = self.generate_result(info)
-
-                        results.append(json)
+            if any(_is_swapped_shift(ir) for ir in node.irs):
+                info: DETECTOR_INFO = [
+                    f,
+                    " contains an incorrect shift operation: ",
+                    node,
+                    "\n",
+                ]
+                results.append(self.generate_result(info))
         return results
 
     def _detect(self) -> list[Output]:

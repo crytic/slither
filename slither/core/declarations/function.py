@@ -1618,32 +1618,23 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     def is_protected(self) -> bool:
         """
-            Determine if the function is protected using a check on msg.sender
+            Determine if the function is protected by a check on msg.sender
 
-            Consider onlyOwner as a safe modifier.
-            If the owner functionality is incorrectly implemented, this will lead to incorrectly
-            classify the function as protected
-
-            Otherwise only detects if msg.sender is directly used in a condition
-            For example, it wont work for:
-                address a = msg.sender
-                require(a == owner)
+            A constructor is protected, and so is a function with an onlyOwner modifier.
+            Otherwise the function is protected when an arbitrary caller cannot complete it:
+            every path reverts on a condition comparing msg.sender, or a value returned from
+            it (`_msgSender()`), with an address in storage, an immutable or a constant
+            (see slither.analyses.access_control). Passing msg.sender to a call is not a check.
         Returns
             (bool)
         """
+        from slither.analyses.access_control import is_caller_restricted
 
         if self._is_protected is None:
-            if self.is_constructor:
+            if self.is_constructor or "onlyOwner" in [m.name for m in self.modifiers]:
                 self._is_protected = True
-                return True
-            if "onlyOwner" in [m.name for m in self.modifiers]:
-                self._is_protected = True
-                return True
-            conditional_vars = self.all_conditional_solidity_variables_read(include_loop=False)
-            args_vars = self.all_solidity_variables_used_as_args()
-            self._is_protected = (
-                SolidityVariableComposed("msg.sender") in conditional_vars + args_vars
-            )
+            else:
+                self._is_protected = is_caller_restricted(self)
         return self._is_protected
 
     @property
