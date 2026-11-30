@@ -81,11 +81,7 @@ class UnusedImport(AbstractDetector):
 
     def _referenced_files(self, filename: Filename) -> set[Filename]:
         """Files holding the definitions that filename references."""
-        return {
-            definition.filename
-            for definitions in self.slither._offset_to_definitions[filename].values()
-            for definition in definitions
-        }
+        return self._definition_files.get(filename, set())
 
     def _documented_files(self, filename: Filename, scope: FileScope) -> set[Filename]:
         """Files declaring the contracts that `@inheritdoc` tags of filename name: solc
@@ -219,8 +215,7 @@ class UnusedImport(AbstractDetector):
         # crytic-compile project the reference offsets are computed from
         if not any(unit.import_directives for unit in self.slither.compilation_units):
             return results
-        # This is computed lazily and then memoized so we need to trigger the computation.
-        self.slither._compute_offsets_to_ref_impl_decl()
+        self._definition_files = self.slither.definition_files_referenced()
 
         for unit in self.slither.compilation_units:
             for filename, current_scope in unit.scopes.items():

@@ -9,6 +9,7 @@ import pathlib
 import posixpath
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from typing import Any, TypeVar
 
 from crytic_compile import CryticCompile
@@ -24,7 +25,12 @@ from slither.core.source_mapping.source_mapping import SourceMapping, Source
 from slither.slithir.variables import Constant
 from slither.utils.colors import red
 from slither.utils.sarif import read_triage_info
-from slither.utils.source_mapping import get_definition, get_references, get_all_implementations
+from slither.utils.source_mapping import (
+    get_all_implementations,
+    get_definition,
+    get_references,
+    source_of,
+)
 
 logger = logging.getLogger("Slither")
 logging.basicConfig()
@@ -282,6 +288,33 @@ class SlitherCore(Context):
             self._offset_to_implementations[ref.filename][ref.start].update(implementations)
             self._offset_to_references[ref.filename][ref.start] |= set(references)
 
+    def _declarations(self) -> Iterator[SourceMapping]:
+        """The declarations that references point to (and the directives), in every unit."""
+        for compilation_unit in self._compilation_units:
+            for contract in compilation_unit.contracts:
+                yield contract
+                for function in contract.functions_declared:
+                    yield function
+                    yield from function.local_variables
+                for modifier in contract.modifiers_declared:
+                    yield modifier
+                    yield from modifier.local_variables
+                yield from contract.state_variables
+                yield from contract.structures
+                yield from contract.enums
+                yield from contract.events
+                yield from contract.type_aliases
+            yield from compilation_unit.enums_top_level
+            yield from compilation_unit.events_top_level
+            yield from compilation_unit.functions_top_level
+            yield from compilation_unit.structures_top_level
+            yield from compilation_unit.variables_top_level
+            yield from compilation_unit.type_aliases.values()
+            yield from compilation_unit.custom_errors
+            yield from compilation_unit.events_top_level
+            yield from compilation_unit.import_directives
+            yield from compilation_unit.pragma_directives
+
     def _compute_offsets_to_ref_impl_decl(self) -> None:
         self._offsets_computed = True
         self._offset_to_references = defaultdict(lambda: defaultdict(set))
@@ -290,54 +323,26 @@ class SlitherCore(Context):
         self._offset_to_objects = defaultdict(lambda: defaultdict(set))
         self._offset_to_min_offset = defaultdict(lambda: defaultdict(set))
 
-        for compilation_unit in self._compilation_units:
-            for contract in compilation_unit.contracts:
-                self._compute_offsets_from_thing(contract)
+        for thing in self._declarations():
+            self._compute_offsets_from_thing(thing)
 
-                for function in contract.functions_declared:
-                    self._compute_offsets_from_thing(function)
-                    for variable in function.local_variables:
-                        self._compute_offsets_from_thing(variable)
-                for modifier in contract.modifiers_declared:
-                    self._compute_offsets_from_thing(modifier)
-                    for variable in modifier.local_variables:
-                        self._compute_offsets_from_thing(variable)
-
-                for var in contract.state_variables:
-                    self._compute_offsets_from_thing(var)
-
-                for st in contract.structures:
-                    self._compute_offsets_from_thing(st)
-
-                for enum in contract.enums:
-                    self._compute_offsets_from_thing(enum)
-
-                for event in contract.events:
-                    self._compute_offsets_from_thing(event)
-
-                for typ in contract.type_aliases:
-                    self._compute_offsets_from_thing(typ)
-
-            for enum in compilation_unit.enums_top_level:
-                self._compute_offsets_from_thing(enum)
-            for event in compilation_unit.events_top_level:
-                self._compute_offsets_from_thing(event)
-            for function in compilation_unit.functions_top_level:
-                self._compute_offsets_from_thing(function)
-            for st in compilation_unit.structures_top_level:
-                self._compute_offsets_from_thing(st)
-            for var in compilation_unit.variables_top_level:
-                self._compute_offsets_from_thing(var)
-            for typ in compilation_unit.type_aliases.values():
-                self._compute_offsets_from_thing(typ)
-            for err in compilation_unit.custom_errors:
-                self._compute_offsets_from_thing(err)
-            for event in compilation_unit.events_top_level:
-                self._compute_offsets_from_thing(event)
-            for import_directive in compilation_unit.import_directives:
-                self._compute_offsets_from_thing(import_directive)
-            for pragma in compilation_unit.pragma_directives:
-                self._compute_offsets_from_thing(pragma)
+    def definition_files_referenced(self) -> dict[Filename, set[Filename]]:
+        """For each file, the files declaring what its references point to: the files that
+        offset_to_definitions resolves its reference offsets to, without building the offset
+        index (a declared contract function counts only where it is visible lexically)."""
+        files: dict[Filename, set[Filename]] = defaultdict(set)
+        for thing in self._declarations():
+            definition = source_of(thing).filename
+            contract_source = None
+            if isinstance(thing, FunctionContract) and thing.contract_declarer == thing.contract:
+                contract_source = source_of(thing.contract)
+            for ref in get_references(thing):
+                if contract_source is not None and not (
+                    contract_source.start < ref.start < contract_source.end
+                ):
+                    continue
+                files[ref.filename].add(definition)
+        return files
 
     T = TypeVar("T", Source, SourceMapping)
 

@@ -17,8 +17,14 @@ if TYPE_CHECKING:
 # And call set_offset at some point
 
 
+_HASHED_FIELDS = frozenset({"start", "length", "filename", "end"})
+
+
 class Source:
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
+        # Sources are hashed many times once set (sets of references): the hash is cached
+        # and reset when a hashed field changes
+        self._hash: int | None = None
         self.start: int = 0
         self.length: int = 0
         self.filename: Filename = Filename("", "", "", "")
@@ -103,15 +109,17 @@ class Source:
         filename_short: str = self.filename.short if self.filename.short else ""
         return f"{filename_short}{lines}"
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _HASHED_FIELDS:
+            object.__setattr__(self, "_hash", None)
+        object.__setattr__(self, name, value)
+
     def __hash__(self) -> int:
-        return hash(
-            (
-                self.start,
-                self.length,
-                self.filename.relative,
-                self.end,
-            )
-        )
+        cached = self._hash
+        if cached is None:
+            cached = hash((self.start, self.length, self.filename.relative, self.end))
+            object.__setattr__(self, "_hash", cached)
+        return cached
 
     def __eq__(self, other: Any) -> bool:
         try:
