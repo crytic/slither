@@ -34,7 +34,7 @@ from slither.core.expressions.index_range_access import IndexRangeAccess
 from slither.core.expressions.literal import Literal
 from slither.core.expressions.new_array import NewArray
 from slither.core.expressions.new_contract import NewContract
-from slither.core.expressions.tuple_expression import TupleExpression
+from slither.core.expressions.tuple_expression import TupleExpression, unparenthesized
 from slither.core.expressions.unary_operation import UnaryOperation
 from slither.core.solidity_types import (
     ArrayType,
@@ -368,8 +368,8 @@ def _callable_value(expression: Expression | None) -> Event | _Creation | None:
     solc < 0.5 stores such values in `var` locals. solc takes their callee from the type, which
     `var` infers from the initializer: after `var x = E; x = F;`, `x(1)` emits E. At runtime,
     the value is nothing but the wei bound by `.value(v)`."""
-    if isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
-        return _callable_value(expression.expressions[0])
+    if expression is not None:
+        expression = unparenthesized(expression)
     if isinstance(expression, Identifier):
         if isinstance(expression.value, Event):
             return expression.value
@@ -1074,15 +1074,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # Because we looked at the AST structure, we need to look into the nested expression
         # Hopefully this is always on a direct sub field, and there is no weird construction
 
-        if isinstance(expression.expression, CallExpression) and expression.member_name in [
-            "min",
-            "max",
-        ]:
-            if isinstance(expression.expression.called, Identifier):
-                if expression.expression.called.value == SolidityFunction("type()"):
-                    assert len(expression.expression.arguments) == 1
+        accessed = unparenthesized(expression.expression)
+        if isinstance(accessed, CallExpression) and expression.member_name in ["min", "max"]:
+            if isinstance(accessed.called, Identifier):
+                if accessed.called.value == SolidityFunction("type()"):
+                    assert len(accessed.arguments) == 1
                     val = TemporaryVariable(self._node)
-                    type_expression_found = expression.expression.arguments[0]
+                    type_expression_found = accessed.arguments[0]
                     type_found: ElementaryType | UserDefinedType
                     if isinstance(type_expression_found, ElementaryTypeNameExpression):
                         type_expression_found_type = type_expression_found.type

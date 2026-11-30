@@ -61,4 +61,14 @@ slithir.contract @TypeMembers {
     %8 = slithir.assign "IAnswer":string : string
     slithir.return %8
   }
+  slithir.func external @parenthesizedMax() -> (uint8) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %10 = slithir.assign 255:uint8 : uint8
+    slithir.return %10
+  ssa:
+    %10 = slithir.assign 255:uint8 : uint8
+    slithir.return %10
+  }
 }

@@ -21,6 +21,7 @@ from slither.core.expressions import (
 )
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
+from slither.core.expressions.tuple_expression import unparenthesized
 from slither.core.variables import Variable
 from slither.utils.integer_conversion import convert_string_to_fraction, convert_string_to_int
 from slither.visitors.expression.expression import ExpressionVisitor
@@ -411,7 +412,7 @@ class ConstantFolding(ExpressionVisitor):
         from slither.core.declarations import Contract, Enum
         from slither.core.solidity_types import TypeAlias
 
-        accessed = expression.expression
+        accessed = unparenthesized(expression.expression)
         if isinstance(accessed, CallExpression) and expression.member_name in ["min", "max"]:
             set_val(expression, _type_min_max(accessed, expression.member_name))
             return

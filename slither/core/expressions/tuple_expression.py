@@ -29,3 +29,17 @@ class TupleExpression(Expression):
     def __str__(self) -> str:
         expressions_str = [str(e) for e in self.expressions]
         return "(" + ",".join(expressions_str) + ")"
+
+
+def unparenthesized(expression: Expression) -> Expression:
+    """The expression e of `(e)`, `((e))`..."""
+    while (
+        isinstance(expression, TupleExpression)
+        and expression.array_type is None
+        and len(expression.expressions) == 1
+    ):
+        inner = expression.expressions[0]
+        if inner is None:
+            break
+        expression = inner
+    return expression

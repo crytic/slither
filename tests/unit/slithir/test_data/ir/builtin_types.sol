@@ -22,4 +22,9 @@ contract TypeMembers {
     function name() external pure returns (string memory) {
         return type(IAnswer).name;
     }
+
+    // crytic/slither#2645: in parentheses
+    function parenthesizedMax() external pure returns (uint8) {
+        return (type(uint8)).max;
+    }
 }
