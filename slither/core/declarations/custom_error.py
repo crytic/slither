@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from slither.core.solidity_types.type import Type
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
-from slither.utils.type import is_underlying_type_address
+from slither.utils.type import convert_type_for_solidity_signature_to_string
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -43,11 +43,6 @@ class CustomError(SourceMapping):
     ###################################################################################
     ###################################################################################
 
-    @staticmethod
-    def _convert_type_for_solidity_signature(t: Type) -> str:
-        if is_underlying_type_address(t):
-            return "address"
-        return str(t)
 
     @property
     def solidity_signature(self) -> str:
@@ -71,7 +66,7 @@ class CustomError(SourceMapping):
         # Parameter types are always solidity Types
         parameters = [x.type for x in self.parameters if isinstance(x.type, Type)]
         self._full_name = self.name + "(" + ",".join(map(str, parameters)) + ")"
-        solidity_parameters = map(self._convert_type_for_solidity_signature, parameters)
+        solidity_parameters = map(convert_type_for_solidity_signature_to_string, parameters)
         self._solidity_signature = self.name + "(" + ",".join(solidity_parameters) + ")"
 
     @property

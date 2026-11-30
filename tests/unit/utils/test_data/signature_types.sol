@@ -43,6 +43,11 @@ struct Node {
 }
 
 contract Signatures {
+    error EAlias(Pair p);
+    error EEnum(Flag f, PairE p);
+    error EContract(IThing t, Twice tw);
+    error EAmount(Amount a);
+
     function fAlias(Pair calldata p) external pure {}
 
     function fEnum(PairE calldata p) external pure {}

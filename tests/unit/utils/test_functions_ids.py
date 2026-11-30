@@ -83,6 +83,21 @@ def test_signatures_match_the_abi(solc_binary_path) -> None:
     assert {f.solidity_signature for f in contract.functions_entry_points} == expected
 
 
+def test_error_signatures_match_the_abi(solc_binary_path) -> None:
+    """Each custom error has the signature solc gives it in the ABI"""
+    file = Path(TEST_DATA_DIR, "signature_types.sol").as_posix()
+    sl = Slither(file, solc=solc_binary_path("0.8.28"))
+    (contract,) = sl.get_contract_from_name("Signatures")
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    (source_unit,) = unit.source_units.values()
+    expected = {
+        entry["name"] + "(" + ",".join(_abi_type(p) for p in entry["inputs"]) + ")"
+        for entry in source_unit.abi("Signatures")
+        if entry["type"] == "error"
+    }
+    assert {e.solidity_signature for e in contract.custom_errors} == expected
+
+
 def test_recursive_structure_signature_terminates(solc_binary_path) -> None:
     file = Path(TEST_DATA_DIR, "signature_types.sol").as_posix()
     sl = Slither(file, solc=solc_binary_path("0.8.28"))
