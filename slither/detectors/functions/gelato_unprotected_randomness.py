@@ -56,8 +56,7 @@ The function `bad` is uprotected and requests randomness."""
                         nodes_request := [
                             ir.node
                             for ir in function.all_internal_calls()
-                            if isinstance(ir, InternalCall)
-                            and ir.function_name == "_requestRandomness"
+                            if ir.function_name == "_requestRandomness"
                         ]
                     ):
                         # Sort so output is deterministic

@@ -207,7 +207,7 @@ def _process_function(
             _node(_function_node(contract, function), function.full_name),
         )
 
-    for internal_call in function.internal_calls:
+    for internal_call in [*function.internal_calls, *function.solidity_calls]:
         _process_internal_call(
             contract,
             function,

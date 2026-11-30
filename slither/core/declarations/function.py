@@ -206,7 +206,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._vars_read_or_written: list[Variable | SolidityVariable] = []
         self._solidity_vars_read: list[SolidityVariable] = []
         self._state_vars_written: list[StateVariable] = []
-        self._internal_calls: list[InternalCall | SolidityCall] = []  # with the SolidityCall
+        self._internal_calls: list[InternalCall] = []
         self._solidity_calls: list[SolidityCall] = []
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
@@ -225,7 +225,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         self._all_expressions: list[Expression] | None = None
         self._all_slithir_operations: list[Operation] | None = None
-        self._all_internals_calls: list[InternalCall | SolidityCall] | None = None
+        self._all_internals_calls: list[InternalCall] | None = None
         self._all_high_level_calls: list[tuple[Contract, HighLevelCall]] | None = None
         self._all_library_calls: list[LibraryCall] | None = None
         self._all_low_level_calls: list[LowLevelCall] | None = None
@@ -942,7 +942,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
-    def internal_calls(self) -> list[Union["InternalCall", "SolidityCall"]]:
+    def internal_calls(self) -> list["InternalCall"]:
         """
         list(InternalCall): List of IR operations for internal calls (including SolidityCall)
         """
@@ -1297,7 +1297,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._all_state_variables_written = list(set(written))
         return self._all_state_variables_written
 
-    def all_internal_calls(self) -> list[Union["InternalCall", "SolidityCall"]]:
+    def all_internal_calls(self) -> list["InternalCall"]:
         """recursive version of internal_calls"""
         if self._all_internals_calls is None:
             self._all_internals_calls = self._explore_functions(lambda x: x.internal_calls)
@@ -1732,13 +1732,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         calls = [item for sublist in calls for item in sublist]
         self._expression_calls = list(set(calls))
 
-        internal_calls = [x.internal_calls for x in self.nodes]
-        internal_calls = [x for x in internal_calls if x]
-        internal_calls = [item for sublist in internal_calls for item in sublist]
-        self._internal_calls = list(set(internal_calls))
-
-        # SolidityCall.function is always a SolidityFunction, InternalCall.function never is
-        self._solidity_calls = [ir for ir in internal_calls if isinstance(ir, SolidityCall)]
+        self._internal_calls = list({ir: None for node in self.nodes for ir in node.internal_calls})
+        self._solidity_calls = list({ir: None for node in self.nodes for ir in node.solidity_calls})
 
         low_level_calls = [x.low_level_calls for x in self.nodes]
         low_level_calls = [x for x in low_level_calls if x]

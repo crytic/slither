@@ -60,7 +60,9 @@ def is_assert(node: Node) -> bool:
     # While we dont check that this function is correct, we assume it is
     # To avoid too many FP
     if "assert(bool)" in [
-        ir.function.full_name for ir in node.internal_calls if ir.function is not None
+        ir.function.full_name
+        for ir in [*node.internal_calls, *node.solidity_calls]
+        if ir.function is not None
     ]:
         return True
     return False

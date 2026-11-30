@@ -199,7 +199,7 @@ class Node(SourceMapping):
         self._ssa_vars_written: list[SlithIRVariable] = []
         self._ssa_vars_read: list[SlithIRVariable] = []
 
-        self._internal_calls: list[InternalCall | SolidityCall] = []  # contains solidity calls
+        self._internal_calls: list[InternalCall] = []
         self._solidity_calls: list[SolidityCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []  # contains library calls
         self._library_calls: list[LibraryCall] = []
@@ -442,7 +442,7 @@ class Node(SourceMapping):
     ###################################################################################
 
     @property
-    def internal_calls(self) -> list[InternalCall | SolidityCall]:
+    def internal_calls(self) -> list[InternalCall]:
         """
         list(InternalCall): List of IR operations with internal/solidity function calls
         """
@@ -596,7 +596,7 @@ class Node(SourceMapping):
             ir.function is not None
             and ir.function.name
             in ["require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"]
-            for ir in self.internal_calls
+            for ir in self.solidity_calls
         )
 
     def contains_if(self, include_loop: bool = True) -> bool:
@@ -976,9 +976,7 @@ class Node(SourceMapping):
             if isinstance(ir, InternalCall):
                 self._internal_calls.append(ir)
             if isinstance(ir, SolidityCall):
-                # TODO: consider removing dependency of solidity_call to internal_call
                 self._solidity_calls.append(ir)
-                self._internal_calls.append(ir)
             if isinstance(ir, LowLevelCall):
                 assert isinstance(ir.destination, (Variable, SolidityVariable))
                 self._low_level_calls.append(ir)

@@ -58,7 +58,7 @@ Bob calls `kill` and destructs the contract."""
         if func.visibility not in ["public", "external"]:
             return False
 
-        calls = [ir.function.name for ir in func.all_internal_calls() if ir.function is not None]
+        calls = [ir.function.name for ir in func.all_solidity_calls()]
         if not ("suicide(address)" in calls or "selfdestruct(address)" in calls):
             return False
 
