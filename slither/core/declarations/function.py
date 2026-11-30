@@ -218,7 +218,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._modifiers: list[ModifierStatements[Function]] = []
         self._explicit_base_constructor_calls: list[ModifierStatements[Contract]] = []
         self._is_implicit_constructor = False
-        self._contains_assembly: bool = False
 
         self._expressions: list[Expression] | None = None
         self._slithir_operations: list[Operation] | None = None
@@ -355,11 +354,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def contains_assembly(self) -> bool:
-        return self._contains_assembly
+        """The function has an inline assembly block (a node closing one, which the IR keeps)"""
+        from slither.core.cfg.node import NodeType
 
-    @contains_assembly.setter
-    def contains_assembly(self, c: bool):
-        self._contains_assembly = c
+        return any(node.type is NodeType.ENDASSEMBLY for node in self.nodes)
 
     def can_reenter(self, callstack: list[Union["Function", "Variable"]] | None = None) -> bool:
         """

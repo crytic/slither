@@ -76,10 +76,6 @@ _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
 _DIVERGES: dict[str, str] = {
     "ABIEncoderV2Array-0.4.25-storage_ABIEncoderV2_array.sol": "the compiler version",
     "ABIEncoderV2Array-0.5.9-storage_ABIEncoderV2_array.sol": "the compiler version",
-    "ConstantFunctionsAsm-0.4.25-constant.sol": "the compiler version",
-    "ReturnInsteadOfLeave-0.8.10-incorrect_return.sol": "Function.contains_assembly",
-    "ShiftParameterMixup-0.6.11-shift_parameter_mixup.sol": "Function.contains_assembly",
-    "ShiftParameterMixup-0.7.6-shift_parameter_mixup.sol": "Function.contains_assembly",
     "IncorrectUsingFor-0.8.17-IncorrectUsingForTopLevel.sol": "top-level using-for directives",
     "DeadCode-0.8.0-dead-code.sol": "one finding is reported twice",
     "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
