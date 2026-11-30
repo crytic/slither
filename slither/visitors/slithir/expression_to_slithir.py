@@ -11,6 +11,7 @@ from slither.core.declarations import (
     Enum,
     Structure,
 )
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions import (
     AssignmentOperation,
     AssignmentOperationType,
@@ -1039,12 +1040,27 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if str(expression) in expr.enums_as_dict:
                 set_val(expression, expr.enums_as_dict[str(expression)])
                 return
+            # C.x, with x a state variable of the contract or of a base: the variable itself
+            variable = self._own_state_variable(expr, expression.member_name)
+            if variable is not None:
+                set_val(expression, variable)
+                return
 
         val_ref = ReferenceVariable(self._node)
         member = Member(expr, Constant(expression.member_name), val_ref)
         member.set_expression(expression)
         self._result.append(member)
         set_val(expression, val_ref)
+
+    def _own_state_variable(self, contract: Contract, name: str) -> StateVariable | None:
+        """The state variable `name` of contract, if the node's contract has it"""
+        function = self._node.function
+        if not isinstance(function, FunctionContract):
+            return None
+        variable = contract.get_state_variable_from_name(name)
+        if variable is None or variable not in function.contract.state_variables:
+            return None
+        return variable
 
     def _post_new_array(self, expression: NewArray) -> None:
         val = TemporaryVariable(self._node)
