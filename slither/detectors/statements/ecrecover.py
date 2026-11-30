@@ -13,7 +13,11 @@ includes state the function updates (a nonce) or the function records the digest
 signature as used.
 """
 
-from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_dependent_ssa
+from slither.analyses.data_dependency.data_dependency import (
+    get_dependencies_ssa,
+    is_dependent,
+    is_dependent_ssa,
+)
 from slither.analyses.dataflow.storage_values import value_with_storage
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import Nullness
@@ -140,7 +144,10 @@ def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable
         stored = value_with_storage(driver, node, ir, other)
         if _nonzero(driver.value_before(node, ir, var)) or _nonzero(stored):
             return False
-        return not _checked_by_condition(driver, node, var)
+        # `require(owner == signer && owner != address(0))` checks the other side
+        return not (
+            _checked_by_condition(driver, node, var) or _checked_by_condition(driver, node, other)
+        )
     if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
         return not _nonzero(driver.value_after(node, ir, var))
     if isinstance(ir, Assignment) and isinstance(ir.lvalue, (ReferenceVariable, StateIRVariable)):
@@ -148,7 +155,7 @@ def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable
     return False
 
 
-def _checked_by_condition(driver: ValueDriver, node: Node, var: Variable) -> bool:
+def _checked_by_condition(driver: ValueDriver, node: Node, var: object) -> bool:
     """True if the condition this comparison belongs to also proves `var` non-zero.
 
     The comparison may be evaluated before the zero check in the same condition, as in
@@ -218,18 +225,51 @@ def _marks_used(function: Function, contract: Contract, digests: list[object]) -
     for digest in digests:
         sources |= _sources(digest, contract)
     read = set(function.all_state_variables_read())
+    arguments = _arguments_of_parameters(function)
     for node in function.all_nodes():
         for ir, base, keys in _state_writes(node):
             state = base.non_ssa_version
             if state not in read or not keys:
                 continue
-            if not all(_sources(key, contract) & sources for key in keys):
+            if not all(_flow_sources(key, contract, arguments) & sources for key in keys):
                 continue
             if _sets_flag(ir):
                 return True
             if _increments(ir) and _compared_with_signed(function, contract, state, sources):
                 return True
     return False
+
+
+def _arguments_of_parameters(function: Function) -> dict[object, list[object]]:
+    """For each parameter of a function `function` calls (transitively), the arguments
+    passed to it."""
+    arguments: dict[object, list[object]] = {}
+    for node in function.all_nodes():
+        for ir in node.irs_ssa:
+            if not isinstance(ir, (InternalCall, LibraryCall)):
+                continue
+            callee = ir.function
+            if not isinstance(callee, Function):
+                continue
+            for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
+                arguments.setdefault(parameter, []).append(argument)
+    return arguments
+
+
+def _flow_sources(
+    value: object, contract: Contract, arguments: dict[object, list[object]]
+) -> set[object]:
+    """`_sources` of `value`, continued from a callee's parameters to the arguments of the
+    calls to it, so that a key written in a helper traces back to what the caller signed."""
+    found: set[object] = set()
+    work = [value]
+    while work:
+        for source in _sources(work.pop(), contract):
+            if source in found:
+                continue
+            found.add(source)
+            work += arguments.get(getattr(source, "non_ssa_version", None), [])
+    return found
 
 
 def _sets_flag(ir: Operation) -> bool:
@@ -383,20 +423,28 @@ class _Replay:
 
 
 def _restricts_caller(function: Function) -> bool:
-    """True if the function, its modifiers or its callees compare msg.sender: a digest it
-    receives from such a caller (an ERC-4337 EntryPoint, which checks the nonce in the
-    user operation hash) is that caller's to protect from replay."""
+    """True if the function, its modifiers or its callees compare msg.sender (or a copy of
+    it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
+    nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
     nodes = list(function.all_nodes())
     for modifier in function.modifiers:
         nodes += modifier.all_nodes()
-    return any(
-        isinstance(ir, Binary)
-        and ir.type in (BinaryType.EQUAL, BinaryType.NOT_EQUAL)
-        and sender in ir.read
-        for node in nodes
-        for ir in node.irs
-    )
+    for node in nodes:
+        for ir in node.irs:
+            if not isinstance(ir, Binary) or ir.type not in (
+                BinaryType.EQUAL,
+                BinaryType.NOT_EQUAL,
+            ):
+                continue
+            context = node.function
+            if any(
+                read == sender
+                or (isinstance(read, Variable) and is_dependent(read, sender, context))
+                for read in ir.read
+            ):
+                return True
+    return False
 
 
 def _passes_digest_on(function: Function) -> bool:

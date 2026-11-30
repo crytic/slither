@@ -109,6 +109,13 @@ contract Signatures {
         admin = rec;
     }
 
+    // the other side of the comparison is checked in the same condition
+    function good_otherSideChecked(address from, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 d = keccak256(abi.encode(from, nonces[from]++));
+        require(from == ecrecover(d, v, r, s) && from != address(0));
+        admin = from;
+    }
+
     // the nonce is read but never incremented
     function bad_nonceNotBumped(uint256 x, uint8 v, bytes32 r, bytes32 s) external {
         bytes32 d = keccak256(abi.encode(x, nonces[msg.sender]));
@@ -221,8 +228,10 @@ contract Account {
         _;
     }
 
+    // as OpenZeppelin's Account: msg.sender is copied before the comparison
     function _checkEntryPoint() internal view {
-        if (msg.sender != entryPoint) revert();
+        address sender = msg.sender;
+        require(sender == entryPoint);
     }
 
     function good_validateUserOp(bytes32 userOpHash, uint8 v, bytes32 r, bytes32 s, uint256 missing)

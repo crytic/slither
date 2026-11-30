@@ -1,18 +1,18 @@
+Signatures.bad_nonceNotBumped(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#120-125) verifies a signature without replay protection:
+	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(d,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#122)
+
+KeyedNonces.bad_counterNotSigned(address,uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#206-212) verifies a signature without replay protection:
+	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(hash,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#208)
+
+Authorizations.bad_unsignedNonce(address,address,uint256,bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#153-160) verifies a signature without replay protection:
+	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(hash,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#157)
+
 Signatures.bad_callerNoNonce(address,address,uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#65-67) verifies a signature without replay protection:
 	- _verifyAndSet(keccak256(bytes)(abi.encode(o,sp,x)),v,r,s,o,sp,x) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#66)
-
-KeyedNonces.bad_counterNotSigned(address,uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#199-205) verifies a signature without replay protection:
-	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(hash,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#201)
 
 Signatures.bad_libraryNoNonce(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#75-78) verifies a signature without replay protection:
 	- SigLib.check(keccak256(bytes)(abi.encode(x)),v,r,s,owner) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#76)
 
 Signatures.bad_settableAdmin(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#93-96) uses ecrecover's result without a zero check:
 	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(d,v,r,s) == admin) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#95)
-
-Signatures.bad_nonceNotBumped(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#113-118) verifies a signature without replay protection:
-	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(d,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#115)
-
-Authorizations.bad_unsignedNonce(address,address,uint256,bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#146-153) verifies a signature without replay protection:
-	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(hash,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#150)
 
