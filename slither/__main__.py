@@ -10,7 +10,7 @@ import pstats
 import sys
 import traceback
 from importlib import metadata
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 from collections.abc import Iterable, Sequence
 
 from crytic_compile import cryticparser, CryticCompile, is_supported
@@ -859,7 +859,29 @@ def main() -> None:
 
     detectors, printers = get_detectors_and_printers()
 
-    main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    try:
+        main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    except SystemExit as exit_request:
+        _exit_without_teardown(exit_request.code)
+
+
+def _exit_without_teardown(code: object) -> NoReturn:
+    """Exit with the status sys.exit(code) gives, without freeing the analysis.
+
+    Freeing the objects of a large codebase at interpreter exit takes tens of seconds; the
+    command line leaves it to the operating system once its output is flushed (the files it
+    wrote are closed when written)."""
+    if code is None:
+        status = 0
+    elif isinstance(code, int):
+        status = code
+    else:
+        print(code, file=sys.stderr)
+        status = 1
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)
 
 
 def _add_json_results(
