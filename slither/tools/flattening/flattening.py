@@ -42,6 +42,8 @@ class Strategy(PythonEnum):
     LocalImport = 2
 
 
+_SPDX = re.compile(r"SPDX-License-Identifier:\s*([^\s*]+)")
+
 STRATEGIES_NAMES = ",".join([i.name for i in Strategy])
 
 DEFAULT_EXPORT_PATH = Path("crytic-export/flattening")
@@ -231,6 +233,22 @@ class Flattening:
 
         self._source_codes[contract] = content.decode("utf8")
 
+    def _license(self) -> str:
+        """The SPDX line of the flattened file: the licenses of the sources, combined with AND"""
+        licenses: list[str] = []
+        crytic_unit = self._compilation_unit.crytic_compile_compilation_unit
+        for filename in crytic_unit.filenames:
+            source = self._compilation_unit.core.source_code.get(filename.absolute, "")
+            for found in _SPDX.findall(source):
+                if found not in licenses:
+                    licenses.append(found)
+        if not licenses:
+            return ""
+        return f"// SPDX-License-Identifier: {' AND '.join(licenses)}\n"
+
+    def _header(self) -> str:
+        return self._license() + self._pragmas()
+
     def _pragmas(self) -> str:
         """
         Return the required pragmas
@@ -356,13 +374,14 @@ class Flattening:
         path = Path(self._export_path, f"{contract.name}_{uuid.uuid4()}.sol")
 
         content = ""
-        content += self._pragmas()
+        content += self._header()
 
-        for listed_top_level in list_top_level:
-            content += self._source_codes_top_level[listed_top_level]
-            content += "\n"
+        for top_level, top_level_content in self._source_codes_top_level.items():
+            if top_level in list_top_level:
+                content += top_level_content
+                content += "\n"
 
-        for listed_contract in list_contracts:
+        for listed_contract in self._inheritance_order(list_contracts):
             content += self._source_codes[listed_contract]
             content += "\n"
 
@@ -378,32 +397,39 @@ class Flattening:
         path = Path(self._export_path, "export.sol")
 
         content = ""
-        content += self._pragmas()
+        content += self._header()
 
         for top_level_content in self._source_codes_top_level.values():
             content += "\n"
             content += top_level_content
             content += "\n"
 
-        contract_seen = set()
-        contract_to_explore = list(self._compilation_unit.contracts)
-
-        # We only need the inheritance order here, as solc can compile
-        # a contract that use another contract type (ex: state variable) that he has not seen yet
-        while contract_to_explore:
-            next_to_explore = contract_to_explore.pop(0)
-
-            if not next_to_explore.inheritance or all(
-                father in contract_seen for father in next_to_explore.inheritance
-            ):
-                content += "\n"
-                content += self._source_codes[next_to_explore]
-                content += "\n"
-                contract_seen.add(next_to_explore)
-            else:
-                contract_to_explore.append(next_to_explore)
+        for contract in self._inheritance_order(set(self._compilation_unit.contracts)):
+            content += "\n"
+            content += self._source_codes[contract]
+            content += "\n"
 
         return [Export(filename=path, content=content)]
+
+    def _inheritance_order(self, contracts: set[Contract]) -> list[Contract]:
+        """The contracts, each after its bases (solc requires it), else in declaration order.
+        Only the inheritance order matters: a contract can use the type of a later one"""
+        ordered: list[Contract] = []
+        placed: set[Contract] = set()
+
+        def place(contract: Contract) -> None:
+            if contract in placed:
+                return
+            placed.add(contract)
+            for base in contract.inheritance:
+                if base in contracts:
+                    place(base)
+            ordered.append(contract)
+
+        for contract in self._compilation_unit.contracts:
+            if contract in contracts:
+                place(contract)
+        return ordered
 
     def _export_with_import(self) -> list[Export]:
         exports: list[Export] = []
@@ -422,7 +448,7 @@ class Flattening:
             path = Path(self._export_path, f"{contract.name}.sol")
 
             content = ""
-            content += self._pragmas()
+            content += self._header()
             for used_contract in list_contracts:
                 if used_contract != contract:
                     content += f"import './{used_contract.name}.sol';\n"
