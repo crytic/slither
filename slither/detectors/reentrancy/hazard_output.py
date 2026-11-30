@@ -98,7 +98,22 @@ def _event_order(event: EventAccess) -> tuple[object, ...]:
 
 
 def sorted_targets(targets: Iterable[Target]) -> list[Target]:
-    return sorted(set(targets), key=lambda t: (str(t), t.canonical_name))
+    """One target per canonical name, ordered by name. An inherited function has a copy in
+    each inheriting contract: the analyses of several contracts name different copies of
+    it, and which copy, or both, ended up in a set depended on object hashes."""
+    unique: dict[str, Target] = {}
+    for target in targets:
+        current = unique.get(target.canonical_name)
+        if current is None or _copy_order(target) < _copy_order(current):
+            unique[target.canonical_name] = target
+    return sorted(unique.values(), key=lambda t: (str(t), t.canonical_name))
+
+
+def _copy_order(target: Target) -> tuple[str, int]:
+    contract = target.contract if isinstance(target, FunctionContract) else None
+    name = contract.name if contract is not None else ""
+    mapping = target.source_mapping
+    return (name, mapping.start if mapping else 0)
 
 
 def add_calls(info: DETECTOR_INFO, calls: CallGroups, eth_calls: CallGroups) -> None:

@@ -96,6 +96,24 @@ contract Left is Base {}
 contract Right is Base {}
 """
 
+# Other users' overloads of setPrice order pay(): the writers were ordered by name alone, so
+# the overloads came out in the order of a set of functions, and the copies of pay()
+# reported per inheriting contract were merged only when their lists matched (Aave: 8936 or
+# 8937 findings)
+OVERLOADED_WRITERS = """
+pragma solidity 0.8.30;
+contract Base {
+    uint256 internal price;
+    function setPrice(uint256 p) external { price = p; }
+    function setPrice(uint256 p, bool up) external { price = up ? p + 1 : p; }
+    function setPrice(uint256 p, uint256 q) external { price = p + q; }
+    function setPrice(address, uint256 p) external { price = p * 2; }
+    function pay() external { payable(msg.sender).transfer(price); }
+}
+contract Left is Base {}
+contract Right is Base {}
+"""
+
 DETECTORS = ",".join(
     [
         "reentrancy-eth",
@@ -118,7 +136,11 @@ def _run(target: Path, solc: str, seed: str, out: Path) -> bytes:
     return out.read_bytes()
 
 
-@pytest.mark.parametrize("source", [SOURCE, TIED_NODE_IDS], ids=["vault", "tied-node-ids"])
+@pytest.mark.parametrize(
+    "source",
+    [SOURCE, TIED_NODE_IDS, OVERLOADED_WRITERS],
+    ids=["vault", "tied-node-ids", "overloaded-writers"],
+)
 def test_json_output_is_independent_of_hash_seed(
     tmp_path: Path, solc_binary_path, source: str
 ) -> None:

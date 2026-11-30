@@ -15,6 +15,7 @@ from slither.detectors.reentrancy.hazard_output import (
     add_call_groups,
     add_calls_to_result,
     group_calls,
+    sorted_targets,
     variable_name,
 )
 from slither.utils.output import Output
@@ -91,12 +92,12 @@ the user commit to the expected value (for example, pass the expected amount and
         info += ["\tdepend on state variables that other users can write first:\n"]
         for name in sorted(writers):
             info += [f"\t- {name}, written by:\n"]
-            for writer in sorted(writers[name], key=str):
+            for writer in sorted_targets(writers[name]):
                 info += ["\t\t- ", writer, "\n"]
         res = self.generate_result(info)
         res.add(function)
         add_calls_to_result(res, calls, calls)
         for name in sorted(writers):
-            for writer in sorted(writers[name], key=str):
+            for writer in sorted_targets(writers[name]):
                 res.add(writer, {"underlying_type": "writer", "variable_name": name})
         return res
