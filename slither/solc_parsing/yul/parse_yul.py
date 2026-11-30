@@ -36,7 +36,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.exceptions import SlitherException
 from slither.solc_parsing.ast.nodes import ExternalReference
 from slither.solc_parsing.yul.evm_functions import (
-    format_function_descriptor,
+    yul_builtin,
     builtins,
     YulBuiltin,
     unary_ops,
@@ -870,14 +870,14 @@ def parse_yul_function_call(
 
         if name == "stop":
             name = "return"
-            ident = Identifier(SolidityFunction(format_function_descriptor(name)))
+            ident = Identifier(yul_builtin(name))
             args = [
                 Literal("0", ElementaryType("uint256")),
                 Literal("0", ElementaryType("uint256")),
             ]
 
         else:
-            ident = Identifier(SolidityFunction(format_function_descriptor(ident.value.name)))
+            ident = Identifier(yul_builtin(ident.value.name))
 
     if isinstance(ident.value, Function):
         return CallExpression(ident, args, vars_to_typestr(ident.value.returns))
