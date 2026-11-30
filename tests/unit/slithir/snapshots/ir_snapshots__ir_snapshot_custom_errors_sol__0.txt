@@ -5,9 +5,8 @@ slithir.contract @CustomErrors {
   slithir.state @total : uint256 {visibility = internal}
   slithir.func external @add(%value: uint256) {
     slithir.ssa_signature(%value#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%value#0: uint256, @CustomErrors.total#1: uint256) entry_point {entry_args = [[], [@CustomErrors.total#0, @CustomErrors.total#2]]}:
   ssa:
-    @CustomErrors.total#1 = slithir.phi(@CustomErrors.total#0, @CustomErrors.total#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %0 = slithir.gt %value, 3:uint256 : bool
@@ -26,7 +25,8 @@ slithir.contract @CustomErrors {
   }
   slithir.func external @fail(%value: uint256) attributes {view, pure} {
     slithir.ssa_signature(%value#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%value#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %3 = slithir.revert_error @CustomErrors.TooSmall(uint256)(%value) : none

@@ -36,12 +36,12 @@ from slither.slithir.operations import (
     LibraryCall,
     Member,
     OperationWithLValue,
-    Phi,
     Return,
     SolidityCall,
     TypeConversion,
 )
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, SSAStep, ssa_sequence
 from slither.slithir.variables import Constant, ReferenceVariable, StateIRVariable
 from slither.utils.output import Output
 
@@ -91,9 +91,11 @@ class _Recovered:
         while changed:
             changed = False
             for node in function.nodes:
-                for ir in node.irs_ssa:
+                for ir in ssa_sequence(node):
                     copied = _copied_values(ir)
-                    if any(v in sources for v in copied) and isinstance(ir, OperationWithLValue):
+                    if any(v in sources for v in copied) and isinstance(
+                        ir, (OperationWithLValue, BlockParameter, SSAResult)
+                    ):
                         lvalue = ir.lvalue
                         if lvalue is not None and lvalue not in sources:
                             sources.add(lvalue)
@@ -101,16 +103,16 @@ class _Recovered:
         return sources
 
 
-def _copied_values(ir: Operation) -> list[object]:
+def _copied_values(ir: SSAStep) -> list[object]:
     """Values ir copies into its lvalue (any of them, for a join)"""
+    if isinstance(ir, (BlockParameter, SSAResult)):
+        return list(ir.read)
     if isinstance(ir, Assignment) and not isinstance(
         ir.lvalue, (ReferenceVariable, StateIRVariable)
     ):
         return [ir.rvalue]
     if isinstance(ir, TypeConversion):
         return [ir.variable]
-    if isinstance(ir, Phi):
-        return list(ir.read)
     return []
 
 

@@ -7,7 +7,8 @@ slithir.contract @BasicOperationsSsa {
     slithir.var %diff: uint256
     slithir.var %prod: uint256
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %sum}:
     %0 = slithir.add %a, %b : uint256
@@ -41,7 +42,8 @@ slithir.contract @BasicOperationsSsa {
   }
   slithir.func external @conditional(%x: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %5 = slithir.gt %x, 10:uint256 : bool
@@ -66,7 +68,8 @@ slithir.contract @BasicOperationsSsa {
     slithir.var %sum: uint256
     slithir.var %i: uint256
     slithir.ssa_signature(%n#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%n#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %sum}:
     %sum = slithir.assign 0:uint256
@@ -82,7 +85,7 @@ slithir.contract @BasicOperationsSsa {
   ssa:
     %i#1 = slithir.assign 0:uint256
     slithir.br ^bb2
-  ^bb5(%sum#2, %i#2) if_loop:
+  ^bb5(%sum#2: uint256, %i#2: uint256) if_loop:
     %8 = slithir.lt %i, %n : bool
     slithir.condition %8
   ssa:
@@ -108,7 +111,8 @@ slithir.contract @BasicOperationsSsa {
   slithir.func external @stateAccess(%val: uint256) {
     slithir.var %local: uint256
     slithir.ssa_signature(%val#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%val#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     @BasicOperationsSsa.stateVar = slithir.assign %val {rtype = "uint256"}
@@ -137,7 +141,8 @@ slithir.interface @CallsSsaITarget {
 slithir.contract @CallsSsaCalls {
   slithir.func external @internalCallTest(%x: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %11 = slithir.mul %x, 2:uint256 : uint256
@@ -155,20 +160,20 @@ slithir.contract @CallsSsaCalls {
   slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
     slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256 memory
     slithir.ssa_signature(%val#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%val#0: uint256) entry_point {entry_args = [[%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256]]}:
   ssa:
-    %val#1 = slithir.phi(%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %15 = slithir.mul %val, 3:uint256 : uint256
     slithir.return %15
   ssa:
-    %15 = slithir.mul %val#1, 3:uint256 : uint256
+    %15 = slithir.mul %val#0, 3:uint256 : uint256
     slithir.return %15
   }
   slithir.func external @externalCallTest(%target: address, %x: uint256) -> (uint256) {
     slithir.ssa_signature(%target#0, %x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%target#0: address, %x#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %16 = slithir.convert %target to CallsSsaITarget : CallsSsaITarget
@@ -181,7 +186,8 @@ slithir.contract @CallsSsaCalls {
   }
   slithir.func external @solidityCallTest(%data: bytes memory) -> (bytes32) attributes {view, pure} {
     slithir.ssa_signature(%data#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%data#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %18 = slithir.call.builtin "keccak256(bytes)"(%data) : bytes32
@@ -199,9 +205,8 @@ slithir.contract @ComplexTypesSsa {
   slithir.func external @arrayOps() -> (uint256) {
     slithir.var %len: uint256
     slithir.var %first: uint256
-  ^bb0 entry_point:
+  ^bb0(@ComplexTypesSsa.dynamicArray#1: uint256[]) entry_point {entry_args = [[@ComplexTypesSsa.dynamicArray#0, @ComplexTypesSsa.dynamicArray#6]]}:
   ssa:
-    @ComplexTypesSsa.dynamicArray#1 = slithir.phi(@ComplexTypesSsa.dynamicArray#0, @ComplexTypesSsa.dynamicArray#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %ref.2 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
@@ -214,11 +219,9 @@ slithir.contract @ComplexTypesSsa {
     %ref.2 = slithir.length @ComplexTypesSsa.dynamicArray#1 {points_to = @ComplexTypesSsa.dynamicArray#2} : uint256
     %20 = slithir.assign %ref.2 : uint256
     %21 = slithir.add %20, 1:uint256 : uint256
-    @ComplexTypesSsa.dynamicArray#2 = slithir.phi(@ComplexTypesSsa.dynamicArray#1) {nodes = [^bb1]}
-    %ref.2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray#2} : uint256
+    %ref.2, @ComplexTypesSsa.dynamicArray#2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray#2, results = [weak(@ComplexTypesSsa.dynamicArray#1)]} : uint256
     %ref.3 = slithir.index @ComplexTypesSsa.dynamicArray#2[%20] {points_to = @ComplexTypesSsa.dynamicArray#3} : uint256
-    @ComplexTypesSsa.dynamicArray#3 = slithir.phi(@ComplexTypesSsa.dynamicArray#2) {nodes = [^bb1]}
-    %ref.3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray#3} : uint256
+    %ref.3, @ComplexTypesSsa.dynamicArray#3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray#3, results = [weak(@ComplexTypesSsa.dynamicArray#2)]} : uint256
     slithir.br ^bb2
   ^bb2 expression:
     %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
@@ -231,11 +234,9 @@ slithir.contract @ComplexTypesSsa {
     %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray#3 {points_to = @ComplexTypesSsa.dynamicArray#4} : uint256
     %23 = slithir.assign %ref.5 : uint256
     %24 = slithir.add %23, 1:uint256 : uint256
-    @ComplexTypesSsa.dynamicArray#4 = slithir.phi(@ComplexTypesSsa.dynamicArray#3) {nodes = [^bb2]}
-    %ref.5 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray#4} : uint256
+    %ref.5, @ComplexTypesSsa.dynamicArray#4 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray#4, results = [weak(@ComplexTypesSsa.dynamicArray#3)]} : uint256
     %ref.6 = slithir.index @ComplexTypesSsa.dynamicArray#4[%23] {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
-    @ComplexTypesSsa.dynamicArray#5 = slithir.phi(@ComplexTypesSsa.dynamicArray#4) {nodes = [^bb2]}
-    %ref.6 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
+    %ref.6, @ComplexTypesSsa.dynamicArray#5 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray#5, results = [weak(@ComplexTypesSsa.dynamicArray#4)]} : uint256
     slithir.br ^bb3
   ^bb3 variable {decl = %len}:
     %ref.7 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256

@@ -18,10 +18,8 @@ from slither.analyses.dataflow.graph import Direction
 from slither.analyses.dataflow.interproc import CallContext
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
-    entry_parameter_index,
-    is_block_parameter,
-    parameter_entry_versions,
-    phi_incoming,
+    parameter_versions,
+    result_incoming,
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
@@ -39,14 +37,15 @@ from slither.slithir.operations import (
     InternalCall,
     NewContract,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
+    SSAResult,
     SolidityCall,
     TypeConversion,
     Unary,
     UnaryType,
 )
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import BlockParameter, block_parameters, ssa_sequence
 from slither.slithir.variables import Constant, StateIRVariable
 
 if TYPE_CHECKING:
@@ -143,11 +142,11 @@ class FunctionValues:
         self.driver = driver
         self.predicates: dict[Variable, Predicate] = {}
         self.aliases = _alias_classes(function)
-        self.defined = frozenset(
-            ir.lvalue
+        self.defined: frozenset[Variable] = frozenset(
+            lvalue
             for node in function.nodes
-            for ir in node.irs_ssa
-            if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
+            for step in ssa_sequence(node)
+            if isinstance(lvalue := getattr(step, "lvalue", None), Variable)
         )
 
     @property
@@ -158,7 +157,7 @@ class FunctionValues:
         values: dict[Variable, AbstractValue] = {}
         entry = self.context.entry
         if isinstance(entry, tuple):
-            for param, value in zip(parameter_entry_versions(self.function), entry, strict=False):
+            for param, value in zip(parameter_versions(self.function), entry, strict=False):
                 if param is not None and isinstance(value, AbstractValue) and not value.is_top:
                     values[param] = value
         return ValueState(values, self.defined)
@@ -169,15 +168,29 @@ class FunctionValues:
     def run(self, node: Node, state: ValueState, stop: Operation | None) -> ValueState | None:
         """Apply the node's operations, stopping before `stop` if given."""
         values: dict[Variable, AbstractValue] | None = dict(state.values)
-        for ir in node.irs_ssa:
-            if ir is stop or values is None:
+        if node.ssa_entry_args is not None:
+            self._bind_entry(node, values)
+        for param in node.ssa_block_params:
+            # Bound on the incoming edges; TOP if no predecessor defined an argument yet
+            values.setdefault(param, TOP)
+        for step in ssa_sequence(node):
+            if step is stop or values is None:
                 break
-            values = self.transfer_ir(node, ir, values)
+            if isinstance(step, SSAResult):
+                values[step.lvalue] = self._result(step, values)
+            elif not isinstance(step, BlockParameter):
+                values = self.transfer_ir(node, step, values)
         if values is None:
             return None
         if node.type is NodeType.THROW:
             return None
         return ValueState(values, self.defined)
+
+    def _bind_entry(self, node: Node, values: dict[Variable, AbstractValue]) -> None:
+        """A state variable at entry joins its versions at the end of the functions."""
+        for param in block_parameters(node):
+            if isinstance(param.lvalue, StateIRVariable):
+                values[param.lvalue] = self._join_values(param.read, values)
 
     def transfer_edge(self, source: Node, target: Node, state: ValueState) -> ValueState | None:
         """Refine by the branch condition, then bind the block parameters of `target`."""
@@ -223,8 +236,6 @@ class FunctionValues:
         self, node: Node, ir: Operation, values: dict[Variable, AbstractValue]
     ) -> AbstractValue | None:
         """The value of the lvalue of ir, or None if ir always reverts"""
-        if isinstance(ir, (Phi, PhiCallback)):
-            return self._merge(node, ir, values)
         if isinstance(ir, Assignment):
             return self._assigned(ir, values)
         if isinstance(ir, TypeConversion):
@@ -239,23 +250,18 @@ class FunctionValues:
             return BOOL
         return NONZERO if isinstance(ir, NewContract) else TOP
 
-    def _merge(
-        self, node: Node, ir: Phi | PhiCallback, values: dict[Variable, AbstractValue]
+    def _result(self, result: SSAResult, values: dict[Variable, AbstractValue]) -> AbstractValue:
+        """A state variable a call may change is unknown; a weak or alias update joins the
+        previous version and the pointer written through."""
+        if result.kind is ResultKind.STATE:
+            return TOP
+        return self._join_values(result_incoming(result), values)
+
+    def _join_values(
+        self, operands: Iterable[object], values: dict[Variable, AbstractValue]
     ) -> AbstractValue:
-        index = entry_parameter_index(self.function, node, ir)
-        if index is not None:
-            entry = self.context.entry
-            if isinstance(entry, tuple) and index < len(entry):
-                value = entry[index]
-                return value if isinstance(value, AbstractValue) else TOP
-            return TOP
-        if isinstance(ir, PhiCallback):
-            return TOP
-        if is_block_parameter(ir) and isinstance(ir.lvalue, Variable):
-            # Bound on the incoming edges; TOP if no predecessor defined an argument yet
-            return values.get(ir.lvalue, TOP)
         result: AbstractValue | None = None
-        for operand in phi_incoming(ir):
+        for operand in operands:
             if operand in self.defined and operand not in values:
                 continue
             value = self.value(operand, values)

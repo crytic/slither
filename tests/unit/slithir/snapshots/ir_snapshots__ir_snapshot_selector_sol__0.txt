@@ -17,12 +17,14 @@ slithir.contract @Test {
   slithir.error @TestError()
   slithir.func public @testFunction(%a: uint256) {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @testFunctionStructure(%s: Test.St memory) {
     slithir.ssa_signature(%s#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%s#0: Test.St) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @returnEvent() -> (bytes32) {

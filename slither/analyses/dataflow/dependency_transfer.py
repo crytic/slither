@@ -35,10 +35,8 @@ from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
-    entry_parameter_index,
-    is_block_parameter,
-    parameter_entry_versions,
-    phi_incoming,
+    parameter_versions,
+    result_incoming,
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
@@ -65,12 +63,12 @@ from slither.slithir.operations import (
     LibraryCall,
     Member,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    SSAResult,
     Return,
     Unpack,
 )
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -133,7 +131,7 @@ class FlowEdge:
 
     source: Variable | AccessPath
     target: Variable | AccessPath
-    ir: Operation
+    ir: SSAStep
     kind: str
 
 
@@ -146,7 +144,7 @@ class Replay:
     exit_paths: dict[AccessPath, Deps] = field(default_factory=dict)
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
-    definitions: dict[Variable, list[Operation]] = field(default_factory=dict)
+    definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
     # Per internal call: the callee and the storage this transaction wrote before the call,
     # which the callee's storage reads see
     entry_paths: list[tuple[Function, dict[AccessPath, Deps]]] = field(default_factory=list)
@@ -184,7 +182,7 @@ class FunctionDependency:
 
     def boundary(self, root: Node) -> DepState:
         initial: dict[Variable, Deps] = {}
-        for index, param in enumerate(parameter_entry_versions(self.function)):
+        for index, param in enumerate(parameter_versions(self.function)):
             if param is not None:
                 initial[param] = frozenset({Formal(self.function, index)})
         return DepState(SetMap(initial), SetMap())
@@ -201,16 +199,19 @@ class FunctionDependency:
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
-        for ir in node.irs_ssa:
-            self._transfer_ir(node, ir, work)
+        for step in ssa_sequence(node):
+            if isinstance(step, BlockParameter):
+                self._block_parameter(step, work)
+            elif isinstance(step, SSAResult):
+                self._result(step, work)
+            else:
+                self._transfer_ir(node, step, work)
         if self.replay is not None and not node.sons:
             self._record_exit(work)
         return work.freeze()
 
     def _transfer_ir(self, node: Node, ir: Operation, work: Work) -> None:
-        if isinstance(ir, (Phi, PhiCallback)):
-            self._merge(node, ir, work)
-        elif isinstance(ir, (Index, Member, Length)):
+        if isinstance(ir, (Index, Member, Length)):
             self._access(ir, work)
         elif isinstance(ir, Delete):
             self._delete(ir, work)
@@ -282,19 +283,25 @@ class FunctionDependency:
     # endregion
     # region transfers
 
-    def _merge(self, node: Node, ir: Phi | PhiCallback, work: Work) -> None:
-        lvalue = ir.lvalue
-        if lvalue is None:
-            return
-        index = entry_parameter_index(self.function, node, ir)
-        if index is not None:
-            work.variables[lvalue] = frozenset({Formal(self.function, index)})
-            self.record(ir, lvalue, work)
-            return
-        incoming = phi_incoming(ir)
-        if not is_block_parameter(ir):
+    def _block_parameter(self, param: BlockParameter, work: Work) -> None:
+        """Joins are bound on the incoming edges (transfer_edge) and the function's parameters
+        are formals (boundary); a state variable at entry depends on its incoming versions."""
+        lvalue = param.lvalue
+        if not param.is_entry:
+            self.record(param, lvalue, work, param.read)
+        elif isinstance(lvalue, LocalIRVariable):
+            self.record(param, lvalue, work)
+        else:
+            incoming = [v for v in param.read if isinstance(v, Variable)]
             work.variables[lvalue] = self.read_all(incoming, work)
-        self.record(ir, lvalue, work, incoming)
+            self.record(param, lvalue, work, incoming)
+
+    def _result(self, result: SSAResult, work: Work) -> None:
+        """A weak update keeps what the previous version held, an alias update also what the
+        pointer holds, and a state result what the callee (or any function) may leave."""
+        incoming = result_incoming(result)
+        work.variables[result.lvalue] = self.read_all(incoming, work)
+        self.record(result, result.lvalue, work, incoming)
 
     def _access(self, ir: Index | Member | Length, work: Work) -> None:
         """A reference to a field, an element or the length (`x.length`, a location of its
@@ -530,7 +537,7 @@ class FunctionDependency:
     # region recording
 
     def record(
-        self, ir: Operation, lvalue: Variable, work: Work, sources: Iterable[object] = ()
+        self, ir: SSAStep, lvalue: Variable, work: Work, sources: Iterable[object] = ()
     ) -> None:
         replay = self.replay
         if replay is None:

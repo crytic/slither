@@ -12,13 +12,13 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
-    BlockArgumentPhi,
     Index,
     Length,
     Member,
     OperationWithLValue,
-    Phi,
 )
+from slither.slithir.utils.ssa_builder import declaration_resets
+from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
     Constant,
@@ -71,7 +71,17 @@ def ssa_basic_properties(function: Function) -> None:
                 else:
                     lvalue_assignments[name] = 1
 
+        for param in n.ssa_block_params:
+            assert param not in ssa_lvalues
+            # The function's parameters are the entry parameters at version 0
+            assert param.index > 0 or param in function.parameters_ssa
+            ssa_lvalues.add(param)
+
         for ssa in n.irs_ssa:
+            for result in ssa.ssa_results:
+                assert result.lvalue not in ssa_lvalues
+                assert result.lvalue.index > 0
+                ssa_lvalues.add(result.lvalue)
             if isinstance(ssa, OperationWithLValue) and ssa.lvalue and not _is_store(ssa):
                 # 1
                 assert ssa.lvalue not in ssa_lvalues
@@ -122,11 +132,13 @@ def ssa_basic_properties(function: Function) -> None:
             ssa_var = ssa_vars[0]
             assert var.is_storage == ssa_var.is_storage
             if ssa_var.is_storage:
-                assert len(ssa_var.refers_to) == 1
-                # refers_to is a set for parameters/returns: take its only element
-                refers_to = next(iter(ssa_var.refers_to))
-                assert isinstance(refers_to, LocalIRVariable)
-                assert refers_to.location == "reference_to_storage"
+                # The placeholder of the storage it receives, and what the internal callers pass
+                placeholders = [
+                    r
+                    for r in ssa_var.refers_to
+                    if isinstance(r, LocalIRVariable) and r.location == "reference_to_storage"
+                ]
+                assert len(placeholders) == 1
 
     # 5
     check_property_5_and_6(function.parameters, function.parameters_ssa)
@@ -136,16 +148,11 @@ def ssa_basic_properties(function: Function) -> None:
 
 
 def ssa_phi_node_properties(f: Function) -> None:
-    """Every block parameter receives one argument per predecessor
-
-    This does not apply to the other phi-nodes (function entry, after calls,
-    writes through references), which merge values from other functions or
-    record updates within a node.
-    """
+    """Every block parameter receives one argument per predecessor"""
     for node in f.nodes:
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, BlockArgumentPhi):
-                assert len(set(node.fathers)) == len(ssa.read)
+        for param in block_parameters(node):
+            if not param.is_entry:
+                assert len(set(node.fathers)) == len(param.read)
 
 
 # TODO (hbrodin): This should probably go into another file, not specific to SSA
@@ -177,13 +184,25 @@ def dominance_properties(f: Function) -> None:
             assert find_path(node.immediate_dominator, node)
 
 
+def _resets(node: Node, variable: LocalVariable) -> bool:
+    """node declares variable without value, which resets it to zero"""
+    declared = node.variable_declaration
+    return (
+        declared is not None
+        and declared.name == variable.name
+        and declaration_resets(node)
+        and declared not in node.local_variables_written
+    )
+
+
 def _is_used_later(
     initial_node: Node,
     variable: StateIRVariable | LocalVariable | TemporaryVariableSSA,
 ) -> bool:
     """True if variable may be read from initial_node on, before being written
 
-    Reads and writes in the same node count as a read.
+    Reads and writes in the same node count as a read. A declaration without value writes
+    the zero value (declaration_resets), as the SSA builder and verifier assume.
     """
     to_explore = {initial_node}
     explored = set()
@@ -195,6 +214,8 @@ def _is_used_later(
             if any(v.name == variable.name for v in node.local_variables_read):
                 return True
             if any(v.name == variable.name for v in node.local_variables_written):
+                return False
+            if _resets(node, variable):
                 return False
         if isinstance(variable, StateVariable):
             if any(
@@ -224,7 +245,7 @@ def phi_values_inserted(f: Function) -> None:
     def have_phi_for_var(
         node: Node, var: StateIRVariable | LocalIRVariable | TemporaryVariableSSA
     ) -> bool:
-        """Checks if a node has a phi-instruction for var
+        """Checks if a node has a block parameter for var
 
         The ssa version would ideally be checked, but then
         more data flow analysis would be needed, for cases
@@ -232,15 +253,7 @@ def phi_values_inserted(f: Function) -> None:
         DF
         """
         non_ssa = var.non_ssa_version
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, Phi):
-                if non_ssa in (
-                    r.non_ssa_version
-                    for r in ssa.read
-                    if isinstance(r, (StateIRVariable, LocalIRVariable, TemporaryVariableSSA))
-                ):
-                    return True
-        return False
+        return any(param.non_ssa_version is non_ssa for param in node.ssa_block_params)
 
     for node in filter(lambda n: n.dominance_frontier, f.nodes):
         for df in node.dominance_frontier:
@@ -271,3 +284,26 @@ def verify_properties_hold(slither: Slither) -> None:
 def test_ssa_properties(path: Path, solc_binary_path) -> None:
     """The SSA of every snapshot program (test_ir_snapshots.py) has the properties of SSA"""
     verify_properties_hold(compile_program(path, solc_binary_path))
+
+
+REDECLARED_IN_LOOP = """
+contract C {
+    function f(uint256 n) external pure returns (uint256 total) {
+        do {
+            uint256 i;
+            i += n;
+            total += i;
+            n--;
+        } while (n > 0);
+    }
+}
+"""
+
+
+def test_declaration_without_value_in_a_loop(slither_from_solidity_source) -> None:
+    """`uint256 i;` writes no IR but resets i to zero on each iteration: no merge of i at the
+    loop head, which the placement heuristic and the verifier agree on"""
+    with slither_from_solidity_source(REDECLARED_IN_LOOP, "0.8.19") as slither:
+        [function] = slither.get_contract_from_name("C")[0].functions_declared
+        phi_values_inserted(function)
+        assert verify_function_ssa(function) == []

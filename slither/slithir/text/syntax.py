@@ -208,15 +208,12 @@ class OperationSyntax:
     type_call: TypeSyntax | None = None
     nargs: int | None = None
     number: int | None = None
-    nodes: list[int] | None = None
     call_id: str | None = None
     flags: set[str] = field(default_factory=set)
-    # PHI_CALLBACK of a modifier's placeholder: "callee none"
-    no_callee: bool = False
-    # Types of the IR variables among PHI operands, by position
-    operand_types: dict[int, "TypeSyntax"] = field(default_factory=dict)
-    # What the references among PHI operands point to, by position
-    operand_points_to: dict[int, "Operand"] = field(default_factory=dict)
+    # SSA results (Operation.ssa_results): the versions after the lvalue, and for each its
+    # kind and values (the previous version, then the sources)
+    result_refs: list[VariableRef] = field(default_factory=list)
+    results: list[tuple[str, "ValueListSyntax"]] = field(default_factory=list)
 
 
 # endregion
@@ -239,6 +236,17 @@ class VariableDeclaration:
 
 
 @dataclass
+class ValueListSyntax:
+    """Values from other functions (callers' arguments, other functions' state versions): an
+    IR variable carries its type, a reference its target, as their definitions are elsewhere."""
+
+    line: int
+    operands: list[Operand] = field(default_factory=list)
+    operand_types: dict[int, TypeSyntax] = field(default_factory=dict)
+    operand_points_to: dict[int, Operand] = field(default_factory=dict)
+
+
+@dataclass
 class NodeSyntax:
     node_id: int
     node_type: str
@@ -251,8 +259,11 @@ class NodeSyntax:
     # Try/catch clause handled by the node: kind and parameters (None: unnamed)
     clause_kind: str | None = None
     clause_parameters: list["VariableRef | None"] = field(default_factory=list)
-    # SSA block parameters, and the arguments passed to the parameters of each son
+    # SSA block parameters and their types, and the arguments passed to the parameters of
+    # each son; the entry block lists what its parameters receive from outside the function
     block_params: list["VariableRef"] | None = None
+    block_param_types: list["TypeSyntax"] = field(default_factory=list)
+    entry_args: list["ValueListSyntax"] | None = None
     jump_args: dict[int, list["VariableRef"]] = field(default_factory=dict)
     sons: list[int] = field(default_factory=list)
     irs: list[OperationSyntax] = field(default_factory=list)

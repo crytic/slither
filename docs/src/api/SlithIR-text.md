@@ -116,8 +116,10 @@ body        := "slithir.var" decl NL                -- a local listed by the fun
              | ("slithir.modifier_call"|"slithir.base_constructor_call") operand attrs NL
                                                     -- entry, nodes, inheritance_list
              | "slithir.ssa_signature" "(" VAR,* ")" "->" "(" VAR,* ")" NL
-block       := BLOCK ["(" VAR,* ")"] KIND [attrs] ":" NL operation* ["ssa:" NL operation*]
-               terminator                           -- checked, unchecked, yul, dead, decl, asm, clause
+block       := BLOCK ["(" param,* ")"] KIND [attrs] ":" NL operation* ["ssa:" NL operation*]
+               terminator                           -- checked, unchecked, yul, dead, decl, asm, clause,
+                                                    -- entry_args (SSA, entry block)
+param       := VAR ":" type                         -- SSA block parameter
 terminator  := "slithir.br" successor,* NL | "slithir.cond_br" operand "," successor "," successor NL
              | "slithir.exit" NL | (a slithir.return operation)
 successor   := BLOCK ["(" VAR,* ")"]                -- SSA: arguments of the successor's parameters
@@ -139,7 +141,10 @@ operand     := VAR [refers]
 refers      := "{" operand,* "}"                    -- SSA storage pointer aliases
 funcref     := "@" [CONTRACT ["::" DECLARER] "."] [SCOPE "."]* NAME "(" type,* ")"
 sigref      := "@" [CONTRACT "."] NAME "(" type,* ")"
-operation   := [VAR "="] "slithir." MNEMONIC ... [attrs] [":" type] NL
+operation   := [VAR,+ "="] "slithir." MNEMONIC ... [attrs] [":" type] NL
+                                                    -- SSA: the lvalue, then the results
+result      := ("weak"|"state"|"alias") "(" value,+ ")" -- the previous version, then the sources
+value       := operand [":" type [attrs]]           -- a value of another function: its type, points_to
 ```
 
 ## Variables
@@ -185,7 +190,7 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 | Send / Transfer | `LV = slithir.send dest {value = v}`, `slithir.transfer dest {value = v}` |
 | TypeConversion / Unpack | `LV = slithir.convert v to T`, `LV = slithir.unpack tuple[n]` |
 | New | `slithir.new_array T[](args)`, `slithir.new_contract @C(args) {value, salt}`, `slithir.new_struct @C.S(args)`, `slithir.new_elementary bytes(args)` |
-| Phi / PhiCallback | `LV = slithir.phi(v, ...) {nodes = [^bb1, ...]}`, `LV = slithir.phi_callback(v, ...) {nodes, callee = k, base = v}` (`k`: index of the call in the block's SSA operations, `none` for a modifier's placeholder); an IR variable among the operands (a caller's argument) carries its type, and a reference its target: `%1: uint256`, `%ref.1: S {points_to = %a#1}` |
+| Placeholder | `slithir.placeholder`: SSA only, the `_` of a modifier (its state results are what the modified body may change) |
 | Catch | `[LV =] slithir.catch Error`, `Panic`, `any`: entry of a catch clause |
 | Nop | `slithir.nop` |
 
@@ -193,11 +198,41 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 
 `print_compilation_unit(unit, ssa=True)` writes `ssa` in the module attributes and, in each
 block, the SSA operations after an `ssa:` line; functions list their SSA parameters with
-`slithir.ssa_signature`. The builder then keeps this SSA as written. Merges at control-flow
-joins are block parameters: `^bb3(%x#1, @C.s#2) end_if:` declares them and each predecessor
-passes their values (`slithir.br ^bb3(%x#0, @C.s#1)`). The phi view of the parameters
-(`BlockArgumentPhi`) is not printed: the builder recreates it at the start of the block's SSA
-operations. `--print slithir-ssa` writes the SSA operations alone.
+`slithir.ssa_signature`. The builder then keeps this SSA as written. `--print slithir-ssa`
+writes the SSA operations alone. There are no phi operations (see [SSA](SlithIR-SSA.md)):
+
+- Merges at control-flow joins are typed block parameters: `^bb3(%x#3: uint256, @C.s#2: uint256)
+  end_if:` declares them and each predecessor passes their values on its edge, `slithir.br
+  ^bb3(%x#1, @C.s#1)`; `slithir.cond_br %c, ^bb2(%x#1), ^bb3(%x#2)` passes arguments per
+  successor.
+- The entry block's parameters are the function's parameters (version 0) and the state
+  variables it reads; `entry_args` lists, per parameter, the values it receives from outside the
+  function: the arguments of the internal callers, and a state variable's initial version and
+  versions at the end of every function. A value of another function carries its type, and a
+  reference its target: `%"C.f(uint256)::x"#3: uint256`, `%ref.1: S {points_to = %a#1}`.
+- An operation lists the versions it defines besides its lvalue after it, and the `results`
+  attribute gives each one's kind and values: the previous version, then the sources. `weak` is
+  the variable written through a reference (defined before the operation, which writes into
+  it), `alias` what a storage pointer written through may alias (its source is the pointer),
+  `state` a state variable a call, placeholder or storage-writing assembly builtin may change
+  (its sources are the end versions of the callee, or of every function). An operation has an
+  lvalue when it lists one more name than results.
+
+```
+  ^bb0(%x#0: uint256, @C.s#1: uint256, @C.arr#1: uint256[]) entry_point {entry_args = [[%"C.h(uint256)::y"#0], [@C.s#0, @C.s#3], [@C.arr#0, @C.arr#2]]}:
+    slithir.br ^bb1
+  ^bb1 if:
+    %0 = slithir.gt %x#0, 1:uint256 : bool
+    slithir.cond_br %0, ^bb2, ^bb3(%x#0)
+  ^bb2 expression:
+    %x#1 = slithir.assign 2:uint256
+    slithir.br ^bb3(%x#1)
+  ^bb3(%x#2: uint256) end_if:
+    %1, @C.s#2 = slithir.call @C.g(uint256)(%x#2) {results = [state(@C.s#1, @C.s#3)]} : uint256
+    %ref.0 = slithir.index @C.arr#1[0:uint256] {points_to = @C.arr#2} : uint256
+    %ref.0, @C.arr#2 = slithir.assign %1 {points_to = @C.arr#2, results = [weak(@C.arr#1)]} : uint256
+    slithir.exit
+```
 
 Try/catch: the `try` block holds the call, its successors are the `catch_normal` block
 (`clause = success(...)`, one entry per returned value, `none` when unnamed) and the

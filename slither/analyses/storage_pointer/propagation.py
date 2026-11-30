@@ -25,8 +25,8 @@ Sources of references:
 - inline assembly `x.slot := v`, which SlithIR lowers to `x = v`: slot `v` when v is a
   constant, unknown storage (`ANY`) otherwise.
 
-Merges (block parameters) join their arguments. The other phis of a storage pointer
-(a new version after a write through it or through an alias) keep the targets of the
+Block parameters join their arguments. A weak or alias update of a storage pointer
+(a new version after a write through it or through an alias) keeps the targets of the
 previous version of the same variable.
 
 Soundness completion (`complete=True`): a storage pointer left without target after
@@ -35,7 +35,7 @@ arithmetic on `x.slot`) and becomes `ANY`.
 """
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from slither.analyses.access_path import (
     ANY_ROOT,
@@ -55,7 +55,7 @@ from slither.analyses.access_path import (
     param_path,
     state_path,
 )
-from slither.analyses.dataflow.ssa import entry_parameter_index, parameter_entry_versions
+from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.storage_pointer.domain import (
     ANY,
     EMPTY,
@@ -82,7 +82,6 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
     Assignment,
-    BlockArgumentPhi,
     Delete,
     Index,
     InternalDynamicCall,
@@ -90,8 +89,8 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
+    SSAResult,
     TypeConversion,
     Unpack,
 )
@@ -103,6 +102,7 @@ from slither.slithir.variables import (
     TemporaryVariable,
     TupleVariable,
 )
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 # Where a storage pointer declared without value points (solc < 0.5)
@@ -219,11 +219,11 @@ class PointsToSolver:
         # Memory location -> the memory references stored there
         self._heap: dict[AccessPath, PathSet] = {}
         self._heap_changed = False
-        self.operations: list[Operation] = [ir for n in function.nodes for ir in n.irs_ssa]
+        self.operations: list[SSAStep] = [step for n in function.nodes for step in ssa_sequence(n)]
         self._seed_parameters()
 
     def _seed_parameters(self) -> None:
-        entries = parameter_entry_versions(self.function)
+        entries = parameter_versions(self.function)
         versions = [*entries, *self.function.parameters_ssa]
         for version in versions:
             if not isinstance(version, LocalIRVariable):
@@ -386,7 +386,11 @@ class PointsToSolver:
         is unknown storage, a member of a non-reference (`type(C).creationCode`) new memory."""
         pending: list[tuple[object, PathSet]] = []
         for ir in self.operations:
-            if not isinstance(ir, OperationWithLValue) or isinstance(ir, PhiCallback):
+            if isinstance(ir, (BlockParameter, SSAResult)):
+                if self._unresolved_pointer(ir.lvalue):
+                    pending.append((ir.lvalue, ANY))
+                continue
+            if not isinstance(ir, OperationWithLValue):
                 continue
             lvalue = ir.lvalue
             if lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
@@ -426,7 +430,23 @@ class PointsToSolver:
         self.points_to[variable] = joined
         return [variable]
 
-    def _apply(self, ir: Operation) -> list[object]:
+    def _unresolved_pointer(self, lvalue: object) -> bool:
+        if lvalue in self._seeded or self.points_to.get(lvalue, EMPTY):
+            return False
+        return is_storage_pointer(lvalue)
+
+    def _apply(self, ir: SSAStep) -> list[object]:
+        if isinstance(ir, BlockParameter):
+            # The callers' values at entry are in their own terms (bound by the summaries)
+            if ir.is_entry or ir.lvalue in self._seeded or not holds_pointer(ir.lvalue):
+                return []
+            return self._join(ir.lvalue, self._join_paths(ir.read))
+        if isinstance(ir, SSAResult):
+            if ir.kind is ResultKind.STATE or ir.lvalue in self._seeded:
+                return []
+            if not holds_pointer(ir.lvalue):
+                return []
+            return self._join(ir.lvalue, self._update(ir))
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return []
         lvalue = ir.lvalue
@@ -470,12 +490,10 @@ class PointsToSolver:
             return self._reference(ir)
         if isinstance(ir, Assignment):
             return self._assignment(ir)
-        if isinstance(ir, (Phi, Unpack)) and not isinstance(ir, PhiCallback):
+        if isinstance(ir, Unpack):
             if not holds_pointer(lvalue):
                 return None
-            if isinstance(ir, Unpack):
-                return self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY)
-            return self._merge(ir)
+            return self.tuples.get(ir.tuple, {}).get(ir.index, EMPTY)
         return self._other(ir)
 
     def _reference(self, ir: Index | Member | Length) -> PathSet:
@@ -540,7 +558,7 @@ class PointsToSolver:
         lvalue = ir.lvalue
         if not is_reference_type(getattr(lvalue, "type", None)) or is_storage_pointer(lvalue):
             return None
-        if isinstance(ir, (Phi, PhiCallback, Unpack, Delete)):
+        if isinstance(ir, (Unpack, Delete)):
             return None
         return allocation(ir, f"{ir.node.function.name}:{lvalue}")
 
@@ -557,21 +575,15 @@ class PointsToSolver:
             return source
         return normalize(aliased | copy)
 
-    def _merge(self, ir: Phi) -> PathSet:
-        if entry_parameter_index(self.function, ir.node, ir) is not None:
-            return EMPTY
-        rvalues = list(ir.rvalues)
-        if not isinstance(ir, BlockArgumentPhi):
-            lvalue = ir.lvalue
-            assert isinstance(lvalue, LocalIRVariable)
-            family = lvalue.non_ssa_version
-            same = [
-                r for r in rvalues if isinstance(r, LocalIRVariable) and r.non_ssa_version is family
-            ]
-            rvalues = same or rvalues
+    def _update(self, result: SSAResult) -> PathSet:
+        """A weak or alias update of a storage pointer keeps the targets of its previous
+        version."""
+        return self._join_paths([result.previous])
+
+    def _join_paths(self, values: Iterable[object]) -> PathSet:
         joined: set[AccessPath] = set()
-        for rvalue in rvalues:
-            joined |= self.paths(rvalue)
+        for value in values:
+            joined |= self.paths(value)
         return normalize(joined)
 
     def _pointer_source(self, rvalue: object) -> PathSet:

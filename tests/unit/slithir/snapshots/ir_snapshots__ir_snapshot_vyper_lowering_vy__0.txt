@@ -22,7 +22,8 @@ slithir.contract @vyper_lowering {
     slithir.var %i: uint256
     slithir.var %i_range_end: uint256
     slithir.ssa_signature(%m#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%m#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %total}:
     %total = slithir.assign 0:uint256
@@ -57,7 +58,7 @@ slithir.contract @vyper_lowering {
     slithir.br ^bb6
   ^bb6 start_loop:
     slithir.br ^bb7(%total#1, %i#1)
-  ^bb7(%total#2, %i#2) if_loop:
+  ^bb7(%total#2: uint256, %i#2: uint256) if_loop:
     %6 = slithir.lt %i, %i_range_end : bool
     slithir.condition %6
   ssa:
@@ -82,7 +83,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @terminators(%a: uint256) -> (uint256) attributes {language = vyper} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %7 = slithir.eq %a, 0:uint256 : bool
@@ -120,7 +122,8 @@ slithir.contract @vyper_lowering {
     slithir.var %ok: bool
     slithir.var %ternary_0: bytes
     slithir.ssa_signature(%target#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%target#0: address) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %tuple.0 = slithir.call.low_level %target, "raw_call"("0x":bytes) : (bool, bytes)
@@ -151,7 +154,7 @@ slithir.contract @vyper_lowering {
     slithir.condition %ok
   ssa:
     slithir.cond_br %ok#1, ^bb7, ^bb8
-  ^bb6(%ternary_0#1) end_if:
+  ^bb6(%ternary_0#1: bytes) end_if:
   ssa:
     slithir.br ^bb4
   ^bb7 expression:
@@ -169,7 +172,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @send_value(%to: address) attributes {language = vyper} {
     slithir.ssa_signature(%to#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%to#0: address) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.transfer %to {value = 1:uint256}
@@ -178,9 +182,8 @@ slithir.contract @vyper_lowering {
     slithir.exit
   }
   slithir.func external @pop_element() -> (uint256) attributes {language = vyper} {
-  ^bb0 entry_point:
+  ^bb0(@vyper_lowering.xs#1: uint256[max 4]) entry_point {entry_args = [[@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6]]}:
   ssa:
-    @vyper_lowering.xs#1 = slithir.phi(@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %ref.5 = slithir.length @vyper_lowering.xs {points_to = @vyper_lowering.xs} : uint256
@@ -196,14 +199,12 @@ slithir.contract @vyper_lowering {
     %ref.6 = slithir.index @vyper_lowering.xs#1[%15] {points_to = @vyper_lowering.xs#1} : uint256
     %14 = slithir.assign %ref.6 : uint256
     %ref.7 = slithir.length @vyper_lowering.xs#1 {points_to = @vyper_lowering.xs#2} : uint256
-    @vyper_lowering.xs#2 = slithir.phi(@vyper_lowering.xs#1) {nodes = [^bb1]}
-    %ref.7 = slithir.assign %15 {points_to = @vyper_lowering.xs#2} : uint256
+    %ref.7, @vyper_lowering.xs#2 = slithir.assign %15 {points_to = @vyper_lowering.xs#2, results = [weak(@vyper_lowering.xs#1)]} : uint256
     slithir.return %14
   }
   slithir.func external @append_length() attributes {language = vyper} {
-  ^bb0 entry_point:
+  ^bb0(@vyper_lowering.xs#3: uint256[max 4]) entry_point {entry_args = [[@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6]]}:
   ssa:
-    @vyper_lowering.xs#3 = slithir.phi(@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %ref.8 = slithir.length @vyper_lowering.xs {points_to = @vyper_lowering.xs} : uint256
@@ -220,19 +221,16 @@ slithir.contract @vyper_lowering {
     %ref.10 = slithir.length @vyper_lowering.xs#3 {points_to = @vyper_lowering.xs#4} : uint256
     %18 = slithir.assign %ref.10 : uint256
     %19 = slithir.add %18, 1:uint256 : uint256
-    @vyper_lowering.xs#4 = slithir.phi(@vyper_lowering.xs#3) {nodes = [^bb1]}
-    %ref.10 = slithir.assign %19 {points_to = @vyper_lowering.xs#4} : uint256
+    %ref.10, @vyper_lowering.xs#4 = slithir.assign %19 {points_to = @vyper_lowering.xs#4, results = [weak(@vyper_lowering.xs#3)]} : uint256
     %ref.11 = slithir.index @vyper_lowering.xs#4[%18] {points_to = @vyper_lowering.xs#5} : uint256
-    @vyper_lowering.xs#5 = slithir.phi(@vyper_lowering.xs#4) {nodes = [^bb1]}
-    %ref.11 = slithir.assign %17 {points_to = @vyper_lowering.xs#5} : uint256
+    %ref.11, @vyper_lowering.xs#5 = slithir.assign %17 {points_to = @vyper_lowering.xs#5, results = [weak(@vyper_lowering.xs#4)]} : uint256
     slithir.exit
   }
   slithir.func external @guarded_index(%i: uint256) -> (bool) attributes {view, language = vyper} {
     slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%i#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%i#0: uint256, @vyper_lowering.xs#6: uint256[max 4]) entry_point {entry_args = [[], [@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6]]}:
   ssa:
-    @vyper_lowering.xs#6 = slithir.phi(@vyper_lowering.xs#0, @vyper_lowering.xs#2, @vyper_lowering.xs#5, @vyper_lowering.xs#6) {nodes = []}
     slithir.br ^bb2
   ^bb1 return:
     slithir.return %short_circuit_0
@@ -251,7 +249,7 @@ slithir.contract @vyper_lowering {
     slithir.condition %short_circuit_0
   ssa:
     slithir.cond_br %short_circuit_0#1, ^bb5, ^bb4(%short_circuit_0#1)
-  ^bb4(%short_circuit_0#2) end_if:
+  ^bb4(%short_circuit_0#2: bool) end_if:
   ssa:
     slithir.br ^bb1
   ^bb5 expression:
@@ -266,7 +264,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @plain_and(%a: bool, %b: bool) -> (bool) attributes {view, language = vyper} {
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: bool, %b#0: bool) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %22 = slithir.land %a, %b : bool
@@ -277,7 +276,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @default_arguments(%pool: Pool) -> (uint256) attributes {view, language = vyper} {
     slithir.ssa_signature(%pool#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%pool#0: Pool) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %23 = slithir.call.external %pool, "price"() {target = func @Pool.price()} : uint256
@@ -292,7 +292,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @typed_literals(%a: int8) -> (int8, bytes32) attributes {view, language = vyper} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: int8) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %26 = slithir.sub %a, 100:int8 : int8
@@ -305,7 +306,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @conditions(%a: uint256, %b: uint256) -> (uint256) attributes {pure, language = vyper} {
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb5
   ^bb2 end_if:
     slithir.br ^bb4
@@ -352,7 +354,8 @@ slithir.contract @vyper_lowering {
   slithir.func external @membership_calls(%x: uint256) -> (bool) attributes {language = vyper} {
     slithir.var %short_circuit_0: bool
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 return:
     slithir.return %short_circuit_0
@@ -371,7 +374,7 @@ slithir.contract @vyper_lowering {
     slithir.condition %short_circuit_0
   ssa:
     slithir.cond_br %short_circuit_0#1, ^bb5, ^bb4(%short_circuit_0#1)
-  ^bb4(%short_circuit_0#2) end_if:
+  ^bb4(%short_circuit_0#2: bool) end_if:
   ssa:
     slithir.br ^bb1
   ^bb5 expression:
@@ -386,7 +389,8 @@ slithir.contract @vyper_lowering {
   }
   slithir.func external @membership_literals(%x: uint256) -> (bool) attributes {language = vyper} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %36 = slithir.eq %x, 1:uint256 : bool
@@ -404,9 +408,8 @@ slithir.contract @vyper_lowering {
     slithir.return %40
   }
   slithir.func internal @h() -> (uint256) attributes {language = vyper} {
-  ^bb0 entry_point:
+  ^bb0(@vyper_lowering.n#1: uint256) entry_point {entry_args = [[@vyper_lowering.n#0, @vyper_lowering.n#2, @vyper_lowering.n#4]]}:
   ssa:
-    @vyper_lowering.n#1 = slithir.phi(@vyper_lowering.n#0, @vyper_lowering.n#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @vyper_lowering.n = slithir.add @vyper_lowering.n, 1:uint256
@@ -419,7 +422,8 @@ slithir.contract @vyper_lowering {
     slithir.return @vyper_lowering.n#2
   }
   slithir.func external @membership_value_once() -> (bool) attributes {language = vyper} {
-  ^bb0 entry_point:
+  ^bb0(@vyper_lowering.n#3: uint256) entry_point {entry_args = [[@vyper_lowering.n#0, @vyper_lowering.n#2, @vyper_lowering.n#4]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %41 = slithir.init_array [1:uint256, 2:uint256, 3:uint256] : uint256[3]
@@ -428,7 +432,7 @@ slithir.contract @vyper_lowering {
     slithir.return %43
   ssa:
     %41 = slithir.init_array [1:uint256, 2:uint256, 3:uint256] : uint256[3]
-    %42 = slithir.call @vyper_lowering.h()() : uint256
+    %42, @vyper_lowering.n#4 = slithir.call @vyper_lowering.h()() {results = [state(@vyper_lowering.n#3, @vyper_lowering.n#2)]} : uint256
     %43 = slithir.call.builtin "vyper.contains()"(%41, %42) : bool
     slithir.return %43
   }
@@ -437,10 +441,8 @@ slithir.contract @vyper_lowering {
     slithir.var %short_circuit_0: bool
     slithir.var %ternary_0: int128
     slithir.ssa_signature(%c#0, %x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%c#0: bool, %x#0: uint256, @vyper_lowering.items#1: uint256[max 3], @vyper_lowering.s#1: int128) entry_point {entry_args = [[], [], [@vyper_lowering.items#0], [@vyper_lowering.s#0]]}:
   ssa:
-    @vyper_lowering.items#1 = slithir.phi(@vyper_lowering.items#0) {nodes = []}
-    @vyper_lowering.s#1 = slithir.phi(@vyper_lowering.s#0) {nodes = []}
     slithir.br ^bb3
   ^bb1 variable {decl = %v}:
     %v = slithir.assign %ternary_0
@@ -460,7 +462,7 @@ slithir.contract @vyper_lowering {
     slithir.condition %short_circuit_0
   ssa:
     slithir.cond_br %short_circuit_0#1, ^bb6, ^bb5(%short_circuit_0#1)
-  ^bb5(%short_circuit_0#2) end_if:
+  ^bb5(%short_circuit_0#2: bool) end_if:
   ssa:
     slithir.br ^bb7
   ^bb6 expression:
@@ -474,7 +476,7 @@ slithir.contract @vyper_lowering {
     slithir.condition %short_circuit_0
   ssa:
     slithir.cond_br %short_circuit_0#2, ^bb9, ^bb10
-  ^bb8(%ternary_0#1) end_if:
+  ^bb8(%ternary_0#1: int128) end_if:
   ssa:
     slithir.br ^bb1
   ^bb9 expression:
@@ -549,73 +551,74 @@ slithir.contract @vyper_lowering {
   slithir.func internal @set_counter(%y: uint256) attributes {language = vyper} {
     slithir.local %"vyper_lowering.internal_callers(uint256)::x": uint256
     slithir.ssa_signature(%y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%y#0: uint256) entry_point {entry_args = [[%"vyper_lowering.internal_callers(uint256)::x"#0]]}:
   ssa:
-    %y#1 = slithir.phi(%"vyper_lowering.internal_callers(uint256)::x"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @vyper_lowering.counter = slithir.assign %y {rtype = none}
   ssa:
-    @vyper_lowering.counter#1 = slithir.assign %y#1 {rtype = none}
+    @vyper_lowering.counter#1 = slithir.assign %y#0 {rtype = none}
     slithir.exit
   }
   slithir.func external @internal_callers(%x: uint256) attributes {language = vyper} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, @vyper_lowering.counter#2: uint256) entry_point {entry_args = [[], [@vyper_lowering.counter#0, @vyper_lowering.counter#1, @vyper_lowering.counter#11, @vyper_lowering.counter#4, @vyper_lowering.counter#5, @vyper_lowering.counter#8]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @vyper_lowering.set_counter(uint256)(%x)
   ssa:
-    slithir.call @vyper_lowering.set_counter(uint256)(%x#0)
+    @vyper_lowering.counter#3 = slithir.call @vyper_lowering.set_counter(uint256)(%x#0) {results = [state(@vyper_lowering.counter#2, @vyper_lowering.counter#1)]}
     slithir.br ^bb2
   ^bb2 expression:
     slithir.call @vyper_lowering.set_counter(uint256)(1:uint256)
   ssa:
-    slithir.call @vyper_lowering.set_counter(uint256)(1:uint256)
+    @vyper_lowering.counter#4 = slithir.call @vyper_lowering.set_counter(uint256)(1:uint256) {results = [state(@vyper_lowering.counter#3, @vyper_lowering.counter#1)]}
     slithir.exit
   }
   slithir.func internal @with_default(%y: uint256, %config: bool) attributes {language = vyper} {
     slithir.local %"vyper_lowering.default_argument_given(uint256)::x": uint256
     slithir.local %"vyper_lowering.default_argument_omitted(uint256)::x": uint256
     slithir.ssa_signature(%y#0, %config#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%y#0: uint256, %config#0: bool) entry_point {entry_args = [[%"vyper_lowering.default_argument_given(uint256)::x"#0, %"vyper_lowering.default_argument_omitted(uint256)::x"#0], []]}:
   ssa:
-    %y#1 = slithir.phi(%"vyper_lowering.default_argument_given(uint256)::x"#0, %"vyper_lowering.default_argument_omitted(uint256)::x"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     @vyper_lowering.counter = slithir.assign %y {rtype = none}
   ssa:
-    @vyper_lowering.counter#2 = slithir.assign %y#1 {rtype = none}
+    @vyper_lowering.counter#5 = slithir.assign %y#0 {rtype = none}
     slithir.exit
   }
   slithir.func external @default_argument_given(%x: uint256) attributes {language = vyper} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, @vyper_lowering.counter#6: uint256) entry_point {entry_args = [[], [@vyper_lowering.counter#0, @vyper_lowering.counter#1, @vyper_lowering.counter#11, @vyper_lowering.counter#4, @vyper_lowering.counter#5, @vyper_lowering.counter#8]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @vyper_lowering.with_default(uint256, bool)(%x, false:bool)
   ssa:
-    slithir.call @vyper_lowering.with_default(uint256, bool)(%x#0, false:bool)
+    @vyper_lowering.counter#7 = slithir.call @vyper_lowering.with_default(uint256, bool)(%x#0, false:bool) {results = [state(@vyper_lowering.counter#6, @vyper_lowering.counter#5)]}
     slithir.br ^bb2
   ^bb2 expression:
     slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, false:bool)
   ssa:
-    slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, false:bool)
+    @vyper_lowering.counter#8 = slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, false:bool) {results = [state(@vyper_lowering.counter#7, @vyper_lowering.counter#5)]}
     slithir.exit
   }
   slithir.func external @default_argument_omitted(%x: uint256) attributes {language = vyper} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, @vyper_lowering.counter#9: uint256) entry_point {entry_args = [[], [@vyper_lowering.counter#0, @vyper_lowering.counter#1, @vyper_lowering.counter#11, @vyper_lowering.counter#4, @vyper_lowering.counter#5, @vyper_lowering.counter#8]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     slithir.call @vyper_lowering.with_default(uint256, bool)(%x, true:bool)
   ssa:
-    slithir.call @vyper_lowering.with_default(uint256, bool)(%x#0, true:bool)
+    @vyper_lowering.counter#10 = slithir.call @vyper_lowering.with_default(uint256, bool)(%x#0, true:bool) {results = [state(@vyper_lowering.counter#9, @vyper_lowering.counter#5)]}
     slithir.br ^bb2
   ^bb2 expression:
     slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, true:bool)
   ssa:
-    slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, true:bool)
+    @vyper_lowering.counter#11 = slithir.call @vyper_lowering.with_default(uint256, bool)(1:uint256, true:bool) {results = [state(@vyper_lowering.counter#10, @vyper_lowering.counter#5)]}
     slithir.exit
   }
 }

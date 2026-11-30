@@ -4,7 +4,8 @@ slithir.contract @Reverts {
   slithir.error @E(%a: uint256)
   slithir.func external @revertString(%a: uint256) -> (bool) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %0 = slithir.lt %a, 50:uint256 : bool
@@ -30,7 +31,8 @@ slithir.contract @Reverts {
   }
   slithir.func external @revertError(%a: uint256) -> (bool) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %2 = slithir.lt %a, 50:uint256 : bool
@@ -56,7 +58,8 @@ slithir.contract @Reverts {
   }
   slithir.func external @requireFalse(%a: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %r = slithir.assign %a {rtype = "uint256"}
@@ -80,7 +83,8 @@ slithir.contract @Reverts {
   }
   slithir.func external @assertFalse(%a: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %r = slithir.assign %a {rtype = "uint256"}
@@ -99,7 +103,8 @@ slithir.contract @Reverts {
   }
   slithir.func external @requireCondition(%a: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %6 = slithir.gt %a, 1:uint256 : bool
@@ -118,7 +123,8 @@ slithir.contract @Reverts {
 slithir.contract @LoopJumps {
   slithir.func external @unreachableContinue(%a: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 start_loop:
     slithir.br ^bb2
@@ -135,7 +141,7 @@ slithir.contract @LoopJumps {
     slithir.br ^bb6(%r#1)
   ^bb5 continue {dead}:
     slithir.br ^bb2
-  ^bb6(%r#2) end_loop:
+  ^bb6(%r#2: uint256) end_loop:
   ssa:
     slithir.br ^bb7
   ^bb7 return:
@@ -146,7 +152,8 @@ slithir.contract @LoopJumps {
   slithir.func external @unreachableBreak(%a: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.var %i: uint256
     slithir.ssa_signature(%a#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb3
   ^bb1 start_loop:
     slithir.br ^bb4(%r#0, %i#0)
@@ -154,7 +161,7 @@ slithir.contract @LoopJumps {
     slithir.br ^bb9
   ^bb3 variable {decl = %i}:
     slithir.br ^bb1
-  ^bb4(%r#1, %i#1) if_loop:
+  ^bb4(%r#1: uint256, %i#1: uint256) if_loop:
     %8 = slithir.lt %i, %a : bool
     slithir.condition %8
   ssa:
@@ -184,22 +191,23 @@ slithir.contract @LoopJumps {
   slithir.func external @nested(%a: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.var %i: uint256
     slithir.ssa_signature(%a#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 start_loop:
     slithir.br ^bb5(%a#0, %r#0)
-  ^bb2(%r#3) if_loop:
+  ^bb2(%r#3: uint256) if_loop:
     %10 = slithir.gt %a, 0:uint256 : bool
     slithir.condition %10
   ssa:
     %10 = slithir.gt %a#2, 0:uint256 : bool
     slithir.cond_br %10, ^bb5(%a#2, %r#3), ^bb16
-  ^bb3(%r#2, %i#2) start_loop:
+  ^bb3(%r#2: uint256, %i#2: uint256) start_loop:
   ssa:
     slithir.br ^bb6
   ^bb4 end_loop:
     slithir.br ^bb11
-  ^bb5(%a#1, %r#1) variable {decl = %i}:
+  ^bb5(%a#1: uint256, %r#1: uint256) variable {decl = %i}:
     %i = slithir.assign 0:uint256
   ssa:
     %i#1 = slithir.assign 0:uint256
