@@ -306,6 +306,11 @@ class ContractTable(LazyTable[Variable, set[Source]]):
             values |= _finish(key, instance.deps(key), self._storage, instance.function)
         return values
 
+    @property
+    def storage(self) -> "_StorageResolver":
+        """How the table resolves storage reads: through the writes of these functions."""
+        return self._storage
+
     def sources(self, deps: Iterable[Dep], function: Function) -> set[Source]:
         """deps of a variable of function with the storage reads resolved through the
         contract's writes, formals dropped."""
@@ -363,6 +368,11 @@ class _StorageResolver:
         self._entries: dict[Function, dict[AccessPath, set[Dep]]] = {}
         self._direct: dict[tuple[StorageRead, Function | None], DirectSources] = {}
         self._resolved: dict[tuple[StorageRead, Function | None], set[Source]] = {}
+
+    @property
+    def writers(self) -> list[Function]:
+        """The functions whose writes the storage reads resolve against."""
+        return [instance.function for instance in self._members]
 
     def resolved(self, marker: StorageRead, function: Function | None = None) -> set[Source]:
         key = (marker, function)
@@ -601,6 +611,15 @@ def ssa_versions(function: Function) -> Mapping[Variable, list[Variable]]:
         if isinstance(original, Variable) and original is not variable:
             versions.setdefault(original, []).append(variable)
     return versions
+
+
+def replay_of(function: Function, through_external_calls: bool = True) -> Replay | None:
+    """The analysis of function the dependency tables were built from, or, without
+    through_external_calls, the one in which external call results depend on nothing."""
+    if not through_external_calls:
+        return _opaque_replay(function)
+    driver = driver_of(function.compilation_unit)
+    return driver.results.get(function) if driver is not None else None
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:

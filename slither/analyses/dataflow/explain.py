@@ -1,0 +1,451 @@
+"""Explain a dependency: the operations a source flowed through to reach a value.
+
+A detector that reports a value because it depends on a source (`block.timestamp`,
+`msg.sender`, a parameter of an entry point) can show the path that made the dependency.
+The path is a witness built from the same dependency tables the detector decided with,
+under the same rules (`FlowRules`): from the value, follow its definition to an operand,
+a storage write, a callee's returned value or a caller's argument whose dependencies
+contain the source, until an operation reads the source. A path is found only for a
+dependency the tables hold, and every step it takes is one they took.
+
+Steps are CFG nodes: straight-line steps inside one function are collapsed to the first
+and the last, and a step entering or leaving a function names the call site. Among the
+operands and writes that carry the source, the first in source order is followed, so
+the path is deterministic.
+"""
+
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass, field
+from typing import cast
+
+from slither.analyses.access_path import TOP, AccessPath, Const, SlotRoot, state_path
+from slither.analyses.data_dependency.context_sensitive import (
+    ContractTable,
+    opaque_contract_table,
+    replay_of,
+)
+from slither.analyses.data_dependency.data_dependency import (
+    KEY_SSA,
+    KEY_SSA_UNPROTECTED,
+    calls_to,
+)
+from slither.analyses.dataflow.markers import Formal, StorageRead
+from slither.analyses.dataflow.ssa import parameter_versions
+from slither.analyses.storage_pointer import points_to_paths
+from slither.analyses.storage_pointer.domain import map_keys
+from slither.core.cfg.node import Node
+from slither.core.declarations import Function, FunctionContract
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import (
+    Index,
+    InternalCall,
+    Length,
+    LibraryCall,
+    Member,
+    Operation,
+    Return,
+    SolidityCall,
+)
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
+from slither.slithir.variables import (
+    LocalIRVariable,
+    ReferenceVariable,
+    StateIRVariable,
+    TemporaryVariableSSA,
+    TupleVariableSSA,
+)
+
+_MAX_DEPTH = 64
+_KEY_DEFINITIONS = "EXPLAIN_SSA_DEFINITIONS"
+_SSA_VERSIONS = (
+    LocalIRVariable,
+    StateIRVariable,
+    TemporaryVariableSSA,
+    TupleVariableSSA,
+)
+
+
+@dataclass(frozen=True)
+class FlowRules:
+    """How the dependency being explained was decided.
+
+    expand_parameters: callers' arguments flow into parameters (a contract-level query);
+    otherwise a parameter is where the function's own explanation stops.
+    through_external_calls: an external call's results carry its arguments.
+    only_unprotected: only unprotected functions write storage and call (taint from users).
+    resolve_storage: storage reads resolve through the contract's writes (a contract or
+    detector query); otherwise a read depends only on the state variable read.
+    """
+
+    expand_parameters: bool = False
+    through_external_calls: bool = True
+    only_unprotected: bool = False
+    resolve_storage: bool = True
+
+
+@dataclass(frozen=True)
+class FlowStep:
+    """A node the value passed through: `source` reads the source, `call` passes it to a
+    callee at a call site, `return` returns it to the call site, `store` writes it to the
+    storage a later step reads, `flow` is any other step."""
+
+    kind: str
+    node: Node
+
+
+@dataclass(frozen=True)
+class Flow:
+    source: object
+    steps: tuple[FlowStep, ...]
+
+
+def explain(
+    sink: Variable,
+    sources: Collection[object],
+    function: Function,
+    rules: FlowRules,
+    call_sites: Collection[Node] = (),
+) -> Flow | None:
+    """The path from one of sources to sink (SSA or not) of function, or None if the
+    dependency tables do not make sink depend on any of them under rules.
+
+    With call_sites (the call sites a detector reported), the path enters function through
+    one of them, and parameters are followed up to it.
+    """
+    witness = _Witness(frozenset(sources), rules, frozenset(call_sites))
+    for version in [sink, *_versions(function, sink)]:
+        found = witness.walk(function, version, 0)
+        if found is not None:
+            path, source = found
+            if call_sites and not witness.entered_through_site:
+                return None
+            return Flow(source, tuple(_collapse(path)))
+    return None
+
+
+@dataclass
+class _Witness:
+    sources: frozenset[object]
+    rules: FlowRules
+    call_sites: frozenset[Node]
+    entered_through_site: bool = False
+    _contains: dict[tuple[Function, object], bool] = field(default_factory=dict)
+    _walking: set[tuple[Function, object]] = field(default_factory=set)
+
+    # region dependencies
+
+    def _raw(self, function: Function, value: object) -> set[object]:
+        replay = replay_of(function, self.rules.through_external_calls)
+        deps: set[object] = {value}
+        if replay is not None and isinstance(value, Variable):
+            deps.update(replay.table.get(value, ()))
+        entries = parameter_versions(function)
+        for index, parameter in enumerate(function.parameters):
+            if value is parameter or (index < len(entries) and value is entries[index]):
+                deps.add(Formal(function, index))
+        return deps
+
+    def _is_source(self, value: object) -> bool:
+        return value in self.sources or _non_ssa(value) in self.sources
+
+    def contains(self, function: Function, value: object) -> bool:
+        """Whether value of function depends on a source under the rules."""
+        key = (function, value)
+        cached = self._contains.get(key)
+        if cached is not None:
+            return cached
+        # A cycle (recursion, a value read in its own loop) adds no source
+        self._contains[key] = False
+        result = any(self._dep_contains(function, dep) for dep in self._raw(function, value))
+        self._contains[key] = result
+        return result
+
+    def _dep_contains(self, function: Function, dep: object) -> bool:
+        if self._is_source(dep):
+            return True
+        if isinstance(dep, StorageRead):
+            storage = self._storage(function)
+            return storage is not None and not self.sources.isdisjoint(
+                _with_non_ssa(storage.storage.resolved(dep, function))
+            )
+        if isinstance(dep, Formal) and dep.function is function:
+            return any(self._site_contains(node, ir, dep) for node, ir in self._callers(dep))
+        return False
+
+    def _site_contains(self, node: Node, ir: Operation, formal: Formal) -> bool:
+        caller = node.function
+        arguments = getattr(ir, "arguments", [])
+        if formal.index >= len(arguments):
+            return False
+        return self.contains(caller, arguments[formal.index])
+
+    def _callers(self, formal: Formal) -> list[tuple[Node, Operation]]:
+        if not self.rules.expand_parameters and not self.call_sites:
+            return []
+        sites = [
+            (node, ir)
+            for node, ir in calls_to(formal.function)
+            if not self.rules.only_unprotected or not node.function.is_protected()
+        ]
+        if not self.rules.expand_parameters:
+            # Reported call sites first; the callers between them and function follow
+            sites = [s for s in sites if s[0] in self.call_sites] or sites
+        return sorted(sites, key=lambda s: _location(s[0]))
+
+    def _storage(self, function: Function) -> ContractTable | None:
+        if not self.rules.resolve_storage or not isinstance(function, FunctionContract):
+            return None
+        contract = function.contract
+        if not self.rules.through_external_calls:
+            return opaque_contract_table(contract)
+        key = KEY_SSA_UNPROTECTED if self.rules.only_unprotected else KEY_SSA
+        table = contract.context.get(key)
+        return table if isinstance(table, ContractTable) else None
+
+    # endregion
+    # region walk
+
+    def walk(
+        self, function: Function, value: object, depth: int
+    ) -> tuple[list[FlowStep], object] | None:
+        """The steps from a source to value (in flow order) and the source, if value depends
+        on one."""
+        key = (function, value)
+        if depth > _MAX_DEPTH or key in self._walking or not self.contains(function, value):
+            return None
+        self._walking.add(key)
+        try:
+            return self._walk_definition(function, value, depth)
+        finally:
+            self._walking.discard(key)
+
+    def _walk_definition(
+        self, function: Function, value: object, depth: int
+    ) -> tuple[list[FlowStep], object] | None:
+        definition = _definitions(function).get(value)
+        if definition is None:
+            return self._walk_entry(function, value, depth)
+        if isinstance(definition, Operation):
+            return self._walk_operation(function, definition, depth)
+        # A merge or another version of a variable: follow its incoming values
+        for incoming in definition.read:
+            if self._is_source(incoming):
+                return [FlowStep("source", definition.node)], incoming
+            found = self.walk(function, incoming, depth + 1)
+            if found is not None:
+                return found
+        return None
+
+    def _walk_entry(
+        self, function: Function, value: object, depth: int
+    ) -> tuple[list[FlowStep], object] | None:
+        """value is defined by no operation of function: a parameter, or storage at entry."""
+        if self._is_source(value):
+            return [], value
+        for index, parameter in enumerate(function.parameters):
+            if _non_ssa(value) is parameter:
+                return self._walk_caller(Formal(function, index), depth)
+        return self._walk_storage(function, value, depth)
+
+    def _walk_caller(self, formal: Formal, depth: int) -> tuple[list[FlowStep], object] | None:
+        for node, ir in self._callers(formal):
+            arguments = getattr(ir, "arguments", [])
+            caller = node.function
+            if formal.index >= len(arguments):
+                continue
+            argument = arguments[formal.index]
+            if self._is_source(argument):
+                found: tuple[list[FlowStep], object] | None = ([], argument)
+            else:
+                found = self.walk(caller, argument, depth + 1)
+            if found is not None:
+                if node in self.call_sites:
+                    self.entered_through_site = True
+                path, source = found
+                return [*path, FlowStep("call", node)], source
+        return None
+
+    def _walk_operation(
+        self, function: Function, ir: Operation, depth: int
+    ) -> tuple[list[FlowStep], object] | None:
+        lvalue = getattr(ir, "lvalue", None)
+        if isinstance(ir, (Index, Member, Length)):
+            stored = self._walk_storage(function, lvalue, depth)
+            if stored is not None:
+                path, source = stored
+                return [*path, FlowStep("flow", ir.node)], source
+            operands = [ir.variable_right] if isinstance(ir, Index) else []
+        elif isinstance(ir, SolidityCall) and ir.function.name.startswith("sload("):
+            stored = self._walk_storage(function, lvalue, depth, ir)
+            if stored is not None:
+                path, source = stored
+                return [*path, FlowStep("flow", ir.node)], source
+            operands = list(ir.read)
+        else:
+            operands = list(ir.read)
+        for operand in operands:
+            if self._is_source(operand):
+                return [FlowStep("source", ir.node)], operand
+            found = self.walk(function, operand, depth + 1)
+            if found is not None:
+                path, source = found
+                return [*path, FlowStep("flow", ir.node)], source
+        if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(ir.function, Function):
+            returned = self._walk_return(ir.function, depth)
+            if returned is not None:
+                path, source = returned
+                return [*path, FlowStep("return", ir.node)], source
+        return None
+
+    def _walk_return(self, callee: Function, depth: int) -> tuple[list[FlowStep], object] | None:
+        for value, node in _returned(callee):
+            if self._is_source(value):
+                return [FlowStep("source", node)], value
+            found = self.walk(callee, value, depth + 1)
+            if found is not None:
+                path, source = found
+                return [*path, FlowStep("flow", node)], source
+        return None
+
+    def _walk_storage(
+        self, function: Function, value: object, depth: int, sload: SolidityCall | None = None
+    ) -> tuple[list[FlowStep], object] | None:
+        """value reads storage: the write that stored the source there, in any function
+        whose writes the read resolves against."""
+        storage = self._storage(function)
+        if storage is None or value is None:
+            return None
+        reads = [d for d in self._raw(function, value) if isinstance(d, StorageRead)]
+        paths = _read_paths(function, value, sload) or [m.path for m in reads]
+        for writer in sorted(storage.storage.writers, key=_function_location):
+            for stored, node in _writes(writer, paths):
+                if self._is_source(stored):
+                    return [FlowStep("source", node), FlowStep("store", node)], stored
+                found = self.walk(writer, stored, depth + 1)
+                if found is not None:
+                    path, source = found
+                    return [*path, FlowStep("store", node)], source
+        return None
+
+    # endregion
+
+
+def _definitions(function: Function) -> dict[object, SSAStep]:
+    """Each SSA version's definition: an operation, a block parameter or a result."""
+    if _KEY_DEFINITIONS in function.context:
+        return cast("dict[object, SSAStep]", function.context[_KEY_DEFINITIONS])
+    definitions: dict[object, SSAStep] = {}
+    for node in function.nodes:
+        for step in ssa_sequence(node):
+            if isinstance(step, BlockParameter) and step.is_entry:
+                continue
+            lvalue = getattr(step, "lvalue", None)
+            if lvalue is not None and lvalue not in definitions:
+                definitions[lvalue] = step
+    function.context[_KEY_DEFINITIONS] = definitions
+    return definitions
+
+
+def _versions(function: Function, variable: Variable) -> list[object]:
+    if isinstance(variable, _SSA_VERSIONS + (ReferenceVariable,)):
+        return []
+    return sorted(
+        (v for v in _definitions(function) if _non_ssa(v) is variable),
+        key=lambda v: str(v),
+    )
+
+
+def _returned(function: Function) -> Iterator[tuple[object, Node]]:
+    """The values function returns, with their return nodes, in source order."""
+    for node in sorted(function.nodes, key=_location):
+        for ir in node.irs_ssa:
+            if isinstance(ir, Return):
+                for value in ir.values:
+                    yield value, node
+
+
+def _read_paths(function: Function, value: object, sload: SolidityCall | None) -> list[AccessPath]:
+    if sload is not None:
+        return []
+    if isinstance(value, StateIRVariable):
+        return [state_path(value.non_ssa_version)]
+    if isinstance(value, Variable):
+        return [_coarse(p) for p in points_to_paths(function, value)]
+    return []
+
+
+def _writes(writer: Function, paths: list[AccessPath]) -> Iterator[tuple[object, Node]]:
+    """The values writer stores in a location that may alias one of paths, in order."""
+    for node in sorted(writer.nodes, key=_location):
+        for ir in node.irs_ssa:
+            if isinstance(ir, SolidityCall) and ir.function.name.startswith("sstore("):
+                if len(ir.arguments) == 2 and any(isinstance(p.root, SlotRoot) for p in paths):
+                    yield ir.arguments[1], node
+                continue
+            lvalue = getattr(ir, "lvalue", None)
+            if isinstance(lvalue, StateIRVariable):
+                written = [state_path(lvalue.non_ssa_version)]
+            elif isinstance(lvalue, ReferenceVariable) and not isinstance(
+                ir, (Index, Member, Length)
+            ):
+                written = [_coarse(p) for p in points_to_paths(writer, lvalue)]
+            else:
+                continue
+            if any(w.may_alias(p) for w in written for p in paths):
+                yield lvalue, node
+
+
+def _coarse(path: AccessPath) -> AccessPath:
+    return map_keys(path, lambda key: key if isinstance(key, Const) else TOP)
+
+
+def _non_ssa(value: object) -> object:
+    if isinstance(value, (*_SSA_VERSIONS, ReferenceVariable)):
+        base = getattr(value, "non_ssa_version", None)
+        return base if base is not None else value
+    return value
+
+
+def _with_non_ssa(values: Collection[object]) -> set[object]:
+    return {*values, *(_non_ssa(v) for v in values)}
+
+
+def _location(node: Node) -> tuple[str, int, int]:
+    source = node.source_mapping
+    if source is None:
+        return ("", 0, node.node_id)
+    return (source.filename.relative, source.start, node.node_id)
+
+
+def _function_location(function: Function) -> tuple[str, int, str]:
+    source = function.source_mapping
+    if source is None:
+        return ("", 0, function.canonical_name)
+    return (source.filename.relative, source.start, function.canonical_name)
+
+
+def _collapse(path: list[FlowStep]) -> list[FlowStep]:
+    """Straight-line steps inside one function become the first and the last; the steps
+    entering or leaving a function, and repeated nodes, are kept once."""
+    collapsed: list[FlowStep] = []
+    for step in path:
+        if collapsed and collapsed[-1].node is step.node:
+            if step.kind != "flow":
+                collapsed[-1] = step
+            continue
+        collapsed.append(step)
+    result: list[FlowStep] = []
+    for index, step in enumerate(collapsed):
+        previous = collapsed[index - 1] if index else None
+        following = collapsed[index + 1] if index + 1 < len(collapsed) else None
+        inner = (
+            step.kind == "flow"
+            and previous is not None
+            and following is not None
+            and previous.kind == "flow"
+            and following.kind == "flow"
+            and previous.node.function is step.node.function is following.node.function
+        )
+        if not inner:
+            result.append(step)
+    return result

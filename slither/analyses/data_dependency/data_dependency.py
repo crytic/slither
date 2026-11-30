@@ -245,7 +245,7 @@ KEY_CALL_SITES = "DATA_DEPENDENCY_CALL_SITES"
 CallSites = dict[Function, list[tuple[Node, InternalCall | LibraryCall]]]
 
 
-def _calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
+def calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
     """The internal and library calls to function in its compilation unit (SSA)."""
     unit = function.compilation_unit
     if KEY_CALL_SITES not in unit.context:
@@ -269,7 +269,7 @@ def _tainting_call_sites(
     through_calls: bool,
 ) -> list[Node]:
     sites: list[Node] = []
-    for node, ir in _calls_to(function):
+    for node, ir in calls_to(function):
         caller = node.function
         found: set[object] = set()
         caller_formals: set[Formal] = set()

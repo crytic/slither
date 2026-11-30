@@ -29,6 +29,7 @@ from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.source_mapping import source_of
 
 if TYPE_CHECKING:
+    from slither.analyses.dataflow.explain import Flow
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.detectors.abstract_detector import AbstractDetector
 
@@ -397,6 +398,58 @@ def _function_element(function: Function) -> JsonDict:
     return _create_base_element(
         "function", function.name, source_of(function).to_json(), type_specific_fields
     )
+
+
+# region Flow
+###################################################################################
+
+
+_FLOW_LABELS = {
+    "source": "",
+    "flow": "",
+    "call": "call: ",
+    "return": "return: ",
+    "store": "store: ",
+}
+
+
+def flow_description(flow: "Flow", indent: str = "\t\t") -> str:
+    """The lines a finding prints under the value a flow reaches: the source, then each
+    step's source text and location (a call or return names the call site)."""
+    lines = [f"{indent}flow from {flow.source}:\n"]
+    for step in flow.steps:
+        location = _format_with_location(step.node.source_text, step.node.source_mapping)
+        lines.append(f"{indent}\t{_FLOW_LABELS.get(step.kind, '')}{location}\n")
+    return "".join(lines)
+
+
+def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
+    """A flow as JSON: the source, the node it reaches and each step as a node element
+    (with its kind in additional_fields)."""
+    steps = [
+        _create_base_element(
+            "node",
+            step.node.source_text,
+            source_of(step.node).to_json(),
+            {"parent": _create_parent_element(step.node)},
+            {"flow_kind": step.kind},
+        )
+        for step in flow.steps
+    ]
+    element: JsonDict = {"source": str(flow.source), "steps": steps}
+    if sink is not None:
+        element["sink"] = _create_base_element(
+            "node",
+            sink.source_text,
+            source_of(sink).to_json(),
+            {"parent": _create_parent_element(sink)},
+        )
+    return element
+
+
+# endregion
+###################################################################################
+###################################################################################
 
 
 class Output:
