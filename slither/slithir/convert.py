@@ -2478,24 +2478,20 @@ def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]
 
 
 def _retype_init_array(ir: InitArray) -> bool:
+    """The number literals of an array literal have its element type: `[1, 2]` is a uint8[2]"""
     lvalue = ir.lvalue
     lvalue_type = lvalue.type if lvalue is not None else None
     if not isinstance(lvalue_type, ArrayType) or not isinstance(lvalue_type.type, ElementaryType):
         return False
     elem_type = lvalue_type.type
-    if elem_type.type not in ElementaryTypeInt:
-        return False
     changed = False
     for r in ir.read:
-        if not isinstance(r, Constant):
+        if not isinstance(r, Constant) or not isinstance(r.type, ElementaryType):
             continue
-        r_type = r.type
-        if (
-            isinstance(r_type, ArrayType)
-            and isinstance(r_type.type, ElementaryType)
-            and r_type.type.type not in ElementaryTypeInt
-        ):
+        if elem_type.type in Uint and r.type.type in Uint and r.type != elem_type:
             r.set_type(ElementaryType(elem_type.type))
+            changed = True
+        elif _retype_literal(r, elem_type):
             changed = True
     return changed
 

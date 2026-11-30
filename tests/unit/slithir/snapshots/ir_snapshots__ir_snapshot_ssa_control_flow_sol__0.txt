@@ -311,10 +311,10 @@ slithir.contract @Issue1748 {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %13 = slithir.init_array [1:uint256] : uint8[1]
+    %13 = slithir.init_array [1:uint8] : uint8[1]
     @Issue1748.arr = slithir.assign %13 {rtype = "uint256[] storage ref"}
   ssa:
-    %13 = slithir.init_array [1:uint256] : uint8[1]
+    %13 = slithir.init_array [1:uint8] : uint8[1]
     @Issue1748.arr#1 = slithir.assign %13 {rtype = "uint256[] storage ref"}
     slithir.exit
   }

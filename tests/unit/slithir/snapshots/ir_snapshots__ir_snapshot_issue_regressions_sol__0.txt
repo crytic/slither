@@ -487,11 +487,11 @@ slithir.contract @AttachedToLiteral {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   ssa:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   }
@@ -501,15 +501,15 @@ slithir.library @NestedLiteralConstant {
   slithir.state @value : uint8 {visibility = internal, constant}
   slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
   ^bb0 other_entry_point {dead}:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8
     @NestedLiteralConstant.value = slithir.assign %ref.16
   ssa:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8

@@ -71,6 +71,24 @@ slithir.contract @LiteralTypes {
     slithir.emit "Hash"("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"))
     slithir.exit
   }
+  slithir.func external @arrayLiteral() -> (uint8) attributes {view, pure} {
+    slithir.var %a: uint8[2] memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    %4 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %a = slithir.assign %4
+  ssa:
+    %4 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %a#1 = slithir.assign %4
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.0 = slithir.index %a[1:uint256] {points_to = %a} : uint8
+    slithir.return %ref.0
+  ssa:
+    %ref.0 = slithir.index %a#1[1:uint256] {points_to = %a#1} : uint8
+    slithir.return %ref.0
+  }
   slithir.func external @yul() -> (%w: bytes4) attributes {view, pure} {
     slithir.ssa_signature() -> (%w#0)
   ^bb0 entry_point:

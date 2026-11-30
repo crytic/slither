@@ -25,6 +25,12 @@ contract LiteralTypes {
         emit Hash(0);
     }
 
+    // to the element type of an array literal
+    function arrayLiteral() external pure returns (uint8) {
+        uint8[2] memory a = [1, 2];
+        return a[1];
+    }
+
     // In Yul, a literal is a word
     function yul() external pure returns (bytes4 w) {
         assembly {

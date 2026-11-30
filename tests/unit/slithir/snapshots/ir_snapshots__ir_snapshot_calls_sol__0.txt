@@ -17,10 +17,10 @@ slithir.contract @OverloadedCallWithInlineArrayArgument {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %0 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     slithir.call.external this, "f"(%0) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
   ssa:
-    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %0 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     slithir.call.external this, "f"(%0) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
     slithir.exit
   }
