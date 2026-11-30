@@ -268,7 +268,9 @@ class SlitherCompilationUnit(Context):
         compute the read/write sets from the SSA, then resolve storage pointers.
         """
         from slither.analyses.storage_pointer import compute_storage_pointers
+        from slither.analyses.storage_pointer.pre_ssa import release_pre_ssa_targets
 
+        release_pre_ssa_targets(self)
         self.propagate_function_calls()
         if fix_phi:
             for contract in self.contracts:

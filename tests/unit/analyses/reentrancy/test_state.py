@@ -2,6 +2,7 @@
 
 from slither.analyses.reentrancy.state import (
     Access,
+    AccessKey,
     AccessKind,
     CallFlags,
     CallSiteId,
@@ -42,7 +43,7 @@ def test_accesses_after_a_call_are_recorded_for_it() -> None:
     state.add_call(CALL, FLAGS, frozenset())
     write = Access(X, (), AccessKind.WRITE)
     state.add_accesses(frozenset({write}), frozenset())
-    assert read in state.calls[CALL].reads_before
+    assert AccessKey(X, AccessKind.READ) in state.calls[CALL].reads_before.keys
     assert state.after[CALL].writes == frozenset({write})
 
 
@@ -58,7 +59,7 @@ def test_a_callee_keeps_the_order_of_its_call_and_write() -> None:
     caller = EffectState(reachable=True)
     caller.add_accesses(frozenset({Access(X, (), AccessKind.READ)}), frozenset())
     caller.append(callee, None)
-    assert {a.path for a in caller.calls[CALL].reads_before} == {X}
+    assert {k.path for k in caller.calls[CALL].reads_before.access_keys} == {X}
     assert {a.path for a in caller.after[CALL].writes} == {X}
 
 

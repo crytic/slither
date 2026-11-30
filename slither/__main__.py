@@ -4,13 +4,14 @@ import argparse
 import cProfile
 import glob
 import json
+import gc
 import logging
 import os
 import pstats
 import sys
 import traceback
 from importlib import metadata
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 from collections.abc import Iterable, Sequence
 
 from crytic_compile import cryticparser, CryticCompile, is_supported
@@ -859,7 +860,42 @@ def main() -> None:
 
     detectors, printers = get_detectors_and_printers()
 
-    main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    gc.callbacks.append(_freeze_survivors)
+    try:
+        main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    except SystemExit as exit_request:
+        _exit_without_teardown(exit_request.code)
+
+
+def _freeze_survivors(phase: str, info: dict[str, int]) -> None:
+    """After a full collection, exclude the objects that survived it from later ones.
+
+    The analysis keeps most of what it builds until the end, and each full collection
+    traversed the whole heap: about a third of the run time on large codebases. Later
+    full collections then traverse only what was allocated since. A survivor that becomes
+    garbage later is still freed when its last reference goes; only a cycle of them is
+    not, until the process exits (the command line exits after its analysis)."""
+    if phase == "stop" and info["generation"] == 2:
+        gc.freeze()
+
+
+def _exit_without_teardown(code: object) -> NoReturn:
+    """Exit with the status sys.exit(code) gives, without freeing the analysis.
+
+    Freeing the objects of a large codebase at interpreter exit takes tens of seconds; the
+    command line leaves it to the operating system once its output is flushed (the files it
+    wrote are closed when written)."""
+    if code is None:
+        status = 0
+    elif isinstance(code, int):
+        status = code
+    else:
+        print(code, file=sys.stderr)
+        status = 1
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)
 
 
 def _add_json_results(

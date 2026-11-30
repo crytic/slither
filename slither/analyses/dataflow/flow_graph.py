@@ -160,6 +160,12 @@ def data_flow_graph(compilation_unit: "SlitherCompilationUnit") -> DataFlowGraph
             "The data flow graph needs the context-sensitive data dependency: "
             "run Slither without --context-insensitive-data-dependency"
         )
-    graph = DataFlowGraph.from_driver(driver)
+    # The dependency tables do not need the flow edges: analyze again, recording them
+    from slither.analyses.data_dependency.context_sensitive import all_functions
+
+    flow = DependencyDriver(driver.strategy, driver.k, record_flow=True)
+    for function in all_functions(compilation_unit):
+        flow.analyze(function)
+    graph = DataFlowGraph.from_driver(flow)
     compilation_unit.context[KEY_FLOW_GRAPH] = graph
     return graph

@@ -2,7 +2,7 @@
 Compute the data dependency between all the SSA variables
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
 from slither.core.cfg.node import Node
@@ -53,11 +53,11 @@ Context_types_API = Contract | Function | Node
 Context_types = Contract | Function
 
 
-def _get_deps(context: Context_types, key: str) -> dict[Variable, set[Variable]]:
+def _get_deps(context: Context_types, key: str) -> Mapping[Variable, set[Variable]]:
     """
     Dependencies stored in the (untyped) analysis context of the contract/function
     """
-    return cast("dict[Variable, set[Variable]]", context.context[key])
+    return cast("Mapping[Variable, set[Variable]]", context.context[key])
 
 
 def is_dependent(
@@ -250,7 +250,7 @@ def get_dependencies(
 
 def get_all_dependencies(
     context: Context_types_API, only_unprotected: bool = False
-) -> dict[Variable, set[Variable]]:
+) -> Mapping[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
     If Node is provided as context, the context will be the broader context, either the
@@ -297,7 +297,7 @@ def get_dependencies_ssa(
 
 def get_all_dependencies_ssa(
     context: Context_types_API, only_unprotected: bool = False
-) -> dict[Variable, set[Variable]]:
+) -> Mapping[Variable, set[Variable]]:
     """
     Return the dictionary of dependencies.
     If Node is provided as context, the context will be the broader context, either the
@@ -400,12 +400,21 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
     contexts += compilation_unit.functions_top_level
     for context in contexts:
         table = context.context[KEY_SSA]
-        non_ssa = convert_to_non_ssa(table)
+        non_ssa = _lazy_non_ssa(table)
         context.context[KEY_NON_SSA] = non_ssa
         unprotected = context.context[KEY_SSA_UNPROTECTED]
         if unprotected is not table:
-            non_ssa = convert_to_non_ssa(unprotected)
+            non_ssa = _lazy_non_ssa(unprotected)
         context.context[KEY_NON_SSA_UNPROTECTED] = non_ssa
+
+
+def _lazy_non_ssa(
+    table: Mapping[SUPPORTED_TYPES, set[SUPPORTED_TYPES]],
+) -> Mapping[SUPPORTED_TYPES, set[SUPPORTED_TYPES]]:
+    """convert_to_non_ssa(table), each entry computed when first read."""
+    from slither.analyses.data_dependency.context_sensitive import NonSsaTable
+
+    return NonSsaTable(table)
 
 
 def compute_dependency_contract(

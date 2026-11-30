@@ -369,24 +369,34 @@ def _create_base_element(
 
 
 def _create_parent_element(element: SourceMapping) -> JsonDict | None:
+    """The element of what contains element: the element Output.add_contract or
+    Output.add_function would add for it (without building an Output for it)."""
     from slither.core.declarations.contract_level import ContractLevel
 
     if isinstance(element, FunctionContract):
         if element.contract_declarer:
-            contract = Output("")
-            contract.add_contract(element.contract_declarer)
-            return contract.data["elements"][0]
+            return _contract_element(element.contract_declarer)
     elif isinstance(element, ContractLevel):
         if element.contract:
-            contract = Output("")
-            contract.add_contract(element.contract)
-            return contract.data["elements"][0]
+            return _contract_element(element.contract)
     elif isinstance(element, (LocalVariable, Node)):
         if element.function:
-            function = Output("")
-            function.add_function(element.function)
-            return function.data["elements"][0]
+            return _function_element(element.function)
     return None
+
+
+def _contract_element(contract: Contract) -> JsonDict:
+    return _create_base_element("contract", contract.name, source_of(contract).to_json(), {})
+
+
+def _function_element(function: Function) -> JsonDict:
+    type_specific_fields = {
+        "parent": _create_parent_element(function),
+        "signature": function.full_name,
+    }
+    return _create_base_element(
+        "function", function.name, source_of(function).to_json(), type_specific_fields
+    )
 
 
 class Output:

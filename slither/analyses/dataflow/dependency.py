@@ -56,16 +56,23 @@ class DependencyDriver:
     """Interprocedural driver: computes summaries on demand and applies them at calls."""
 
     def __init__(
-        self, strategy: Strategy = Strategy.WTO, k: int = DEFAULT_CALL_STRING_DEPTH
+        self,
+        strategy: Strategy = Strategy.WTO,
+        k: int = DEFAULT_CALL_STRING_DEPTH,
+        record_flow: bool = False,
     ) -> None:
+        """record_flow: record the flow edges and definitions of each function, for the data
+        flow graph (they are not needed for the dependency tables)."""
         self.strategy = strategy
         self.k = k
+        self.record_flow = record_flow
         self.engine: SummaryEngine[DepSummary] = SummaryEngine(self, k=0)
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
         self._copies: dict[Contract, dict[tuple[Contract, str], Function]] = {}
         self._released = False
+        self._interned: dict[Deps, Deps] = {}
 
     # region InterproceduralAnalysis
 
@@ -91,6 +98,9 @@ class DependencyDriver:
             if state is not None:
                 analysis.transfer_node(node, state)
         replay = analysis.replay
+        # Tables are kept for the whole run and many variables have the same dependencies
+        interned = self._interned
+        replay.table = {var: interned.setdefault(deps, deps) for var, deps in replay.table.items()}
         self.results[function] = replay
         self._formals.pop(function, None)
         return DepSummary(tuple(replay.returns), dict(replay.exit_paths))
@@ -195,6 +205,8 @@ class DependencyDriver:
             return
         binding = {formal: instance.subst(frozenset({formal})) for formal in self.formals(callee)}
         replay.call_sites.append(CallSite(caller.function, ir, callee, binding))
+        if not self.record_flow:
+            return
         entries = parameter_entry_versions(callee)
         for arg, param in zip(args, entries, strict=False):
             if isinstance(arg, Variable) and not isinstance(arg, Constant) and param is not None:
@@ -234,18 +246,19 @@ class DependencyDriver:
         return cached
 
     def release_summaries(self) -> None:
-        """Free the summaries and tables once the dependency tables are built.
+        """Free the summaries once the dependency tables are set up.
 
-        The flow edges and definitions of each function are kept for the data flow graph.
+        Each function's table and exit paths are kept for the dependency tables, which
+        compute their entries when first read, and its flow edges and definitions for the
+        data flow graph.
         """
         self._released = True
         self.engine = SummaryEngine(self, k=0)
         self._formals.clear()
         self._returned.clear()
+        self._interned.clear()
         for replay in self.results.values():
-            replay.table = {}
             replay.returns = []
-            replay.exit_paths = {}
             replay.call_sites = []
 
     # endregion

@@ -447,6 +447,8 @@ class FunctionDependency:
         if replay is None:
             return
         replay.table[lvalue] = work.variables.get(lvalue, EMPTY)
+        if not self.driver.record_flow:
+            return
         replay.definitions.setdefault(lvalue, []).append(ir)
         for source in sources:
             if isinstance(source, AccessPath):

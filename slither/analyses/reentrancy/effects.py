@@ -49,6 +49,7 @@ from slither.analyses.reentrancy.state import (
     Fact,
     Facts,
     kill_facts,
+    remote_path,
 )
 from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
@@ -113,6 +114,8 @@ _GAS_STIPEND = 2300
 _MAX_SUMMARY_DEPTH = 32
 
 Placeholder = Callable[[EffectState], None]
+# The cut set of a function outside any recursive cycle
+_NO_CUT: frozenset[Function] = frozenset()
 
 
 def _is_gas_capped(ir: Call) -> bool:
@@ -229,7 +232,7 @@ class EffectSummaries:
         entry = context.entry
         if not isinstance(entry, EffectEntry):
             raise ValueError(f"{function.canonical_name}: effect summaries need an EffectEntry")
-        return self._compute(function, entry)
+        return self._compute(function, entry).as_summary()
 
     # endregion
     # region Summaries
@@ -267,6 +270,12 @@ class EffectSummaries:
             return conservative_summary(function, {})
         return self.entry_summary(function, {}, REMOTE)
 
+    def release(self) -> None:
+        """Free the summaries. The engine refers back to this object: dropping the engine
+        itself, not only this object, frees them without waiting for a cycle collection."""
+        self.engine = SummaryEngine(self, k=0)
+        self._relative.clear()
+
     def representative(self, function: Function) -> Function:
         """The copy of function summarized for every copy behaving like it (see copies)."""
         unit = function.compilation_unit
@@ -291,18 +300,22 @@ class EffectSummaries:
 
     def _active_in_cycle(self, function: Function) -> frozenset[Function]:
         """The functions of function's recursive cycle whose summaries are being computed."""
-        component = self._component(function)
-        if len(component) < 2 and function not in targets(function):
-            return frozenset()
-        return frozenset(f for f in self.engine.active_functions() if f in component)
+        cycle = self._cycle(function)
+        if not cycle:
+            return _NO_CUT
+        return frozenset(f for f in self.engine.active_functions() if f in cycle)
 
-    def _component(self, function: Function) -> frozenset[Function]:
+    def _cycle(self, function: Function) -> frozenset[Function]:
         unit = function.compilation_unit
         components = self._components.get(unit)
         if components is None:
             components = call_graph_components(unit)
             self._components[unit] = components
-        return components.get(function, frozenset({function}))
+        cycle = components.get(function)
+        if cycle is None:
+            # Not a function of the unit's call graph: recursive only if it calls itself
+            return frozenset({function}) if function in targets(function) else _NO_CUT
+        return cycle
 
     # endregion
 
@@ -571,8 +584,8 @@ class NodeTransfer:
             self.operation(ir)
         self._missed_writes()
         if self.node.type in (NodeType.IF, NodeType.IFLOOP) and not _guards_revert(self.node):
-            read = self.state.reads - reads_before
-            self.state.conditions |= frozenset(a.path for a in read if a.chain[0] is self.node)
+            read = self.state.reads.paths_from(self.node, reads_before)
+            self.state.conditions |= frozenset(read)
 
     def _dependencies(self, ir: Operation) -> frozenset[AccessPath]:
         dependencies: frozenset[AccessPath] = frozenset()
@@ -808,24 +821,20 @@ class NodeTransfer:
         instance = self.value(ir.destination)
         target = ir.function
         if isinstance(target, StateVariable):
-            accesses = [Access(state_path(target), (self.node,), AccessKind.READ)]
-        elif isinstance(target, Function) and target.entry_point is not None:
-            summary = self.summaries.remote_summary(target)
-            # A state-changing function's reads are checks of its own consistency; the caller
-            # observes the storage it reads through views and getters
-            observed = summary.reads if target.view or target.pure else frozenset()
-            accesses = [a.prefixed(self.node) for a in observed | summary.writes]
-        else:
+            path = remote_path(state_path(target), instance)
+            getter = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
+            self.state.add_accesses(frozenset({getter}), frozenset())
             return
-        remote = frozenset(
-            Access(_remote_path(a.path, instance), a.chain, a.kind, self.feeds_call)
-            for a in accesses
-            if isinstance(a.path.root, StateRoot)
-        )
-        for access in remote:
-            if not access.kind.is_read:
-                self.state.facts = kill_facts(self.state.facts, access.path)
-        self.state.add_accesses(remote, frozenset())
+        if not isinstance(target, Function) or target.entry_point is None:
+            return
+        summary = self.summaries.remote_summary(target)
+        # A state-changing function's reads are checks of its own consistency; the caller
+        # observes the storage it reads through views and getters
+        observed = target.view or target.pure
+        remote = self.state.add_remote(self.node, summary, observed, instance, self.feeds_call)
+        for key in remote:
+            if not key.kind.is_read:
+                self.state.facts = kill_facts(self.state.facts, key.path)
 
     def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
         """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
@@ -885,12 +894,6 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
     failed = post.copy()
     failed.active = frozenset(c for c in post.active if not any(c[-1] is ir for ir in tried))
     return failed
-
-
-def _remote_path(path: AccessPath, instance: SymValue) -> AccessPath:
-    root = path.root
-    assert isinstance(root, StateRoot)
-    return AccessPath(RemoteRoot(root.variable, key_of(instance)), path.steps, path.truncated)
 
 
 def _compound_kind(ir: Binary) -> AccessKind:
