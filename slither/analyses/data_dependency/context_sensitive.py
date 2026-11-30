@@ -497,15 +497,38 @@ def _direct_sources(marker: StorageRead, writes: dict[AccessPath, set[Dep]]) -> 
     return variables, nested
 
 
+KEY_OPAQUE_DRIVER = "DATA_DEPENDENCY_OPAQUE_CALLS_DRIVER"
+
+
+def _opaque_replay(function: Function) -> Replay | None:
+    """function's analysis with external call results depending on nothing, computed when
+    first asked (DependencyDriver.opaque_calls)."""
+    if not function.is_implemented or not function.nodes:
+        return None
+    context = function.compilation_unit.context
+    driver = context.get(KEY_OPAQUE_DRIVER)
+    if not isinstance(driver, DependencyDriver):
+        driver = DependencyDriver(opaque_calls=True)
+        context[KEY_OPAQUE_DRIVER] = driver
+    return driver.analyze(function)
+
+
 def local_dependencies(
-    function: Function, variables: Iterable[Variable], storage: ContractTable | None
+    function: Function,
+    variables: Iterable[Variable],
+    storage: ContractTable | None,
+    through_external_calls: bool = True,
 ) -> tuple[set[Source], frozenset[Formal]]:
     """What variables (SSA versions of function) depend on with the function's parameters
     left unknown, whatever its callers pass: the sources, storage read at transaction start
     resolved by storage (the function's contract table) when given, and the parameters
-    (with the path below them) they depend on."""
+    (with the path below them) they depend on. Without through_external_calls, an external
+    call's results do not depend on its arguments."""
     driver = driver_of(function.compilation_unit)
-    replay = driver.results.get(function) if driver is not None else None
+    if not through_external_calls and driver is not None:
+        replay = _opaque_replay(function)
+    else:
+        replay = driver.results.get(function) if driver is not None else None
     if replay is None:
         return set(), frozenset()
     deps: set[Dep] = set()

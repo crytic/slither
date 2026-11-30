@@ -62,7 +62,11 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Assignment,
     Delete,
+    HighLevelCall,
     Index,
+    LowLevelCall,
+    Send,
+    Transfer,
     Length,
     NewStructure,
     SolidityCall,
@@ -233,6 +237,8 @@ class FunctionDependency:
             self._return(ir, work)
         elif isinstance(ir, SolidityCall) and ir.function.name in YUL_ACCESSES:
             self._yul_access(ir, work)
+        elif self.driver.opaque_calls and _is_external_call(ir):
+            self._opaque_call(ir, work)
         elif isinstance(ir, OperationWithLValue) and ir.lvalue is not None:
             deps = self.read_all(ir.read, work) | _environment(ir)
             self.assign(ir, ir.lvalue, deps, work)
@@ -331,6 +337,16 @@ class FunctionDependency:
         work.variables[lvalue] = deps
         loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
+
+    def _opaque_call(self, ir: Operation, work: Work) -> None:
+        """An external call whose results depend on nothing (DependencyDriver.opaque_calls).
+        A Yul call or returndatacopy overwrites the memory it returns into: the arguments
+        stored there before do not flow into the returndata."""
+        if isinstance(ir, SolidityCall):
+            work.paths.pop(ASSEMBLY_MEMORY, None)
+        lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
+        if lvalue is not None:
+            self.assign(ir, lvalue, EMPTY, work)
 
     def _delete(self, ir: Delete, work: Work) -> None:
         """`delete x` stores the zero value in x's locations: it depends on nothing. The
@@ -584,6 +600,18 @@ class FunctionDependency:
                 replay.exit_paths[path] = replay.exit_paths.get(path, EMPTY) | deps
 
     # endregion
+
+
+# Yul builtins making an external call, or copying its returndata into memory
+_YUL_CALLS = ("call(", "staticcall(", "delegatecall(", "callcode(", "returndatacopy(")
+
+
+def _is_external_call(ir: Operation) -> bool:
+    """A call into another contract (a public library call with a body is applied as a
+    summary instead), or a Yul builtin making one or copying its returndata."""
+    if isinstance(ir, SolidityCall):
+        return ir.function.name.startswith(_YUL_CALLS)
+    return isinstance(ir, (HighLevelCall, LowLevelCall, Send, Transfer))
 
 
 # The memory assembly reads and writes by address (it may be any memory object)

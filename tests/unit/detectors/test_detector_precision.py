@@ -889,6 +889,48 @@ def test_call_site_reads_only_the_compared_path(slither_from_solidity_source) ->
     assert "passed at t.isLatest(key)" in descriptions[0]
 
 
+EXTERNAL_CALL_RESULTS = """
+pragma solidity 0.8.30;
+interface IToken {
+    function transfer(address to, uint256 amount) external returns (bool);
+    function nonce(uint256 key) external view returns (uint256);
+}
+contract R {
+    IToken token;
+    function pay(address to) external {
+        bool ok = token.transfer(to, block.timestamp);
+        require(ok == true);
+    }
+    function check(uint256 id) external view returns (bool) {
+        return token.nonce(block.timestamp) == id;
+    }
+    function safeTransfer(address t, uint256 amount) internal {
+        assembly {
+            mstore(0x00, 0xa9059cbb)
+            mstore(0x20, amount)
+            let ok := call(gas(), t, 0, 0x1c, 0x44, 0x00, 0x20)
+            if iszero(and(ok, eq(mload(0x00), 1))) { revert(0, 0) }
+        }
+    }
+    function payStamp() external { safeTransfer(address(token), block.timestamp); }
+    function direct() external view returns (bool) { return block.timestamp == 5; }
+}
+"""
+
+
+def test_external_call_results_do_not_carry_their_arguments(slither_from_solidity_source) -> None:
+    """A call's success flag, result and returndata do not decide on the amount it is sent:
+    only the comparison reading the timestamp itself is reported."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+    from slither.detectors.statements.incorrect_strict_equality import IncorrectStrictEquality
+
+    with slither_from_solidity_source(EXTERNAL_CALL_RESULTS, "0.8.30") as slither:
+        timestamp = _descriptions(slither, Timestamp)
+        equality = _descriptions(slither, IncorrectStrictEquality)
+    assert [d.split("(")[0] for d in timestamp] == ["R.direct"]
+    assert [d.split("(")[0] for d in equality] == ["R.direct"]
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

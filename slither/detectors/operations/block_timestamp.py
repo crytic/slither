@@ -138,7 +138,9 @@ def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
             for value in _compared(node, definitions):
                 if not isinstance(value, (Variable, SolidityVariable)):
                     continue
-                dependency = dependency_in_function(value, _TIMESTAMP, function)
+                dependency = dependency_in_function(
+                    value, _TIMESTAMP, function, through_external_calls=False
+                )
                 if dependency.direct and declared:
                     uses.add(function, node, ())
                 elif dependency.call_sites and not function.pure:

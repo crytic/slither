@@ -64,12 +64,18 @@ class DependencyDriver:
         strategy: Strategy = Strategy.WTO,
         k: int = DEFAULT_CALL_STRING_DEPTH,
         record_flow: bool = False,
+        opaque_calls: bool = False,
     ) -> None:
         """record_flow: record the flow edges and definitions of each function, for the data
-        flow graph (they are not needed for the dependency tables)."""
+        flow graph (they are not needed for the dependency tables).
+
+        opaque_calls: an external call's results (return values, success flag, returndata)
+        depend on nothing, not on the call's arguments. Unsound for taint, which the
+        dependency tables serve; detectors judging what a comparison decides on use it."""
         self.strategy = strategy
         self.k = k
         self.record_flow = record_flow
+        self.opaque_calls = opaque_calls
         self.engine: SummaryEngine[DepSummary] = SummaryEngine(self, k=0)
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}

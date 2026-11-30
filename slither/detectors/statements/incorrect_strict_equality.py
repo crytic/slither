@@ -141,7 +141,7 @@ contract Crowdsale{
             # Only variables can have data dependencies
             if not isinstance(var, (Variable, SolidityVariable)):
                 continue
-            dependency = dependency_in_function(var, taints, function)
+            dependency = dependency_in_function(var, taints, function, through_external_calls=False)
             direct = direct or dependency.direct
             call_sites += dependency.call_sites
         return LocalDependency(direct, tuple(call_sites))

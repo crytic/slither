@@ -176,16 +176,17 @@ def _with_non_ssa(sources: AbstractSet[object]) -> AbstractSet[object]:
 
 
 def _function_sources(
-    function: Function, variables: Iterable[Variable]
+    function: Function, variables: Iterable[Variable], through_calls: bool = True
 ) -> tuple[AbstractSet[object], frozenset[Formal]]:
     from slither.analyses.data_dependency.context_sensitive import local_dependencies
 
-    sources, formals = local_dependencies(function, variables, _contract_table(function))
+    table = _contract_table(function)
+    sources, formals = local_dependencies(function, variables, table, through_calls)
     return _with_non_ssa(sources), formals
 
 
 def _argument_sources(
-    caller: Function, argument: object, formal: Formal
+    caller: Function, argument: object, formal: Formal, through_calls: bool
 ) -> tuple[AbstractSet[object], frozenset[Formal]]:
     """What the part of argument a callee's formal stands for depends on in caller: the
     argument itself, or the path below it the formal reads (`self._checkpoints.length` of
@@ -198,7 +199,7 @@ def _argument_sources(
         return {argument}, frozenset()
     bases = points_to_paths(caller, argument) if formal.steps else frozenset()
     if not bases:
-        return _function_sources(caller, [argument])
+        return _function_sources(caller, [argument], through_calls)
     deps: set[Formal | StorageRead] = set()
     for base in bases:
         path = map_keys(base.extend_all(formal.steps), _coarse_key)
@@ -257,6 +258,7 @@ def _tainting_call_sites(
     formals: frozenset[Formal],
     sources: AbstractSet[object],
     seen: set[Function],
+    through_calls: bool,
 ) -> list[Node]:
     sites: list[Node] = []
     for node, ir in _calls_to(function):
@@ -265,24 +267,33 @@ def _tainting_call_sites(
         caller_formals: set[Formal] = set()
         for formal in formals:
             if formal.index < len(ir.arguments):
-                values, more = _argument_sources(caller, ir.arguments[formal.index], formal)
+                argument = ir.arguments[formal.index]
+                values, more = _argument_sources(caller, argument, formal, through_calls)
                 found |= values
                 caller_formals |= more
         if not found.isdisjoint(sources):
             sites.append(node)
         elif caller_formals and caller not in seen:
             seen.add(caller)
-            sites += _tainting_call_sites(caller, frozenset(caller_formals), sources, seen)
+            more_sites = frozenset(caller_formals)
+            sites += _tainting_call_sites(caller, more_sites, sources, seen, through_calls)
     return sites
 
 
 def dependency_in_function(
-    variable: SUPPORTED_TYPES, sources: Sequence[SUPPORTED_TYPES], function: Function
+    variable: SUPPORTED_TYPES,
+    sources: Sequence[SUPPORTED_TYPES],
+    function: Function,
+    through_external_calls: bool = True,
 ) -> LocalDependency:
     """Whether variable (SSA or not) of function depends on one of sources, and where that
     dependency comes from: function itself, or the arguments some callers pass (the call
     sites). Unlike is_dependent with a contract context, the arguments of every caller of
     function are not merged into its parameters.
+
+    Without through_external_calls, an external call's results (return values, success
+    flag, returndata) do not depend on its arguments: what a comparison of `success` or of
+    a balance read decides on is not the amount sent. Taint needs the default.
 
     With the context-insensitive analysis, the contract-level dependency, without call sites.
     """
@@ -296,12 +307,23 @@ def dependency_in_function(
     if driver_of(function.compilation_unit) is None:
         context = function.contract if isinstance(function, FunctionContract) else function
         return LocalDependency(any(is_dependent(variable, s, context) for s in sources))
-    found, formals = _function_sources(function, [variable, *_versions(function, variable)])
+    dependency = _local_dependency(variable, targets, function, True)
+    if through_external_calls or not (dependency.direct or dependency.call_sites):
+        return dependency
+    # The analysis without external call results runs only where there is a dependency
+    return _local_dependency(variable, targets, function, False)
+
+
+def _local_dependency(
+    variable: Variable, targets: AbstractSet[object], function: Function, through_calls: bool
+) -> LocalDependency:
+    versions = [variable, *_versions(function, variable)]
+    found, formals = _function_sources(function, versions, through_calls)
     if not found.isdisjoint(targets):
         return LocalDependency(True)
     if not formals:
         return LocalDependency(False)
-    sites = _tainting_call_sites(function, formals, targets, {function})
+    sites = _tainting_call_sites(function, formals, targets, {function}, through_calls)
     return LocalDependency(False, tuple(sites))
 
 
