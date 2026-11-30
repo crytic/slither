@@ -75,6 +75,15 @@ def test_known_gaps(contract: str, solc_binary_path) -> None:
     assert not _violations(chosen)
 
 
+def test_assembly_flows_are_covered(solc_binary_path) -> None:
+    """Environment builtins, raw and transient storage words and memory words."""
+    solc_binary_path("0.8.28")
+    reports = check_file(TaintOracle, DATA / "taint_assembly.sol", "0.8.28", 1, 40)
+    assert reports
+    assert not _violations(reports)
+    assert all(report.checked > 50 for report in reports)
+
+
 def test_oracle_reports_dropped_operands(solc_binary_path, monkeypatch) -> None:
     """An analysis keeping only the first operand of each operation misses flows."""
     solc_binary_path("0.8.28")

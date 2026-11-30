@@ -9,12 +9,13 @@ contract's functions). Fields and elements of tracked roots are kept apart, so
 reading `s.y` does not depend on what was written to `s.x`.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import (
     TOP,
+    Top,
     AccessPath,
     AllocRoot,
     AnyRoot,
@@ -44,6 +45,7 @@ from slither.core.declarations import (
     Enum,
     SolidityFunction,
     SolidityVariable,
+    SolidityVariableComposed,
     Structure,
 )
 from slither.core.declarations.function import Function
@@ -51,6 +53,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
+    SolidityCall,
     InternalCall,
     LibraryCall,
     Member,
@@ -205,8 +208,10 @@ class FunctionDependency:
             self._unpack(ir, work)
         elif isinstance(ir, Return):
             self._return(ir, work)
+        elif isinstance(ir, SolidityCall) and ir.function.name in YUL_ACCESSES:
+            self._yul_access(ir, work)
         elif isinstance(ir, OperationWithLValue) and ir.lvalue is not None:
-            deps = self.read_all(ir.read, work)
+            deps = self.read_all(ir.read, work) | _environment(ir)
             self.assign(ir, ir.lvalue, deps, work)
 
     # region reads
@@ -295,6 +300,20 @@ class FunctionDependency:
         work.variables[lvalue] = deps
         loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
+
+    def _yul_access(self, ir: SolidityCall, work: Work) -> None:
+        """Assembly storage and memory words: `sstore`/`tstore` write a raw slot, which
+        `sload`/`tload` read; `mstore` writes the memory assembly addresses (one location
+        for all of it), which `mload` reads."""
+        name = ir.function.name
+        path = YUL_ACCESSES[name](ir.arguments)
+        if name in YUL_STORES:
+            self.write((path,), self.operand(ir.arguments[1], work), work)
+            return
+        if ir.lvalue is not None:
+            deps = self.read_all(ir.read, work) | self.read_paths((path,), work)
+            work.variables[ir.lvalue] = deps
+            self.record(ir, ir.lvalue, work, [*ir.read, path])
 
     def _unpack(self, ir: Unpack, work: Work) -> None:
         lvalue = ir.lvalue
@@ -391,15 +410,69 @@ class FunctionDependency:
         if replay is None:
             return
         for path, deps in work.paths.items():
-            if isinstance(path.root, (StateRoot, ParamRoot)):
+            if isinstance(path.root, (StateRoot, ParamRoot, SlotRoot)):
                 replay.exit_paths[path] = replay.exit_paths.get(path, EMPTY) | deps
 
     # endregion
 
 
+# The memory assembly reads and writes by address (it may be any memory object)
+ASSEMBLY_MEMORY = AccessPath(AllocRoot("<assembly memory>", "memory"))
+
+
+def _slot_key(slot: object) -> Const | Top:
+    if isinstance(slot, Constant):
+        value = slot.value
+        try:
+            return Const(int(value, 0) if isinstance(value, str) else int(value))
+        except (TypeError, ValueError):
+            return TOP
+    return TOP
+
+
+Locate = Callable[[Sequence[object]], AccessPath]
+
+
+def _raw_slot(transient: bool) -> Locate:
+    return lambda args: AccessPath(SlotRoot(_slot_key(args[0]), transient))
+
+
+YUL_ACCESSES: dict[str, Locate] = {
+    "sstore(uint256,uint256)": _raw_slot(False),
+    "sload(uint256)": _raw_slot(False),
+    "tstore(uint256,uint256)": _raw_slot(True),
+    "tload(uint256)": _raw_slot(True),
+    "mstore(uint256,uint256)": lambda _args: ASSEMBLY_MEMORY,
+    "mstore8(uint256,uint256)": lambda _args: ASSEMBLY_MEMORY,
+    "mload(uint256)": lambda _args: ASSEMBLY_MEMORY,
+}
+YUL_STORES = {name for name in YUL_ACCESSES if "store" in name}
+
+
+# Assembly builtins reading the transaction or the block, by the Solidity variable they read
+YUL_ENVIRONMENT = {
+    "calldataload(uint256)": "msg.data",
+    "calldatasize()": "msg.data",
+    "caller()": "msg.sender",
+    "callvalue()": "msg.value",
+    "origin()": "tx.origin",
+    "gasprice()": "tx.gasprice",
+    "timestamp()": "block.timestamp",
+    "number()": "block.number",
+    "coinbase()": "block.coinbase",
+    "chainid()": "block.chainid",
+}
+
+
+def _environment(ir: Operation) -> Deps:
+    if isinstance(ir, SolidityCall) and ir.function.name in YUL_ENVIRONMENT:
+        return frozenset({SolidityVariableComposed(YUL_ENVIRONMENT[ir.function.name])})
+    return EMPTY
+
+
 def _origin(path: AccessPath) -> Deps:
     root = path.root
-    if isinstance(root, StateRoot):
+    if isinstance(root, StateRoot) or (isinstance(root, SlotRoot) and not root.transient):
         return frozenset({StorageRead(path)})
     if isinstance(root, ParamRoot):
         return frozenset({Formal(root.function, root.index, path.steps)})
