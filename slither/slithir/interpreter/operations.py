@@ -1,6 +1,6 @@
 """Semantics of each SlithIR operation and of CFG nodes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, MutableSequence
 from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType
@@ -491,7 +491,7 @@ def _index_range(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, IndexRange)
     base = interp.read(frame, ir.base)
     if isinstance(base, BytesValue):
-        items: bytes | bytearray | list[Value] = base.data
+        items: bytes | bytearray | MutableSequence[Value] = base.data
     elif isinstance(base, ArrayValue):
         items = base.items
     else:
@@ -503,7 +503,8 @@ def _index_range(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     if isinstance(base, BytesValue):
         result: Value = BytesValue(base.data[start:end], base.is_string)
     else:
-        result = ArrayValue(base.elem_type, list(base.items[start:end]))
+        # A slice of calldata stays in calldata: its items are checked when read
+        result = ArrayValue(base.elem_type, base.items[start:end])
     interp.write(frame, ir.lvalue, result)
 
 

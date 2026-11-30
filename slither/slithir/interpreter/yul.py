@@ -112,7 +112,9 @@ def enter_block(interp: "Interpreter", frame: Frame, node: Node) -> None:
     memory.flush()
     for var, value in list(frame.variables.items()):
         t = getattr(var, "type", None)
-        if isinstance(t, Type) and _holds_memory_object(value, t):
+        # Calldata variables are offsets in the calldata, not memory objects
+        in_calldata = getattr(var, "location", None) == "calldata"
+        if isinstance(t, Type) and not in_calldata and _holds_memory_object(value, t):
             assert isinstance(value, BytesValue | ArrayValue | StructValue)
             memory.address_of(value, t)
 

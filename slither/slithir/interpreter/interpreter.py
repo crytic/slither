@@ -27,6 +27,7 @@ from slither.slithir.interpreter.abi import (
     calldata_offsets,
     selector_of,
 )
+from slither.slithir.interpreter.calldata import decode_arguments, in_calldata
 from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.errors import (
     InterpreterError,
@@ -500,7 +501,11 @@ class Interpreter:
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
         types = [type_of(p) for p in entry.parameters]
-        args = abi_decode(message.data[4:], types, self.coder_v1(instance.contract))
+        if self.coder_v1(instance.contract):
+            args = abi_decode(message.data[4:], types, True)
+        else:
+            locations = [p.location for p in entry.parameters]
+            args = decode_arguments(message.data[4:], locations, types)
         calldata = calldata_offsets(entry.parameters, types, message.data)
         results = self.call(entry, args, instance, message, calldata=calldata)
         results = [self.materialize(instance.storage, value) for value in results]
@@ -881,6 +886,9 @@ class Interpreter:
         if self.vyper:
             # Vyper has no references: assignments copy
             return copy_memory(to_memory_value(frame.storage, value, t))
+        if isinstance(var, LocalVariable) and var.location != "calldata" and in_calldata(value):
+            # A copy to memory, which reads (and checks) every item
+            return copy_memory(value)
         return to_memory_value(frame.storage, value, t)
 
     def write_local(self, frame: Frame, var: Variable, value: Value) -> None:
