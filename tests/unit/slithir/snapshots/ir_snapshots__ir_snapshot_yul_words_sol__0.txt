@@ -69,3 +69,55 @@ slithir.contract @YulLibraryAddress {
     slithir.return %y#1
   }
 }
+
+slithir.contract @YulCalldataOffset {
+  slithir.func external @slice(%cd: bytes calldata) -> (%signature: bytes calldata) attributes {view, pure} {
+    slithir.local %ptr_slice_asm_0: uint256 memory
+    slithir.ssa_signature(%cd#0) -> (%signature#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 variable {unchecked, yul, decl = %ptr_slice_asm_0}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %ref.0 = slithir.member %cd, "offset":string {points_to = %cd} : uint256
+    %ref.1 = slithir.member %cd, "offset":string {points_to = %cd} : uint256
+    %4 = slithir.call.builtin "calldataload(uint256)"(%ref.1) : uint256
+    %5 = slithir.add %ref.0, %4 : uint256
+    %ptr_slice_asm_0 = slithir.assign %5
+  ssa:
+    %ref.0 = slithir.member %cd#0, "offset":string {points_to = %cd#0} : uint256
+    %ref.1 = slithir.member %cd#0, "offset":string {points_to = %cd#0} : uint256
+    %4 = slithir.call.builtin "calldataload(uint256)"(%ref.1) : uint256
+    %5 = slithir.add %ref.0, %4 : uint256
+    %ptr_slice_asm_0#1 = slithir.assign %5
+    slithir.br ^bb4
+  ^bb4 expression {unchecked, yul}:
+    %6 = slithir.add %ptr_slice_asm_0, 32:uint256 orig("0x20") : uint256
+    %ref.2 = slithir.member %signature, "offset":string {points_to = %signature} : uint256
+    %ref.2 = slithir.assign %6 {points_to = %signature} : uint256
+  ssa:
+    %6 = slithir.add %ptr_slice_asm_0#1, 32:uint256 orig("0x20") : uint256
+    %ref.2 = slithir.member %signature#0, "offset":string {points_to = %signature#1} : uint256
+    %signature#1 = slithir.phi(%signature#0) {nodes = [^bb4]}
+    %ref.2 = slithir.assign %6 {points_to = %signature#1} : uint256
+    slithir.br ^bb5
+  ^bb5 expression {unchecked, yul}:
+    %7 = slithir.call.builtin "calldataload(uint256)"(%ptr_slice_asm_0) : uint256
+    %ref.3 = slithir.length %signature {points_to = %signature} : uint256
+    %ref.3 = slithir.assign %7 {points_to = %signature} : uint256
+  ssa:
+    %7 = slithir.call.builtin "calldataload(uint256)"(%ptr_slice_asm_0#1) : uint256
+    %ref.3 = slithir.length %signature#1 {points_to = %signature#2} : uint256
+    %signature#2 = slithir.phi(%signature#1) {nodes = [^bb5]}
+    %ref.3 = slithir.assign %7 {points_to = %signature#2} : uint256
+    slithir.br ^bb6
+  ^bb6 end_assembly:
+    slithir.br ^bb7
+  ^bb7 return:
+    slithir.return %signature
+  ssa:
+    slithir.return %signature#2
+  }
+}

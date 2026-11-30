@@ -923,9 +923,9 @@ def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
     """
     "x.length", "fp.address" and "fp.selector" are the members of the same names, and so is
     "x.offset" of a state variable (its byte offset in its slot, which the storage layout of the
-    contract defines). Otherwise "x.slot" and "x.offset" are the variable itself: in Yul, a
-    storage variable denotes its slot and a calldata variable its offset in the calldata. A
-    storage pointer is always at the start of its slot.
+    contract defines) and of a calldata variable (the offset of its data, which `x.offset := v`
+    changes without changing its length). Otherwise "x.slot" is the variable itself: in Yul, a
+    storage variable denotes its slot. A storage pointer is always at the start of its slot.
     """
     if suffix in ("length", "address", "selector"):
         member_type = {"length": "uint256", "address": "address", "selector": "bytes4"}[suffix]
@@ -934,7 +934,9 @@ def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
         variable = identifier.value
         if isinstance(variable, LocalVariable) and variable.is_storage:
             return Literal("0", ElementaryType("uint256"))
-        if isinstance(variable, StateVariable):
+        is_calldata = isinstance(variable, LocalVariable) and variable.location == "calldata"
+        if isinstance(variable, StateVariable) or is_calldata:
+            # The offset of a calldata array is one of its two words, with its length
             return MemberAccess("offset", "uint256", identifier)
     return identifier
 

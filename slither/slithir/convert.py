@@ -991,10 +991,12 @@ _FUNCTION_VALUE_MEMBERS = {"selector": "bytes4", "address": "address"}
 
 def _is_yul_offset(ir: Member) -> bool:
     scope = ir.node.scope
+    left = ir.variable_left
+    is_calldata = isinstance(left, LocalVariable) and left.location == "calldata"
     return (
         isinstance(scope, Scope)
         and scope.is_yul
-        and isinstance(ir.variable_left, StateVariable)
+        and (isinstance(left, StateVariable) or is_calldata)
         and ir.variable_right == "offset"
     )
 

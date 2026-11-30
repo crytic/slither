@@ -22,3 +22,14 @@ contract YulLibraryAddress {
         }
     }
 }
+
+// crytic/slither#1469: `.offset` of a calldata array is its own word, as `.length` is
+contract YulCalldataOffset {
+    function slice(bytes calldata cd) external pure returns (bytes calldata signature) {
+        assembly {
+            let ptr := add(cd.offset, calldataload(cd.offset))
+            signature.offset := add(ptr, 0x20)
+            signature.length := calldataload(ptr)
+        }
+    }
+}
