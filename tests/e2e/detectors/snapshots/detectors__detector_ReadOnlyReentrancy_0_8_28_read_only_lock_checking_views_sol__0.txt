@@ -1,0 +1,24 @@
+Read-only reentrancy in TransientPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#103-109):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#106)
+	State variables written after the call(s):
+	- reserve = current - amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#108)
+	TransientPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#84) can be read during the call(s) by:
+	- TransientPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#99-101)
+
+Read-only reentrancy in SoladyPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#73-79):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#76)
+	State variables written after the call(s):
+	- reserve = current - amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#78)
+	SoladyPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#48) can be read during the call(s) by:
+	- SoladyPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#69-71)
+
+Read-only reentrancy in OzPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#37-43):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#40)
+	State variables written after the call(s):
+	- reserve = current - amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#42)
+	OzPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#25) can be read during the call(s) by:
+	- OzPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_lock_checking_views.sol#33-35)
+

@@ -79,11 +79,19 @@ class Provenance:
     path, read again (loaded after the call); stale: the slots that the written value was
     computed from and loaded before one of those calls; entry_rechecked: the slots
     rechecked since the entry of the function the write is in, which become the
-    rechecked slots of the caller's calls active when the function was called."""
+    rechecked slots of the caller's calls active when the function was called; guards:
+    the comparisons of loaded slots with constants the write happens under (see
+    BranchFact)."""
 
     rechecked: frozenset[AccessPath] = frozenset()
     stale: frozenset[AccessPath] = frozenset()
     entry_rechecked: frozenset[AccessPath] = frozenset()
+    guards: "frozenset[BranchFact]" = frozenset()
+
+
+# A branch taken on `slot == constant` (True) or its negation (False), the slot loaded
+# from storage: (slot, constant, equal)
+BranchFact = tuple[AccessPath, Const, bool]
 
 
 NO_PROVENANCE = Provenance()
@@ -379,11 +387,15 @@ def _expand_writes_via(atom: _Via, memo: dict[int, Occurrences], result: Occurre
         provenance = item.provenance
         entry = provenance.entry_rechecked
         base = item.with_provenance(
-            Provenance(provenance.rechecked, provenance.stale, entry | atom.entry)
+            Provenance(
+                provenance.rechecked, provenance.stale, entry | atom.entry, provenance.guards
+            )
         )
         _add(result, base, calls)
         for group_calls, rechecked in groups:
-            caller = Provenance(entry | rechecked, frozenset(), entry | atom.entry)
+            caller = Provenance(
+                entry | rechecked, frozenset(), entry | atom.entry, provenance.guards
+            )
             _add(result, item.with_provenance(caller), group_calls)
 
 
@@ -418,6 +430,10 @@ class CallInfo:
     depends: frozenset[AccessPath] = frozenset()
     # Among them, the slots in a divisor or a subtrahend of the value or the arguments
     inverse: frozenset[AccessPath] = frozenset()
+    # The writes done before the call: the state a reentrant view sees half updated
+    writes_before: "Log" = field(default_factory=lambda: EMPTY_LOG)
+    # The comparisons of loaded slots with constants holding at the call (must)
+    branch_at: frozenset[BranchFact] = frozenset()
 
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
@@ -427,6 +443,8 @@ class CallInfo:
             self.active_before | other.active_before,
             self.depends | other.depends,
             self.inverse | other.inverse,
+            self.writes_before.union(other.writes_before),
+            self.branch_at & other.branch_at,
         )
 
 
@@ -531,6 +549,8 @@ class EffectState(Domain):
     entry_rechecked: frozenset[AccessPath] = frozenset()
     # Slots the function wrote since the last external call, on every path (must)
     own: frozenset[AccessPath] = frozenset()
+    # The comparisons of loaded slots with constants holding on every path (must)
+    branch: frozenset[BranchFact] = frozenset()
 
     def copy(self) -> "Self":
         return replace(
@@ -607,6 +627,7 @@ class EffectState(Domain):
             rechecked=_join_must(self.rechecked, other.rechecked),
             entry_rechecked=self.entry_rechecked & other.entry_rechecked,
             own=self.own & other.own,
+            branch=self.branch & other.branch,
         )
         if joined == self:
             return False
@@ -640,11 +661,13 @@ class EffectState(Domain):
         sources (see Provenance)."""
         entry = self.entry_rechecked
         if not self.active:
-            return [(Provenance(entry_rechecked=entry), frozenset())]
+            return [(Provenance(entry_rechecked=entry, guards=self.branch), frozenset())]
         groups: dict[Provenance, set[CallSiteId]] = {}
         for call_id in self.active:
             stale = frozenset(s.path for s in sources if call_id not in s.epoch)
-            provenance = Provenance(self.rechecked.get(call_id, frozenset()), stale, entry)
+            provenance = Provenance(
+                self.rechecked.get(call_id, frozenset()), stale, entry, self.branch
+            )
             groups.setdefault(provenance, set()).add(call_id)
         return [(p, frozenset(calls)) for p, calls in groups.items()]
 
@@ -682,6 +705,13 @@ class EffectState(Domain):
     def kill_store(self, written: AccessPath) -> None:
         self.kill_stores((written,))
 
+    def kill_branch(self, written: Iterable[AccessPath]) -> None:
+        paths = list(written)
+        if paths and self.branch:
+            self.branch = frozenset(
+                b for b in self.branch if not any(b[0].may_alias(w) for w in paths)
+            )
+
     def kill_own(self, written: Iterable[AccessPath]) -> None:
         """Imprecise writes may overwrite what the function wrote to a slot."""
         paths = [w for w in written if not w.is_precise]
@@ -704,7 +734,16 @@ class EffectState(Domain):
         inverse: frozenset[AccessPath] = frozenset(),
     ) -> None:
         depends = depends | self.conditions
-        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends, inverse)
+        info = CallInfo(
+            flags,
+            self.reads,
+            dict(self.facts),
+            self.active,
+            depends,
+            inverse,
+            self.writes,
+            self.branch,
+        )
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
@@ -763,6 +802,8 @@ class EffectState(Domain):
         else:
             self.kill_own(key.path for key in callee.writes.access_keys)
             self.own |= callee.own
+        self.kill_branch(key.path for key in callee.writes.access_keys)
+        self.branch |= callee.branch
         return _rebased(callee.returned, call_id, active_at_call)
 
     def _recheck_groups(self) -> RecheckGroups:
@@ -786,6 +827,8 @@ class EffectState(Domain):
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
             info.inverse,
+            self.writes.add(_via(call, info.writes_before, frozenset())),
+            self.branch | info.branch_at,
         )
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)
