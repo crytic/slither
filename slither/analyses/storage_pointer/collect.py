@@ -331,9 +331,7 @@ class EffectCollector:
             return ()
         result: list[set[AccessPath]] = [set() for _ in storage]
         for node in self._function.nodes:
-            for ir in node.irs_ssa:
-                if not isinstance(ir, Return):
-                    continue
+            for ir in node.irs_ssa_of(Return):
                 for index, paths in enumerate(self._returned(ir)):
                     if index < len(result) and storage[index]:
                         result[index] |= paths

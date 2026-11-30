@@ -1444,8 +1444,8 @@ class Contract(SourceMapping):
             for f in self.functions:
                 if f.is_fallback:
                     for node in f.all_nodes():
-                        for ir in node.irs:
-                            if isinstance(ir, LowLevelCall) and ir.function_name == "delegatecall":
+                        for ir in node.irs_of(LowLevelCall):
+                            if ir.function_name == "delegatecall":
                                 self._is_upgradeable_proxy = True
                                 return self._is_upgradeable_proxy
                         if node.type == NodeType.ASSEMBLY:

@@ -68,10 +68,9 @@ The mapping `balances` is never deleted, so `remove` does not work as intended."
 
         for f in contract.functions:
             for node in f.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, Delete):
-                        value = ir.variable
-                        MappingDeletionDetection.check_if_mapping(value, ret, f, node)
+                for ir in node.irs_of(Delete):
+                    value = ir.variable
+                    MappingDeletionDetection.check_if_mapping(value, ret, f, node)
 
         return ret
 

@@ -468,12 +468,8 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
 def _delegatecall_destination_in_irs(node: Node) -> Variable | None:
     """Variable passed as destination to the last delegatecall of the node's IR"""
     delegate: Variable | None = None
-    for ir in node.irs:
-        if (
-            isinstance(ir, LowLevelCall)
-            and ir.function_name == "delegatecall"
-            and isinstance(ir.destination, Variable)
-        ):
+    for ir in node.irs_of(LowLevelCall):
+        if ir.function_name == "delegatecall" and isinstance(ir.destination, Variable):
             delegate = ir.destination
     return delegate
 

@@ -1,4 +1,5 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, FunctionContract
+from slither.core.solidity_types import ContractType
 from slither.slithir.operations.call import Call
 from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
@@ -106,6 +107,20 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
 
         """
         return self._destination
+
+    @property
+    def destination_contract(self) -> Contract | None:
+        """The contract the call targets: the library of a library call, the calling contract
+        for `this`, or the contract type of the destination. None when the destination is not
+        a contract (for example `this` in a top level function)."""
+        destination = self._destination
+        if isinstance(destination, Contract):
+            return destination
+        if destination == SolidityVariable("this"):
+            function = self.node.function
+            return function.contract if isinstance(function, FunctionContract) else None
+        dest_type = destination.type
+        return dest_type.type if isinstance(dest_type, ContractType) else None
 
     @property
     def function_name(self) -> Constant:

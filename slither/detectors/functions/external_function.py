@@ -86,9 +86,8 @@ class ExternalFunction(AbstractDetector):
         """
         for func in contract.all_functions_called:
             for node in func.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, (InternalDynamicCall)):
-                        return True
+                if node.irs_of(InternalDynamicCall):
+                    return True
         return False
 
     @staticmethod

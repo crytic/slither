@@ -160,11 +160,10 @@ contract ContractWithDeprecatedReferences {
                 deprecated_results_node = self.detect_deprecated_references_in_node(node)
 
                 # Detect additional deprecated low-level-calls.
-                for ir in node.irs:
-                    if isinstance(ir, LowLevelCall):
-                        for dep_llc in self.DEPRECATED_LOW_LEVEL_CALLS:
-                            if ir.function_name == dep_llc[0]:
-                                deprecated_results_node.append(dep_llc)
+                for ir in node.irs_of(LowLevelCall):
+                    for dep_llc in self.DEPRECATED_LOW_LEVEL_CALLS:
+                        if ir.function_name == dep_llc[0]:
+                            deprecated_results_node.append(dep_llc)
 
                 # If we have any results from this iteration, add them to our results list.
                 if deprecated_results_node:

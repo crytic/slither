@@ -19,8 +19,8 @@ class BOR(AbstractMutator):
     def _mutate(self) -> MutationResult:
         result: MutationResult = {}
         for node in self._mutable_nodes():
-            for ir in node.irs:
-                if isinstance(ir, Binary) and ir.type in bitwise_operators:
+            for ir in node.irs_of(Binary):
+                if ir.type in bitwise_operators:
                     halves = source_of(node).content.split(ir.type.value)
                     if len(halves) != 2:
                         continue  # skip if assembly

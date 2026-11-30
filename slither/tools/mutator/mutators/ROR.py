@@ -64,8 +64,8 @@ class ROR(AbstractMutator):
             for node in function.nodes:
                 if not self.should_mutate_node(node):
                     continue
-                for ir in node.irs:
-                    if isinstance(ir, Binary) and ir.type in relational_operators:
+                for ir in node.irs_of(Binary):
+                    if ir.type in relational_operators:
                         self._mutate_comparison(result, node, ir)
         return result
 

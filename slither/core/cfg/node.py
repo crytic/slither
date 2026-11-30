@@ -2,12 +2,13 @@
 Node module
 """
 
+import builtins
 from collections.abc import Iterable
 from enum import Enum
 from typing import Any, Optional, Union, TYPE_CHECKING
 
 from slither.all_exceptions import SlitherException
-from slither.core.declarations import Contract, Function, FunctionContract
+from slither.core.declarations import Contract, Function
 from slither.core.cfg.try_catch import TryCatchClause
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
@@ -15,7 +16,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.expression import Expression
-from slither.core.solidity_types import ElementaryType, ContractType
+from slither.core.solidity_types import ElementaryType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -595,8 +596,8 @@ class Node(SourceMapping):
 
         if self._can_reenter is None:
             self._can_reenter = False
-            for ir in self.irs:
-                if isinstance(ir, Call) and ir.can_reenter(callstack):
+            for ir in self.irs_of(Call):
+                if ir.can_reenter(callstack):
                     self._can_reenter = True
                     return True
         return self._can_reenter
@@ -878,6 +879,14 @@ class Node(SourceMapping):
         ir.set_node(self)
         self._irs_ssa.append(ir)
 
+    def irs_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
+        """The operations of `irs` that are instances of `kind` (subclasses included), in order"""
+        return [ir for ir in self._irs if isinstance(ir, kind)]
+
+    def irs_ssa_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
+        """The operations of `irs_ssa` that are instances of `kind` (subclasses included), in order"""
+        return [ir for ir in self._irs_ssa if isinstance(ir, kind)]
+
     def slithir_generation(self) -> None:
         if self.expression:
             expression = self.expression
@@ -896,8 +905,8 @@ class Node(SourceMapping):
     def all_slithir_operations(self) -> list[Operation]:
         if self._all_slithir_operations is None:
             irs = list(self.irs)
-            for ir in self.irs:
-                if isinstance(ir, InternalCall) and ir.function is not None:
+            for ir in self.irs_of(InternalCall):
+                if ir.function is not None:
                     irs += ir.function.all_slithir_operations()
             self._all_slithir_operations = irs
         return self._all_slithir_operations
@@ -1104,17 +1113,13 @@ class Node(SourceMapping):
 
     def _high_level_call_destination(self, ir: HighLevelCall) -> Contract:
         """The contract called by a high level call (not a library call)"""
+        contract = ir.destination_contract
+        if contract is not None:
+            return contract
         destination = ir.destination
-        if destination == SolidityVariable("this"):
-            func = self.function
-            # Can't use this in a top level function
-            assert isinstance(func, FunctionContract)
-            return func.contract
         dest_type = (
             destination.type if isinstance(destination, (Variable, SolidityVariable)) else None
         )
-        if isinstance(dest_type, ContractType):
-            return dest_type.type
         raise self._unresolved_call(ir, f"the destination has the type {dest_type}, not a contract")
 
     def _unresolved_call(self, ir: HighLevelCall, reason: str) -> SlitherException:
