@@ -1091,6 +1091,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._slithir_ssa_operations = operations
         return self._slithir_ssa_operations
 
+    def irs_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
+        """The operations of the nodes' `irs` that are instances of `kind`, in node order"""
+        return [ir for node in self.nodes for ir in node.irs_of(kind)]
+
     # endregion
     ###################################################################################
     ###################################################################################
