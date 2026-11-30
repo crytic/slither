@@ -869,22 +869,27 @@ class NodeTransfer:
             return self.state.facts[path]
         if path in self.state.stores:
             return self.state.stores[path]
-        if self._is_unprivileged_membership(path):
-            return Const(False)
+        default = self._unprivileged_entry(path)
+        if default is not None:
+            return default
         return Stored(path, frozenset(self.state.active))
 
-    def _is_unprivileged_membership(self, path: AccessPath) -> bool:
-        """roles[msg.sender] in an attacker's frame, for a table of booleans that only
-        privileged accounts or constructors write: the attacker is in no such table."""
+    def _unprivileged_entry(self, path: AccessPath) -> Const | None:
+        """roles[msg.sender] in an attacker's frame, for a table that only privileged
+        accounts or constructors write (owners, owner indexes): the attacker is in no such
+        table, its entry holds the default value (false, zero)."""
         frame = self.frame
         if not frame.is_attacker or frame.principal == THIS or len(path.steps) != 1:
-            return False
+            return None
         step, root = path.steps[0], path.root
         if not isinstance(step, Element) or step.key != frame.principal:
-            return False
-        if not isinstance(root, StateRoot) or not _is_bool_mapping(root.variable):
-            return False
-        return self.summaries.is_trusted(root.variable)
+            return None
+        if not isinstance(root, StateRoot):
+            return None
+        default = _table_default(root.variable)
+        if default is None or not self.summaries.is_trusted(root.variable):
+            return None
+        return default
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -1278,13 +1283,17 @@ def _restores(modifier: Modifier, variable: StateVariable) -> bool:
     return False
 
 
-def _is_bool_mapping(variable: StateVariable) -> bool:
+def _table_default(variable: StateVariable) -> Const | None:
+    """The default value of the entries of a mapping to a boolean or an integer."""
     kind = variable.type
-    return (
-        isinstance(kind, MappingType)
-        and isinstance(kind.type_to, ElementaryType)
-        and kind.type_to.name == "bool"
-    )
+    if not isinstance(kind, MappingType) or not isinstance(kind.type_to, ElementaryType):
+        return None
+    name = kind.type_to.name
+    if name == "bool":
+        return Const(False)
+    if name.startswith(("uint", "int")):
+        return Const(0)
+    return None
 
 
 def _keyed_by(path: AccessPath, principal: Sym) -> bool:

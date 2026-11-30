@@ -2464,6 +2464,7 @@ ALL_TESTS = [
     Test(all_detectors.ReentrancyReadBeforeWritten, "namespaced_storage.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_oracle_callback.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_owner_modifier.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_owner_index.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_zero_initialized_add.sol", "0.8.28"),
 ]
 
