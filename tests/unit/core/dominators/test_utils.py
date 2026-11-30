@@ -6,42 +6,13 @@ import pytest
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
+from slither.core.dominators.check import (
+    Graph,
+    brute_force_dominators as _brute_dominators,
+    brute_force_frontier as _brute_frontier,
+    check_node_dominance,
+)
 from slither.core.dominators.utils import compute_dominance
-
-Graph = dict[int, list[int]]
-
-
-def _reachable(roots: list[int], graph: Graph, removed: int | None = None) -> set[int]:
-    seen = {root for root in roots if root != removed}
-    worklist = list(seen)
-    while worklist:
-        for son in graph[worklist.pop()]:
-            if son != removed and son not in seen:
-                seen.add(son)
-                worklist.append(son)
-    return seen
-
-
-def _brute_dominators(roots: list[int], graph: Graph) -> dict[int, set[int]]:
-    """d dominates n iff n is unreachable from the roots once d is removed"""
-    reachable = _reachable(roots, graph)
-    dominators = {node: {node} for node in reachable}
-    for candidate in reachable:
-        without = _reachable(roots, graph, candidate)
-        for node in reachable - without:
-            dominators[node].add(candidate)
-    return dominators
-
-
-def _brute_frontier(dominators: dict[int, set[int]], graph: Graph) -> dict[int, set[int]]:
-    """y is in DF(x) iff x dominates a predecessor of y and does not strictly dominate y"""
-    frontier: dict[int, set[int]] = {node: set() for node in dominators}
-    for pred in dominators:
-        for node in graph[pred]:
-            for x in dominators[pred]:
-                if x == node or x not in dominators[node]:
-                    frontier[x].add(node)
-    return frontier
 
 
 def _check(roots: list[int], graph: Graph) -> None:
@@ -111,13 +82,6 @@ def test_repeated_edge_is_not_a_join() -> None:
     assert dominance.frontier == {0: set(), 1: set()}
 
 
-def _node_graph(function: Function) -> tuple[list[Node], Graph]:
-    nodes = list(function.nodes)
-    index = {node: i for i, node in enumerate(nodes)}
-    graph = {index[node]: [index[son] for son in node.sons if son in index] for node in nodes}
-    return nodes, graph
-
-
 SOURCE = """
 contract C {
     uint s;
@@ -163,19 +127,8 @@ def test_solidity_cfgs_match_the_definition(slither_from_solidity_source) -> Non
     with slither_from_solidity_source(SOURCE, "0.8.26") as slither:
         functions = slither.get_contract_from_name("C")[0].functions_and_modifiers_declared
         for function in functions:
-            nodes, graph = _node_graph(function)
-            entry = nodes.index(function.entry_point)
-            expected = _brute_dominators([entry], graph)
-            frontier = _brute_frontier(expected, graph)
-            for i, node in enumerate(nodes):
-                if i not in expected:
-                    assert node.dominators == {node}
-                    assert node.immediate_dominator is None
-                    continue
-                assert {nodes.index(d) for d in node.dominators} == expected[i]
-                assert {nodes.index(d) for d in node.dominance_frontier} == frontier[i]
-                if node.immediate_dominator is not None:
-                    assert node in node.immediate_dominator.dominator_successors
+            nodes = list(function.nodes)
+            assert check_node_dominance(nodes, function.entry_point) == []
 
 
 def test_empty_if_does_not_put_the_end_if_in_the_frontier_of_the_condition(

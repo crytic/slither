@@ -298,3 +298,26 @@ def campaign(
         finished = _wait_any(running)
         running.remove(finished)
         yield _finish(finished)
+
+
+def run_structure_case(case: Case) -> CaseOutcome:
+    """The structural checks (slither.slithir.utils.structure_check) on a semantic test."""
+    from slither.slithir.interpreter.difffuzz import semantic
+    from slither.slithir.interpreter.difffuzz.isoltest import FormatError, parse_file
+    from slither.slithir.utils.structure_check import check_slither
+
+    if not isinstance(case, SemanticCase):
+        return CaseOutcome(case.name, SKIPPED, "structure checks run on semantic tests")
+    try:
+        test = parse_file(case.path)
+        settings = semantic.compile_settings(test, case.via_ir)
+        with tempfile.TemporaryDirectory(prefix="slithir-structure-") as directory:
+            slither = semantic.compile_test(test, settings, Path(directory).resolve())
+            report = check_slither(slither)
+    except (FormatError, semantic._Stop) as stop:
+        return CaseOutcome(case.name, SKIPPED, str(stop))
+    except Exception as error:  # the case is reported and the campaign goes on
+        return CaseOutcome(case.name, CRASH, f"{type(error).__name__}: {error}")
+    problems = [f"{check}: {p}" for check, found in report.problems.items() for p in found]
+    status = VIOLATION if problems else OK
+    return CaseOutcome(case.name, status, checked=report.functions, violations=problems)

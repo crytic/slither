@@ -1,5 +1,5 @@
 """Command line: python -m slither.slithir.interpreter.difffuzz
-{generate,vyper,files,semantic,corpus,oracle} ..."""
+{generate,vyper,files,semantic,corpus,oracle,structure} ..."""
 
 import argparse
 import json
@@ -49,6 +49,7 @@ def _parser() -> argparse.ArgumentParser:
     files.add_argument("paths", nargs="+", type=Path)
     _add_corpus_parsers(sub)
     _add_oracle_parser(sub)
+    _add_structure_parser(sub)
     for sub_parser in (generate, files):
         sub_parser.add_argument(
             "--solc", default="0.8.28", help="solc version (files: 'auto' tries several)"
@@ -135,6 +136,57 @@ def _add_oracle_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
     oracle.add_argument(
         "--pipeline", choices=sorted(_PIPELINES), default="default", help="see `semantic`"
     )
+
+
+def _add_structure_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    structure = sub.add_parser(
+        "structure",
+        help="verify the SSA, the dominators and the IR text round trip of every function",
+    )
+    source = structure.add_mutually_exclusive_group(required=True)
+    source.add_argument("--targets", nargs="+", help="crytic-compile targets (built projects)")
+    source.add_argument("--corpus", choices=sorted(CORPORA), help="a semantic test corpus")
+    structure.add_argument(
+        "--ignore-compile", action="store_true", help="use the project's existing build"
+    )
+    structure.add_argument("--cache", type=Path, help="corpus checkout directory")
+    structure.add_argument("--jobs", type=int, default=2, help="corpus cases run at once")
+    structure.add_argument("--timeout", type=float, default=300, help="seconds per case")
+    structure.add_argument(
+        "--pipeline", choices=sorted(_PIPELINES), default="default", help="see `semantic`"
+    )
+
+
+def _run_structure(args: argparse.Namespace) -> int:
+    from slither import Slither
+    from slither.slithir.interpreter.difffuzz import oracle_campaign as oc
+    from slither.slithir.utils.structure_check import check_slither
+
+    failures = 0
+    if args.corpus is not None:
+        from slither.slithir.interpreter.difffuzz.semantic import SOLC_VERSION
+
+        solc_path(SOLC_VERSION)
+        cases = oc.corpus_cases(
+            args.corpus, args.cache or cache_directory(), _PIPELINES[args.pipeline]
+        )
+        statuses: Counter[str] = Counter()
+        functions = 0
+        for result in oc.campaign(oc.run_structure_case, cases, args.jobs, args.timeout):
+            statuses[result.status] += 1
+            functions += result.checked
+            if result.status != oc.OK:
+                print(json.dumps(result.to_json()), flush=True)
+        print(json.dumps({"summary": dict(statuses), "functions": functions}), file=sys.stderr)
+        return 1 if statuses[oc.VIOLATION] + statuses[oc.CRASH] else 0
+    for target in args.targets:
+        report = check_slither(Slither(target, ignore_compile=args.ignore_compile))
+        counts = {check: len(found) for check, found in report.problems.items()}
+        summary = {"target": target, "functions": report.functions, "problems": counts}
+        print(json.dumps({**summary, "details": report.problems}), flush=True)
+        print(json.dumps(summary), file=sys.stderr)
+        failures += sum(counts.values())
+    return 1 if failures else 0
 
 
 _PIPELINES: dict[str, tuple[bool | None, ...]] = {
@@ -245,6 +297,8 @@ def main() -> int:
     args = _parser().parse_args()
     if args.mode == "oracle":
         return _run_oracle(args)
+    if args.mode == "structure":
+        return _run_structure(args)
     if args.mode in ("semantic", "corpus"):
         return _run_corpora(args)
     statuses: Counter[str] = Counter()
