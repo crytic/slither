@@ -1,6 +1,5 @@
 import logging
 from collections.abc import Container, Sequence
-from itertools import pairwise
 from typing import TYPE_CHECKING
 
 
@@ -79,7 +78,6 @@ from slither.slithir.operations import (
     Operation,
 )
 from slither.slithir.operations.codesize import CodeSize
-from slither.slithir.operations.member import MemberLeft
 from slither.slithir.tmp_operations.argument import Argument
 from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray

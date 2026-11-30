@@ -15,13 +15,6 @@ from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import (
     SolidityFunction,  # re-exported: imported from here by other modules
     SolidityVariable,
-    SolidityVariableComposed,
-)
-from slither.core.expressions import (
-    Identifier,
-    IndexAccess,
-    MemberAccess,
-    UnaryOperation,
 )
 from slither.core.solidity_types.type import Type
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
@@ -1715,8 +1708,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._slithir_variables = [item for sublist in slithir_variables for item in sublist]
 
     def _analyze_calls(self) -> None:
-        from slither.slithir.operations import SolidityCall
-
         calls = [x.calls_as_expression for x in self.nodes]
         calls = [x for x in calls if x]
         calls = [item for sublist in calls for item in sublist]
