@@ -3,27 +3,39 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import Operation
-from slither.core.declarations import SolidityVariableComposed
+from slither.slithir.operations import Assignment, Operation, OperationWithLValue
+from slither.core.declarations import Function, SolidityVariableComposed
 from slither.utils.output import Output
 from slither.slithir.variables.constant import Constant
-from slither.core.variables import Variable
-from slither.core.expressions.literal import Literal
+from slither.core.variables.local_variable import LocalVariable
 
 from slither.utils.loops import calls_stack_info, operations_in_loops
+
+
+def _is_zero(value: object, function: Function) -> bool:
+    """value is the constant 0, or a local variable function only ever assigns 0 to."""
+    if isinstance(value, Constant):
+        return value.value == 0
+    if not isinstance(value, LocalVariable):
+        return False
+    assignments = [
+        ir
+        for node in function.nodes
+        for ir in node.irs
+        if isinstance(ir, OperationWithLValue) and ir.lvalue == value
+    ]
+    return bool(assignments) and all(
+        isinstance(ir, Assignment) and isinstance(ir.rvalue, Constant) and ir.rvalue.value == 0
+        for ir in assignments
+    )
 
 
 def _is_msg_value_compared_to_zero(ir: Operation) -> bool:
     if not ir.node.is_conditional():
         return False
     compared_to = ir.read[1] if ir.read[0] == SolidityVariableComposed("msg.value") else ir.read[0]
-    if isinstance(compared_to, Constant) and compared_to.value == 0:
-        return True
-    return (
-        isinstance(compared_to, Variable)
-        and isinstance(compared_to.expression, Literal)
-        and str(compared_to.expression.value) == "0"
-    )
+    function = ir.node.function
+    return isinstance(function, Function) and _is_zero(compared_to, function)
 
 
 def _is_reportable_msg_value_use(ir: Operation) -> bool:

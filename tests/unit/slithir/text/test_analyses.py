@@ -79,10 +79,6 @@ _DIVERGES: dict[str, str] = {
     "ABIEncoderV2Array-0.5.9-storage_ABIEncoderV2_array.sol": "the compiler version",
     "IncorrectUsingFor-0.8.17-IncorrectUsingForTopLevel.sol": "top-level using-for directives",
     "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
-    **{
-        f"MsgValueInLoop-{version}-msg_value_loop.sol": "a false positive in good2"
-        for version in ("0.4.25", "0.5.16", "0.6.11", "0.7.6", "0.8.0")
-    },
 }
 
 
