@@ -3,7 +3,7 @@ Module detecting dangerous use of block.timestamp
 
 """
 
-from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.analyses.data_dependency.data_dependency import dependency_in_function
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract, FunctionContract
 from slither.core.declarations.solidity_variables import (
@@ -40,38 +40,37 @@ def _compared(node: Node) -> list[object]:
     return values
 
 
-def _depends_on_timestamp(value: object, node: Node) -> bool:
-    if not isinstance(value, (Variable, SolidityVariable)):
-        return False
-    return is_dependent(value, SolidityVariableComposed("block.timestamp"), node) or is_dependent(
-        value, SolidityVariable("now"), node
+_TIMESTAMP = (SolidityVariableComposed("block.timestamp"), SolidityVariable("now"))
+
+
+def _is_declared(function: Function) -> bool:
+    return (
+        not isinstance(function, FunctionContract)
+        or function.contract_declarer == function.contract
     )
 
 
-def _timestamp(func: Function) -> list[Node]:
-    ret = {
-        node
-        for node in func.nodes
-        if any(_depends_on_timestamp(value, node) for value in _compared(node))
-    }
-    return sorted(ret, key=lambda x: x.node_id)
-
-
-def _detect_dangerous_timestamp(
+def _timestamp_uses(
     contract: Contract,
-) -> list[tuple[FunctionContract, list[Node]]]:
-    """
-    Args:
-        contract (Contract)
-    Returns:
-        list((Function), (list (Node)))
-    """
-    ret = []
-    for f in [f for f in contract.functions if f.contract_declarer == contract]:
-        nodes: list[Node] = _timestamp(f)
-        if nodes:
-            ret.append((f, nodes))
-    return ret
+    comparisons: dict[Function, set[Node]],
+    call_sites: dict[Function, set[Node]],
+) -> None:
+    """Collect the comparisons of contract's functions that depend on the timestamp by
+    themselves, and the call sites passing a timestamp-dependent argument to a compared
+    parameter (callers' arguments are not merged into the parameters)."""
+    for function in contract.functions:
+        declared = function.contract_declarer == contract
+        for node in function.nodes:
+            for value in _compared(node):
+                if not isinstance(value, (Variable, SolidityVariable)):
+                    continue
+                dependency = dependency_in_function(value, _TIMESTAMP, function)
+                if dependency.direct and declared:
+                    comparisons.setdefault(function, set()).add(node)
+                for site in dependency.call_sites:
+                    caller = site.function
+                    if _is_declared(caller):
+                        call_sites.setdefault(caller, set()).add(site)
 
 
 class Timestamp(AbstractDetector):
@@ -92,22 +91,26 @@ class Timestamp(AbstractDetector):
     def _detect(self) -> list[Output]:
         """"""
         results = []
-
+        comparisons: dict[Function, set[Node]] = {}
+        call_sites: dict[Function, set[Node]] = {}
         for c in self.contracts:
-            dangerous_timestamp = _detect_dangerous_timestamp(c)
-            for func, nodes in dangerous_timestamp:
-                info: DETECTOR_INFO = [func, " uses timestamp for comparisons\n"]
+            _timestamp_uses(c, comparisons, call_sites)
 
+        # Functions in the order the contracts and their functions are visited
+        reported = dict.fromkeys([*comparisons, *call_sites])
+        for func in reported:
+            info: DETECTOR_INFO = [func, " uses timestamp for comparisons\n"]
+            # sort the nodes to get deterministic results
+            nodes = sorted(comparisons.get(func, set()), key=lambda x: x.node_id)
+            if nodes:
                 info += ["\tDangerous comparisons:\n"]
-
-                # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x.node_id)
-
                 for node in nodes:
                     info += ["\t- ", node, "\n"]
-
-                res = self.generate_result(info)
-
-                results.append(res)
+            sites = sorted(call_sites.get(func, set()), key=lambda x: x.node_id)
+            if sites:
+                info += ["\tCalls passing a timestamp-dependent argument to a comparison:\n"]
+                for node in sites:
+                    info += ["\t- ", node, "\n"]
+            results.append(self.generate_result(info))
 
         return results

@@ -717,6 +717,36 @@ def test_timestamp_not_in_lengths_nor_other_fields(slither_from_solidity_source)
     assert [d.split("(")[0] for d in descriptions] == ["V.fieldT"]
 
 
+TIMESTAMP_CALL_SITES = """
+pragma solidity 0.8.30;
+contract C {
+    function _isZero(uint256 v) internal pure returns (bool) { return v == 0; }
+    function _expired(uint256 deadline) internal view returns (bool) {
+        return deadline < block.timestamp;
+    }
+    function withNow() external view returns (bool) { return _isZero(block.timestamp); }
+    function withInput(uint256 x) external pure returns (bool) { return _isZero(x); }
+    function check(uint256 d) external view returns (bool) { return _expired(d); }
+}
+"""
+
+
+def test_timestamp_reports_the_call_site_passing_it(slither_from_solidity_source) -> None:
+    """crytic/slither#2425: a comparison of a parameter is judged in its function, whatever
+    its callers pass; a caller passing the timestamp is reported at the call."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+    from slither.detectors.statements.incorrect_strict_equality import IncorrectStrictEquality
+
+    with slither_from_solidity_source(TIMESTAMP_CALL_SITES, "0.8.30") as slither:
+        timestamp = _descriptions(slither, Timestamp)
+        equality = _descriptions(slither, IncorrectStrictEquality)
+    assert sorted(d.split("(")[0] for d in timestamp) == ["C._expired", "C.withNow"]
+    assert [d.split("(")[0] for d in equality] == ["C.withNow"]
+    (with_now,) = [d for d in timestamp if d.startswith("C.withNow")]
+    assert "Calls passing a timestamp-dependent argument" in with_now
+    assert "_isZero(block.timestamp)" in with_now
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

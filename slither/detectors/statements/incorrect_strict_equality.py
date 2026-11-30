@@ -6,7 +6,10 @@ Module detecting dangerous strict equality
 from collections.abc import Sequence
 from typing import TypeGuard
 
-from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
+from slither.analyses.data_dependency.data_dependency import (
+    LocalDependency,
+    dependency_in_function,
+)
 from slither.core.declarations import Function
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -118,18 +121,23 @@ contract Crowdsale{
         return True
 
     @staticmethod
-    def is_any_tainted(
+    def tainted_operands(
         variables: Sequence[SourceMapping | None],
         taints: list[Variable | SolidityVariable],
-        function: FunctionContract,
-    ) -> bool:
-        return any(
-            is_dependent_ssa(var, taint, function.contract)
-            for var in variables
+        function: Function,
+    ) -> LocalDependency:
+        """Whether an operand depends on a taint in function itself, and the call sites
+        passing a tainted argument to a parameter an operand depends on."""
+        direct = False
+        call_sites: list[Node] = []
+        for var in variables:
             # Only variables can have data dependencies
-            if isinstance(var, (Variable, SolidityVariable))
-            for taint in taints
-        )
+            if not isinstance(var, (Variable, SolidityVariable)):
+                continue
+            dependency = dependency_in_function(var, taints, function)
+            direct = direct or dependency.direct
+            call_sites += dependency.call_sites
+        return LocalDependency(direct, tuple(call_sites))
 
     def taint_balance_equalities(
         self, functions: list[Function]
@@ -163,15 +171,21 @@ contract Crowdsale{
             for node in func.nodes:
                 for ir in node.irs_ssa:
                     # Filter to only tainted equality (==) comparisons
-                    if (
+                    if not (
                         self.is_direct_comparison(ir)
                         # Filter out address comparisons which may occur due to lack of field sensitivity in data dependency
                         and self.is_not_comparing_addresses(ir)
-                        and self.is_any_tainted(ir.used, taints, func)
                     ):
-                        if func not in results:
-                            results[func] = []
-                        results[func].append(node)
+                        continue
+                    tainted = self.tainted_operands(ir.used, taints, func)
+                    if tainted.direct:
+                        results.setdefault(func, []).append(node)
+                    for site in tainted.call_sites:
+                        caller = site.function
+                        if isinstance(caller, FunctionContract) and site not in results.get(
+                            caller, []
+                        ):
+                            results.setdefault(caller, []).append(site)
 
         return results
 
