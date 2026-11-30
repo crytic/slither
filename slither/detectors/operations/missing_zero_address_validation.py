@@ -24,7 +24,16 @@ from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
 )
-from slither.slithir.operations import Assignment, InternalCall, LowLevelCall, Send, Transfer
+from slither.slithir.operations import (
+    Assignment,
+    HighLevelCall,
+    InternalCall,
+    LibraryCall,
+    LowLevelCall,
+    OperationWithLValue,
+    Send,
+    Transfer,
+)
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, StateIRVariable
 from slither.utils.output import Output
@@ -97,14 +106,34 @@ class _Sinks:
         return self._parameters[function]
 
 
-def _bases(function: Function, value: Variable) -> set[Variable]:
+def _bases(function: Function, value: Variable) -> set[object]:
     """Non-SSA variables `value` is computed from (itself included).
 
     Data dependency follows copies, conversions and merges, but not mapping or array
     keys: `owner = registry[addr]` does not depend on `addr`.
     """
-    sources = {value} | set(get_dependencies_ssa(value, function))
-    return {getattr(source, "non_ssa_version", None) or source for source in sources}
+    sources: set[object] = {value, *get_dependencies_ssa(value, function)}
+    bases = {getattr(source, "non_ssa_version", None) or source for source in sources}
+    return bases - _only_called(function, sources)
+
+
+def _only_called(function: Function, sources: set[object]) -> set[object]:
+    """Variables whose every read that feeds `sources` is as the target of a high-level call,
+    as `provider` in `pool = provider.getPool()`: a call on the zero address reverts, and the
+    stored value is the call's result, not the variable."""
+    called: set[object] = set()
+    used: set[object] = set()
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
+                continue
+            target = ir.destination if isinstance(ir, HighLevelCall) else None
+            if isinstance(ir, LibraryCall):
+                target = None
+            for read in ir.read:
+                base = getattr(read, "non_ssa_version", None) or read
+                (called if read is target else used).add(base)
+    return called - used
 
 
 def _reported_variables(function: Function, value: Variable) -> list[LocalVariable]:

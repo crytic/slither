@@ -4,6 +4,16 @@ interface IToken {
     function foo() external payable;
 }
 
+interface IProvider {
+    function getPool() external view returns (address);
+}
+
+library AddressChecks {
+    function check(address a) internal pure {
+        require(a != address(0));
+    }
+}
+
 library Lib {
     function f(address a) external pure returns (address) {
         return a;
@@ -131,6 +141,17 @@ contract ZeroCheckSinks {
 
     function bad_library_result(address a) public {
         owner = Lib.f(a);
+    }
+
+    // the stored value is the result of a call on the parameter, which reverts on zero
+    function good_call_result(IProvider provider) public {
+        pending = provider.getPool();
+    }
+
+    // a library function does the check
+    function good_library_check(address a) public {
+        AddressChecks.check(a);
+        owner = a;
     }
 
     function good_msg_sender() public {
