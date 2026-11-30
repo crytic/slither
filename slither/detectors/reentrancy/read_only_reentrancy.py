@@ -18,7 +18,7 @@ from slither.detectors.reentrancy.hazard_output import (
     add_node_chain,
     group_calls,
     hazards_by_function,
-    sorted_accesses,
+    grouped_accesses,
     sorted_targets,
     variable_label,
 )
@@ -95,18 +95,18 @@ functions revert while the reentrancy lock is held."""
         call_ids: set[CallSiteId],
     ) -> Output:
         calls = group_calls(call_ids)
-        accesses = sorted_accesses(writes)
+        accesses = grouped_accesses(writes)
         info: DETECTOR_INFO = ["Read-only reentrancy in ", function, ":\n"]
         add_calls(info, calls, [])
         info += ["\tState variables written after the call(s):\n"]
-        for access in accesses:
+        for access, members in accesses:
             add_node_chain(info, access.chain)
             info += ["\t", variable_label(access, function)]
             info += [" can be read during the call(s) by:\n"]
-            for viewer in sorted_targets(writes[access]):
+            for viewer in sorted_targets(v for member in members for v in writes[member]):
                 info += ["\t- ", viewer, "\n"]
         res = self.generate_result(info)
         res.add(function)
         add_calls_to_result(res, calls, [])
-        add_accesses_to_result(res, accesses, "variables_written")
+        add_accesses_to_result(res, [access for access, _ in accesses], "variables_written")
         return res
