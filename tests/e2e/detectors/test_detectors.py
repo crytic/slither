@@ -324,6 +324,7 @@ ALL_TESTS = [
     Test(all_detectors.Suicidal, "suicidal.sol", "0.5.16"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.6.11"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.7.6"),
+    Test(all_detectors.Suicidal, "suicidal_access_control.sol", "0.8.28"),
     Test(
         all_detectors.ConstantPragma,
         "pragma.0.4.25.sol",
@@ -463,6 +464,11 @@ ALL_TESTS = [
         all_detectors.ArbitrarySendEth,
         "arbitrary_send_eth.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.ArbitrarySendEth,
+        "arbitrary_send_eth_sender_argument.sol",
+        "0.8.28",
     ),
     Test(
         all_detectors.Assembly,
