@@ -68,3 +68,43 @@ contract RawSlotFlows {
         return x + 1;
     }
 }
+
+// The slot of a packed variable holds its neighbours: sstore(a.slot, ...) writes b too, and
+// sload(a.slot) reads b
+contract PackedWords {
+    uint128 public a;
+    uint128 public b;
+
+    function setB(uint128 v) public {
+        b = v;
+    }
+
+    function fold() public {
+        assembly {
+            sstore(a.slot, shr(128, sload(a.slot)))
+        }
+    }
+}
+
+// `t.slot` of a transient variable is a slot number: sstore and sload use it in storage,
+// where p lives
+contract TransientSlotNumber {
+    uint256 public p;
+    uint256 transient t;
+
+    function store(uint256 v) public {
+        assembly {
+            sstore(t.slot, v)
+        }
+    }
+
+    function load() public view returns (uint256 r) {
+        assembly {
+            r := sload(t.slot)
+        }
+    }
+
+    function readP() public view returns (uint256) {
+        return p + 1;
+    }
+}

@@ -50,6 +50,7 @@ from slither.core.declarations import (
 )
 from slither.core.declarations.function import Function
 from slither.core.solidity_types.type import Type
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
@@ -307,6 +308,8 @@ class FunctionDependency:
         for all of it), which `mload` reads."""
         name = ir.function.name
         path = YUL_ACCESSES[name](ir.arguments)
+        if isinstance(path.root, SlotRoot):
+            path = AccessPath(SlotRoot(self._slot_key(ir.arguments[0]), path.root.transient))
         if name in YUL_STORES:
             deps = self.operand(ir.arguments[1], work)
             self.write((path,), deps, work)
@@ -315,22 +318,46 @@ class FunctionDependency:
                 self.write(declared, deps, work, weak=True)
             return
         if ir.lvalue is not None:
-            deps = self.read_all(ir.read, work) | self.read_paths((path,), work)
+            # A word holds every variable declared in its slot
+            words = (path, *self._declared_at(path))
+            deps = self.read_all(ir.read, work) | self.read_paths(words, work)
             work.variables[ir.lvalue] = deps
             self.record(ir, ir.lvalue, work, [*ir.read, path])
 
+    def _slot_of(self, variable: StateVariable) -> int | None:
+        contract = getattr(self.function, "contract", None)
+        if not isinstance(contract, Contract):
+            return None
+        try:
+            slot, _ = self.function.compilation_unit.storage_layout_of(contract, variable)
+        except KeyError:
+            return None
+        return slot
+
+    def _slot_key(self, slot: object) -> Const | Top:
+        """A slot operand: a constant, or a state variable (`x.slot`, the slot of x)."""
+        if isinstance(slot, StateIRVariable):
+            slot = slot.non_ssa_version
+        if isinstance(slot, StateVariable) and not slot.is_constant:
+            number = self._slot_of(slot)
+            return TOP if number is None else Const(number)
+        return _slot_key(slot)
+
     def _declared_at(self, path: AccessPath) -> tuple[AccessPath, ...]:
-        """The state variables a raw storage slot may hold (all of them for an unknown slot)."""
+        """The state variables a storage or transient slot may hold (all of them for an
+        unknown slot)."""
         root = path.root
         contract = getattr(self.function, "contract", None)
-        if not isinstance(root, SlotRoot) or root.transient or not isinstance(contract, Contract):
+        if not isinstance(root, SlotRoot) or not isinstance(contract, Contract):
             return ()
-        layout = self.function.compilation_unit.storage_layout_of
         found: list[AccessPath] = []
-        for variable in contract.storage_variables_ordered:
-            try:
-                slot, _ = layout(contract, variable)
-            except KeyError:
+        if root.transient:
+            variables = contract.transient_variables_ordered
+        else:
+            variables = contract.storage_variables_ordered
+        for variable in variables:
+            slot = self._slot_of(variable)
+            if slot is None:
                 continue
             if not isinstance(root.slot, Const) or root.slot.value == slot:
                 found.append(state_path(variable))
@@ -371,6 +398,11 @@ class FunctionDependency:
         """A state variable assigned as a whole, or memory allocated by ir with deps."""
         if isinstance(lvalue, StateIRVariable):
             self.write(self.paths_of(lvalue), deps, work)
+            if _in_yul(ir):
+                # `sstore(x.slot, w)` writes the word: the variables packed with x too
+                key = self._slot_key(lvalue)
+                packed = self._declared_at(AccessPath(SlotRoot(key)))
+                self.write((AccessPath(SlotRoot(key)), *packed), deps, work, weak=True)
             return
         created = tuple(p for p in self.paths_of(lvalue) if _allocated_by(p, ir))
         if created:
@@ -489,6 +521,11 @@ def _environment(ir: Operation) -> Deps:
     if isinstance(ir, SolidityCall) and ir.function.name in YUL_ENVIRONMENT:
         return frozenset({SolidityVariableComposed(YUL_ENVIRONMENT[ir.function.name])})
     return EMPTY
+
+
+def _in_yul(ir: Operation) -> bool:
+    scope = getattr(ir.node, "scope", None)
+    return bool(getattr(scope, "is_yul", False))
 
 
 def _origin(path: AccessPath) -> Deps:
