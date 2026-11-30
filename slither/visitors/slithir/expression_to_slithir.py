@@ -552,6 +552,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
             super()._visit_binary_operation(expression)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
+        if expression.binds_option:
+            # The function value, as SlithIR has no function values with options
+            called = expression.called
+            assert isinstance(called, MemberAccess)
+            self._visit_expression(called.expression)
+            self._visit_operands(expression.arguments)
+            return
         if self._copies_operands:
             self._visit_vyper_call(expression)
             return
@@ -816,8 +823,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
     def _post_call_expression(self, expression: CallExpression) -> None:
         assert isinstance(expression, CallExpression)
-
         expression_called = expression.called
+        if expression.binds_option:
+            assert isinstance(expression_called, MemberAccess)
+            set_val(expression, get(expression_called.expression))
+            return
+
         called = get(expression_called)
 
         args = [get(a) for a in expression.arguments if a]

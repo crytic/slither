@@ -80,7 +80,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.member import MemberLeft
-from slither.slithir.tmp_operations.argument import Argument, ArgumentType
+from slither.slithir.tmp_operations.argument import Argument
 from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
@@ -183,22 +183,6 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
 # region Helpers
 ###################################################################################
 ###################################################################################
-
-
-def is_value(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "value":
-                return True
-    return False
-
-
-def is_gas(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "gas":
-                return True
-    return False
 
 
 def _fits_under_integer(val: int, can_be_int: bool, can_be_uint: bool) -> list[str]:
@@ -351,23 +335,6 @@ def is_temporary(ins: Operation) -> bool:
 ###################################################################################
 
 
-def integrate_value_gas(result: list[Operation]) -> list[Operation]:
-    """
-    Integrate value and gas temporary arguments to call instruction
-    """
-    was_changed = True
-    while was_changed:
-        # We loop until we do not find any call to value or gas
-        _set_call_origins(result)
-        to_remove, variable_to_replace = _fold_value_and_gas(result)
-        was_changed = len(to_remove) > 0
-        # Remove the call to value/gas instruction
-        result = [i for i in result if i not in to_remove]
-        if _redirect_value_and_gas_calls(result, variable_to_replace):
-            was_changed = True
-    return result
-
-
 def _set_call_origins(result: list[Operation]) -> None:
     """Link each temporary call to the operation that produced what it calls"""
     assigments: dict[str | None, OperationWithLValue] = {}
@@ -377,60 +344,6 @@ def _set_call_origins(result: list[Operation]) -> None:
         if isinstance(i, TmpCall):
             if isinstance(i.called, Variable) and i.called.name in assigments:
                 i.set_ori(assigments[i.called.name])
-
-
-def _value_or_gas(ins: Operation) -> ArgumentType | None:
-    if is_value(ins):
-        return ArgumentType.VALUE
-    if is_gas(ins):
-        return ArgumentType.GAS
-    return None
-
-
-def _fold_value_and_gas(
-    result: list[Operation],
-) -> tuple[list[Operation], dict[str | None, MemberLeft]]:
-    """
-    Turn the argument of each call to value or gas into a value or gas argument of the call.
-    Return the calls to value or gas, and the call each of their results stands for
-    """
-    to_remove: list[Operation] = []
-    variable_to_replace: dict[str | None, MemberLeft] = {}
-    for prev_ins, ins in pairwise(result):
-        # value can be shadowed, so we check that the prev ins
-        # is an Argument
-        argument_type = _value_or_gas(ins)
-        if not isinstance(prev_ins, Argument) or argument_type is None:
-            continue
-        # Types checked by is_value / is_gas
-        assert isinstance(ins, TmpCall)
-        ori = ins.ori
-        call_lvalue = ins.lvalue
-        assert isinstance(ori, Member) and call_lvalue is not None
-        prev_ins.set_type(argument_type)
-        prev_ins.call_id = ori.variable_left.name
-        to_remove.append(ins)
-        variable_to_replace[call_lvalue.name] = ori.variable_left
-    return to_remove, variable_to_replace
-
-
-def _redirect_value_and_gas_calls(
-    result: list[Operation], variable_to_replace: dict[str | None, MemberLeft]
-) -> bool:
-    """Make the calls (and their arguments) on the result of value or gas target the call"""
-    was_changed = False
-    for ins in result:
-        if isinstance(ins, TmpCall):
-            # use of while if there redirections
-            while ins.called.name in variable_to_replace:
-                was_changed = True
-                ins.call_id = variable_to_replace[ins.called.name].name
-                ins.called = variable_to_replace[ins.called.name]
-        if isinstance(ins, Argument):
-            while ins.call_id in variable_to_replace:
-                was_changed = True
-                ins.call_id = variable_to_replace[ins.call_id].name
-    return was_changed
 
 
 # endregion
@@ -616,8 +529,6 @@ class _PendingArguments:
     """The arguments (ARG_ operations) read so far, waiting for the call they belong to"""
 
     def __init__(self) -> None:
-        self.values: dict[str | None, CallArgument] = {}
-        self.gas: dict[str | None, CallArgument] = {}
         self.data: list[CallArgument] = []
 
     def read(self, ins: Operation) -> None:
@@ -631,21 +542,10 @@ class _PendingArguments:
                 self.data.remove(converted)
 
         if isinstance(ins, Argument):
-            # In case of duplicate arguments we overwrite the value
-            # This can happen because of addr.call.value(1).value(2)
-            if ins.get_type() in [ArgumentType.GAS]:
-                self.gas[ins.call_id] = ins.argument
-            elif ins.get_type() in [ArgumentType.VALUE]:
-                self.values[ins.call_id] = ins.argument
-            else:
-                assert ins.get_type() == ArgumentType.CALL
-                self.data.append(ins.argument)
+            self.data.append(ins.argument)
 
     def attach(self, ins: Operation) -> None:
-        """Give a call the arguments, value and gas read for it"""
-        if isinstance(ins, (HighLevelCall, NewContract, InternalDynamicCall)):
-            self._attach_value_and_gas(ins)
-
+        """Give a call the arguments read for it"""
         if isinstance(ins, Call) and (ins.names is not None):
             assert isinstance(
                 ins,
@@ -670,18 +570,6 @@ class _PendingArguments:
                 self.data = ins.arguments + self.data
             ins.arguments = self.data
             self.data = []
-
-    def _attach_value_and_gas(self, ins: HighLevelCall | NewContract | InternalDynamicCall) -> None:
-        if ins.call_id in self.values:
-            call_value = self.values[ins.call_id]
-            # value(x) is called with a variable
-            assert isinstance(call_value, (Variable, SolidityVariable))
-            ins.call_value = call_value
-        if ins.call_id in self.gas and isinstance(ins, (HighLevelCall, InternalDynamicCall)):
-            call_gas = self.gas[ins.call_id]
-            # gas(x) is called with a variable
-            assert isinstance(call_gas, (Variable, SolidityVariable))
-            ins.call_gas = call_gas
 
 
 def _replace_by_propagated(result: list[Operation], idx: int, node: "Node") -> int:
@@ -2717,7 +2605,7 @@ def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -
     Apply a set of heuristic to improve slithIR
     """
 
-    irs = integrate_value_gas(irs)
+    _set_call_origins(irs)
 
     irs = propagate_type_and_convert_call(irs, node)
     irs = convert_require_errors(irs)
