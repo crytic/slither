@@ -74,8 +74,6 @@ _COMMUTING_POST = (
 )
 _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
 _CONTEXT_KEY = "ReentrancyHazards"
-_ORDER_CONTEXT_KEY = "TransactionOrderDependencies"
-_SUMMARIES_CONTEXT_KEY = "ReentrancyEffectSummaries"
 
 # An attacker reentering as the same msg.sender, or from another address
 _REENTRANT = (Frame(CALLER, "re:"), Frame(OTHER_CALLER, "re:"))
@@ -880,52 +878,42 @@ def _contexts(compilation_unit: SlitherCompilationUnit) -> list[Contract]:
     return [c for c in compilation_unit.contracts if not c.is_interface and not c.is_library]
 
 
-def _shared_summaries(compilation_unit: SlitherCompilationUnit) -> EffectSummaries:
-    """Effect summaries shared by every contract of the unit (library functions are called
-    with the same contexts from all the contracts using them)."""
-    summaries = compilation_unit.context.get(_SUMMARIES_CONTEXT_KEY)
-    if not isinstance(summaries, EffectSummaries):
-        summaries = EffectSummaries()
-        compilation_unit.context[_SUMMARIES_CONTEXT_KEY] = summaries
-    return summaries
-
-
 @dataclass(frozen=True)
 class _Cache:
     hazards: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]]
-
-
-@dataclass(frozen=True)
-class _OrderCache:
     dependencies: dict[FunctionContract, dict[CallSiteId, OrderDependence]]
+
+
+def _unit_cache(compilation_unit: SlitherCompilationUnit) -> _Cache:
+    cached = compilation_unit.context.get(_CONTEXT_KEY)
+    if not isinstance(cached, _Cache):
+        cached = _analyze_unit(compilation_unit)
+        compilation_unit.context[_CONTEXT_KEY] = cached
+    return cached
 
 
 def order_dependencies(
     compilation_unit: SlitherCompilationUnit,
 ) -> dict[FunctionContract, dict[CallSiteId, OrderDependence]]:
     """Transaction order dependencies of every entry point, merged over inheriting contracts."""
-    cached = compilation_unit.context.get(_ORDER_CONTEXT_KEY)
-    if not isinstance(cached, _OrderCache):
-        cached = _analyze_unit(compilation_unit)[1]
-    return cached.dependencies
+    return _unit_cache(compilation_unit).dependencies
 
 
 def reentrancy_hazards(
     compilation_unit: SlitherCompilationUnit,
 ) -> dict[FunctionContract, dict[CallSiteId, CallSiteHazards]]:
     """Hazards of every entry point, merged over the contracts that inherit it."""
-    cached = compilation_unit.context.get(_CONTEXT_KEY)
-    if not isinstance(cached, _Cache):
-        cached = _analyze_unit(compilation_unit)[0]
-    return cached.hazards
+    return _unit_cache(compilation_unit).hazards
 
 
-def _analyze_unit(compilation_unit: SlitherCompilationUnit) -> tuple[_Cache, _OrderCache]:
+def _analyze_unit(compilation_unit: SlitherCompilationUnit) -> _Cache:
     """Compute the hazards and the order dependencies of every entry point together: both
     come from one expansion of each entry point's accesses."""
     hazards: dict[FunctionContract, dict[CallSiteId, CallSiteHazards]] = {}
     orders: dict[FunctionContract, dict[CallSiteId, OrderDependence]] = {}
-    summaries = _shared_summaries(compilation_unit)
+    # Shared by every contract: library functions are called with the same contexts from all
+    # the contracts using them
+    summaries = EffectSummaries()
     for contract in _contexts(compilation_unit):
         analysis = ContractReentrancy(contract, summaries)
         for function in analysis.entries:
@@ -946,7 +934,4 @@ def _analyze_unit(compilation_unit: SlitherCompilationUnit) -> tuple[_Cache, _Or
                     dependencies[dependence.call_id] = dependence
     # Both queries are answered: the summaries are not needed anymore
     summaries.release()
-    compilation_unit.context.pop(_SUMMARIES_CONTEXT_KEY, None)
-    caches = (_Cache(hazards), _OrderCache(orders))
-    compilation_unit.context[_CONTEXT_KEY], compilation_unit.context[_ORDER_CONTEXT_KEY] = caches
-    return caches
+    return _Cache(hazards, orders)
