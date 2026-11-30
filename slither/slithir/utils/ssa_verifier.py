@@ -33,10 +33,15 @@ reverted: the state results of the call do not reach the clauses.
 
 from dataclasses import dataclass
 
-from slither.core.cfg.node import Node, NodeType
+from slither.core.cfg.node import Node
 from slither.slithir.utils.ssa_builder import dedup, is_store
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
-from slither.slithir.utils.ssa_reaching import check_reaching_definitions
+from slither.slithir.utils.ssa_reaching import (
+    ForwardFlow,
+    check_reaching_definitions,
+    reachable_nodes,
+    solve_forward,
+)
 from slither.utils.utils import unroll
 from slither.core.declarations.function import Function
 from slither.slithir.operations import (
@@ -127,15 +132,13 @@ class _FunctionVerifier:
     def __init__(self, function: Function) -> None:
         self._function = function
         self._violations: list[SSAViolation] = []
-        self._nodes = self._reachable_nodes()
+        entry = function.entry_point
+        self._nodes = [] if entry is None else reachable_nodes(entry)
         self._reachable = set(self._nodes)
         self._dominators = self._compute_dominators()
         # version -> (node, position in irs_ssa)
         self._defs: dict[VersionKey, tuple[Node, int]] = {}
-        self._reach_in: dict[Node, ReachState] = {}
-        self._reach_out: dict[Node, ReachState] = {}
-        # For TRY nodes: the state reaching the catch clauses (the try call reverted)
-        self._reach_out_reverted: dict[Node, ReachState] = {}
+        self._flow: ForwardFlow[int] = ForwardFlow()
         # The block parameters, operations and results of each node, in order
         self._steps: dict[Node, list[SSAStep]] = {
             node: list(ssa_sequence(node)) for node in self._nodes
@@ -144,22 +147,6 @@ class _FunctionVerifier:
     def _report(self, kind: str, node: Node, message: str) -> None:
         name = self._function.canonical_name
         self._violations.append(SSAViolation(kind, name, str(node), message))
-
-    def _reachable_nodes(self) -> list[Node]:
-        entry = self._function.entry_point
-        if entry is None:
-            return []
-        order: list[Node] = []
-        seen = {entry}
-        worklist = [entry]
-        while worklist:
-            node = worklist.pop()
-            order.append(node)
-            for son in node.sons:
-                if son not in seen:
-                    seen.add(son)
-                    worklist.append(son)
-        return order
 
     def _fathers(self, node: Node) -> list[Node]:
         return [father for father in node.fathers if father in self._reachable]
@@ -183,7 +170,7 @@ class _FunctionVerifier:
 
     def run(self) -> list[SSAViolation]:
         self._collect_definitions()
-        self._compute_reaching_versions()
+        self._flow = solve_forward(self._nodes, self._transfer, _INITIAL)
         for node in self._nodes:
             self._check_node(node)
         return self._violations
@@ -202,7 +189,7 @@ class _FunctionVerifier:
             return
         self._defs[key] = (node, position)
 
-    def _transfer(self, node: Node, state: ReachState, reverted: bool = False) -> ReachState:
+    def _transfer(self, node: Node, state: ReachState, reverted: bool) -> ReachState:
         """State after node; with reverted, the definitions of the try call are dropped"""
         out = dict(state)
         declared = node.variable_declaration
@@ -220,40 +207,6 @@ class _FunctionVerifier:
             if version is not None:
                 out[version[0]] = frozenset({version[1]})
         return out
-
-    def _out_on_edge(self, father: Node, son: Node) -> ReachState | None:
-        if father.type is NodeType.TRY and son in father.sons_try_catch:
-            return self._reach_out_reverted.get(father)
-        return self._reach_out.get(father)
-
-    @staticmethod
-    def _merge(states: list[ReachState]) -> ReachState:
-        families = {family for state in states for family in state}
-        merged: ReachState = {}
-        for family in families:
-            versions: set[int] = set()
-            for state in states:
-                versions |= state.get(family, _INITIAL)
-            merged[family] = frozenset(versions)
-        return merged
-
-    def _compute_reaching_versions(self) -> None:
-        worklist = list(self._nodes)
-        while worklist:
-            node = worklist.pop(0)
-            incoming = [self._out_on_edge(f, node) for f in self._fathers(node)]
-            states = [state for state in incoming if state is not None]
-            state = self._merge(states) if states else {}
-            self._reach_in[node] = state
-            out = self._transfer(node, state)
-            changed = self._reach_out.get(node) != out
-            self._reach_out[node] = out
-            if node.type is NodeType.TRY:
-                reverted = self._transfer(node, state, reverted=True)
-                changed = changed or self._reach_out_reverted.get(node) != reverted
-                self._reach_out_reverted[node] = reverted
-            if changed:
-                worklist += [son for son in node.sons if son not in worklist]
 
     def _check_block_arguments(self, node: Node) -> None:
         """Check the arguments passed to the block parameters"""
@@ -281,14 +234,14 @@ class _FunctionVerifier:
         if _version_key(arg) not in self._defs and not self._is_zero_value(arg):
             self._report("undefined-version", node, f"{father} passes {arg}, never defined")
             return
-        reaching = (self._out_on_edge(father, node) or {}).get(family, _INITIAL)
+        reaching = (self._flow.edge(father, node) or {}).get(family, _INITIAL)
         if reaching != {arg.index}:
             message = f"{param} receives {arg} from {father}, where {sorted(reaching)} reach"
             self._report("block-argument", node, message)
 
     def _check_node(self, node: Node) -> None:
         self._check_block_arguments(node)
-        state = dict(self._reach_in.get(node, {}))
+        state = dict(self._flow.into.get(node, {}))
         for position, ir in enumerate(self._steps[node]):
             self._check_uses(node, position, ir, state)
             defined = _defined_lvalue(ir)

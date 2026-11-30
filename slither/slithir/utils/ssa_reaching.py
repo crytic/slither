@@ -16,6 +16,10 @@ parameter for the entry. Version 0 of a local that is not a parameter is its zer
 only the entry and declarations without value may reach it.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Generic, TypeVar
+
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
@@ -46,6 +50,51 @@ Owned = tuple[SSAStep | None, Family, Definition]
 
 ENTRY: Definition = (-1, -1, "entry")
 _ENTRY_ONLY: frozenset[Definition] = frozenset({ENTRY})
+
+T = TypeVar("T")
+
+
+@dataclass
+class ForwardFlow(Generic[T]):
+    """The states before and after each node of a forward analysis on the CFG"""
+
+    into: dict[Node, dict[Family, frozenset[T]]] = field(default_factory=dict)
+    out: dict[Node, dict[Family, frozenset[T]]] = field(default_factory=dict)
+    # For TRY nodes: the state reaching the catch clauses (the try call reverted)
+    out_reverted: dict[Node, dict[Family, frozenset[T]]] = field(default_factory=dict)
+
+    def edge(self, father: Node, son: Node) -> dict[Family, frozenset[T]] | None:
+        if father.type is NodeType.TRY and son in father.sons_try_catch:
+            return self.out_reverted.get(father)
+        return self.out.get(father)
+
+
+def solve_forward(
+    nodes: list[Node],
+    transfer: Callable[[Node, dict[Family, frozenset[T]], bool], dict[Family, frozenset[T]]],
+    default: frozenset[T],
+) -> ForwardFlow[T]:
+    """Solve a forward analysis over the reachable nodes; transfer(node, state, reverted) is
+    the state after node, where reverted drops what the try call of a TRY node defines. A
+    family a predecessor does not define holds default there."""
+    reachable = set(nodes)
+    flow: ForwardFlow[T] = ForwardFlow()
+    worklist = list(nodes)
+    while worklist:
+        node = worklist.pop(0)
+        incoming = [flow.edge(f, node) for f in node.fathers if f in reachable]
+        state = _merge([s for s in incoming if s is not None], default)
+        flow.into[node] = state
+        out = transfer(node, state, False)
+        changed = flow.out.get(node) != out
+        flow.out[node] = out
+        if node.type is NodeType.TRY:
+            reverted = transfer(node, state, True)
+            changed = changed or flow.out_reverted.get(node) != reverted
+            flow.out_reverted[node] = reverted
+        if changed:
+            worklist += [son for son in node.sons if son not in worklist]
+    return flow
 
 
 def _family(variable: object) -> Family | None:
@@ -78,13 +127,11 @@ def _written(ir: Operation) -> tuple[Family, bool] | None:
 class _ReachingDefinitions:
     def __init__(self, function: Function, entry: Node) -> None:
         self._function = function
-        self._nodes = _reachable(entry)
+        self._nodes = reachable_nodes(entry)
         self._reachable = set(self._nodes)
         self._violations: list[str] = []
         self._defs: dict[Node, list[Owned]] = {}
-        self._in: dict[Node, Reaching] = {}
-        self._out: dict[Node, Reaching] = {}
-        self._out_reverted: dict[Node, Reaching] = {}
+        self._flow: ForwardFlow[Definition] = ForwardFlow()
         # id of an SSA version -> the definitions it stands for
         self._stands_for: dict[int, frozenset[Definition]] = {}
 
@@ -93,7 +140,7 @@ class _ReachingDefinitions:
             self._defs[node] = self._node_definitions(node)
         if self._violations:
             return self._violations
-        self._solve()
+        self._flow = solve_forward(self._nodes, self._transfer, _ENTRY_ONLY)
         self._bind_versions()
         for node in self._nodes:
             self._check_node(node)
@@ -168,28 +215,6 @@ class _ReachingDefinitions:
             out[family] = frozenset({definition})
         return out
 
-    def _edge(self, father: Node, son: Node) -> Reaching | None:
-        if father.type is NodeType.TRY and son in father.sons_try_catch:
-            return self._out_reverted.get(father)
-        return self._out.get(father)
-
-    def _solve(self) -> None:
-        worklist = list(self._nodes)
-        while worklist:
-            node = worklist.pop(0)
-            incoming = [self._edge(f, node) for f in node.fathers if f in self._reachable]
-            state = _merge([s for s in incoming if s is not None])
-            self._in[node] = state
-            out = self._transfer(node, state, False)
-            changed = self._out.get(node) != out
-            self._out[node] = out
-            if node.type is NodeType.TRY:
-                reverted = self._transfer(node, state, True)
-                changed = changed or self._out_reverted.get(node) != reverted
-                self._out_reverted[node] = reverted
-            if changed:
-                worklist += [son for son in node.sons if son not in worklist]
-
     # endregion
     # region What each SSA version stands for
 
@@ -226,7 +251,7 @@ class _ReachingDefinitions:
         if isinstance(argument, LocalIRVariable) and self._is_zero(argument):
             family = _family(argument)
             assert family is not None
-            reaching = (self._edge(father, node) or {}).get(family, _ENTRY_ONLY)
+            reaching = (self._flow.edge(father, node) or {}).get(family, _ENTRY_ONLY)
             return reaching & self._zero_definitions(family)
         return self._stands_for.get(id(argument), frozenset())
 
@@ -242,7 +267,7 @@ class _ReachingDefinitions:
     # region Checks
 
     def _check_node(self, node: Node) -> None:
-        state = dict(self._in[node])
+        state = dict(self._flow.into[node])
         owned: dict[int, list[tuple[Family, Definition]]] = {}
         for owner, family, definition in self._defs[node]:
             if owner is None:
@@ -255,7 +280,7 @@ class _ReachingDefinitions:
             for family, definition in owned.get(id(step), []):
                 state[family] = frozenset({definition})
         for son in node.sons:
-            reaching = self._edge(node, son) or {}
+            reaching = self._flow.edge(node, son) or {}
             for argument in node.ssa_jump_args(son) or []:
                 self._check_use(node, argument, reaching)
 
@@ -317,7 +342,7 @@ def _is_state_result_of(owner: SSAStep | None, operation: Operation) -> bool:
     )
 
 
-def _reachable(entry: Node) -> list[Node]:
+def reachable_nodes(entry: Node) -> list[Node]:
     order: list[Node] = []
     seen = {entry}
     worklist = [entry]
@@ -331,16 +356,16 @@ def _reachable(entry: Node) -> list[Node]:
     return order
 
 
-def _merge(states: list[Reaching]) -> Reaching:
-    """Join the predecessors; a variable a predecessor does not define holds its entry
-    definition there."""
+def _merge(
+    states: list[dict[Family, frozenset[T]]], default: frozenset[T]
+) -> dict[Family, frozenset[T]]:
     families = {family for state in states for family in state}
-    merged: Reaching = {}
+    merged: dict[Family, frozenset[T]] = {}
     for family in families:
-        definitions: set[Definition] = set()
+        values: set[T] = set()
         for state in states:
-            definitions |= state.get(family, _ENTRY_ONLY)
-        merged[family] = frozenset(definitions)
+            values |= state.get(family, default)
+        merged[family] = frozenset(values)
     return merged
 
 
