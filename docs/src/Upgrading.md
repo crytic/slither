@@ -115,10 +115,11 @@ The data dependency is context- and field-sensitive by default, so `is_dependent
 `reentrancy-eth`, `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` and
 `reentrancy-unlimited-gas` run on the storage-effect analysis of `slither.analyses.reentrancy`
 and report at the entry point. Their `find_reentrancies` methods and `FindingKey` /
-`FindingValue` types are removed, as are `ReentrancyNoGas.KEY` and
-`ReentrancyNoGas.can_callback`. They derive from `StaleStateReentrancy` and
-`AfterCallReentrancy`. Locks are proven by analysis, not recognized by modifier name. Expect
-different findings, including findings through internal calls and libraries.
+`FindingValue` types are removed, as are `ReentrancyNoGas.KEY`,
+`ReentrancyNoGas.can_callback` and `slither.detectors.reentrancy.reentrancy.to_hashable`. They
+derive from `StaleStateReentrancy` and `AfterCallReentrancy`. Locks are proven by analysis, not
+recognized by modifier name. Expect different findings, including findings through internal
+calls and libraries.
 
 ### Other detector changes
 
