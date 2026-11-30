@@ -1778,7 +1778,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
-    def ssa_definition(self, value: "Variable") -> "SSAStep | None":
+    def ssa_definition(self, value: "Variable | SolidityVariable") -> "SSAStep | None":
         """The step defining an SSA value of this function: an operation, a block parameter
         (a merge, or the value received at entry) or a result of an operation. None for a
         value the function does not define (a constant, a non-SSA variable)."""
@@ -1786,7 +1786,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         return def_use.definition(self, value)
 
-    def ssa_uses(self, value: "Variable") -> list["SSAStep"]:
+    def ssa_uses(self, value: "Variable | SolidityVariable") -> list["SSAStep"]:
         """The steps of this function reading an SSA value, in execution order."""
         from slither.analyses.dataflow import def_use
 

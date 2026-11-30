@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
+from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.variables import Constant, ReferenceVariable
@@ -86,13 +87,14 @@ def _build(function: "Function") -> DefUse:
     return index
 
 
-def definition(function: "Function", value: Variable) -> SSAStep | None:
+def definition(function: "Function", value: Variable | SolidityVariable) -> SSAStep | None:
     """The step defining the SSA value of function, or None if function does not define it
-    (a constant, a non-SSA variable, a value of another function)."""
+    (a constant, a Solidity variable such as msg.sender, a non-SSA variable, a value of
+    another function)."""
     return _index(function).definitions.get(value)
 
 
-def uses(function: "Function", value: Variable) -> list[SSAStep]:
+def uses(function: "Function", value: Variable | SolidityVariable) -> list[SSAStep]:
     """The steps of function reading the SSA value, in execution order."""
     return list(_index(function).uses.get(value, ()))
 

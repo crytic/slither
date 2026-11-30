@@ -87,9 +87,12 @@ def test_uses_in_execution_order(slither_from_solidity_source) -> None:
         # The value returned depends on the last versions of y and total
         [ret] = [step for node in f.nodes for step in node.irs_ssa if isinstance(step, Return)]
         [returned] = ret.values
+        assert isinstance(returned, Variable)
         definition = f.ssa_definition(returned)
         assert isinstance(definition, Binary)
-        assert all(definition in f.ssa_uses(operand) for operand in definition.read)
+        operands = [operand for operand in definition.read if isinstance(operand, Variable)]
+        assert operands
+        assert all(definition in f.ssa_uses(operand) for operand in operands)
 
 
 def test_write_through_a_reference_is_a_use(slither_from_solidity_source) -> None:
