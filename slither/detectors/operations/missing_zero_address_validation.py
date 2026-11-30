@@ -136,16 +136,19 @@ def _bases(function: Function, value: Variable) -> set[object]:
     keys: `owner = registry[addr]` does not depend on `addr`.
     """
     sources: set[object] = {value, *get_dependencies_ssa(value, function)}
-    bases = {getattr(source, "non_ssa_version", None) or source for source in sources}
-    return bases - _only_called(function, sources)
+    bases = {_base(source) for source in sources}
+    return bases - _only_called(function, sources, _base(value))
 
 
-def _only_called(function: Function, sources: set[object]) -> set[object]:
-    """Variables whose every read that feeds `sources` is as the target of a high-level call,
-    as `provider` in `pool = provider.getPool()`: a call on the zero address reverts, and the
-    stored value is the call's result, not the variable."""
-    called: set[object] = set()
-    used: set[object] = set()
+def _base(variable: object) -> object:
+    return getattr(variable, "non_ssa_version", None) or variable
+
+
+def _only_called(function: Function, sources: set[object], sink: object) -> set[object]:
+    """Variables that feed `sources` only as the target of a high-level call, directly or
+    through copies, as `provider` in `p = provider; pool = p.getPool()`: a call on the zero
+    address reverts, and the stored value is the call's result, not the variable."""
+    reads: dict[object, list[tuple[object, bool]]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
             if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
@@ -154,9 +157,17 @@ def _only_called(function: Function, sources: set[object]) -> set[object]:
             if isinstance(ir, LibraryCall):
                 target = None
             for read in ir.read:
-                base = getattr(read, "non_ssa_version", None) or read
-                (called if read is target else used).add(base)
-    return called - used
+                reads.setdefault(_base(read), []).append((_base(ir.lvalue), read is target))
+    # the greatest set closed under: every read is a call target or a copy into the set
+    called = set(reads) - {sink}
+    changed = True
+    while changed:
+        changed = False
+        for variable in list(called):
+            if any(not is_target and into not in called for into, is_target in reads[variable]):
+                called.discard(variable)
+                changed = True
+    return called
 
 
 def _reported_variables(function: Function, value: Variable) -> list[LocalVariable]:

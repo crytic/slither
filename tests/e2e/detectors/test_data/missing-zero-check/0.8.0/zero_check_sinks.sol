@@ -166,6 +166,12 @@ contract ZeroCheckSinks {
         pending = provider.getPool();
     }
 
+    // the same through a copy of the parameter, as PoolConfiguratorInstance.initialize
+    function good_call_result_through_copy(IProvider provider) public {
+        IProvider copy = provider;
+        pending = copy.getPool();
+    }
+
     // a library function does the check
     function good_library_check(address a) public {
         AddressChecks.check(a);

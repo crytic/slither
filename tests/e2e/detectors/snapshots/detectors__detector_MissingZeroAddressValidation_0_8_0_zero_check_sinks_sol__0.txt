@@ -1,6 +1,3 @@
-Child.constructor(address).p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#184) lacks a zero-check on :
-		- parent = p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#185)
-
 ZeroCheckSinks.bad_issue1544(address).addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#54) lacks a zero-check on :
 		- owner = addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#56)
 
@@ -19,6 +16,9 @@ ZeroCheckSinks.bad_ternary(address,bool).a (tests/e2e/detectors/test_data/missin
 ZeroCheckSinks.bad_nested_helper(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#69) lacks a zero-check on :
 		- _forward(a) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#70)
 			- owner = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#36)
+
+Child.constructor(address).p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#190) lacks a zero-check on :
+		- parent = p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#191)
 
 ZeroCheckSinks.bad_copy(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#130) lacks a zero-check on :
 		- pending = b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#132)
