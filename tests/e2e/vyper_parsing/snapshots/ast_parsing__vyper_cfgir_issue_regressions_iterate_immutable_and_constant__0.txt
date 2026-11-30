@@ -1,0 +1,120 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+s = 0
+
+IRs:
+s(uint256) := 0(uint256)"];
+1->2;
+2[label="Node Type: NEW VARIABLE 2
+
+EXPRESSION:
+i_index = 0
+
+IRs:
+i_index(uint256) := 0(uint256)"];
+2->4;
+3[label="Node Type: NEW VARIABLE 3
+
+EXPRESSION:
+i = A[i_index]
+
+IRs:
+REF_0(uint256) -> A[i_index]
+i(uint256) := REF_0(uint256)"];
+3->8;
+4[label="Node Type: BEGIN_LOOP 4
+"];
+4->5;
+5[label="Node Type: IF_LOOP 5
+
+EXPRESSION:
+i_index < A.length
+
+IRs:
+REF_1 -> LENGTH A
+TMP_1(bool) = i_index < REF_1
+CONDITION TMP_1"];
+5->3[label="True"];
+5->6[label="False"];
+6[label="Node Type: END_LOOP 6
+"];
+6->9;
+7[label="Node Type: EXPRESSION 7
+
+EXPRESSION:
+i_index += 1
+
+IRs:
+i_index(uint256) = i_index (c)+ 1"];
+7->5;
+8[label="Node Type: EXPRESSION 8
+
+EXPRESSION:
+s += i
+
+IRs:
+s(uint256) = s (c)+ i"];
+8->7;
+9[label="Node Type: NEW VARIABLE 9
+
+EXPRESSION:
+j_index = 0
+
+IRs:
+j_index(uint256) := 0(uint256)"];
+9->11;
+10[label="Node Type: NEW VARIABLE 10
+
+EXPRESSION:
+j = C[j_index]
+
+IRs:
+REF_2(uint256) -> C[j_index]
+j(uint256) := REF_2(uint256)"];
+10->15;
+11[label="Node Type: BEGIN_LOOP 11
+"];
+11->12;
+12[label="Node Type: IF_LOOP 12
+
+EXPRESSION:
+j_index < C.length
+
+IRs:
+REF_3 -> LENGTH C
+TMP_2(bool) = j_index < REF_3
+CONDITION TMP_2"];
+12->10[label="True"];
+12->13[label="False"];
+13[label="Node Type: END_LOOP 13
+"];
+13->16;
+14[label="Node Type: EXPRESSION 14
+
+EXPRESSION:
+j_index += 1
+
+IRs:
+j_index(uint256) = j_index (c)+ 1"];
+14->12;
+15[label="Node Type: EXPRESSION 15
+
+EXPRESSION:
+s += j
+
+IRs:
+s(uint256) = s (c)+ j"];
+15->14;
+16[label="Node Type: RETURN 16
+
+EXPRESSION:
+s
+
+IRs:
+RETURN s"];
+}

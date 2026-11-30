@@ -1,0 +1,10 @@
+digraph{
+0[label="Node Type: OTHER_ENTRYPOINT 0
+
+EXPRESSION:
+C = (4,5,6)
+
+IRs:
+TMP_8(uint256[3]) = ['4(uint256)', '5(uint256)', '6(uint256)']
+C(uint256[3]) := TMP_8(uint256[3])"];
+}
