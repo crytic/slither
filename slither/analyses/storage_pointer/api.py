@@ -3,7 +3,6 @@
 from slither.analyses.access_path import AccessPath, ParamRoot
 from slither.analyses.storage_pointer.domain import (
     EMPTY,
-    CallBinding,
     PathSet,
     is_strong,
 )
@@ -189,12 +188,6 @@ class _ContextWalk:
                 self._reads.setdefault(variable, set()).add(node)
             for variable in written:
                 self._writes.setdefault(variable, set()).add(node)
-
-
-def call_bindings(ir: StorageCall) -> CallBinding | None:
-    """How the call binds its callee's parameters, in the caller's terms."""
-    info = call_info(ir)
-    return None if info is None else info.binding
 
 
 # endregion
