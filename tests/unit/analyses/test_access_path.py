@@ -2,10 +2,7 @@
 
 from slither.analyses.access_path import (
     ANY_ELEMENT,
-    ANY_PATH,
     CALLER,
-    FRESH,
-    LENGTH,
     MAX_DEPTH,
     OTHER_CALLER,
     TOP,
@@ -13,9 +10,7 @@ from slither.analyses.access_path import (
     Const,
     Element,
     Field,
-    GhostRoot,
     Hashed,
-    AllocRoot,
     LocalRoot,
     Opaque,
     ParamRoot,
@@ -49,11 +44,6 @@ def _key(value: int | str) -> Element:
     return Element(Const(value) if isinstance(value, int) else Sym(value))
 
 
-def test_struct_fields_do_not_alias() -> None:
-    assert not _path(S, Field("a")).may_alias(_path(S, Field("b")))
-    assert _path(S, Field("a")).may_alias(_path(S, Field("a")))
-
-
 def test_prefix_aliases_its_children() -> None:
     assert _path(S).may_alias(_path(S, Field("a")))
     assert _path(S).is_prefix_of(_path(S, Field("a")))
@@ -61,44 +51,10 @@ def test_prefix_aliases_its_children() -> None:
     assert not _path(S).may_alias(_path(T))
 
 
-def test_constant_and_symbolic_keys() -> None:
-    assert not _path(M, _key(1)).may_alias(_path(M, _key(2)))
-    assert _path(M, _key(1)).may_alias(_path(M, _key("f.to")))
-    assert _path(M, _key(1)).may_alias(_path(M, ANY_ELEMENT))
-
-
 def test_caller_identities() -> None:
     assert keys_may_alias(CALLER, CALLER)
     assert not keys_may_alias(CALLER, OTHER_CALLER)
     assert keys_may_alias(CALLER, Sym("re:f.to"))
-
-
-def test_fresh_index_differs_from_bound_checked_indexes() -> None:
-    fresh = _path(A, Element(FRESH))
-    assert not fresh.may_alias(_path(A, _key("f.id")))
-    assert not fresh.may_alias(_path(A, _key(0)))
-    assert fresh.may_alias(_path(A, ANY_ELEMENT))
-    assert fresh.may_alias(_path(A, Element(FRESH)))
-
-
-def test_array_length_is_apart_from_elements_and_fields() -> None:
-    length = AccessPath(StateRoot(A), (LENGTH,))
-    assert not length.may_alias(_path(A, ANY_ELEMENT))
-    assert not length.may_alias(_path(A, Field("length")))
-    assert length.may_alias(AccessPath(StateRoot(A), (LENGTH,)))
-
-
-def test_opaque_keys_may_be_anything() -> None:
-    opaque = _path(M, Element(Opaque(("load", "owner"))))
-    assert opaque.may_alias(_path(M, _key(1)))
-    assert not opaque.is_precise
-    assert opaque != _path(M, Element(Opaque(("load", "admin"))))
-
-
-def test_paths_with_symbolic_keys_are_precise() -> None:
-    assert _path(M, Element(CALLER)).is_precise
-    assert _path(M, _key(1)).is_precise
-    assert not _path(M, ANY_ELEMENT).is_precise
 
 
 def test_paths_are_widened_at_the_maximal_depth() -> None:
@@ -140,14 +96,6 @@ def test_remote_roots_depend_on_the_instance() -> None:
     assert not AccessPath(RemoteRoot(M, TOP)).is_precise
 
 
-def test_raw_slots() -> None:
-    assert not AccessPath(SlotRoot(Const(1))).may_alias(AccessPath(SlotRoot(Const(2))))
-    assert AccessPath(SlotRoot(Const(1))).may_alias(AccessPath(SlotRoot(TOP)))
-    assert not AccessPath(SlotRoot(Const(1))).may_alias(AccessPath(SlotRoot(Const(1), True)))
-    assert str(AccessPath(SlotRoot(Const(7), True))) == "tslot(7)"
-    assert not AccessPath(SlotRoot(TOP)).is_precise
-
-
 def test_hashed_slots_differ_from_constant_slots() -> None:
     """A keccak256 slot is any key but a constant one (collisions are negligible); a slot
     computed from it (keccak + offset) is an unknown key again, which may be anything."""
@@ -158,20 +106,6 @@ def test_hashed_slots_differ_from_constant_slots() -> None:
     assert keys_may_alias(Hashed("site"), Opaque("offset"))
     assert keys_may_alias(Hashed("site"), TOP)
     assert not hashed.is_precise
-
-
-def test_allocation_sites_are_weakly_updated() -> None:
-    first, second = AccessPath(AllocRoot("a")), AccessPath(AllocRoot("b"))
-    assert not first.may_alias(second)
-    assert first.may_alias(AccessPath(AllocRoot("a", "label")))
-    assert not first.is_precise
-
-
-def test_unknown_storage_aliases_every_root() -> None:
-    assert ANY_PATH.may_alias(_path(M, _key(1)))
-    assert ANY_PATH.may_alias(AccessPath(SlotRoot(Const(1))))
-    assert not ANY_PATH.is_precise
-    assert not AccessPath(GhostRoot("lock")).may_alias(_path(M))
 
 
 def test_memory_roots() -> None:

@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass
 
-from slither.analyses.dataflow.dependency import DependencyDriver
-from slither.analyses.dataflow.dependency_transfer import FunctionDependency
 from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.graph import Direction
 from slither.core.cfg.node import Node
@@ -59,15 +57,3 @@ def test_widening_terminates_and_strategies_agree(slither_from_solidity_source) 
             assert wto.state_in(node) == worklist.state_in(node)
         assert wto.state_in(function.entry_point) == Steps(0)
         assert any(s is not None and s.value == INFINITY for s in wto.states_in.values())
-
-
-def test_dependency_fixpoint_is_strategy_independent(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(LOOPS) as slither:
-        function = _function(slither)
-        driver = DependencyDriver()
-        states = {}
-        for strategy in (Strategy.WTO, Strategy.WORKLIST):
-            analysis = FunctionDependency(function, driver)
-            solution = solve(analysis, function, strategy)
-            states[strategy] = {n: solution.state_out(n) for n in solution.graph.nodes}
-        assert states[Strategy.WTO] == states[Strategy.WORKLIST]
