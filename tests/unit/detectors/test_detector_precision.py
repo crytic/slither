@@ -747,6 +747,33 @@ def test_timestamp_reports_the_call_site_passing_it(slither_from_solidity_source
     assert "_isZero(block.timestamp)" in with_now
 
 
+TIMESTAMP_OVERRIDE = """
+pragma solidity 0.8.30;
+contract Base {
+    function clock() internal view virtual returns (uint256) { return block.number; }
+    function _isLatest(uint256 key) internal pure returns (bool) { return key == 7; }
+    function push() external view returns (bool) { return _isLatest(clock()); }
+}
+contract TimestampClock is Base {
+    function clock() internal view override returns (uint256) { return block.timestamp; }
+}
+contract OtherTimestampClock is Base {
+    function clock() internal view override returns (uint256) { return block.timestamp; }
+}
+"""
+
+
+def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> None:
+    """A call site sees the timestamp only in the copies of push whose clock() returns it:
+    it is reported once, under the declared function."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_OVERRIDE, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["Base.push"]
+    assert descriptions[0].count("_isLatest(clock())") == 1
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

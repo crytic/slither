@@ -43,18 +43,31 @@ def _compared(node: Node) -> list[object]:
 _TIMESTAMP = (SolidityVariableComposed("block.timestamp"), SolidityVariable("now"))
 
 
-def _is_declared(function: Function) -> bool:
-    return (
-        not isinstance(function, FunctionContract)
-        or function.contract_declarer == function.contract
-    )
+class _Uses:
+    """Timestamp-dependent comparisons and call sites, by function. The copies of an
+    inherited function share one entry, and a call site is kept once per source location
+    (a copy may see the timestamp where the declared function does not, through an override
+    such as `clock()`)."""
+
+    def __init__(self) -> None:
+        self.functions: dict[str, Function] = {}
+        self.comparisons: dict[str, set[Node]] = {}
+        self.call_sites: dict[str, dict[str, Node]] = {}
+
+    def _key(self, function: Function) -> str:
+        key = function.canonical_name
+        self.functions.setdefault(key, function)
+        return key
+
+    def add_comparison(self, function: Function, node: Node) -> None:
+        self.comparisons.setdefault(self._key(function), set()).add(node)
+
+    def add_call_site(self, node: Node) -> None:
+        sites = self.call_sites.setdefault(self._key(node.function), {})
+        sites.setdefault(str(node.source_mapping), node)
 
 
-def _timestamp_uses(
-    contract: Contract,
-    comparisons: dict[Function, set[Node]],
-    call_sites: dict[Function, set[Node]],
-) -> None:
+def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
     """Collect the comparisons of contract's functions that depend on the timestamp by
     themselves, and the call sites passing a timestamp-dependent argument to a compared
     parameter (callers' arguments are not merged into the parameters)."""
@@ -66,11 +79,9 @@ def _timestamp_uses(
                     continue
                 dependency = dependency_in_function(value, _TIMESTAMP, function)
                 if dependency.direct and declared:
-                    comparisons.setdefault(function, set()).add(node)
+                    uses.add_comparison(function, node)
                 for site in dependency.call_sites:
-                    caller = site.function
-                    if _is_declared(caller):
-                        call_sites.setdefault(caller, set()).add(site)
+                    uses.add_call_site(site)
 
 
 class Timestamp(AbstractDetector):
@@ -91,22 +102,19 @@ class Timestamp(AbstractDetector):
     def _detect(self) -> list[Output]:
         """"""
         results = []
-        comparisons: dict[Function, set[Node]] = {}
-        call_sites: dict[Function, set[Node]] = {}
+        uses = _Uses()
         for c in self.contracts:
-            _timestamp_uses(c, comparisons, call_sites)
+            _timestamp_uses(c, uses)
 
-        # Functions in the order the contracts and their functions are visited
-        reported = dict.fromkeys([*comparisons, *call_sites])
-        for func in reported:
+        for key, func in uses.functions.items():
             info: DETECTOR_INFO = [func, " uses timestamp for comparisons\n"]
             # sort the nodes to get deterministic results
-            nodes = sorted(comparisons.get(func, set()), key=lambda x: x.node_id)
+            nodes = sorted(uses.comparisons.get(key, set()), key=lambda x: x.node_id)
             if nodes:
                 info += ["\tDangerous comparisons:\n"]
                 for node in nodes:
                     info += ["\t- ", node, "\n"]
-            sites = sorted(call_sites.get(func, set()), key=lambda x: x.node_id)
+            sites = sorted(uses.call_sites.get(key, {}).values(), key=lambda x: x.node_id)
             if sites:
                 info += ["\tCalls passing a timestamp-dependent argument to a comparison:\n"]
                 for node in sites:
