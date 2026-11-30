@@ -34,6 +34,52 @@ def test_check_reports_wrong_dominators(solc_binary_path, monkeypatch) -> None:
     assert report.problems.get("dominators")
 
 
+VOID_TERNARY = """
+interface I {
+    function take() external;
+    function mint() external;
+}
+contract C {
+    function f(I i, bool c) external {
+        c ? i.take() : i.mint();
+    }
+}
+"""
+
+YUL_FUNCTION = """
+contract C {
+    function f(uint256 x) external pure returns (uint256 r) {
+        assembly {
+            function chr(p) -> c {
+                c := add(p, 1)
+            }
+            r := chr(x)
+        }
+    }
+}
+"""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="slither/slithir/convert.py: a conditional of two calls returning nothing reads "
+    "temporaries no operation defines (v4-core CurrencySettler.take)",
+)
+def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(VOID_TERNARY, "0.8.28") as slither:
+        assert check_slither(slither, ("ssa",)).problems == {}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="slither/slithir/text: a Yul function is rebuilt without its parameters "
+    "(solady JSONParserLib.decodeString)",
+)
+def test_yul_function_round_trips(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(YUL_FUNCTION, "0.8.28") as slither:
+        assert check_slither(slither, ("round-trip",)).problems == {}
+
+
 @pytest.mark.skipif(not TARGETS, reason="set SLITHER_STRUCTURE_TARGETS to built projects")
 @pytest.mark.parametrize("target", TARGETS)
 def test_projects_are_well_formed(target: str) -> None:
