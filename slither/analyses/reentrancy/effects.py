@@ -268,6 +268,12 @@ class EffectSummaries:
             return conservative_summary(function, {})
         return self.entry_summary(function, {}, REMOTE)
 
+    def release(self) -> None:
+        """Free the summaries. The engine refers back to this object: dropping the engine
+        itself, not only this object, frees them without waiting for a cycle collection."""
+        self.engine = SummaryEngine(self, k=0)
+        self._relative.clear()
+
     def representative(self, function: Function) -> Function:
         """The copy of function summarized for every copy behaving like it (see copies)."""
         unit = function.compilation_unit
