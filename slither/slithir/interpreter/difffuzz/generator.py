@@ -37,6 +37,15 @@ def byte_size(t: str) -> int:
     return int(t[5:])
 
 
+def storage_size(t: str) -> int:
+    """Bytes a value of the elementary type t takes in storage"""
+    if is_int(t):
+        return bits(t) // 8
+    if t.startswith("bytes") and t != "bytes":
+        return byte_size(t)
+    return {"bool": 1, "address": 20}.get(t, 32)
+
+
 @dataclass(frozen=True)
 class GeneratorOptions:
     """Knobs for the generated programs."""
@@ -527,7 +536,14 @@ class ProgramGenerator:
         if length:
             index = self.rng.randrange(length)
             lines.append(f"{name}[{index}] = {self.expr(self.dyn_elem, scope, depth)};")
-        lines.append(f"dyn = {name};" if self.rng.random() < 0.6 else f"{name} = dyn;")
+        if self.rng.random() >= 0.6:
+            lines.append(f"{name} = dyn;")
+            return lines
+        if self.version < (0, 7, 3) and storage_size(self.dyn_elem) <= 16:
+            # Shrinking an array of packed elements by an assignment leaves parts of the
+            # removed slots dirty before solc 0.7.3 (bug DynamicArrayCleanup): empty it first
+            lines.append("delete dyn;")
+        lines.append(f"dyn = {name};")
         return lines
 
     def hashing(self, scope: Scope, depth: int) -> list[str]:
