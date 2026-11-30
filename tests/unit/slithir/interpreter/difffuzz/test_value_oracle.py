@@ -12,7 +12,12 @@ from slither.analyses.dataflow import value_transfer
 from slither.analyses.dataflow.values import AbstractValue
 from slither.slithir.interpreter.difffuzz.fuzz import generated_program
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
-from slither.slithir.interpreter.difffuzz.oracle import OracleReport, check_file, check_source
+from slither.slithir.interpreter.difffuzz.oracle import (
+    OracleReport,
+    check_file,
+    check_source,
+    deployed_programs,
+)
 from slither.slithir.interpreter.difffuzz.value_oracle import ValueOracle
 
 SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
@@ -25,15 +30,13 @@ def _violations(reports: list[OracleReport]) -> str:
 
 
 @pytest.mark.parametrize("version", ["0.8.28", "0.6.12"])
-@pytest.mark.parametrize("seed", range(1, SEEDS + 1))
-def test_generated_programs_are_covered(seed: int, version: str, solc_binary_path) -> None:
+def test_generated_programs_are_covered(version: str, solc_binary_path) -> None:
+    """The first SEEDS generated programs that deploy (and those before them, whose constructor
+    reverts), with inline assembly and transient storage."""
     solc_binary_path(version)
-    source = generated_program(seed, version, OPTIONS)
-    reports = check_source(ValueOracle, source, f"fuzz_{seed}.sol", version, seed, 25)
-    reports = [report for report in reports if report.contract == "Fuzz"]
-    assert reports
+    reports = list(deployed_programs(ValueOracle, version, OPTIONS, SEEDS, 25))
     assert not _violations(reports)
-    assert all(report.checked > 0 for report in reports)
+    assert all(report.checked > 0 for report in reports if report.deployed)
     assert sum(report.metrics["constant"] for report in reports) > 0
 
 
@@ -44,6 +47,15 @@ def test_annotated_programs_are_covered(name: str, solc_binary_path) -> None:
     reports = check_file(ValueOracle, ANNOTATED / name, "0.8.28", seed=1, transactions=40)
     assert reports
     assert not _violations(reports)
+
+
+def test_assembly_words_are_covered(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = Path(__file__).resolve().parent.parent / "test_data" / "value_assembly.sol"
+    reports = check_file(ValueOracle, path, "0.8.28", seed=1, transactions=30)
+    assert reports
+    assert not _violations(reports)
+    assert all(report.checked > 0 for report in reports)
 
 
 def test_oracle_reports_an_unsound_join(solc_binary_path, monkeypatch) -> None:

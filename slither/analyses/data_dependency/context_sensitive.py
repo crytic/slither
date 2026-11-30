@@ -16,7 +16,7 @@ The results use the same context keys as the context-insensitive analysis, so
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from slither.analyses.access_path import AccessPath, StateRoot
+from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
 from slither.analyses.dataflow.dependency_transfer import Dep, Source
@@ -184,7 +184,8 @@ def _storage_writes(
     writes: dict[AccessPath, set[Dep]] = {}
     for function in members:
         for path, deps in driver.analyze(function).exit_paths.items():
-            if isinstance(path.root, StateRoot):
+            root = path.root
+            if isinstance(root, StateRoot) or (isinstance(root, SlotRoot) and not root.transient):
                 writes.setdefault(path, set()).update(formals.canonical(deps))
     return writes
 

@@ -25,6 +25,7 @@ from slither.analyses.dataflow.ssa import (
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
+from slither.core.cfg.scope import Scope
 from slither.core.declarations import SolidityVariable
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
@@ -46,7 +47,7 @@ from slither.slithir.operations import (
     UnaryType,
 )
 from slither.slithir.operations.operation import Operation
-from slither.slithir.variables import Constant
+from slither.slithir.variables import Constant, StateIRVariable
 
 if TYPE_CHECKING:
     from slither.analyses.dataflow.value_analysis import ValueDriver
@@ -225,7 +226,7 @@ class FunctionValues:
         if isinstance(ir, (Phi, PhiCallback)):
             return self._merge(node, ir, values)
         if isinstance(ir, Assignment):
-            return self.value(ir.rvalue, values)
+            return self._assigned(ir, values)
         if isinstance(ir, TypeConversion):
             return self._conversion(ir, values)
         if isinstance(ir, Binary):
@@ -260,6 +261,19 @@ class FunctionValues:
             value = self.value(operand, values)
             result = value if result is None else result.join(value)
         return TOP if result is None else result
+
+    def _assigned(self, ir: Assignment, values: dict[Variable, AbstractValue]) -> AbstractValue:
+        value = self.value(ir.rvalue, values)
+        if not _in_yul(ir):
+            return value
+        lvalue = ir.lvalue
+        if isinstance(lvalue, StateIRVariable):
+            # `sstore(x.slot, w)`: x is what the slot word holds at its offset
+            return TOP
+        if _same_type(lvalue, ir.rvalue):
+            return value
+        # Assembly copies the 256-bit word: the variable reads it through its own type
+        return _reinterpret(value, type_bounds(getattr(lvalue, "type", None)))
 
     def _conversion(
         self, ir: TypeConversion, values: dict[Variable, AbstractValue]
@@ -581,10 +595,40 @@ def _copies(function: Function) -> Iterable[tuple[Variable, Variable]]:
             lvalue = ir.lvalue if isinstance(ir, OperationWithLValue) else None
             if lvalue is None:
                 continue
-            if isinstance(ir, Assignment) and _is_plain(ir.rvalue):
+            if isinstance(ir, Assignment) and _is_plain(ir.rvalue) and _is_copy(ir):
                 yield lvalue, ir.rvalue
             elif isinstance(ir, TypeConversion) and _is_plain(ir.variable) and _preserves_value(ir):
                 yield lvalue, ir.variable
+
+
+def _in_yul(ir: Operation) -> bool:
+    scope = getattr(ir.node, "scope", None)
+    return isinstance(scope, Scope) and scope.is_yul
+
+
+def _same_type(left: object, right: object) -> bool:
+    return str(getattr(left, "type", None)) == str(getattr(right, "type", None))
+
+
+def _is_copy(ir: Assignment) -> bool:
+    """Outside assembly an assignment copies the value; in assembly, only between variables of
+    the same type, and not to a state variable (the slot word)."""
+    if not _in_yul(ir):
+        return True
+    return not isinstance(ir.lvalue, StateIRVariable) and _same_type(ir.lvalue, ir.rvalue)
+
+
+def _reinterpret(value: AbstractValue, bounds: tuple[int, int] | None) -> AbstractValue:
+    """A value as a word read through another integer type."""
+    if bounds is None:
+        return TOP
+    low, high = bounds
+    if value.low is not None and value.high is not None and low <= value.low <= value.high <= high:
+        return value
+    single = value.singleton
+    if single is not None:
+        return AbstractValue.constant((single - low) % (high - low + 1) + low)
+    return AbstractValue.interval(low, high)
 
 
 def _is_plain(var: object) -> bool:
