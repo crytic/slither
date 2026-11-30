@@ -521,6 +521,7 @@ def _format_solidity_call(op: SolidityCall) -> Formatted:
     attributes = _nargs(op.nbr_arguments, op.arguments)
     if [str(t) for t in function.return_type] != [str(t) for t in default]:
         attributes.append(f"returns = {format_type(list(function.return_type))}")
+    attributes += _attributes(op, ["names"])
     return callee + _format_arguments(op.arguments), attributes
 
 
@@ -561,7 +562,7 @@ def _format_phi(op: Phi) -> Formatted:
 
 def _format_event_call(op: EventCall) -> Formatted:
     name = op.name.value if isinstance(op.name, Constant) else op.name
-    return f"emit {json.dumps(name)}{_format_arguments(op.arguments)}", []
+    return f"emit {json.dumps(name)}{_format_arguments(op.arguments)}", _attributes(op, ["names"])
 
 
 def _format_member(op: Member) -> Formatted:

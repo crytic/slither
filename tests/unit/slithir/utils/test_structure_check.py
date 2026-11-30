@@ -46,19 +46,6 @@ contract C {
 }
 """
 
-YUL_FUNCTION = """
-contract C {
-    function f(uint256 x) external pure returns (uint256 r) {
-        assembly {
-            function chr(p) -> c {
-                c := add(p, 1)
-            }
-            r := chr(x)
-        }
-    }
-}
-"""
-
 
 @pytest.mark.xfail(
     strict=True,
@@ -71,8 +58,38 @@ def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
         assert check_slither(slither, ("ssa",)).problems == {}
 
 
-def test_yul_function_round_trips(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(YUL_FUNCTION, "0.8.28") as slither:
+# Minimized from the real code whose IR text did not round trip
+ROUND_TRIPS = {
+    # solady JSONParserLib.decodeString: a Yul function was rebuilt without its parameters
+    "yul-function": """
+contract C {
+    function f(uint256 x) external pure returns (uint256 r) {
+        assembly {
+            function chr(p) -> c {
+                c := add(p, 1)
+            }
+            r := chr(x)
+        }
+    }
+}
+""",
+    # The names of the arguments of errors and events were dropped
+    "named-arguments": """
+contract C {
+    error E(uint256 a, uint256 b);
+    event Ev(uint256 a, uint256 b);
+    function f() external {
+        emit Ev({b: 1, a: 2});
+        revert E({b: 1, a: 2});
+    }
+}
+""",
+}
+
+
+@pytest.mark.parametrize("name", ROUND_TRIPS)
+def test_round_trips(name: str, slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(ROUND_TRIPS[name], "0.8.28") as slither:
         assert check_slither(slither, ("round-trip",)).problems == {}
 
 

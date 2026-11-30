@@ -713,7 +713,7 @@ def _return(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) ->
 
 
 def _event(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
-    return EventCall(_text(op, op.name, "an event name"))
+    return EventCall(_text(op, op.name, "an event name"), op.names)
 
 
 def _internal_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
@@ -779,7 +779,7 @@ def _solidity_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | N
     else:
         raise _fail(op, "a type_call", type_call)
     result = None if lv is None else _lvalue(op, lv)
-    return SolidityCall(function, _nargs(op), result, solidity_type_call)
+    return SolidityCall(function, _nargs(op), result, solidity_type_call, op.names)
 
 
 def _return_type_item(op: OperationSyntax, value: object) -> TypeInformation | ElementaryType:
