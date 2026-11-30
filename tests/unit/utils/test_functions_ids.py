@@ -57,3 +57,35 @@ def test_functions_ids(solc_binary_path) -> None:
             assert get_function_id(var.solidity_signature) == int(hashes, 16)
         else:
             assert get_function_id(func.solidity_signature) == int(hashes, 16)
+
+
+def _abi_type(parameter: dict) -> str:
+    """The canonical type of an ABI parameter, with tuples written out"""
+    abi_type: str = parameter["type"]
+    if not abi_type.startswith("tuple"):
+        return abi_type
+    components = ",".join(_abi_type(c) for c in parameter["components"])
+    return f"({components})" + abi_type[len("tuple") :]
+
+
+def test_signatures_match_the_abi(solc_binary_path) -> None:
+    """Each public function has the signature solc gives it in the ABI"""
+    file = Path(TEST_DATA_DIR, "signature_types.sol").as_posix()
+    sl = Slither(file, solc=solc_binary_path("0.8.28"))
+    (contract,) = sl.get_contract_from_name("Signatures")
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    (source_unit,) = unit.source_units.values()
+    expected = {
+        entry["name"] + "(" + ",".join(_abi_type(p) for p in entry["inputs"]) + ")"
+        for entry in source_unit.abi("Signatures")
+        if entry["type"] == "function"
+    }
+    assert {f.solidity_signature for f in contract.functions_entry_points} == expected
+
+
+def test_recursive_structure_signature_terminates(solc_binary_path) -> None:
+    file = Path(TEST_DATA_DIR, "signature_types.sol").as_posix()
+    sl = Slither(file, solc=solc_binary_path("0.8.28"))
+    (contract,) = sl.get_contract_from_name("Signatures")
+    (function,) = [f for f in contract.functions if f.name == "fNode"]
+    assert function.solidity_signature == "fNode((uint256,Node[]))"

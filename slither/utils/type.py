@@ -1,5 +1,5 @@
 import math
-from typing import TypeAlias as _TypeAlias
+from typing import TYPE_CHECKING, TypeAlias as _TypeAlias
 
 from slither.core.solidity_types import (
     ArrayType,
@@ -11,6 +11,9 @@ from slither.core.solidity_types import (
 from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
 from slither.exceptions import SlitherException
+
+if TYPE_CHECKING:
+    from slither.core.declarations import Enum
 
 # A type as it appears in a signature: structures are unrolled into (nested) lists of types
 SignatureType: _TypeAlias = "Type | list[SignatureType]"
@@ -33,105 +36,88 @@ def _flatten_signature_type(t: SignatureType) -> list[Type]:
     return [flat for x in t for flat in _flatten_signature_type(x)]
 
 
-def _convert_type_for_solidity_signature_to_string(types: SignatureType, seen: set[Type]) -> str:
-    if isinstance(types, Type):
-        # Array might be struct, so we need to go again through the conversion here
-        # We could have this logic in convert_type_for_solidity_signature
-        # But the slither type system is not straightforward to manipulate here
-        # And it would require to create a new ArrayType, which a potential List[Type] as input
-        # Which is currently not supported. This comes down to (uint, uint)[] not being possible in Solidity
-        # While having an array of a struct of two uint leads to a (uint, uint)[] signature
-        if isinstance(types, ArrayType):
-            underlying_type = convert_type_for_solidity_signature(types.type, seen)
-            underlying_type_str = _convert_type_for_solidity_signature_to_string(
-                underlying_type, seen
-            )
+def _enum_signature_type(enum: "Enum") -> ElementaryType:
+    """The smallest uint holding the values of the enum"""
+    number_values = len(enum.values)
+    # IF below 65536, avoid calling log2
+    if number_values <= 256:
+        return ElementaryType("uint8")
+    if number_values <= 65536:
+        return ElementaryType("uint16")
+    return ElementaryType(f"uint{int(math.log2(number_values))}")
 
-            if types.length is None:
-                return underlying_type_str + "[]"
-            return underlying_type_str + f"[{types.length_value}]"
 
-        return str(types)
+def _signature_string(t: Type, ancestors: frozenset[Type]) -> str:
+    """The signature of t, nested in the structures ancestors"""
+    from slither.core.declarations import Structure
 
-    first_item = True
-
-    ret = "("
-    for underlying_type in types:
-        if first_item:
-            ret += _convert_type_for_solidity_signature_to_string(underlying_type, seen)
-        else:
-            ret += "," + _convert_type_for_solidity_signature_to_string(underlying_type, seen)
-        first_item = False
-
-    ret += ")"
-    return ret
+    if isinstance(t, ArrayType):
+        element = _signature_string(t.type, ancestors)
+        if t.length is None:
+            return element + "[]"
+        return element + f"[{t.length_value}]"
+    if isinstance(t, UserDefinedType) and isinstance(t.type, Structure):
+        if t in ancestors:
+            # A recursive structure, which cannot be a parameter of a public function
+            return str(t)
+        nested = ancestors | {t}
+        fields = [
+            _signature_string(variable_solidity_type(x), nested) for x in t.type.elems_ordered
+        ]
+        return "(" + ",".join(fields) + ")"
+    converted = convert_type_for_solidity_signature(t)
+    assert isinstance(converted, Type)
+    return str(converted)
 
 
 def convert_type_for_solidity_signature_to_string(t: Type) -> str:
-    seen: set[Type] = set()
-    types = convert_type_for_solidity_signature(t, seen)
-    return _convert_type_for_solidity_signature_to_string(types, seen)
+    return _signature_string(t, frozenset())
 
 
-def convert_type_for_solidity_signature(t: Type, seen: set[Type]) -> SignatureType:
+def convert_type_for_solidity_signature(
+    t: Type, ancestors: frozenset[Type] = frozenset()
+) -> SignatureType:
+    """
+    The type of t in a signature: a contract is an address, an enum the smallest uint holding its
+    values, a user defined value type its underlying type, and a structure the list of its fields.
+
+    ancestors are the structures t is nested in. Solidity allows a recursive structure if it is not
+    used in a public or external function:
+
+        struct St { St[] a; uint b; }
+        function f(St memory s) internal {}
+
+    A structure is not unrolled inside itself, which would never terminate. Sibling fields of the
+    same type are each unrolled.
+    """
     from slither.core.declarations import Contract, Enum
-
-    # Solidity allows recursive type for structure definition if its not used in public /external
-    # When this happens we can reach an infinite loop. If we detect a loop, we just stop converting the underlying type
-    # This is ok, because it wont happen for public/external function
-    #
-    # contract A{
-    #
-    #   struct St{
-    #       St[] a;
-    #       uint b;
-    #   }
-    #
-    #    function f(St memory s) internal{}
-    #
-    # }
-    if t in seen:
-        return t
-    seen.add(t)
-
-    if isinstance(t, UserDefinedType):
-        underlying_type = t.type
-        if isinstance(underlying_type, Contract):
-            return ElementaryType("address")
-        if isinstance(underlying_type, Enum):
-            number_values = len(underlying_type.values)
-            # IF below 65536, avoid calling log2
-            if number_values <= 256:
-                uint = "8"
-            elif number_values <= 65536:
-                uint = "16"
-            else:
-                uint = str(int(math.log2(number_values)))
-            return ElementaryType(f"uint{uint}")
-        # Otherwise underlying_type is a Structure
-        # We can't have recursive types for structure, so recursion is ok here
-        types: list[SignatureType] = [
-            convert_type_for_solidity_signature(variable_solidity_type(x), seen)
-            for x in underlying_type.elems_ordered
-        ]
-        return types
 
     if isinstance(t, TypeAlias):
         return t.type
+    if not isinstance(t, UserDefinedType):
+        return t
+    underlying_type = t.type
+    if isinstance(underlying_type, Contract):
+        return ElementaryType("address")
+    if isinstance(underlying_type, Enum):
+        return _enum_signature_type(underlying_type)
+    if t in ancestors:
+        return t
+    nested = ancestors | {t}
+    return [
+        convert_type_for_solidity_signature(variable_solidity_type(x), nested)
+        for x in underlying_type.elems_ordered
+    ]
 
-    return t
 
-
-def _export_nested_types_from_variable(
-    current_type: Type, ret: list[Type], seen: set[Type]
-) -> None:
+def _export_nested_types_from_variable(current_type: Type, ret: list[Type]) -> None:
     """
     Export the list of nested types (mapping/array)
     :param variable:
     :return: list(Type)
     """
     if isinstance(current_type, MappingType):
-        underlying_type = convert_type_for_solidity_signature(current_type.type_from, seen)
+        underlying_type = convert_type_for_solidity_signature(current_type.type_from)
         ret.extend(_flatten_signature_type(underlying_type))
         next_type = current_type.type_to
 
@@ -140,7 +126,7 @@ def _export_nested_types_from_variable(
         next_type = current_type.type
     else:
         return
-    _export_nested_types_from_variable(next_type, ret, seen)
+    _export_nested_types_from_variable(next_type, ret)
 
 
 def export_nested_types_from_variable(variable: Variable) -> list[Type]:
@@ -150,10 +136,9 @@ def export_nested_types_from_variable(variable: Variable) -> list[Type]:
     :return: list(Type)
     """
     l: list[Type] = []
-    seen: set[Type] = set()
     variable_type = variable.type
     if isinstance(variable_type, Type):
-        _export_nested_types_from_variable(variable_type, l, seen)
+        _export_nested_types_from_variable(variable_type, l)
     return l
 
 
