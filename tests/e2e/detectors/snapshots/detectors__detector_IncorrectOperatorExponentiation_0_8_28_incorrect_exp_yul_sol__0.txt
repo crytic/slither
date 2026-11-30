@@ -1,0 +1,3 @@
+C.badExp() (tests/e2e/detectors/test_data/incorrect-exp/0.8.28/incorrect_exp_yul.sol#10-12) has bitwise-xor operator ^ instead of the exponentiation operator **: 
+	 - 2 ^ 8 (tests/e2e/detectors/test_data/incorrect-exp/0.8.28/incorrect_exp_yul.sol#11)
+

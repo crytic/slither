@@ -11,7 +11,8 @@ slithir.contract @ContractTypeMembers {
   slithir.struct @T(%payload: bytes)
   slithir.func external @decodeStruct(%t: ContractTypeMembers.T calldata) -> (int256) attributes {view, pure} {
     slithir.ssa_signature(%t#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%t#0: ContractTypeMembers.T) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %ref.1 = slithir.member %t, "payload":string {points_to = %t} : bytes
@@ -29,7 +30,8 @@ slithir.contract @ContractTypeMembers {
   slithir.func external @construct(%v: int256) -> (int256) attributes {view, pure} {
     slithir.var %s: A.S memory
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: int256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %s}:
     %2 = slithir.new_struct @A.S(%v) : A.S
@@ -57,7 +59,8 @@ slithir.contract @ContractTypeMembers {
   }
   slithir.func external @wrap(%v: uint256) -> (A.Amount) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %3 = slithir.convert %v to A.Amount : A.Amount
@@ -78,7 +81,8 @@ slithir.contract @ContractTypeMembers {
   }
   slithir.func external @revertWith(%code: uint256) attributes {view, pure} {
     slithir.ssa_signature(%code#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%code#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %5 = slithir.revert_error @A.Err(uint256)(%code) : none

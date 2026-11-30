@@ -6,7 +6,8 @@ slithir.contract @LiteralTypes {
   slithir.state @s : bytes32 {visibility = internal}
   slithir.func internal @g(%b: bytes4) -> (bytes4) attributes {view, pure} {
     slithir.ssa_signature(%b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%b#0: bytes4) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.return %b

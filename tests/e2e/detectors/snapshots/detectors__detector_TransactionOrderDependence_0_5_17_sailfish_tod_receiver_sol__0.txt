@@ -1,0 +1,7 @@
+Transaction order dependence in Payer.pay(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_receiver.sol#15-19):
+	Ether transfers:
+	- beneficiary.transfer(amount) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_receiver.sol#17)
+	depend on state variables that other users can write first:
+	- beneficiary, written by:
+		- Payer.setBeneficiary(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_receiver.sol#11-13)
+

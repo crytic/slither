@@ -18,11 +18,10 @@ slithir.contract @InitialVersionExistsForLocals {
 slithir.contract @InitialVersionExistsForStateVariables {
   slithir.state @a : uint256 {visibility = internal}
   slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
-  ^bb0 other_entry_point {dead}:
+  ^bb0(@InitialVersionExistsForStateVariables.a#1: uint256) other_entry_point {dead, entry_args = [[@InitialVersionExistsForStateVariables.a#0, @InitialVersionExistsForStateVariables.a#2]]}:
     %1 = slithir.add @InitialVersionExistsForStateVariables.a, 1:uint256 : uint256
     @InitialVersionExistsForStateVariables.a = slithir.assign %1
   ssa:
-    @InitialVersionExistsForStateVariables.a#1 = slithir.phi(@InitialVersionExistsForStateVariables.a#0, @InitialVersionExistsForStateVariables.a#2) {nodes = []}
     %1 = slithir.add @InitialVersionExistsForStateVariables.a#1, 1:uint256 : uint256
     @InitialVersionExistsForStateVariables.a#2 = slithir.assign %1
     slithir.exit
@@ -33,7 +32,8 @@ slithir.contract @ReturnLocalBeforeAssign {
   slithir.func private @local(%my_bool: bool) -> (uint256) {
     slithir.var %a_local: uint256
     slithir.ssa_signature(%my_bool#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%my_bool#0: bool) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     slithir.condition %my_bool

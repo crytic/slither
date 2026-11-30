@@ -1,0 +1,8 @@
+Reentrancy in Tracker.list(IEscrow) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/sailfish_housing_tracker.sol#14-19):
+	External calls:
+	- escrow.hold{value: msg.value}(msg.sender) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/sailfish_housing_tracker.sol#16)
+	State variables written after the call(s):
+	- listed[msg.sender] = true (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/sailfish_housing_tracker.sol#18)
+	Tracker.listed (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/sailfish_housing_tracker.sol#10) can be used in cross function reentrancies:
+	- Tracker.list(IEscrow) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/sailfish_housing_tracker.sol#14-19)
+

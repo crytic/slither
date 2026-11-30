@@ -3,6 +3,8 @@ Compute the data dependency between all the SSA variables
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from slither.core.cfg.node import Node
@@ -22,7 +24,14 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import Index, OperationWithLValue, InternalCall, Operation
+from slither.slithir.operations import (
+    Index,
+    OperationWithLValue,
+    InternalCall,
+    LibraryCall,
+    Operation,
+)
+from slither.slithir.utils.ssa_form import BlockParameter, block_parameters
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -130,6 +139,125 @@ def is_dependent_ssa(
             and source in context_dict[KEY_SSA_UNPROTECTED][variable]
         )
     return variable in context_dict[KEY_SSA] and source in context_dict[KEY_SSA][variable]
+
+
+@dataclass(frozen=True)
+class LocalDependency:
+    """Where a variable of a function gets its dependency on some sources.
+
+    direct: the function itself makes the variable depend on them, whatever its callers
+    pass (callee results, storage written by any function of the contract included).
+    call_sites: the call nodes, in callers (transitively), passing an argument that depends
+    on the sources to a parameter the variable depends on.
+    """
+
+    direct: bool
+    call_sites: tuple[Node, ...] = ()
+
+
+KEY_SSA_VERSIONS = "DATA_DEPENDENCY_SSA_VERSIONS"
+
+
+def _function_sources(
+    function: Function, variables: Iterable[Variable]
+) -> tuple[AbstractSet[object], frozenset[int]]:
+    from slither.analyses.data_dependency.context_sensitive import (
+        ContractTable,
+        local_dependencies,
+    )
+
+    storage = None
+    if isinstance(function, FunctionContract):
+        table = function.contract.context.get(KEY_SSA)
+        storage = table if isinstance(table, ContractTable) else None
+    sources, formals = local_dependencies(function, variables, storage)
+    # An SSA version stands for its variable too
+    return {*sources, *(_non_ssa(s) for s in sources)}, formals
+
+
+def _non_ssa(value: object) -> object:
+    """The variable an SSA version stands for; any other value itself."""
+    if isinstance(value, SSA_VARIABLES):
+        return value.non_ssa_version
+    return value
+
+
+def _versions(function: Function, variable: Variable) -> list[Variable]:
+    from slither.analyses.data_dependency.context_sensitive import ssa_versions
+
+    if KEY_SSA_VERSIONS not in function.context:
+        function.context[KEY_SSA_VERSIONS] = ssa_versions(function)
+    versions = cast("Mapping[Variable, list[Variable]]", function.context[KEY_SSA_VERSIONS])
+    return versions.get(variable, [])
+
+
+KEY_CALL_SITES = "DATA_DEPENDENCY_CALL_SITES"
+CallSites = dict[Function, list[tuple[Node, InternalCall | LibraryCall]]]
+
+
+def _calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
+    """The internal and library calls to function in its compilation unit (SSA)."""
+    unit = function.compilation_unit
+    if KEY_CALL_SITES not in unit.context:
+        sites: CallSites = {}
+        for caller in unit.functions_and_modifiers:
+            for node in caller.nodes:
+                for ir in node.irs_ssa:
+                    if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
+                        ir.function, Function
+                    ):
+                        sites.setdefault(ir.function, []).append((node, ir))
+        unit.context[KEY_CALL_SITES] = sites
+    return cast("CallSites", unit.context[KEY_CALL_SITES]).get(function, [])
+
+
+def _tainting_call_sites(
+    function: Function,
+    formals: frozenset[int],
+    sources: AbstractSet[object],
+    seen: set[Function],
+) -> list[Node]:
+    sites: list[Node] = []
+    for node, ir in _calls_to(function):
+        caller = node.function
+        arguments = [arg for index, arg in enumerate(ir.arguments) if index in formals]
+        variables = [arg for arg in arguments if isinstance(arg, Variable)]
+        found, caller_formals = _function_sources(caller, variables)
+        if not found.isdisjoint(sources) or any(arg in sources for arg in arguments):
+            sites.append(node)
+        elif caller_formals and caller not in seen:
+            seen.add(caller)
+            sites += _tainting_call_sites(caller, caller_formals, sources, seen)
+    return sites
+
+
+def dependency_in_function(
+    variable: SUPPORTED_TYPES, sources: Sequence[SUPPORTED_TYPES], function: Function
+) -> LocalDependency:
+    """Whether variable (SSA or not) of function depends on one of sources, and where that
+    dependency comes from: function itself, or the arguments some callers pass (the call
+    sites). Unlike is_dependent with a contract context, the arguments of every caller of
+    function are not merged into its parameters.
+
+    With the context-insensitive analysis, the contract-level dependency, without call sites.
+    """
+    targets = set(sources)
+    if variable in targets:
+        return LocalDependency(True)
+    if not isinstance(variable, Variable) or isinstance(variable, Constant):
+        return LocalDependency(False)
+    from slither.analyses.data_dependency.context_sensitive import driver_of
+
+    if driver_of(function.compilation_unit) is None:
+        context = function.contract if isinstance(function, FunctionContract) else function
+        return LocalDependency(any(is_dependent(variable, s, context) for s in sources))
+    found, formals = _function_sources(function, [variable, *_versions(function, variable)])
+    if not found.isdisjoint(targets):
+        return LocalDependency(True)
+    if not formals:
+        return LocalDependency(False)
+    sites = _tainting_call_sites(function, formals, targets, {function})
+    return LocalDependency(False, tuple(sites))
 
 
 GENERIC_TAINT = {
@@ -384,7 +512,6 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
 
 def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationUnit") -> None:
     from slither.analyses.data_dependency.context_sensitive import compute_context_sensitive
-    from slither.analyses.dataflow.ssa import parameter_entry_versions
 
     compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
     contexts: list[Context_types] = list(compilation_unit.contracts)
@@ -394,9 +521,6 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
             if function.visibility in ["public", "external"]:
                 compilation_unit.context[KEY_INPUT].update(function.parameters)
                 compilation_unit.context[KEY_INPUT_SSA].update(function.parameters_ssa)
-                # The body reads the entry merge of a parameter, when there is one
-                entries = parameter_entry_versions(function)
-                compilation_unit.context[KEY_INPUT_SSA].update(v for v in entries if v)
     contexts += compilation_unit.functions_top_level
     for context in contexts:
         table = context.context[KEY_SSA]
@@ -498,7 +622,9 @@ def propagate_contract(contract: Contract, context_key: str, context_key_non_ssa
     transitive_close_dependencies(contract, context_key, context_key_non_ssa)
 
 
-def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_protected: bool) -> None:
+def add_dependency(
+    lvalue: Variable, function: Function, ir: Operation | BlockParameter, is_protected: bool
+) -> None:
     read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
@@ -521,6 +647,9 @@ def compute_dependency_function(function: Function) -> None:
 
     is_protected = function.is_protected()
     for node in function.nodes:
+        for param in block_parameters(node):
+            if not (isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage):
+                add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:
             if isinstance(ir, OperationWithLValue) and ir.lvalue:
                 if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:
@@ -554,17 +683,17 @@ def _add_storage_call_dependencies(function: Function, is_protected: bool) -> No
             unprotected.setdefault(state_variable, set()).update(values)
 
 
+SSA_VARIABLES = (
+    LocalIRVariable,
+    StateIRVariable,
+    TemporaryVariableSSA,
+    ReferenceVariableSSA,
+    TupleVariableSSA,
+)
+
+
 def convert_variable_to_non_ssa(v: SUPPORTED_TYPES) -> SUPPORTED_TYPES:
-    if isinstance(
-        v,
-        (
-            LocalIRVariable,
-            StateIRVariable,
-            TemporaryVariableSSA,
-            ReferenceVariableSSA,
-            TupleVariableSSA,
-        ),
-    ):
+    if isinstance(v, SSA_VARIABLES):
         return v.non_ssa_version
     assert isinstance(
         v,

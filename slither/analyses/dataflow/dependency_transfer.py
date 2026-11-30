@@ -21,6 +21,7 @@ from slither.analyses.access_path import (
     AnyRoot,
     Const,
     Element,
+    Field,
     LocalRoot,
     ParamRoot,
     SlotRoot,
@@ -34,10 +35,8 @@ from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
-    entry_parameter_index,
-    is_block_parameter,
-    parameter_entry_versions,
-    phi_incoming,
+    parameter_versions,
+    result_incoming,
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations import (
@@ -53,19 +52,23 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    Assignment,
+    Delete,
     Index,
+    Length,
+    NewStructure,
     SolidityCall,
     InternalCall,
     InternalDynamicCall,
     LibraryCall,
     Member,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    SSAResult,
     Return,
     Unpack,
 )
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -128,7 +131,7 @@ class FlowEdge:
 
     source: Variable | AccessPath
     target: Variable | AccessPath
-    ir: Operation
+    ir: SSAStep
     kind: str
 
 
@@ -141,7 +144,7 @@ class Replay:
     exit_paths: dict[AccessPath, Deps] = field(default_factory=dict)
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
-    definitions: dict[Variable, list[Operation]] = field(default_factory=dict)
+    definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
 
 
 class Work:
@@ -176,7 +179,7 @@ class FunctionDependency:
 
     def boundary(self, root: Node) -> DepState:
         initial: dict[Variable, Deps] = {}
-        for index, param in enumerate(parameter_entry_versions(self.function)):
+        for index, param in enumerate(parameter_versions(self.function)):
             if param is not None:
                 initial[param] = frozenset({Formal(self.function, index)})
         return DepState(SetMap(initial), SetMap())
@@ -193,17 +196,26 @@ class FunctionDependency:
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
-        for ir in node.irs_ssa:
-            self._transfer_ir(node, ir, work)
+        for step in ssa_sequence(node):
+            if isinstance(step, BlockParameter):
+                self._block_parameter(step, work)
+            elif isinstance(step, SSAResult):
+                self._result(step, work)
+            else:
+                self._transfer_ir(node, step, work)
         if self.replay is not None and not node.sons:
             self._record_exit(work)
         return work.freeze()
 
     def _transfer_ir(self, node: Node, ir: Operation, work: Work) -> None:
-        if isinstance(ir, (Phi, PhiCallback)):
-            self._merge(node, ir, work)
-        elif isinstance(ir, (Index, Member)):
+        if isinstance(ir, (Index, Member, Length)):
             self._access(ir, work)
+        elif isinstance(ir, Delete):
+            self._delete(ir, work)
+        elif isinstance(ir, NewStructure) and ir.lvalue is not None:
+            self._new_structure(ir, ir.lvalue, work)
+        elif isinstance(ir, Assignment) and self._copy_fields(ir, work):
+            pass
         elif isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
             self.driver.apply_call(self, ir, work)
         elif isinstance(ir, InternalDynamicCall) and self.driver.apply_dynamic_call(self, ir, work):
@@ -268,22 +280,30 @@ class FunctionDependency:
     # endregion
     # region transfers
 
-    def _merge(self, node: Node, ir: Phi | PhiCallback, work: Work) -> None:
-        lvalue = ir.lvalue
-        if lvalue is None:
-            return
-        index = entry_parameter_index(self.function, node, ir)
-        if index is not None:
-            work.variables[lvalue] = frozenset({Formal(self.function, index)})
-            self.record(ir, lvalue, work)
-            return
-        incoming = phi_incoming(ir)
-        if not is_block_parameter(ir):
+    def _block_parameter(self, param: BlockParameter, work: Work) -> None:
+        """Joins are bound on the incoming edges (transfer_edge) and the function's parameters
+        are formals (boundary); a state variable at entry depends on its incoming versions."""
+        lvalue = param.lvalue
+        if not param.is_entry:
+            self.record(param, lvalue, work, param.read)
+        elif isinstance(lvalue, LocalIRVariable):
+            self.record(param, lvalue, work)
+        else:
+            incoming = [v for v in param.read if isinstance(v, Variable)]
             work.variables[lvalue] = self.read_all(incoming, work)
-        self.record(ir, lvalue, work, incoming)
+            self.record(param, lvalue, work, incoming)
 
-    def _access(self, ir: Index | Member, work: Work) -> None:
-        base = ir.variable_left
+    def _result(self, result: SSAResult, work: Work) -> None:
+        """A weak update keeps what the previous version held, an alias update also what the
+        pointer holds, and a state result what the callee (or any function) may leave."""
+        incoming = result_incoming(result)
+        work.variables[result.lvalue] = self.read_all(incoming, work)
+        self.record(result, result.lvalue, work, incoming)
+
+    def _access(self, ir: Index | Member | Length, work: Work) -> None:
+        """A reference to a field, an element or the length (`x.length`, a location of its
+        own: pushing elements does not make it depend on their values)."""
+        base = ir.value if isinstance(ir, Length) else ir.variable_left
         lvalue = ir.lvalue
         if lvalue is None:
             return
@@ -304,6 +324,76 @@ class FunctionDependency:
         work.variables[lvalue] = deps
         loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
+
+    def _delete(self, ir: Delete, work: Work) -> None:
+        """`delete x` stores the zero value in x's locations: it depends on nothing. The
+        lvalue is the variable x belongs to, which keeps its other contents."""
+        target = ir.variable
+        paths = self.paths_of(target)
+        if paths:
+            self.write(paths, EMPTY, work)
+        elif isinstance(target, Variable) and not isinstance(target, ReferenceVariable):
+            work.variables[target] = EMPTY
+            self._assign_root(ir, target, EMPTY, work)
+        lvalue = ir.lvalue
+        if lvalue is not None:
+            self.record(ir, lvalue, work)
+
+    def _new_structure(self, ir: NewStructure, lvalue: Variable, work: Work) -> None:
+        """A struct literal: each field of the allocated struct holds its own argument."""
+        deps = self.read_all(ir.read, work)
+        work.variables[lvalue] = deps
+        created = tuple(p for p in self.paths_of(lvalue) if _allocated_by(p, ir))
+        fields = ir.structure.elems_ordered
+        if created and len(fields) == len(ir.arguments):
+            self.write(created, EMPTY, work)
+            for elem, argument in zip(fields, ir.arguments, strict=True):
+                name = elem.name
+                assert name is not None, f"unnamed field of {ir.structure.canonical_name}"
+                field_paths = tuple(path.extend(Field(name)) for path in created)
+                self.write(field_paths, self.operand(argument, work), work)
+        elif created:
+            self.write(created, deps, work)
+        self.record(ir, lvalue, work, list(ir.read))
+
+    def _copy_fields(self, ir: Assignment, work: Work) -> bool:
+        """`dst = src` with src a memory object whose fields were written in this function
+        (a struct literal, fields set one by one): copy field by field, so reading a field
+        of dst depends only on what that field holds. False if ir is not such a copy."""
+        source = ir.rvalue
+        lvalue = ir.lvalue
+        if not isinstance(lvalue, (ReferenceVariable, StateIRVariable)):
+            return False
+        targets = self.paths_of(lvalue)
+        sources = self.paths_of(source)
+        if not targets or not sources:
+            return False
+        if not all(isinstance(path.root, AllocRoot) and not path.steps for path in sources):
+            return False
+        fields = [
+            (written, deps)
+            for written, deps in work.paths.items()
+            for path in sources
+            if path.is_prefix_of(written) and written != path
+        ]
+        if not fields:
+            return False
+        whole = frozenset({source}) if isinstance(source, Variable) else EMPTY
+        for path in sources:
+            whole |= work.paths.get(path, EMPTY)
+        self.write(targets, whole, work)
+        for written, deps in fields:
+            relative = written.steps[len(sources[0].steps) :]
+            self.write(tuple(t.extend_all(relative) for t in targets), deps, work)
+        # The variable (and a reference's origin) holds the whole value, as for any store
+        value = self.operand(source, work)
+        work.variables[lvalue] = value
+        if isinstance(lvalue, ReferenceVariable):
+            origin = lvalue.points_to_origin
+            if isinstance(origin, Variable) and not isinstance(origin, ReferenceVariable):
+                self.store_through(origin, value, work)
+        self.record(ir, lvalue, work, list(ir.read))
+        return True
 
     def _yul_access(self, ir: SolidityCall, work: Work) -> None:
         """Assembly storage and memory words: `sstore`/`tstore` write a raw slot, which
@@ -373,8 +463,8 @@ class FunctionDependency:
         path = AccessPath(LocalRoot(ir.tuple)).extend(Element(Const(ir.index)))
         written = work.paths.get(path)
         deps = self.operand(ir.tuple, work) if written is None else written | {ir.tuple}
-        work.variables[lvalue] = deps
-        self.record(ir, lvalue, work, [ir.tuple])
+        # `(s.f, x) = g()` stores into s.f and `(stateVar, x) = g()` into stateVar
+        self.assign(ir, lvalue, deps, work)
 
     def _return(self, ir: Return, work: Work) -> None:
         if self.replay is None:
@@ -444,7 +534,7 @@ class FunctionDependency:
     # region recording
 
     def record(
-        self, ir: Operation, lvalue: Variable, work: Work, sources: Iterable[object] = ()
+        self, ir: SSAStep, lvalue: Variable, work: Work, sources: Iterable[object] = ()
     ) -> None:
         replay = self.replay
         if replay is None:

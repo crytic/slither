@@ -29,7 +29,7 @@ from slither.analyses.dataflow.dependency_transfer import (
 )
 from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
-from slither.analyses.dataflow.ssa import parameter_entry_versions
+from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.dataflow.markers import Formal
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
@@ -251,7 +251,7 @@ class DependencyDriver:
         replay.call_sites.append(CallSite(caller.function, ir, callee, binding))
         if not self.record_flow:
             return
-        entries = parameter_entry_versions(callee)
+        entries = parameter_versions(callee)
         for arg, param in zip(args, entries, strict=False):
             if isinstance(arg, Variable) and not isinstance(arg, Constant) and param is not None:
                 replay.edges.append(FlowEdge(arg, param, ir, "call"))

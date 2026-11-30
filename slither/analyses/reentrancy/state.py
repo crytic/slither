@@ -26,9 +26,18 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from slither.analyses.access_path import TOP, AccessPath, Const, RemoteRoot, StateRoot, Sym
+from slither.analyses.access_path import TOP, AccessPath, Const, RemoteRoot, StateRoot, Sym, Top
 from slither.analyses.reentrancy.framework import Domain
-from slither.analyses.reentrancy.values import CallSiteId, Stored, SymValue, Unchanged, key_of
+from slither.analyses.reentrancy.values import (
+    PASSED,
+    CallSiteId,
+    Derived,
+    Stored,
+    SymValue,
+    Unchanged,
+    join_values,
+    key_of,
+)
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.event_call import EventCall
@@ -56,6 +65,24 @@ class AccessKind(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class Provenance:
+    """What a write knows of the calls it follows (the calls of its log occurrence).
+
+    rechecked: the slots that a condition evaluated after each of those calls, on every
+    path, read again (loaded after the call); stale: the slots that the written value was
+    computed from and loaded before one of those calls; entry_rechecked: the slots
+    rechecked since the entry of the function the write is in, which become the
+    rechecked slots of the caller's calls active when the function was called."""
+
+    rechecked: frozenset[AccessPath] = frozenset()
+    stale: frozenset[AccessPath] = frozenset()
+    entry_rechecked: frozenset[AccessPath] = frozenset()
+
+
+NO_PROVENANCE = Provenance()
+
+
+@dataclass(frozen=True, slots=True)
 class Access:
     path: AccessPath
     # The node in the analyzed function first, the node doing the access last
@@ -63,11 +90,16 @@ class Access:
     kind: AccessKind
     # The access happens in a node that also makes an external call or sends ether
     feeds_call: bool = False
+    provenance: Provenance = NO_PROVENANCE
     # Accesses are hashed far more often than built (sets and maps of accesses)
     _hash: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_hash", hash((self.path, self.chain, self.kind, self.feeds_call)))
+        object.__setattr__(
+            self,
+            "_hash",
+            hash((self.path, self.chain, self.kind, self.feeds_call, self.provenance)),
+        )
 
     def __hash__(self) -> int:
         return self._hash
@@ -77,7 +109,17 @@ class Access:
         return self.chain[0]
 
     def prefixed(self, node: Node) -> "Access":
-        return Access(self.path, (node,) + self.chain, self.kind, self.feeds_call)
+        return Access(self.path, (node,) + self.chain, self.kind, self.feeds_call, self.provenance)
+
+    def with_provenance(self, provenance: Provenance) -> "Access":
+        if provenance == self.provenance:
+            return self
+        return Access(self.path, self.chain, self.kind, self.feeds_call, provenance)
+
+    @property
+    def plain(self) -> "Access":
+        """The access without its provenance, as the detectors report it."""
+        return self.with_provenance(NO_PROVENANCE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,15 +178,26 @@ class _Local:
     active: frozenset[CallSiteId]
 
 
+# The caller's calls active at a call, grouped by the slots rechecked since them
+RecheckGroups = frozenset[tuple[frozenset[CallSiteId], frozenset[AccessPath]]]
+
+
 @dataclass(frozen=True, slots=True)
 class _Via:
     """Every access or event of a callee's log, through call (None for a modifier body):
     its chains prefixed by the call's node, its calls renamed as calls of the caller, and
-    after the caller's calls active at the call."""
+    after the caller's calls active at the call.
+
+    For a log of writes, groups gives the caller's active calls by the slots rechecked
+    since them, and entry the slots the caller rechecked since its entry: a write's
+    provenance for the caller's calls adds them to what the callee rechecked since its
+    entry (the callee loaded every value after the caller's calls)."""
 
     call: Operation | None
     log: "Log"
     active: frozenset[CallSiteId]
+    groups: RecheckGroups | None = None
+    entry: frozenset[AccessPath] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +336,9 @@ def _add(result: Occurrences, item: Item, calls: frozenset[CallSiteId]) -> None:
 
 
 def _expand_via(atom: _Via, memo: dict[int, Occurrences], result: Occurrences) -> None:
+    if atom.groups is not None:
+        _expand_writes_via(atom, memo, result)
+        return
     call = atom.call
     renamed: dict[frozenset[CallSiteId], frozenset[CallSiteId]] = {}
     for item, calls in atom.log.occurrences(memo).items():
@@ -294,6 +350,34 @@ def _expand_via(atom: _Via, memo: dict[int, Occurrences], result: Occurrences) -
             mapped = frozenset((call,) + c for c in calls) | atom.active
             renamed[calls] = mapped
         _add(result, item.prefixed(call.node), mapped)
+
+
+def _expand_writes_via(atom: _Via, memo: dict[int, Occurrences], result: Occurrences) -> None:
+    """_expand_via for a log of writes, giving each write its provenance for the caller's
+    calls (see _Via)."""
+    call = atom.call
+    groups = atom.groups or frozenset()
+    renamed: dict[frozenset[CallSiteId], frozenset[CallSiteId]] = {}
+    for item, calls in atom.log.occurrences(memo).items():
+        if call is not None:
+            mapped = renamed.get(calls)
+            if mapped is None:
+                mapped = frozenset((call,) + c for c in calls)
+                renamed[calls] = mapped
+            calls = mapped
+            item = item.prefixed(call.node)
+        if not isinstance(item, Access):
+            _add(result, item, calls | atom.active)
+            continue
+        provenance = item.provenance
+        entry = provenance.entry_rechecked
+        base = item.with_provenance(
+            Provenance(provenance.rechecked, provenance.stale, entry | atom.entry)
+        )
+        _add(result, base, calls)
+        for group_calls, rechecked in groups:
+            caller = Provenance(entry | rechecked, frozenset(), entry | atom.entry)
+            _add(result, item.with_provenance(caller), group_calls)
 
 
 def _expand_remote(atom: _Remote, memo: dict[int, Occurrences], result: Occurrences) -> None:
@@ -311,6 +395,8 @@ class CallFlags:
     # Can reenter only if the gas stipend becomes larger (send, transfer, gas: 2300)
     limited_gas: bool
     sends_eth: bool
+    # A delegatecall of this contract: it runs any of its functions, with the caller's data
+    self_delegate: bool = False
 
 
 @dataclass
@@ -321,6 +407,8 @@ class CallInfo:
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
     depends: frozenset[AccessPath] = frozenset()
+    # Among them, the slots in a divisor or a subtrahend of the value or the arguments
+    inverse: frozenset[AccessPath] = frozenset()
 
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
@@ -329,6 +417,7 @@ class CallInfo:
             meet_facts(self.facts_at, other.facts_at),
             self.active_before | other.active_before,
             self.depends | other.depends,
+            self.inverse | other.inverse,
         )
 
 
@@ -352,18 +441,54 @@ def _rebased(
     """A callee's value in its caller: the calls it names get the caller's ids, and a value
     read from storage also follows the caller's calls active when the callee was called."""
     if isinstance(value, Stored):
-        return Stored(value.path, active | frozenset(rename(c) for c in value.epoch))
+        return _rebased_load(value, rename, active)
+    if isinstance(value, Derived):
+        sources = frozenset(_rebased_load(s, rename, active) for s in value.sources)
+        return Derived(sources, value.inverse)
     if isinstance(value, Unchanged):
-        return Unchanged(value.path, frozenset(rename(c) for c in value.calls))
+        return Unchanged(value.path, frozenset(rename(c) for c in value.calls if c != PASSED))
     return value
+
+
+def _rebased_load(
+    load: Stored, rename: Callable[[CallSiteId], CallSiteId], active: frozenset[CallSiteId]
+) -> Stored:
+    """A load of a callee, in its caller: after the caller's active calls, unless the caller
+    passed the value (PASSED), loaded at the epoch the caller gave it."""
+    if PASSED in load.epoch:
+        return Stored(load.path, load.epoch - {PASSED})
+    return Stored(load.path, active | frozenset(rename(c) for c in load.epoch))
 
 
 def _join_values(left: SymValue | None, right: SymValue | None) -> SymValue | None:
     if left is None:
         return right
-    if right is None or left == right:
+    if right is None:
         return left
-    return TOP
+    return join_values(left, right)
+
+
+def _join_env(
+    left: dict[Variable, SymValue], right: dict[Variable, SymValue]
+) -> dict[Variable, SymValue]:
+    """Values agreeing on both paths, and otherwise the loads they may depend on. A variable
+    bound on one path only is unknown on the other: it keeps the loads of its value."""
+    env: dict[Variable, SymValue] = {}
+    for variable in left.keys() | right.keys():
+        value = join_values(left.get(variable, TOP), right.get(variable, TOP))
+        if not isinstance(value, Top):
+            env[variable] = value
+    return env
+
+
+def _join_must(
+    left: dict[CallSiteId, frozenset[AccessPath]], right: dict[CallSiteId, frozenset[AccessPath]]
+) -> dict[CallSiteId, frozenset[AccessPath]]:
+    """Slots per call holding on every path that made the call."""
+    joined = dict(right)
+    for call_id, paths in left.items():
+        joined[call_id] = paths & right[call_id] if call_id in right else paths
+    return joined
 
 
 @dataclass
@@ -382,10 +507,16 @@ class EffectState(Domain):
     env: dict[Variable, SymValue] = field(default_factory=dict)
     refs: dict[Variable, frozenset[AccessPath]] = field(default_factory=dict)
     returned: SymValue | None = None
+    # The storage locations of the storage pointer the function returns (may)
+    returned_refs: frozenset[AccessPath] = frozenset()
     # Slots checked unchanged since before each active call, on every path (must)
     verified: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
     # Slots read by the conditions evaluated so far (may)
     conditions: frozenset[AccessPath] = frozenset()
+    # Slots that a condition evaluated since each active call loaded again after it, on
+    # every path (must), and those a condition loaded since the function's entry
+    rechecked: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
+    entry_rechecked: frozenset[AccessPath] = frozenset()
 
     def copy(self) -> "Self":
         return replace(
@@ -396,13 +527,8 @@ class EffectState(Domain):
             env=dict(self.env),
             refs=dict(self.refs),
             verified=dict(self.verified),
+            rechecked=dict(self.rechecked),
         )
-
-    def _join_verified(self, other: "EffectState") -> dict[CallSiteId, frozenset[AccessPath]]:
-        verified = dict(other.verified)
-        for call_id, paths in self.verified.items():
-            verified[call_id] = paths & other.verified[call_id] if call_id in verified else paths
-        return verified
 
     def verify(self, check: Unchanged) -> None:
         for call_id in self.active:
@@ -457,25 +583,68 @@ class EffectState(Domain):
             calls=self._join_calls(other),
             facts=meet_facts(self.facts, other.facts),
             stores={p: x for p, x in self.stores.items() if other.stores.get(p) == x},
-            env={v: x for v, x in self.env.items() if other.env.get(v) == x},
+            env=_join_env(self.env, other.env),
             refs=self._join_refs(other),
             returned=_join_values(self.returned, other.returned),
-            verified=self._join_verified(other),
+            returned_refs=self.returned_refs | other.returned_refs,
+            verified=_join_must(self.verified, other.verified),
             conditions=self.conditions | other.conditions,
+            rechecked=_join_must(self.rechecked, other.rechecked),
+            entry_rechecked=self.entry_rechecked & other.entry_rechecked,
         )
         if joined == self:
             return False
         self.__dict__.update(joined.__dict__)
         return True
 
-    def add_accesses(self, accesses: frozenset[Access], events: frozenset[EventAccess]) -> None:
-        """Record accesses done at the current point, after every active call."""
+    def add_accesses(
+        self,
+        accesses: frozenset[Access],
+        events: frozenset[EventAccess],
+        sources: frozenset[Stored] = frozenset(),
+    ) -> None:
+        """Record accesses done at the current point, after every active call; sources are
+        the loads the written value was computed from."""
         if not accesses and not events:
             return
         active = self.active
         self.reads = self.reads.add(_Local(a, active) for a in accesses if a.kind.is_read)
-        self.writes = self.writes.add(_Local(a, active) for a in accesses if not a.kind.is_read)
+        writes = [a for a in accesses if not a.kind.is_read]
+        if writes:
+            groups = self._provenances(sources)
+            self.writes = self.writes.add(
+                _Local(a.with_provenance(p), calls) for a in writes for p, calls in groups
+            )
         self.events = self.events.add(_Local(e, active) for e in events)
+
+    def _provenances(
+        self, sources: frozenset[Stored]
+    ) -> list[tuple[Provenance, frozenset[CallSiteId]]]:
+        """The active calls grouped by the provenance of a write of a value computed from
+        sources (see Provenance)."""
+        entry = self.entry_rechecked
+        if not self.active:
+            return [(Provenance(entry_rechecked=entry), frozenset())]
+        groups: dict[Provenance, set[CallSiteId]] = {}
+        for call_id in self.active:
+            stale = frozenset(s.path for s in sources if call_id not in s.epoch)
+            provenance = Provenance(self.rechecked.get(call_id, frozenset()), stale, entry)
+            groups.setdefault(provenance, set()).add(call_id)
+        return [(p, frozenset(calls)) for p, calls in groups.items()]
+
+    def add_read_after(self, access: Access, calls: frozenset[CallSiteId]) -> None:
+        """Record a read happening after calls only (a load made after them, used later)."""
+        self.reads = self.reads.add((_Local(access, calls),))
+
+    def recheck(self, sources: frozenset[Stored]) -> None:
+        """A condition evaluated now depends on sources: the slots it loaded after a call
+        (or in this function) are checked again since then."""
+        for load in sources:
+            if PASSED in load.epoch:
+                continue
+            self.entry_rechecked |= {load.path}
+            for call_id in self.active & load.epoch:
+                self.rechecked[call_id] = self.rechecked.get(call_id, frozenset()) | {load.path}
 
     def add_remote(
         self, node: Node, callee: "EffectState", observed: bool, instance: SymValue, feeds: bool
@@ -506,15 +675,20 @@ class EffectState(Domain):
         }
 
     def add_call(
-        self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
+        self,
+        call_id: CallSiteId,
+        flags: CallFlags,
+        depends: frozenset[AccessPath],
+        inverse: frozenset[AccessPath] = frozenset(),
     ) -> None:
         depends = depends | self.conditions
-        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends)
+        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends, inverse)
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
         self.stores = {}
         self.verified[call_id] = frozenset()
+        self.rechecked[call_id] = frozenset()
 
     def append(self, callee: "EffectState", call: Operation | None) -> SymValue | None:
         """Append the exit state of a callee analyzed from an empty state.
@@ -541,15 +715,32 @@ class EffectState(Domain):
         for callee_id, info in callee.calls.items():
             self._append_call(call_id(callee_id), info, call, call_id)
         self.reads = self.reads.add(_via(call, callee.reads, active_at_call))
-        self.writes = self.writes.add(_via(call, callee.writes, active_at_call))
+        if callee.writes:
+            writes = _Via(
+                call, callee.writes, active_at_call, self._recheck_groups(), self.entry_rechecked
+            )
+            self.writes = self.writes.add((writes,))
         self.events = self.events.add(_via(call, callee.events, active_at_call))
         self.active |= {call_id(c) for c in callee.active}
         for callee_id, paths in callee.verified.items():
             self.verified[call_id(callee_id)] = paths
+        checked = callee.entry_rechecked
+        if checked:
+            for active_id in active_at_call:
+                self.rechecked[active_id] = self.rechecked.get(active_id, frozenset()) | checked
+            self.entry_rechecked |= checked
+        for callee_id, paths in callee.rechecked.items():
+            self.rechecked[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
         self.facts = dict(callee.facts)
         self.kill_stores(key.path for key in callee.writes.access_keys)
         return _rebased(callee.returned, call_id, active_at_call)
+
+    def _recheck_groups(self) -> RecheckGroups:
+        groups: dict[frozenset[AccessPath], set[CallSiteId]] = {}
+        for call_id in self.active:
+            groups.setdefault(self.rechecked.get(call_id, frozenset()), set()).add(call_id)
+        return frozenset((frozenset(calls), paths) for paths, calls in groups.items())
 
     def _append_call(
         self,
@@ -565,6 +756,7 @@ class EffectState(Domain):
             info.facts_at,
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
+            info.inverse,
         )
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)

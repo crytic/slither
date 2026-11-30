@@ -28,7 +28,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import Operation
+from slither.slithir.operations import Operation, SSAResult
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -44,7 +44,7 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
-_SKIPPED_ATTRIBUTES = {"_node", "_expression", "_context", "_type_call"}
+_SKIPPED_ATTRIBUTES = {"_node", "_expression", "_context", "_type_call", "_ssa_results"}
 
 
 def _type_key(t: object) -> str:
@@ -181,11 +181,20 @@ def describe_operation(op: Operation) -> Description:
         if name in _SKIPPED_ATTRIBUTES:
             continue
         described = _describe_value(value)
-        if name == "_rvalues" and isinstance(described, list):
-            # Phi operands come from sets: their order is not meaningful
-            described = sorted(str(x) for x in described)
         description[name] = described
+    if op.ssa_results:
+        description["ssa_results"] = [_describe_result(r) for r in op.ssa_results]
     return description
+
+
+def _describe_result(result: SSAResult) -> Description:
+    """The sources come from sets: their order is not meaningful"""
+    return [
+        result.kind.value,
+        _describe_value(result.lvalue),
+        _describe_value(result.previous),
+        sorted(str(_describe_value(v)) for v in result.sources),
+    ]
 
 
 def _describe_node(node: Node, ssa: bool) -> Description:
@@ -205,7 +214,16 @@ def _describe_node(node: Node, ssa: bool) -> Description:
         "clause": _describe_clause(node),
         "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
         "jump_args": _describe_jump_args(node) if ssa else None,
+        "entry_args": _describe_entry_args(node) if ssa else None,
     }
+
+
+def _describe_entry_args(node: Node) -> Description:
+    """The values of each entry parameter come from sets: their order is not meaningful"""
+    entry_args = node.ssa_entry_args
+    if entry_args is None:
+        return None
+    return [sorted(str(_describe_value(v)) for v in values) for values in entry_args]
 
 
 def _describe_clause(node: Node) -> Description:

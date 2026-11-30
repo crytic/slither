@@ -7,11 +7,13 @@ A frame in SSA mode runs `node.irs_ssa` and gives every SSA version a value of i
   to version 0);
 - a version of a state variable records the storage value when it is defined. Reading it checks
   that the storage still holds that value: a read of a stale version is an SSA bug;
-- block parameters are bound on the edges (`Node.ssa_jump_args`); `BlockArgumentPhi` is a view
-  of them and does nothing;
-- the phis of the entry node define the parameters (from the arguments) and the state variables
-  (from storage), `PhiCallback` the state variables after a call, and the other phis are weak
-  updates through a reference, which keep the object the previous version holds.
+- block parameters are bound on the edges (`Node.ssa_jump_args`);
+- the parameters of the entry node are the function's parameters (version 0, the arguments) and
+  the state variables it reads (from storage);
+- the results of an operation (`Operation.ssa_results`): a weak update through a reference
+  keeps the object the previous version holds (defined before the operation, which writes
+  into it), and the state versions a call or a placeholder defines are read back from storage
+  once it returns.
 
 Any use of a version without a reaching definition raises `SSAError`.
 """
@@ -24,7 +26,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.slithir.interpreter.errors import SSAError
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.values import StorageRef, Value
-from slither.slithir.operations import BlockArgumentPhi, Operation, OperationWithLValue, Phi
+from slither.slithir.operations import Operation, OperationWithLValue, ResultKind
 from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.state_variable import StateIRVariable
 
@@ -125,11 +127,6 @@ def continue_with_latest(interp: "Interpreter", frame: Frame) -> None:
         frame.versions[(var, var.name or "", 0)] = value
         if var in frame.arguments:
             frame.arguments[var] = value
-    entry = function.entry_point
-    for ir in entry.irs_ssa if entry is not None else []:
-        lvalue = ir.lvalue if isinstance(ir, Phi) else None
-        if isinstance(lvalue, LocalIRVariable) and lvalue.non_ssa_version in latest:
-            frame.versions[version_key(lvalue)] = latest[lvalue.non_ssa_version]
 
 
 def storage_changed(interp: "Interpreter", frame: Frame) -> None:
@@ -167,39 +164,42 @@ def reset_declared(frame: Frame, var: LocalVariable) -> None:
     frame.versions.pop((var, var.name or "", 0), None)
 
 
-def execute_phi(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
-    assert isinstance(ir, Phi)
-    lvalue = ir.lvalue
-    if isinstance(ir, BlockArgumentPhi) or isinstance(lvalue, StateIRVariable):
-        # Block parameters are bound on edges; state versions are recorded after each operation
-        return
-    if not isinstance(lvalue, LocalIRVariable):
-        raise SSAError(f"phi {ir} defines {lvalue!r}")
-    if ir.node is frame.function.entry_point:
-        base = lvalue.non_ssa_version
-        if base not in frame.arguments:
-            raise SSAError(f"entry phi {ir} of {frame.function.canonical_name} defines a local")
-        _set_local(frame, lvalue, frame.arguments[base])
-        return
-    previous = ir.rvalues[0] if ir.rvalues else None
-    if not isinstance(previous, LocalIRVariable):
-        raise SSAError(f"weak update {ir} without previous version")
-    _set_local(frame, lvalue, read_version(interp, frame, previous))
+def before_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    """A weak update defines the new version of the variable `ir` writes through a reference
+    before `ir` runs: it keeps the object the previous version holds, which `ir` writes."""
+    for result in ir.ssa_results:
+        if result.kind is ResultKind.WEAK and isinstance(result.lvalue, LocalIRVariable):
+            _set_local(frame, result.lvalue, read_version(interp, frame, result.previous))
 
 
 def after_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
-    """Record the storage value of a state version defined by `ir` (writes, deletes, phis)."""
-    if isinstance(ir, BlockArgumentPhi) or not isinstance(ir, OperationWithLValue):
-        return
-    lvalue = ir.lvalue
-    if isinstance(lvalue, StateIRVariable):
-        record_state(interp, frame, lvalue)
+    """Record the storage value of the state versions `ir` defines (writes, deletes, calls),
+    and define the versions of the locals a write through a storage pointer may alias."""
+    if isinstance(ir, OperationWithLValue) and isinstance(ir.lvalue, StateIRVariable):
+        record_state(interp, frame, ir.lvalue)
+    record_results(interp, frame, ir)
+
+
+def record_results(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    for result in ir.ssa_results:
+        lvalue = result.lvalue
+        if isinstance(lvalue, StateIRVariable):
+            record_state(interp, frame, lvalue)
+        elif result.kind is ResultKind.ALIAS:
+            _set_local(frame, lvalue, read_version(interp, frame, result.previous))
 
 
 def _argument(interp: "Interpreter", frame: Frame, arg: SSAVariable) -> Value | None:
     if isinstance(arg, StateIRVariable):
         return frame.versions.get(version_key(arg))
     return _lookup_local(interp, frame, arg)
+
+
+def bind_entry(interp: "Interpreter", frame: Frame, node: Node) -> None:
+    """The state variables at entry hold the storage (the parameters are version 0)."""
+    for param in node.ssa_block_params:
+        if isinstance(param, StateIRVariable):
+            record_state(interp, frame, param)
 
 
 def bind_block_arguments(interp: "Interpreter", frame: Frame, pred: Node, node: Node) -> None:

@@ -4,7 +4,8 @@ slithir.contract @YulWords {
   slithir.func public @sum(%data: uint256[] memory) -> (%first: uint256, %mask: uint256) attributes {view, pure} {
     slithir.local %start_sum_asm_0: uint256 memory
     slithir.ssa_signature(%data#0) -> (%first#0, %mask#0)
-  ^bb0 entry_point:
+  ^bb0(%data#0: uint256[]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -74,7 +75,8 @@ slithir.contract @YulCalldataOffset {
   slithir.func external @slice(%cd: bytes calldata) -> (%signature: bytes calldata) attributes {view, pure} {
     slithir.local %ptr_slice_asm_0: uint256 memory
     slithir.ssa_signature(%cd#0) -> (%signature#0)
-  ^bb0 entry_point:
+  ^bb0(%cd#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -100,8 +102,7 @@ slithir.contract @YulCalldataOffset {
   ssa:
     %6 = slithir.add %ptr_slice_asm_0#1, 32:uint256 orig("0x20") : uint256
     %ref.2 = slithir.member %signature#0, "offset":string {points_to = %signature#1} : uint256
-    %signature#1 = slithir.phi(%signature#0) {nodes = [^bb4]}
-    %ref.2 = slithir.assign %6 {points_to = %signature#1} : uint256
+    %ref.2, %signature#1 = slithir.assign %6 {points_to = %signature#1, results = [weak(%signature#0)]} : uint256
     slithir.br ^bb5
   ^bb5 expression {unchecked, yul}:
     %7 = slithir.call.builtin "calldataload(uint256)"(%ptr_slice_asm_0) : uint256
@@ -110,8 +111,7 @@ slithir.contract @YulCalldataOffset {
   ssa:
     %7 = slithir.call.builtin "calldataload(uint256)"(%ptr_slice_asm_0#1) : uint256
     %ref.3 = slithir.length %signature#1 {points_to = %signature#2} : uint256
-    %signature#2 = slithir.phi(%signature#1) {nodes = [^bb5]}
-    %ref.3 = slithir.assign %7 {points_to = %signature#2} : uint256
+    %ref.3, %signature#2 = slithir.assign %7 {points_to = %signature#2, results = [weak(%signature#1)]} : uint256
     slithir.br ^bb6
   ^bb6 end_assembly:
     slithir.br ^bb7

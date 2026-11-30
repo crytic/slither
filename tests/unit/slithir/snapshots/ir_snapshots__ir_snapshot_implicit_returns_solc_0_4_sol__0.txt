@@ -4,7 +4,8 @@ slithir.contract @NestedIfsWithLoopLegacy {
   slithir.func public @foo(%a: uint256) -> (%x: uint256) {
     slithir.var %i: uint256
     slithir.ssa_signature(%a#0) -> (%x#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %x = slithir.assign %a {rtype = "uint256"}
@@ -30,7 +31,7 @@ slithir.contract @NestedIfsWithLoopLegacy {
   ssa:
     %i#1 = slithir.assign 0:uint256
     slithir.br ^bb4
-  ^bb7(%x#2, %i#2) if_loop:
+  ^bb7(%x#2: uint256, %i#2: uint256) if_loop:
     %1 = slithir.lt %i, 10:uint256 : bool
     slithir.condition %1
   ssa:
@@ -66,7 +67,7 @@ slithir.contract @NestedIfsWithLoopLegacy {
     %5 = slithir.assign %x#2 : uint256
     %x#4 = slithir.add %x#2, 1:uint256
     slithir.br ^bb14(%x#4)
-  ^bb14(%x#5) end_if:
+  ^bb14(%x#5: uint256) end_if:
   ssa:
     slithir.br ^bb15
   ^bb15 expression:

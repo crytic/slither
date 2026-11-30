@@ -39,8 +39,15 @@ def _detect_incorrect_operator(contract: Contract) -> list[tuple[Function, Node]
     functions: list[Function] = [*contract.functions, *contract.modifiers]
     for f in functions:
         # Heuristic: look for binary expressions with ^ operator where at least one of the operands is a constant, and
-        # the constant is not in hex, because hex typically is used with bitwise xor and not exponentiation
-        nodes = [node for node in f.nodes for ir in node.irs if _is_bitwise_xor_on_constant(ir)]
+        # the constant is not in hex, because hex typically is used with bitwise xor and not exponentiation.
+        # Yul has no `^`: its `xor` builtin is never a mistaken exponentiation.
+        nodes = [
+            node
+            for node in f.nodes
+            if not node.is_yul
+            for ir in node.irs
+            if _is_bitwise_xor_on_constant(ir)
+        ]
         for node in nodes:
             ret.append((f, node))
     return ret
@@ -59,7 +66,10 @@ class IncorrectOperatorExponentiation(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#incorrect-exponentiation"
 
     WIKI_TITLE = "Incorrect exponentiation"
-    WIKI_DESCRIPTION = "Detect use of bitwise `xor ^` instead of exponential `**`"
+    WIKI_DESCRIPTION = (
+        "Detect use of bitwise `xor ^` instead of exponential `**` on a decimal constant. "
+        "Hexadecimal constants and the Yul `xor` builtin in inline assembly are not reported."
+    )
     WIKI_EXPLOIT_SCENARIO = """
 ```solidity
 contract Bug{

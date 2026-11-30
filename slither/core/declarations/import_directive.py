@@ -13,6 +13,9 @@ class Import(SourceMapping):
         self._filename: Path = filename
         self.scope: FileScope = scope
         self._alias: str | None = None
+        # Names imported by `import {a, b as c} from "..."`; empty when the directive imports
+        # every declaration of the file, or the AST does not name them
+        self.symbols: list[str] = []
 
         self._pattern = "import"
 

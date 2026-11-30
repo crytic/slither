@@ -11,9 +11,8 @@ slithir.contract @TestEmptyComponent {
     slithir.var %z: uint256 {from_tuple = 0}
     slithir.var %c: uint256 {from_tuple = 2}
     slithir.var %d: uint256 {from_tuple = 3}
-  ^bb0 entry_point:
+  ^bb0(@TestEmptyComponent.other#1: Other) entry_point {entry_args = [[@TestEmptyComponent.other#0]]}:
   ssa:
-    @TestEmptyComponent.other#1 = slithir.phi(@TestEmptyComponent.other#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 variable {decl = %z}:
     slithir.br ^bb2
@@ -38,7 +37,8 @@ slithir.contract @TestEmptyComponent {
 slithir.contract @TestTupleReassign {
   slithir.func internal @threeRet(%z: int256) -> (int256, int256, int256) {
     slithir.ssa_signature(%z#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%z#0: int256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.return 1:int256, 2:int256, 3:int256
@@ -48,9 +48,8 @@ slithir.contract @TestTupleReassign {
   slithir.func internal @twoRet(%z: int256) -> (int256, int256) {
     slithir.local %"TestTupleReassign.test()::b": int256 {from_tuple = 1}
     slithir.ssa_signature(%z#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%z#0: int256) entry_point {entry_args = [[%"TestTupleReassign.test()::b"#1]]}:
   ssa:
-    %z#1 = slithir.phi(%"TestTupleReassign.test()::b"#1) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     slithir.return 3:int256, 4:int256

@@ -31,8 +31,6 @@ from slither.slithir.operations import (
     LowLevelCall,
     Member,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
     SolidityCall,
     Return,
     Operation,
@@ -53,6 +51,7 @@ if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.scope import Scope
     from slither.core.scope.scope import FileScope
+    from slither.slithir.utils.ssa_form import IncomingValue
 
 
 ###################################################################################
@@ -81,7 +80,7 @@ class NodeType(Enum):
     IFLOOP = "IF_LOOP"
 
     # Nodes where control flow merges
-    # Can have phi IR operation
+    # Can have SSA block parameters
     ENDIF = "END_IF"  # ENDIF node source mapping points to the if/else "body"
     STARTLOOP = "BEGIN_LOOP"  # STARTLOOP node source mapping points to the entire loop "body"
     ENDLOOP = "END_LOOP"  # ENDLOOP node source mapping points to the entire loop "body"
@@ -192,6 +191,8 @@ class Node(SourceMapping):
         # this node passes to the parameters of each successor
         self._ssa_block_params: list[LocalIRVariable | StateIRVariable] = []
         self._ssa_jump_args: dict[Node, list[LocalIRVariable | StateIRVariable]] = {}
+        # Entry node: the values the callers bind to each block parameter
+        self._ssa_entry_args: list[list[IncomingValue]] | None = None
 
         self._expression: Expression | None = None
         self._variable_declaration: LocalVariable | None = None
@@ -807,9 +808,7 @@ class Node(SourceMapping):
         self._irs_ssa = irs
 
     def add_ssa_ir(self, ir: Operation) -> None:
-        """
-        Use to place phi operation
-        """
+        """Append an operation to the SSA IR of the node (used by the SSA builder)"""
         ir.set_node(self)
         self._irs_ssa.append(ir)
 
@@ -917,8 +916,9 @@ class Node(SourceMapping):
     def ssa_block_params(self) -> list[LocalIRVariable | StateIRVariable]:
         """SSA variables defined on entry of this node, one per variable merged here.
 
-        Each predecessor passes one argument per parameter (see ssa_jump_args).
-        The Phi operations at the start of irs_ssa are a view of these parameters.
+        Each predecessor passes one argument per parameter (see ssa_jump_args). The
+        parameters of the entry node are the parameters of the function and the state
+        variables it reads, bound by the callers (see ssa_entry_args).
         """
         return list(self._ssa_block_params)
 
@@ -938,6 +938,23 @@ class Node(SourceMapping):
         self, successor: "Node", args: list[LocalIRVariable | StateIRVariable]
     ) -> None:
         self._ssa_jump_args[successor] = args
+
+    @property
+    def ssa_entry_args(self) -> list[list["IncomingValue"]] | None:
+        """Entry node: the values each block parameter may receive from outside the function,
+        in the order of the parameters (None for the other nodes).
+
+        A parameter of the function receives the arguments of its internal call sites, and a
+        state variable its versions at the end of every function of the contract and its
+        initial version. A function callable from outside also receives arguments it cannot
+        see: the values listed are those the IR knows.
+        """
+        if self._ssa_entry_args is None:
+            return None
+        return [list(values) for values in self._ssa_entry_args]
+
+    def set_ssa_entry_args(self, args: list[list["IncomingValue"]]) -> None:
+        self._ssa_entry_args = args
 
     # endregion
     ###################################################################################
@@ -961,7 +978,7 @@ class Node(SourceMapping):
 
             # Only variables are stored in _vars_read: ir.read can also contain a Contract
             # (library call destination, or member access on a contract name)
-            if not isinstance(ir, (Phi, Index, Member)):
+            if not isinstance(ir, (Index, Member)):
                 self._vars_read += [
                     v
                     for v in ir.read
@@ -970,7 +987,7 @@ class Node(SourceMapping):
                 for var in ir.read:
                     if isinstance(var, ReferenceVariable):
                         self._vars_read.append(var.points_to_origin)
-            elif isinstance(ir, (Member, Index)):
+            else:
                 # TODO investigate types for member variable left
                 var = ir.variable_left if isinstance(ir, Member) else ir.variable_right
                 if isinstance(var, (Variable, SolidityVariable)) and self._is_non_slithir_var(var):
@@ -1065,15 +1082,13 @@ class Node(SourceMapping):
         It uses the result of the storage pointer
         - For "normal" operation, the read are mostly everything in ir.read
         - For "index", the read is the left part (the right part being a reference variable)
-        - For Phi, nothing is considered read
 
         """
 
-        # For variable read, phi and index have special treatments
-        # Phi don't lead to values read
+        # For variable read, index has a special treatment
         # Index leads to read the variable right (the left variable is a ref variable, not the actual object)
         # Not that Member is a normal operation here, given we filter out constant by checking for the IRvaraible
-        if not isinstance(ir, (Phi, Index)):
+        if not isinstance(ir, Index):
             self._ssa_vars_read += [
                 v for v in ir.read if isinstance(v, (StateIRVariable, LocalIRVariable))
             ]
@@ -1083,14 +1098,14 @@ class Node(SourceMapping):
                     if isinstance(origin, (StateIRVariable, LocalIRVariable)):
                         self._ssa_vars_read.append(origin)
 
-                # If we read from a storage variable (outside of phi operator)
+                # If we read from a storage variable
                 if isinstance(var, LocalIRVariable) and var.is_storage:
                     for refer_to in var.refers_to:
                         # the following should always be true
                         if isinstance(refer_to, (StateIRVariable, LocalIRVariable)):
                             self._ssa_vars_read.append(refer_to)
 
-        elif isinstance(ir, Index):
+        else:
             variable_right: RVALUE = ir.variable_right
             if isinstance(variable_right, (StateIRVariable, LocalIRVariable)):
                 self._ssa_vars_read.append(variable_right)
@@ -1111,7 +1126,7 @@ class Node(SourceMapping):
 
         """
 
-        if isinstance(ir, OperationWithLValue) and not isinstance(ir, Phi):
+        if isinstance(ir, OperationWithLValue):
             if isinstance(ir, (Index, Member, Length)):
                 return  # Don't consider Member and Index operations -> ReferenceVariable
 
@@ -1136,9 +1151,6 @@ class Node(SourceMapping):
 
     def update_read_write_using_ssa(self) -> None:
         for ir in self.irs_ssa:
-            if isinstance(ir, PhiCallback):
-                continue
-
             self._update_read_using_ssa(ir)
             self._update_write_using_ssa(ir)
 
