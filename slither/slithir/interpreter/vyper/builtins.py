@@ -138,7 +138,39 @@ def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     return interp.block.block_hash(number)
 
 
+def _raw_log(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
+    """raw_log(topics, data): a log with these topics (bytes32 each) and data."""
+    from slither.slithir.interpreter.machine import Log
+
+    topics = args[0]
+    if not isinstance(topics, ArrayValue):
+        raise Unsupported(f"raw_log topics {topics!r}")
+    words = tuple(
+        topic.to_bytes(32, "big") if isinstance(topic, int) else bytes_of(topic).rjust(32, b"\0")
+        for topic in topics.items
+    )
+    interp.world.logs.append(Log(frame.instance.address, words, bytes_of(args[1])))
+
+
+def _bound(use_max: bool) -> Builtin:
+    """max_value(T) and min_value(T) of the types the frontend does not fold (decimal)."""
+
+    def builtin(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+        info = int_info(_result_type(ir))
+        if info is None:
+            raise Unsupported(f"{ir.function.name} of {_result_type(ir)}")
+        bits, signed = info
+        if use_max:
+            return (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        return -(1 << (bits - 1)) if signed else 0
+
+    return builtin
+
+
 VYPER_BUILTINS: dict[str, Builtin] = {
+    "raw_log()": _raw_log,
+    "max_value()": _bound(True),
+    "min_value()": _bound(False),
     "blockhash(uint256)": _blockhash,
     "unsafe_add()": _unsafe(lambda a, b: a + b),
     "unsafe_sub()": _unsafe(lambda a, b: a - b),

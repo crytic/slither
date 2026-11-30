@@ -153,9 +153,13 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return frame.location(var).load()
     if isinstance(var, StateVariable | TopLevelVariable | SolidityVariable):
         return _read_global(interp, frame, var)
-    if isinstance(var, list) and var:
-        # An array literal passed to a call (Vyper's ``x in [a, b]``)
+    if isinstance(var, list):
+        # An array literal passed to a call (Vyper's ``x in [a, b]``, raw_log topics)
         items = [read_variable(interp, frame, item) for item in var]
+        if not items:
+            from slither.core.solidity_types.elementary_type import ElementaryType
+
+            return ArrayValue(ElementaryType("bytes32"), [])
         return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
 
