@@ -62,3 +62,25 @@ contract Refinement {
         return i; //~ value: i >= 10
     }
 }
+
+// An account with code is not the zero address
+contract CodeSize {
+    function codeLength(address a) external view returns (address) {
+        if (a.code.length == 0) revert();
+        return a; //~ value: a != 0
+    }
+
+    function extcodesize(address a) external view returns (address) {
+        uint256 size;
+        assembly {
+            size := extcodesize(a)
+        }
+        require(size > 0);
+        return a; //~ value: a != 0
+    }
+
+    function noCheck(address a) external view returns (uint256) {
+        uint256 size = a.code.length;
+        return uint160(a) + size; //~ !value: a != 0
+    }
+}
