@@ -232,8 +232,8 @@ contract Crowdsale{
             if not self.is_direct_comparison(ir):
                 continue
             for operand in ir.used:
-                if isinstance(operand, Variable):
-                    flow = explain(operand, taints, function, rules, sites)
+                if isinstance(operand, (Variable, SolidityVariable)):
+                    flow = explain(operand, taints, function, rules, sites, node)
                     if flow is not None:
                         return flow
         return None

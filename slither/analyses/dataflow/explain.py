@@ -97,8 +97,12 @@ class FlowStep:
 
 @dataclass(frozen=True)
 class Flow:
+    """How sink came to depend on source; origin is the node reading the source, when the
+    source is a value an operation produces (a balance read, for example)."""
+
     source: object
     steps: tuple[FlowStep, ...]
+    origin: Node | None = None
 
 
 def explain(
@@ -116,10 +120,8 @@ def explain(
     one of them, and parameters are followed up to it. With at, a non-SSA sink is the
     version node at reads.
     """
-    if sink in sources:
-        return Flow(sink, ())
     if not isinstance(sink, Variable):
-        return None
+        return Flow(sink, ()) if sink in sources else None
     witness = _Witness(frozenset(sources), rules, frozenset(call_sites))
     versions = _versions(function, sink)
     if at is not None:
@@ -135,14 +137,22 @@ def explain(
             path, source = found
             if call_sites and not witness.entered_through_site:
                 return None
-            return Flow(_non_ssa(source), tuple(_collapse(path)))
+            return _flow(_non_ssa(source), _collapse(path), at)
     return None
+
+
+def _flow(source: object, steps: list[FlowStep], at: Node | None) -> Flow:
+    """The flow, without the steps at the end that are the node a finding reports."""
+    origin = steps[0].node if steps and steps[0].kind == "source" else None
+    while steps and steps[-1].node is at:
+        steps = steps[:-1]
+    return Flow(source, tuple(steps), origin)
 
 
 def chain(first: Flow, second: Flow) -> Flow:
     """The flow from first's source through first's sink, which second starts from, to
     second's sink."""
-    return Flow(first.source, tuple(_collapse([*first.steps, *second.steps])))
+    return Flow(first.source, tuple(_collapse([*first.steps, *second.steps])), first.origin)
 
 
 def explain_tainted(

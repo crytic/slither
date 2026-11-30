@@ -413,20 +413,37 @@ _FLOW_LABELS = {
 }
 
 
-def flow_source_name(source: object) -> str:
-    """A flow's source as a reader names it: a parameter with its function."""
-    if isinstance(source, LocalVariable):
-        if source in source.function.parameters:
-            return f"{source.name} (parameter of {source.function.canonical_name})"
+def _produced(flow: "Flow") -> bool:
+    """Whether the source is a value an operation produces (a balance read), read at origin."""
+    from slither.slithir.variables import ReferenceVariable, TemporaryVariable
+
+    return flow.origin is not None and isinstance(
+        flow.source, (TemporaryVariable, ReferenceVariable)
+    )
+
+
+def flow_source_name(flow: "Flow") -> str:
+    """A flow's source as a reader names it: a parameter with its function, a value an
+    operation produces with the node producing it."""
+    source = flow.source
+    if isinstance(source, LocalVariable) and source in source.function.parameters:
+        return f"{source.name} (parameter of {source.function.canonical_name})"
+    if _produced(flow) and flow.origin is not None:
+        origin = _format_with_location(flow.origin.source_text, flow.origin.source_mapping)
+        return f"the value read at {origin}"
     return str(source)
 
 
 def flow_description(flow: "Flow", indent: str = "\t\t") -> str:
     """The lines a finding prints under the value a flow reaches: the source, then each
     step's source text and location (a call or return names the call site)."""
-    colon = ":" if flow.steps else ""
-    lines = [f"{indent}flow from {flow_source_name(flow.source)}{colon}\n"]
-    for step in flow.steps:
+    steps = list(flow.steps)
+    if _produced(flow) and steps and steps[0].node is flow.origin:
+        # Named in the first line
+        steps = steps[1:]
+    colon = ":" if steps else ""
+    lines = [f"{indent}flow from {flow_source_name(flow)}{colon}\n"]
+    for step in steps:
         location = _format_with_location(step.node.source_text, step.node.source_mapping)
         lines.append(f"{indent}\t{_FLOW_LABELS.get(step.kind, '')}{location}\n")
     return "".join(lines)
@@ -445,7 +462,7 @@ def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
         )
         for step in flow.steps
     ]
-    element: JsonDict = {"source": flow_source_name(flow.source), "steps": steps}
+    element: JsonDict = {"source": flow_source_name(flow), "steps": steps}
     if sink is not None:
         element["sink"] = _create_base_element(
             "node",
