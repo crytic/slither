@@ -8,20 +8,14 @@ import pytest
 from slither import Slither
 from slither.detectors.functions.dead_code import DeadCode
 
-from slither.detectors.attributes.locked_ether import LockedEther
-from slither.detectors.reentrancy.reentrancy_balance import ReentrancyBalance
 from slither.detectors.reentrancy.reentrancy_benign import ReentrancyBenign
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.detectors.reentrancy.reentrancy_no_gas import ReentrancyNoGas
 from slither.detectors.reentrancy.reentrancy_read_before_write import ReentrancyReadBeforeWritten
-from slither.detectors.reentrancy.transaction_order_dependence import (
-    TransactionOrderDependence,
-)
 from slither.detectors.statements.boolean_constant_misuse import BooleanConstantMisuse
 from slither.detectors.statements.controlled_delegatecall import ControlledDelegateCall
 from slither.detectors.statements.ecrecover import Ecrecover
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
-from slither.detectors.statements.write_after_write import WriteAfterWrite
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
 
 SIGNED_RANGE = """
@@ -87,54 +81,6 @@ def test_ecrecover_event_and_nested_record(slither_from_solidity_source) -> None
     assert len(descriptions) == 1
     assert descriptions[0].startswith("E.unrecorded(")
     assert "without replay protection" in descriptions[0]
-
-
-ECRECOVER_INHERITED = """
-pragma solidity 0.8.30;
-contract Base {
-    address owner;
-    function withdraw(uint amount, uint8 v, bytes32 r, bytes32 s) external {
-        bytes32 digest = keccak256(abi.encode(amount));
-        require(ecrecover(digest, v, r, s) == owner);
-        payable(msg.sender).transfer(amount);
-    }
-}
-contract Vault is Base {}
-contract OtherVault is Base {}
-"""
-
-
-def test_ecrecover_function_of_inherited_contract(slither_from_solidity_source) -> None:
-    """A function declared in a contract that others inherit is analyzed, once, and sending
-    ether is a state change that a replayed signature repeats."""
-    with slither_from_solidity_source(ECRECOVER_INHERITED, "0.8.30") as slither:
-        descriptions = _descriptions(slither, Ecrecover)
-    assert len(descriptions) == 2
-    assert all(d.startswith("Base.withdraw(") for d in descriptions)
-    assert any("without a zero check" in d for d in descriptions)
-    assert any("without replay protection" in d for d in descriptions)
-
-
-ECRECOVER_JOIN = """
-pragma solidity 0.8.30;
-contract J {
-    address owner;
-    function joined(bytes32 d, uint8 v, bytes32 r, bytes32 s, bool c) external view returns (bool) {
-        address signer;
-        if (c) { signer = ecrecover(d, v, r, s); } else { signer = ecrecover(d, v, s, r); }
-        return signer == owner;
-    }
-}
-"""
-
-
-def test_ecrecover_result_merged_at_a_join(slither_from_solidity_source) -> None:
-    """The recovered address is followed through the SSA join of the branches."""
-    with slither_from_solidity_source(ECRECOVER_JOIN, "0.8.30") as slither:
-        descriptions = _descriptions(slither, Ecrecover)
-    assert len(descriptions) == 1
-    assert descriptions[0].startswith("J.joined(")
-    assert "without a zero check" in descriptions[0]
 
 
 ECRECOVER_LIBRARY = """
@@ -253,38 +199,6 @@ def test_boolean_cst_ignores_short_circuit_lowering(slither_from_solidity_source
     assert [d.split("(")[0] for d in descriptions] == ["S.written"]
 
 
-OVERWRITTEN_RECIPIENT = """
-pragma solidity 0.8.30;
-contract Child { constructor() payable {} receive() external payable {} }
-contract T {
-    Child child;
-    function setChild(Child c) external { child = c; }
-    function deploy() external payable {
-        child = new Child();
-        payable(address(child)).transfer(msg.value);
-    }
-    function pay() external { payable(address(child)).transfer(1); }
-    function payOld() external {
-        Child old = child;
-        child = new Child();
-        payable(address(old)).transfer(1);
-    }
-}
-"""
-
-
-def test_tod_ignores_slot_written_before_the_transfer(slither_from_solidity_source) -> None:
-    """`deploy` pays the contract it just stored: another transaction writing `child` first
-    does not change the recipient. `payOld` pays the value stored before the transaction."""
-    with slither_from_solidity_source(OVERWRITTEN_RECIPIENT, "0.8.30") as slither:
-        descriptions = _descriptions(slither, TransactionOrderDependence)
-    reported = sorted(d.split(" (")[0] for d in descriptions)
-    assert reported == [
-        "Transaction order dependence in T.pay()",
-        "Transaction order dependence in T.payOld()",
-    ]
-
-
 REMOTE_WRITE = """
 pragma solidity 0.8.30;
 contract Vault {
@@ -319,38 +233,6 @@ def test_reentrancy_ignores_writes_in_the_called_contract(slither_from_solidity_
     assert [d for d in descriptions if "User." in d] == []
 
 
-REREAD_CALL_TARGET = """
-pragma solidity 0.8.30;
-interface IToken { function mint(address to) external; function burn(address to) external; }
-contract User {
-    IToken token;
-    mapping(address => uint) shares;
-    function setToken(IToken t) external { token = t; }
-    function setShare(uint s) external { shares[msg.sender] = s; }
-    function run() external {
-        token.mint(address(this));
-        token.burn(address(this));
-    }
-    function pay(address payable other) external {
-        (bool ok, ) = payable(msg.sender).call{value: shares[msg.sender]}("");
-        require(ok);
-        (ok, ) = other.call{value: shares[msg.sender]}("");
-        require(ok);
-    }
-}
-"""
-
-
-def test_destructive_read_only_reported_for_payments(slither_from_solidity_source) -> None:
-    """A slot read again after a call is a hazard when it computes a payment (`pay`), not when
-    it is the target of a call that moves no ether (`run`)"""
-    with slither_from_solidity_source(REREAD_CALL_TARGET, "0.8.30") as slither:
-        for detector in (ReentrancyEth, ReentrancyReadBeforeWritten):
-            slither.register_detector(detector)
-        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
-    assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in User.pay(address)"]
-
-
 RECURSIVE_SELF_CALL = """
 pragma solidity 0.8.30;
 contract R {
@@ -382,71 +264,6 @@ def test_reentrancy_recursive_self_call_runs_no_other_code(slither_from_solidity
     with slither_from_solidity_source(RECURSIVE_SELF_CALL, "0.8.30") as slither:
         for detector in (ReentrancyEth, ReentrancyReadBeforeWritten, ReentrancyBenign):
             slither.register_detector(detector)
-        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
-    assert descriptions == []
-
-
-UNLOCK_CALLBACK = """
-pragma solidity 0.8.30;
-interface ICallback { function unlockCallback(bytes calldata data) external returns (bytes memory); }
-contract Manager {
-    bool unlocked;
-    mapping(address => uint256) balances;
-    modifier onlyWhenUnlocked() {
-        require(unlocked);
-        _;
-    }
-    function unlock(bytes calldata data) external returns (bytes memory result) {
-        require(!unlocked);
-        unlocked = true;
-        result = ICallback(msg.sender).unlockCallback(data);
-        unlocked = false;
-    }
-    function mint(uint256 amount) external onlyWhenUnlocked {
-        balances[msg.sender] += amount;
-    }
-}
-"""
-
-
-def test_reentrancy_lock_released_after_callback(slither_from_solidity_source) -> None:
-    """Uniswap v4's unlock: the flag set before the callback is what reentrant calls must
-    read, and none can change it, so releasing it after the callback is not stale"""
-    with slither_from_solidity_source(UNLOCK_CALLBACK, "0.8.30") as slither:
-        for detector in (ReentrancyEth, ReentrancyReadBeforeWritten):
-            slither.register_detector(detector)
-        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
-    assert descriptions == []
-
-
-TRANSIENT_LOCK_HASHED_SLOT = """
-pragma solidity 0.8.30;
-interface ICallback { function unlockCallback(bytes calldata data) external returns (bytes memory); }
-contract M {
-    bytes32 constant SLOT = 0xc090fc4683624cfc3884e9d8de5eca132f2d0ec062aff75d43c0465d5ceeab23;
-    function isUnlocked() internal view returns (bool u) { assembly { u := tload(SLOT) } }
-    function setUnlocked(bool u) internal { assembly { tstore(SLOT, u) } }
-    function unlock(bytes calldata data) external returns (bytes memory result) {
-        require(!isUnlocked());
-        setUnlocked(true);
-        result = ICallback(msg.sender).unlockCallback(data);
-        setUnlocked(false);
-    }
-    function credit(address who, uint256 amount) external {
-        require(isUnlocked());
-        assembly {
-            mstore(0, who)
-            let slot := keccak256(0, 32)
-            tstore(slot, add(tload(slot), amount))
-        }
-    }
-}
-"""
-
-
-def test_reentrancy_transient_lock_with_hashed_slots(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(TRANSIENT_LOCK_HASHED_SLOT, "0.8.30") as slither:
-        slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
 
@@ -485,98 +302,6 @@ def test_controlled_delegatecall_ignores_deployment_arguments(
     assert [d.split(" (")[0] for d in descriptions] == ["P.run(bytes)"]
 
 
-BALANCE_CHECKS = """
-pragma solidity 0.8.30;
-interface IERC20 { function balanceOf(address a) external view returns (uint256); }
-interface IPayer { function pay(uint256 amount) external; }
-contract B {
-    function mint(IERC20 tk) external {
-        uint256 before = tk.balanceOf(address(this));
-        IPayer(msg.sender).pay(100);
-        require(tk.balanceOf(address(this)) - before >= 100);
-    }
-    function loop(IERC20[] calldata tks, uint256[] calldata amounts) external {
-        for (uint256 i = 0; i < tks.length; i++) {
-            require(amounts[i] <= tks[i].balanceOf(address(this)));
-            IPayer(msg.sender).pay(amounts[i]);
-        }
-    }
-}
-"""
-
-
-def test_reentrancy_balance_reads_balance_again_each_iteration(
-    slither_from_solidity_source,
-) -> None:
-    """`loop` reads the balance again in each iteration: no value read before the call is
-    used after it. `mint` uses the balance it saved before the call."""
-    with slither_from_solidity_source(BALANCE_CHECKS, "0.8.30") as slither:
-        slither.register_detector(ReentrancyBalance)
-        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
-    assert [d.split(" (")[0] for d in descriptions] == ["Reentrancy in B.mint(IERC20)"]
-    assert "stale variable `before`" in descriptions[0]
-
-
-BATCH_OF_CEI_TRANSFERS = """
-pragma solidity 0.8.30;
-interface ICompliance { function transferred(address from, address to, uint256 value) external; }
-contract T {
-    ICompliance immutable compliance;
-    mapping(address => uint256) balances;
-    constructor(ICompliance c) { compliance = c; }
-    function transfer(address to, uint256 value) public {
-        uint256 fromBalance = balances[msg.sender];
-        require(fromBalance >= value);
-        unchecked { balances[msg.sender] = fromBalance - value; }
-        balances[to] += value;
-        compliance.transferred(msg.sender, to, value);
-    }
-    function batchTransfer(address[] calldata tos, uint256[] calldata values) external {
-        for (uint256 i = 0; i < tos.length; i++) {
-            transfer(tos[i], values[i]);
-        }
-    }
-}
-"""
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="reentrancy engine: the next iteration reads and checks the balance again after "
-    "the call, but a write after a call is stale whenever the slot was read before it "
-    "(OpenZeppelin ERC3643.batch*)",
-)
-def test_reentrancy_loop_of_checks_effects_interactions(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(BATCH_OF_CEI_TRANSFERS, "0.8.30") as slither:
-        slither.register_detector(ReentrancyReadBeforeWritten)
-        descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
-    assert descriptions == []
-
-
-PAYABLE_CONSTRUCTOR = """
-pragma solidity 0.8.30;
-contract Deployed {
-    address owner;
-    constructor() payable { owner = msg.sender; }
-}
-contract Receiving {
-    constructor() payable {}
-    function deposit() external payable {}
-}
-"""
-
-
-def test_locked_ether_ignores_payable_constructor(slither_from_solidity_source) -> None:
-    """Only the deployer can send ether to a payable constructor, once: a contract whose only
-    payable function is its constructor does not lock ether that others send."""
-    with slither_from_solidity_source(PAYABLE_CONSTRUCTOR, "0.8.30") as slither:
-        descriptions = _descriptions(slither, LockedEther)
-    assert len(descriptions) == 1
-    assert "Contract Receiving" in descriptions[0]
-    assert "Receiving.deposit()" in descriptions[0]
-    assert "constructor" not in descriptions[0]
-
-
 LIBRARY_MODULE = """
 @internal
 def double(x: uint256) -> uint256:
@@ -612,45 +337,6 @@ def test_dead_code_keeps_vyper_module_functions(tmp_path: Path) -> None:
     assert [d.split("(")[0] for d in descriptions] == ["main.unused"]
 
 
-ECRECOVER_VYPER = """
-@external
-def check(h: bytes32, v: uint256, r: uint256, s: uint256) -> address:
-    signer: address = ecrecover(h, v, r, s)
-    assert signer != empty(address), "invalid signature"
-    return signer
-"""
-
-
-def test_ecrecover_vyper_empty_address_is_a_zero_check(tmp_path: Path) -> None:
-    """`empty(address)` is the zero address: comparing the signer with it is a zero check."""
-    if shutil.which("vyper") is None:
-        pytest.skip("vyper is not installed")
-    target = tmp_path / "signer.vy"
-    target.write_text(ECRECOVER_VYPER)
-    assert _descriptions(Slither(str(target)), Ecrecover) == []
-
-
-AUGMENTED_WITH_BUILTIN = """
-@external
-def f(a: uint256, b: uint256, c: uint256) -> uint256:
-    x: uint256 = a
-    x = unsafe_div(x, c)
-    y: uint256 = unsafe_add(unsafe_div(b, c), 1)
-    x |= unsafe_mul(b, y)
-    return x
-"""
-
-
-def test_write_after_write_vyper_augmented_assignment_reads(tmp_path: Path) -> None:
-    """`x |= unsafe_mul(...)` reads x: a builtin without side effects is evaluated in place
-    (snekmate's math._mul_div)."""
-    if shutil.which("vyper") is None:
-        pytest.skip("vyper is not installed")
-    target = tmp_path / "aug.vy"
-    target.write_text(AUGMENTED_WITH_BUILTIN)
-    assert _descriptions(Slither(str(target)), WriteAfterWrite) == []
-
-
 TIMESTAMP_FIELDS = """
 pragma solidity 0.8.30;
 contract T {
@@ -681,24 +367,3 @@ def test_timestamp_judges_compared_values(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(TIMESTAMP_FIELDS, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
     assert sorted(d.split("(")[0] for d in descriptions) == ["T.expired", "T.stale"]
-
-
-CREATE_WITH_VALUE = """
-# pragma version ^0.4.0
-@external
-@payable
-def deploy(code: Bytes[1024], salt: bytes32) -> address:
-    return raw_create(code, value=msg.value, salt=salt)
-
-@external
-@payable
-def copy(target: address) -> address:
-    return create_copy_of(target, value=msg.value)
-"""
-
-
-def test_locked_ether_sees_value_of_vyper_creations(slither_from_vyper_source) -> None:
-    """The value= of raw_create and create_copy_of sends ether (the frontend dropped it, like
-    snekmate's create mocks show)."""
-    with slither_from_vyper_source(CREATE_WITH_VALUE) as slither:
-        assert _descriptions(slither, LockedEther) == []

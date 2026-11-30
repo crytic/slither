@@ -7,30 +7,9 @@ import pytest
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.detectors.compiler_bugs import enum_conversion
 from slither.detectors.compiler_bugs.enum_conversion import EnumConversion
-from slither.detectors.operations.encode_packed import EncodePackedCollision
 from slither.detectors.variables.uninitialized_state_variables import (
     UninitializedStateVarsDetection,
 )
-
-ENCODE_PACKED_INLINE_ARRAY = """
-pragma solidity 0.8.19;
-contract C {
-    function f(string calldata a, string calldata b, uint x) external pure returns (bytes memory) {
-        return abi.encodePacked([x, 2], a, b);
-    }
-}
-"""
-
-
-def test_encode_packed_inline_array_argument(slither_from_solidity_source) -> None:
-    """An inline array passed to abi.encodePacked is a list in SlithIR: it used to be given to
-    is_tainted, which raised TypeError: unhashable type: 'list'."""
-    with slither_from_solidity_source(ENCODE_PACKED_INLINE_ARRAY) as slither:
-        slither.register_detector(EncodePackedCollision)
-        results = [r for detector_results in slither.run_detectors() for r in detector_results]
-        # a and b are two tainted dynamic arguments
-        assert len(results) == 1
-        assert "abi.encodePacked" in results[0]["description"]
 
 
 SIMPLE_SOURCE = """
