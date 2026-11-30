@@ -122,23 +122,22 @@ slithir.contract @NestedIfsWithLoopCompact {
   ssa:
     %10 = slithir.mul 10:uint256, %x#2 : uint256
     %x#3 = slithir.assign %10 {rtype = "uint256"}
-    slithir.br ^bb13(%x#3)
+    slithir.br ^bb13
   ^bb12 expression:
     %11 = slithir.call.builtin "revert()"() : none
   ssa:
     %11 = slithir.call.builtin "revert()"() : none
-    slithir.br ^bb13(%x#2)
-  ^bb13(%x#4) end_if:
-  ssa:
-    slithir.br ^bb15(%x#4)
+    slithir.exit
+  ^bb13 end_if:
+    slithir.br ^bb15(%x#3)
   ^bb14 expression:
     %12 = slithir.assign %x : uint256
     %x = slithir.add %x, 1:uint256
   ssa:
     %12 = slithir.assign %x#2 : uint256
-    %x#5 = slithir.add %x#2, 1:uint256
-    slithir.br ^bb15(%x#5)
-  ^bb15(%x#6) end_if:
+    %x#4 = slithir.add %x#2, 1:uint256
+    slithir.br ^bb15(%x#4)
+  ^bb15(%x#5) end_if:
   ssa:
     slithir.br ^bb16
   ^bb16 expression:
@@ -147,7 +146,7 @@ slithir.contract @NestedIfsWithLoopCompact {
   ssa:
     %13 = slithir.assign %i#2 : uint256
     %i#3 = slithir.add %i#2, 1:uint256
-    slithir.br ^bb8(%x#6, %i#3)
+    slithir.br ^bb8(%x#5, %i#3)
   ^bb17 end_if:
     slithir.br ^bb18
   ^bb18 return:

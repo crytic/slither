@@ -37,8 +37,8 @@ slithir.contract @VendingMachine {bases = [@I]} {
     slithir.br ^bb1
   ^bb1 expression:
     %2 = slithir.revert_error @ErrorWithArgs(uint256, uint256)(20:uint256 orig("10 + 10"), 10:uint256) : none
-    slithir.br ^bb2
-  ^bb2 expression:
+    slithir.exit
+  ^bb2 expression {dead}:
     %ref.0 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
     %3 = slithir.convert %ref.0 to uint256 : uint256
     %ref.1 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
@@ -138,7 +138,7 @@ slithir.contract @ContractArgCustomError {
     slithir.cond_br %something, ^bb3, ^bb4
   ^bb3 expression:
     %16 = slithir.revert_error @ContractArgCustomError.E(ContractArgCustomError)(this) : none
-    slithir.br ^bb4
+    slithir.exit
   ^bb4 end_if:
     slithir.exit
   }

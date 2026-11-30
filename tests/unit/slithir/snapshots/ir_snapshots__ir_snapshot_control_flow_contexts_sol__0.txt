@@ -418,7 +418,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %28 = slithir.revert_error @ShortCircuits.Failed(bool, uint256)(%short_circuit_0, @ShortCircuits.n) : none
   ssa:
     %28 = slithir.revert_error @ShortCircuits.Failed(bool, uint256)(%short_circuit_0#2, @ShortCircuits.n#15) : none
-    slithir.br ^bb3
+    slithir.exit
   ^bb3 end_if:
     slithir.exit
   ^bb4 expression:
