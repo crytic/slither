@@ -17,10 +17,11 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
+from typing import Generic, TypeVar, cast
 
 from slither.slithir.interpreter.difffuzz.fuzz import run_file
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport
@@ -35,6 +36,9 @@ from slither.slithir.interpreter.difffuzz.semantic import (
 )
 
 CACHE_ENV = "SLITHIR_CORPORA_DIR"
+
+T = TypeVar("T")
+R = TypeVar("R")
 
 
 @dataclass(frozen=True)
@@ -327,61 +331,61 @@ def run_corpus(name: str, cache: Path, options: RunOptions) -> Iterator[CaseResu
     corpus = CORPORA[name]
     root = fetch(corpus.repo, cache)
     _use_vyper(options.vyper_bin)
-    pending = [
+    tasks = [
         (name, root, case, payload, options) for case, payload in _cases(corpus, root, options)
     ]
-    pending.reverse()
-    running: list[_Running] = []
-    while pending or running:
-        while pending and len(running) < max(options.jobs, 1):
-            running.append(_Running.start(pending.pop(), options.timeout))
-        finished = _wait_any(running)
-        running.remove(finished)
-        yield finished.result()
+    for task, result, code in forked(_run_case, tasks, options.jobs, options.timeout):
+        _, _, case, _, _ = task
+        if result is not None:
+            yield result
+        elif code is None:
+            yield CaseResult(name, case, SKIPPED, f"timeout after {options.timeout}s")
+        else:
+            yield CaseResult(name, case, CRASH, f"harness: the process died (exit code {code})")
+
+
+# Running cases in forked processes ------------------------------------------------------------
 
 
 @dataclass
-class _Running:
-    task: _Task
+class _Running(Generic[T, R]):
+    item: T
     process: "multiprocessing.process.BaseProcess"
     receiver: "Connection"
     deadline: float
 
-    @staticmethod
-    def start(task: _Task, timeout: float) -> "_Running":
-        context = multiprocessing.get_context("fork")
-        receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(target=_child, args=(task, sender), daemon=True)
-        process.start()
-        sender.close()
-        return _Running(task, process, receiver, time.monotonic() + timeout)
 
-    def result(self) -> CaseResult:
-        name, _, case, _, options = self.task
-        try:
-            if self.receiver.poll():
-                result = self.receiver.recv()
-                assert isinstance(result, CaseResult)
-                return result
-        except EOFError:
-            pass
-        finally:
-            self.process.kill()
-            self.process.join()
-            self.receiver.close()
-        if time.monotonic() >= self.deadline:
-            return CaseResult(name, case, SKIPPED, f"timeout after {options.timeout}s")
-        code = self.process.exitcode
-        return CaseResult(name, case, CRASH, f"harness: the process died (exit code {code})")
-
-
-def _child(task: _Task, sender: "Connection") -> None:
-    sender.send(_run_case(task))
+def _child(run: Callable[[T], R], item: T, sender: "Connection") -> None:
+    sender.send(run(item))
     sender.close()
 
 
-def _wait_any(running: list[_Running]) -> _Running:
-    """The first case to finish or to reach its deadline."""
+def _start(run: Callable[[T], R], item: T, timeout: float) -> _Running[T, R]:
+    context = multiprocessing.get_context("fork")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(target=_child, args=(run, item, sender), daemon=True)
+    process.start()
+    sender.close()
+    return _Running(item, process, receiver, time.monotonic() + timeout)
+
+
+def _finish(running: _Running[T, R]) -> tuple[T, R | None, int | None]:
+    try:
+        if running.receiver.poll():
+            return running.item, cast("R", running.receiver.recv()), None
+    except EOFError:
+        pass
+    finally:
+        running.process.kill()
+        running.process.join()
+        running.receiver.close()
+    if time.monotonic() >= running.deadline:
+        return running.item, None, None
+    return running.item, None, running.process.exitcode
+
+
+def _wait_any(running: list[_Running[T, R]]) -> _Running[T, R]:
+    """The first item to finish or to reach its deadline."""
     while True:
         now = time.monotonic()
         for item in running:
@@ -389,3 +393,19 @@ def _wait_any(running: list[_Running]) -> _Running:
                 return item
         timeout = min(item.deadline for item in running) - now
         wait([item.receiver for item in running], timeout=max(timeout, 0.01))
+
+
+def forked(
+    run: Callable[[T], R], items: list[T], jobs: int, timeout: float
+) -> Iterator[tuple[T, R | None, int | None]]:
+    """Run `run` on each item, `jobs` at a time, each in a forked process stopped after `timeout`
+    seconds. Yields each item with its result in completion order; without a result, with the
+    exit code of the process, or None when it timed out."""
+    pending = list(reversed(items))
+    running: list[_Running[T, R]] = []
+    while pending or running:
+        while pending and len(running) < max(jobs, 1):
+            running.append(_start(run, pending.pop(), timeout))
+        finished = _wait_any(running)
+        running.remove(finished)
+        yield _finish(finished)

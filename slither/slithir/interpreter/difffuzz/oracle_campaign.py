@@ -5,14 +5,11 @@ forked process with a timeout and gives a `CaseOutcome`: the facts checked, the 
 and the oracle's precision counters.
 """
 
-import multiprocessing
 import random
 import tempfile
-import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
-from multiprocessing.connection import Connection, wait
 from pathlib import Path
 
 from eth_utils.crypto import keccak
@@ -21,6 +18,7 @@ from slither.core.declarations.contract import Contract
 from slither.slithir.interpreter.difffuzz.corpora import (
     CORPORA,
     fetch,
+    forked,
     semantic_files,
     vyper_snippets,
 )
@@ -234,70 +232,17 @@ def corpus_cases(name: str, cache: Path, pipelines: tuple[bool | None, ...]) -> 
     ]
 
 
-# Running cases in forked processes ------------------------------------------------------------
-
-
-@dataclass
-class _Running:
-    case: Case
-    process: "multiprocessing.process.BaseProcess"
-    receiver: Connection
-    deadline: float
-
-
-def _child(run: Callable[[Case], CaseOutcome], case: Case, sender: Connection) -> None:
-    sender.send(run(case))
-    sender.close()
-
-
-def _start(run: Callable[[Case], CaseOutcome], case: Case, timeout: float) -> _Running:
-    context = multiprocessing.get_context("fork")
-    receiver, sender = context.Pipe(duplex=False)
-    process = context.Process(target=_child, args=(run, case, sender), daemon=True)
-    process.start()
-    sender.close()
-    return _Running(case, process, receiver, time.monotonic() + timeout)
-
-
-def _finish(running: _Running) -> CaseOutcome:
-    try:
-        if running.receiver.poll():
-            result = running.receiver.recv()
-            assert isinstance(result, CaseOutcome)
-            return result
-    except EOFError:
-        pass
-    finally:
-        running.process.kill()
-        running.process.join()
-        running.receiver.close()
-    if time.monotonic() >= running.deadline:
-        return CaseOutcome(running.case.name, SKIPPED, "timeout")
-    return CaseOutcome(running.case.name, CRASH, f"exit code {running.process.exitcode}")
-
-
-def _wait_any(running: list[_Running]) -> _Running:
-    while True:
-        now = time.monotonic()
-        for item in running:
-            if item.receiver.poll() or not item.process.is_alive() or now >= item.deadline:
-                return item
-        timeout = min(item.deadline for item in running) - now
-        wait([item.receiver for item in running], timeout=max(timeout, 0.01))
-
-
 def campaign(
     run: Callable[[Case], CaseOutcome], cases: list[Case], jobs: int, timeout: float
 ) -> Iterator[CaseOutcome]:
     """Run each case in a forked process (results come in completion order)."""
-    pending = list(reversed(cases))
-    running: list[_Running] = []
-    while pending or running:
-        while pending and len(running) < max(jobs, 1):
-            running.append(_start(run, pending.pop(), timeout))
-        finished = _wait_any(running)
-        running.remove(finished)
-        yield _finish(finished)
+    for case, outcome, code in forked(run, cases, jobs, timeout):
+        if outcome is not None:
+            yield outcome
+        elif code is None:
+            yield CaseOutcome(case.name, SKIPPED, "timeout")
+        else:
+            yield CaseOutcome(case.name, CRASH, f"exit code {code}")
 
 
 def run_structure_case(case: Case) -> CaseOutcome:
