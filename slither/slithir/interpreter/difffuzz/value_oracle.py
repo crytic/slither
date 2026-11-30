@@ -9,7 +9,8 @@
   (constants, interval and nullness).
 
 Scalars are integers, enums, addresses and contracts, booleans (0 or 1) and `bytesN` (as the
-big-endian integer of their bytes). Memory and storage objects, strings and function pointers
+big-endian integer of their bytes). Integers are read through the variable's IR type: inline
+assembly works on 256-bit words, which an `int256` variable reads as two's complement. Memory and storage objects, strings and function pointers
 are not checked: the analysis gives them no value.
 
 The functions are analysed as entry points (`ValueDriver.analyze`: unknown arguments), so the
@@ -32,7 +33,9 @@ from slither.slithir.interpreter.difffuzz.harness import BLOCK
 from slither.slithir.interpreter.difffuzz.oracle import OracleReport, Violation
 from slither.slithir.interpreter.errors import InterpreterError
 from slither.slithir.interpreter.frame import Frame
+from slither.slithir.interpreter.integers import wrap
 from slither.slithir.interpreter.interpreter import Interpreter
+from slither.slithir.interpreter.types import int_info
 from slither.slithir.operations import Operation, OperationWithLValue, Phi
 from slither.slithir.variables import Constant
 
@@ -45,13 +48,23 @@ def scalar(value: object, variable: object) -> int | None:
     """The integer the analysis models for a concrete value, None if it models none."""
     if isinstance(value, bool):
         return int(value)
-    if isinstance(value, int):
-        return value
     var_type = getattr(variable, "type", None)
+    if isinstance(value, int):
+        return _typed(value, var_type)
     if isinstance(value, bytes) and isinstance(var_type, ElementaryType):
         if var_type.name.startswith("bytes") and var_type.name != "bytes" and value:
             return int.from_bytes(value, "big")
     return None
+
+
+def _typed(value: int, var_type: object) -> int:
+    """An integer as its IR type reads it: inline assembly holds 256-bit words, so a word
+    `2**256 - k` of a variable of type int256 is -k (identity for Solidity values)."""
+    if isinstance(var_type, ElementaryType) and var_type.name.startswith(("int", "uint")):
+        info = int_info(var_type)
+        if info is not None:
+            return wrap(value, *info)
+    return value
 
 
 def contains(abstract: AbstractValue, value: int) -> bool:

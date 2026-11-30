@@ -49,6 +49,15 @@ def test_annotated_programs_are_covered(name: str, solc_binary_path) -> None:
     assert not _violations(reports)
 
 
+def test_assembly_words_are_covered(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = Path(__file__).resolve().parent.parent / "test_data" / "value_assembly.sol"
+    reports = check_file(ValueOracle, path, "0.8.28", seed=1, transactions=30)
+    assert reports
+    assert not _violations(reports)
+    assert all(report.checked > 0 for report in reports)
+
+
 def test_oracle_reports_an_unsound_join(solc_binary_path, monkeypatch) -> None:
     """A join that keeps one side loses the values of the other path."""
     solc_binary_path("0.8.28")
