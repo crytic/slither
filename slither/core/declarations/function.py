@@ -1868,6 +1868,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         node: "Node",
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]]",
     ) -> None:
         """Bind the entry parameters: a state variable receives its initial version and its
         versions at the end of every function, a parameter the arguments of the internal
@@ -1877,10 +1878,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
         entry_args: list[list[Any]] = []
         for param in node.ssa_block_params:
             if isinstance(param, StateIRVariable):
+                # The same for every function of the contract: computed once, shared
                 name = param.canonical_name
-                values = [initial_state_variables_instances[name]]
-                values += last_state_variables_instances[name]
-                entry_args.append(_ordered_merge(values))
+                if name not in state_entry_values:
+                    values = [initial_state_variables_instances[name]]
+                    values += last_state_variables_instances[name]
+                    state_entry_values[name] = _ordered_merge(values)
+                entry_args.append(state_entry_values[name])
             else:
                 entry_args.append(self._caller_arguments(param))
         node.set_ssa_entry_args(entry_args)
@@ -1901,6 +1905,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self,
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]] | None" = None,
     ) -> None:
         """Bind what the SSA of this function receives from other functions, once every
         function has its SSA: the values of the entry parameters (callers' arguments, state
@@ -1916,7 +1921,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         for node in self.nodes:
             if node == self.entry_point:
                 self._link_entry(
-                    node, last_state_variables_instances, initial_state_variables_instances
+                    node,
+                    last_state_variables_instances,
+                    initial_state_variables_instances,
+                    {} if state_entry_values is None else state_entry_values,
                 )
             for ir in node.irs_ssa:
                 self._link_state_results(ir, last_state_variables_instances, callee_ends)

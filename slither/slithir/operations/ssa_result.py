@@ -52,7 +52,7 @@ class ResultKind(Enum):
     STATE = "state"
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, slots=True)
 class SSAResult:
     """A version `operation` defines besides its lvalue (see the module docstring)."""
 
