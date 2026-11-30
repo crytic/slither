@@ -57,7 +57,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAlias
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.solc_parsing.resolution.binding import bind, bind_super
+from slither.solc_parsing.resolution.binding import bind, bind_static, bind_super
 from slither.solc_parsing.solidity_types.type_parsing import (
     UnknownType,
     parse_type,
@@ -389,9 +389,18 @@ def parse_modifier_invocation(
     invocation: n.ModifierInvocation, caller_context: CallerContextExpression
 ) -> CallExpression:
     name = invocation.modifier_name
-    if isinstance(name, n.IdentifierPath):
+    static = None
+    if isinstance(name, n.IdentifierPath) and "." in name.name:
+        # `A.m` names A's modifier, not the override of the analyzed contract
+        static = bind_static(name.referenced_declaration, caller_context)
+    called: Expression
+    if static is not None:
+        called = Identifier(static)
+        called.set_offset(name.src, caller_context.compilation_unit)
+        _add_reference(static, called)
+    elif isinstance(name, n.IdentifierPath):
         # Introduced with solc 0.8
-        called: Expression = _identifier_from_declaration(
+        called = _identifier_from_declaration(
             name.name, name, name.referenced_declaration, caller_context
         )
     else:
