@@ -24,11 +24,12 @@ Slither allows printing contracts information through its printers.
 | 20  | `martin`            | Martin agile software metrics (Ca, Ce, I, A, D)                                                                  |
 | 21  | `modifiers`         | Print the modifiers called by each function                                                                      |
 | 22  | `not-pausable`      | Print functions that do not use whenNotPaused                                                                    |
-| 23  | `require`           | [Print the require and assert calls of each function](#require)                                                  |
-| 24  | `slithir`           | [Print the slithIR representation of the functions](#slithir)                                                    |
-| 25  | `slithir-ssa`       | [Print the SSA form of the slithIR representation of the functions](#slithir-ssa)                                |
-| 26  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
-| 27  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
+| 23  | `pdg`               | [Export the program dependence graph of each function](#pdg)                                                     |
+| 24  | `require`           | [Print the require and assert calls of each function](#require)                                                  |
+| 25  | `slithir`           | [Print the slithIR representation of the functions](#slithir)                                                    |
+| 26  | `slithir-ssa`       | [Print the SSA form of the slithIR representation of the functions](#slithir-ssa)                                |
+| 27  | `variable-order`    | [Print the storage order of the state variables](#variable-order)                                                |
+| 28  | `vars-and-auth`     | [Print the state variables written and the authorization of the functions](#variables-written-and-authorization) |
 
 Several printers require xdot installed for visualization:
 
@@ -84,6 +85,20 @@ To convert the file to svg:
 dot function.dot -Tsvg -o function.sol.png
 ```
 
+
+## PDG
+
+Export the program dependence graph of each function: its CFG nodes, labeled with their source,
+with an edge from each node to the nodes depending on it. A solid edge, labeled with the value,
+is a data dependence: the target reads a value the source defines (from the SSA def-use index,
+looking through merges). A dashed edge is a control dependence: the source is a branch deciding
+whether the target runs (from post-dominance).
+
+`slither file.sol --print pdg`
+
+One dot file per function, `Contract-function(args).pdg.dot`; with `--json`, the printer's
+`additional_fields.graphs` has, per function, its `nodes` (`id`, `type`, `source`), its `data`
+edges (`from`, `to`, the SSA `value` and its `variable`) and its `control` edges (`from`, `to`).
 ## Contract Summary
 
 Output a quick summary of the contract.
