@@ -8,10 +8,12 @@ from eth_utils.crypto import keccak
 from slither.slithir.interpreter.errors import Revert, SelfDestructed, Unsupported, YulReturn
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.machine import Log, Message
-from slither.slithir.interpreter.memory import WORD_MASK
+from slither.slithir.interpreter.memory import FREE_POINTER, WORD_MASK
 from slither.slithir.interpreter.yul import (
+    Address,
     GasLeft,
     check_number,
+    check_value,
     memory_of,
     storage_written,
 )
@@ -41,7 +43,9 @@ def _padded(data: bytes, start: int, size: int) -> bytes:
 
 
 def _mload(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
-    return memory_of(interp).load_word(args[0])
+    word = memory_of(interp).load_word(args[0])
+    # The free memory pointer
+    return Address(word) if args[0] == FREE_POINTER else word
 
 
 def _mstore(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
@@ -69,7 +73,18 @@ def _sload(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
 
 
 def _sstore(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
+    check_value(args[1])
     frame.storage.store(args[0], args[1])
+    storage_written(interp, frame)
+
+
+def _tload(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
+    return frame.storage.load(args[0], transient=True)
+
+
+def _tstore(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
+    check_value(args[1])
+    frame.storage.store(args[0], args[1], transient=True)
     storage_written(interp, frame)
 
 
@@ -152,6 +167,7 @@ def _selfdestruct(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
 
 
 def _log(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
+    check_value(*args[2:])
     data = memory_of(interp).read(args[0], args[1])
     topics = tuple(topic.to_bytes(32, "big") for topic in args[2:])
     interp.world.logs.append(Log(frame.instance.address, topics, data))
@@ -171,7 +187,8 @@ def _finish_call(
 
 def _call(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     _, address, value, start, size, out, out_size = args
-    check_number(value, start, size, out, out_size)
+    check_number(start, size, out, out_size)
+    check_value(address, value)
     data = memory_of(interp).read(start, size)
     message = Message(frame.instance.address, value, data, frame.message.origin)
     success, output = interp.message_call(message, address & ADDRESS_MASK)
@@ -235,10 +252,6 @@ def _mulmod(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     return (a * b) % modulus if modulus else 0
 
 
-def _clz(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
-    return 256 - args[0].bit_length()
-
-
 def _gas(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     return GAS
 
@@ -277,6 +290,8 @@ YUL_BUILTINS: dict[str, YulBuiltin] = {
     "keccak256(uint256,uint256)": _keccak256,
     "sload(uint256)": _sload,
     "sstore(uint256,uint256)": _sstore,
+    "tload(uint256)": _tload,
+    "tstore(uint256,uint256)": _tstore,
     "calldataload(uint256)": _calldataload,
     "calldatasize()": _calldatasize,
     "calldatacopy(uint256,uint256,uint256)": _calldatacopy,
@@ -305,7 +320,8 @@ YUL_BUILTINS: dict[str, YulBuiltin] = {
     "signextend(uint256,uint256)": _signextend,
     "addmod(uint256,uint256,uint256)": _addmod,
     "mulmod(uint256,uint256,uint256)": _mulmod,
-    "clz(uint256)": _clz,
+    # The interpreter runs the Cancun EVM, which has no CLZ (Osaka)
+    "clz(uint256)": _unsupported("clz"),
     "gas()": _gas,
     "pop(uint256)": _pop,
     "balance(uint256)": _balance,

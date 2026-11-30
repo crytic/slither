@@ -6,7 +6,7 @@ contract C {
         assembly {
             size := calldatasize()
             second := calldataload(36)
-            sel := calldataload(0)
+            sel := shl(224, shr(224, calldataload(0)))
         }
     }
 

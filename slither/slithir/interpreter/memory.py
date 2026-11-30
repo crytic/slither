@@ -26,6 +26,7 @@ from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.errors import Unsupported
 from slither.slithir.interpreter.types import (
     bytes_n,
+    enum_of,
     fixed_length,
     int_info,
     is_address,
@@ -88,6 +89,17 @@ def value_of(word: int, t: Type) -> Value:
         data = (word & WORD_MASK).to_bytes(32, "big")
         return FunctionValue(None, int.from_bytes(data[:20], "big"), data[20:24])
     raise Unsupported(f"no value of type {t} for a word in assembly")
+
+
+def clean_value_of(word: int, t: Type) -> Value:
+    """The value of type `t` that a word holds; a word with dirty bits (or an enum out of range)
+    is not modelled: solc cleans it, checks it or keeps it dirty depending on where it is used."""
+    value = value_of(word, t)
+    enum = enum_of(t)
+    out_of_range = enum is not None and isinstance(value, int) and value >= len(enum.values)
+    if word_of(value) != word & WORD_MASK or out_of_range:
+        raise Unsupported(f"dirty value {word:#x} for {t} from assembly")
+    return value
 
 
 def is_memory_object(value: Value) -> bool:
@@ -154,6 +166,10 @@ class Memory:
         placed = self.placed.get(id(obj))
         if placed is not None:
             return placed[0]
+        if _at_zero_slot(obj):
+            self._register(ZERO_SLOT, obj, t)
+            self.synced[id(obj)] = self._encode(obj, t)
+            return ZERO_SLOT
         address = self.allocate(_size(obj, t))
         self._register(address, obj, t)
         self._serialize(address, obj, t)
@@ -251,7 +267,13 @@ class Memory:
         t = unalias(t)
         if is_dynamic_bytes(t) or isinstance(t, ArrayType) or struct_of(t) is not None:
             return self.object_at(word, t)
-        return value_of(word, t)
+        return clean_value_of(word, t)
+
+
+def _at_zero_slot(obj: MemoryObject) -> bool:
+    if isinstance(obj, BytesValue):
+        return obj.zero_slot and not obj.data
+    return isinstance(obj, ArrayValue) and obj.zero_slot and not obj.items
 
 
 def _size(obj: MemoryObject, t: Type) -> int:

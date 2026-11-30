@@ -409,7 +409,7 @@ class Interpreter:
             # An address collision fails the creation
             return False, b""
         snapshot = self.world.snapshot()
-        storage = VyperStorage() if self.vyper else Storage()
+        storage = VyperStorage() if self.vyper else Storage(whole_struct_slots=not self.legacy)
         instance = ContractInstance(contract, address, storage, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1
@@ -783,10 +783,8 @@ class Interpreter:
     def state_ref(self, instance: ContractInstance, var: StateVariable) -> StorageRef:
         if isinstance(var, StateIRVariable):
             var = var.non_ssa_version
-        if var.is_transient:
-            raise Unsupported(f"transient storage variable {var.name}")
         slot, offset = self.compilation_unit.storage_layout_of(instance.contract, var)
-        return StorageRef(type_of(var), slot, offset)
+        return StorageRef(type_of(var), slot, offset, var.is_transient)
 
     def initial_local(self, var: Variable) -> Value:
         t = type_of(var)

@@ -9,7 +9,13 @@ from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.integers import in_range, wrap
 from slither.slithir.interpreter.types import DECIMAL_SCALE, int_info, is_string
-from slither.slithir.interpreter.values import ArrayValue, BytesValue, Value, default_value
+from slither.slithir.interpreter.values import (
+    bytes_of,
+    ArrayValue,
+    BytesValue,
+    Value,
+    default_value,
+)
 from slither.slithir.operations import SolidityCall
 
 if TYPE_CHECKING:
@@ -22,14 +28,6 @@ def _int(value: Value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise Unsupported(f"expected an integer, got {value!r}")
     return value
-
-
-def _bytes(value: Value) -> bytes:
-    if isinstance(value, BytesValue):
-        return bytes(value.data)
-    if isinstance(value, bytes):
-        return value
-    raise Unsupported(f"expected bytes, got {value!r}")
 
 
 def _result_type(ir: SolidityCall) -> Type:
@@ -103,11 +101,11 @@ def _contains(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[
 
 
 def _raw_revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
-    raise Revert(_bytes(args[0]), "raw_revert")
+    raise Revert(bytes_of(args[0]), "raw_revert")
 
 
 def _slice(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = _bytes(args[0])
+    data = bytes_of(args[0])
     start, length = _int(args[1]), _int(args[2])
     if start + length > len(data):
         raise Revert(b"", "slice out of bounds")
@@ -115,7 +113,7 @@ def _slice(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Val
 
 
 def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = b"".join(_bytes(arg) for arg in args)
+    data = b"".join(bytes_of(arg) for arg in args)
     return BytesValue(data, is_string(_result_type(ir)))
 
 

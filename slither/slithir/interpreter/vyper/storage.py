@@ -115,9 +115,10 @@ class VyperStorage(Storage):
         # The bits of words that Vyper leaves unspecified (see the module documentation)
         self.unspecified: dict[int, int] = {}
 
-    def store(self, slot: int, word: int) -> None:
-        super().store(slot, word)
-        self.unspecified.pop(slot & WORD_MASK, None)
+    def store(self, slot: int, word: int, transient: bool = False) -> None:
+        super().store(slot, word, transient)
+        if not transient:
+            self.unspecified.pop(slot & WORD_MASK, None)
 
     def assign(self, ref: StorageRef, value: Value, source: Type | None = None) -> None:
         if not is_dynamic_bytes(unalias(ref.type)):
@@ -134,17 +135,18 @@ class VyperStorage(Storage):
         self._copy_bytes(ref, bytes(value.data), bound or _bytes_bound(ref.type))
 
     def read_value(self, ref: StorageRef) -> Value:
-        return decode_word(self.load(ref.slot), ref.type)
+        return decode_word(self.load(ref.slot, ref.transient), ref.type)
 
     def write_value(self, ref: StorageRef, value: Value) -> None:
-        self.store(ref.slot, encode_word(coerce(value, ref.type), ref.type))
+        self.store(ref.slot, encode_word(coerce(value, ref.type), ref.type), ref.transient)
 
     def read_bytes(self, ref: StorageRef) -> bytes:
-        length = self.load(ref.slot)
+        length = self.load(ref.slot, ref.transient)
         if length > MAX_STORED_BYTES:
             raise Unsupported(f"reading {length} bytes from storage")
         words = [
-            self.load(ref.slot + 1 + i).to_bytes(32, "big") for i in range((length + 31) // 32)
+            self.load(ref.slot + 1 + i, ref.transient).to_bytes(32, "big")
+            for i in range((length + 31) // 32)
         ]
         return b"".join(words)[:length]
 
@@ -153,21 +155,21 @@ class VyperStorage(Storage):
 
     def _copy_bytes(self, ref: StorageRef, data: bytes, bound: int | None) -> None:
         """Store `data`, copied from an expression whose bound is `bound` bytes."""
-        self.store(ref.slot, len(data))
+        self.store(ref.slot, len(data), ref.transient)
         words = (len(data) + 31) // 32
         if bound is not None and 0 < bound <= 32:
             words = 1
         for index in range(words):
             chunk = data[32 * index : 32 * (index + 1)]
             slot = ref.slot + 1 + index
-            self.store(slot, int.from_bytes(chunk.ljust(32, b"\0"), "big"))
-            if len(chunk) < 32:
+            self.store(slot, int.from_bytes(chunk.ljust(32, b"\0"), "big"), ref.transient)
+            if len(chunk) < 32 and not ref.transient:
                 self.unspecified[slot & WORD_MASK] = (1 << (8 * (32 - len(chunk)))) - 1
 
     def length(self, ref: StorageRef) -> int:
         t = unalias(ref.type)
         if is_dynamic_bytes(t) or isinstance(t, BoundedArrayType):
-            return self.load(ref.slot)
+            return self.load(ref.slot, ref.transient)
         if isinstance(t, ArrayType):
             length = fixed_length(t)
             if length is not None:
@@ -181,7 +183,7 @@ class VyperStorage(Storage):
         if index < 0 or index >= self.length(ref):
             raise Panic(PanicCodes.OUT_OF_BOUNDS)
         base = ref.slot + 1 if isinstance(t, BoundedArrayType) else ref.slot
-        return StorageRef(t.type, base + index * slots_of(t.type), 0)
+        return ref.at(t.type, base + index * slots_of(t.type))
 
     def mapping_entry(self, ref: StorageRef, key: Value) -> StorageRef:
         t = unalias(ref.type)
@@ -191,7 +193,7 @@ class VyperStorage(Storage):
             # A Bytes or String key read from storage
             key = self.to_memory(key)
         data = ref.slot.to_bytes(32, "big") + mapping_key(key, t.type_from)
-        return StorageRef(t.type_to, keccak_int(data), 0)
+        return ref.at(t.type_to, keccak_int(data))
 
     def member(self, ref: StorageRef, name: str) -> StorageRef:
         struct = struct_of(unalias(ref.type))
@@ -200,7 +202,7 @@ class VyperStorage(Storage):
         slot = ref.slot
         for member_name, member_type in struct_members(struct):
             if member_name == name:
-                return StorageRef(member_type, slot, 0)
+                return ref.at(member_type, slot)
             slot += slots_of(member_type)
         raise Unsupported(f"no member {name} in {struct.name}")
 
@@ -211,7 +213,7 @@ class VyperStorage(Storage):
         if not 0 <= new_length <= t.max_length:
             # Appending to a full DynArray reverts
             raise Panic(PanicCodes.OUT_OF_BOUNDS)
-        self.store(ref.slot, new_length)
+        self.store(ref.slot, new_length, ref.transient)
 
     def _assign_array(self, ref: StorageRef, t: ArrayType, value: Value) -> None:
         from slither.slithir.interpreter.values import ArrayValue
@@ -227,7 +229,7 @@ class VyperStorage(Storage):
         """Reset to the zero value: an empty DynArray, Bytes or String only has a zero length."""
         t = unalias(ref.type)
         if is_value_type(t) or is_dynamic_bytes(t) or isinstance(t, BoundedArrayType):
-            self.store(ref.slot, 0)
+            self.store(ref.slot, 0, ref.transient)
         elif isinstance(t, ArrayType):
             for index in range(self.length(ref)):
                 self.clear(self.element(ref, index))

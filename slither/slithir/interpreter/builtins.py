@@ -28,7 +28,7 @@ from slither.slithir.interpreter.errors import (
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.operations import static_type
 from slither.slithir.interpreter.types import type_of
-from slither.slithir.interpreter.values import BytesValue, FunctionValue, Value
+from slither.slithir.interpreter.values import bytes_of, BytesValue, FunctionValue, Value
 from slither.slithir.operations import SolidityCall
 from slither.slithir.variables.tuple import TupleVariable
 
@@ -36,14 +36,6 @@ if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
 
 Builtin = Callable[["Interpreter", Frame, SolidityCall, list[Value]], Value | None]
-
-
-def _bytes(value: Value) -> bytes:
-    if isinstance(value, BytesValue):
-        return bytes(value.data)
-    if isinstance(value, bytes):
-        return value
-    raise Unsupported(f"expected bytes, got {value!r}")
 
 
 def _int(value: Value) -> int:
@@ -61,7 +53,7 @@ def _require(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[V
         return
     if len(args) == 1:
         raise Revert(b"", "require")
-    raise Revert(error_string_data(_bytes(args[1])), "require")
+    raise Revert(error_string_data(bytes_of(args[1])), "require")
 
 
 def _assert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
@@ -72,7 +64,7 @@ def _assert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
 def _revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
     if not args:
         raise Revert(b"", "revert")
-    raise Revert(error_string_data(_bytes(args[0])), "revert")
+    raise Revert(error_string_data(bytes_of(args[0])), "revert")
 
 
 def _custom_error_data(
@@ -95,7 +87,7 @@ def _require_error(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> None:
     if not args[0]:
-        raise Revert(_bytes(args[1]), "require")
+        raise Revert(bytes_of(args[1]), "require")
 
 
 def _hash_input(ir: SolidityCall, args: list[Value]) -> bytes:
@@ -176,7 +168,7 @@ def _abi_encode_with_selector(
 def _abi_encode_with_signature(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> Value:
-    selector = keccak(_bytes(args[0]))[:4]
+    selector = keccak(bytes_of(args[0]))[:4]
     rest = args[1:]
     return BytesValue(selector + abi_encode(rest, _arg_types(ir, args)[1:]))
 
@@ -211,12 +203,12 @@ def _abi_decode(
         return None
     raw = lvalue.type
     types = [t for t in raw if isinstance(t, Type)] if isinstance(raw, list) else [type_of(lvalue)]
-    values = abi_decode(_bytes(args[0]), types, interp.coder_v1(frame.instance.contract))
+    values = abi_decode(bytes_of(args[0]), types, interp.coder_v1(frame.instance.contract))
     return tuple(values) if isinstance(lvalue, TupleVariable) else values[0]
 
 
 def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = b"".join(_bytes(v) for v in args)
+    data = b"".join(bytes_of(v) for v in args)
     return BytesValue(data, ir.function.name.startswith("string"))
 
 

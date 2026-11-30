@@ -20,7 +20,7 @@ contract YulMemberSuffixes {
         function() external fp = this.parts2;
         assembly {
             addr := fp.address
-            sel := fp.selector
+            sel := shl(224, fp.selector)
         }
     }
 

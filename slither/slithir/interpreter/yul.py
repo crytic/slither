@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
+from slither.core.declarations.function import Function
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
@@ -30,8 +31,8 @@ from slither.slithir.interpreter.frame import Frame, ValueLocation
 from slither.slithir.interpreter.memory import (
     WORD_MASK,
     Memory,
+    clean_value_of,
     is_memory_object,
-    value_of,
     word_of,
 )
 from slither.slithir.interpreter.types import is_dynamic_bytes, is_value_type, struct_of, unalias
@@ -72,6 +73,19 @@ WORD = 1 << 256
 
 class GasLeft(int):
     """The word `gas()` gives: the gas left, which the interpreter does not model."""
+
+
+class Address(int):
+    """A word computed from a memory address. Solidity allocations do not move the free memory
+    pointer of the interpreter like they move solc's, so such a word may only stay in assembly
+    (or point to a memory value): a Solidity value or storage word made of it is not modelled."""
+
+
+def derived(word: int, *operands: int) -> int:
+    """`word`, an Address when one of the operands it is computed from is."""
+    if any(isinstance(operand, Address) for operand in operands):
+        return Address(word)
+    return word
 
 
 def is_yul(node: Node) -> bool:
@@ -155,8 +169,8 @@ def read_word(interp: "Interpreter", frame: Frame, var: object) -> int:
         if not isinstance(t, Type):
             raise Unsupported(f"memory value of unknown type in assembly: {var}")
         assert isinstance(value, BytesValue | ArrayValue | StructValue)
-        return memory_of(interp).address_of(value, t)
-    if isinstance(value, GasLeft):
+        return Address(memory_of(interp).address_of(value, t))
+    if isinstance(value, GasLeft | Address):
         return value
     return word_of(value)
 
@@ -192,6 +206,13 @@ def check_number(*words: int) -> None:
         raise Unsupported("gas() used as a number (gas is not modelled)")
 
 
+def check_value(*words: int) -> None:
+    """The words become values outside assembly (Solidity variables, storage, logs)."""
+    check_number(*words)
+    if any(isinstance(word, Address) for word in words):
+        raise Unsupported("a memory address leaves assembly (the free memory pointer differs)")
+
+
 def _write_raw(frame: Frame, var: object, value: Value) -> None:
     if frame.ssa and isinstance(var, LocalIRVariable):
         from slither.slithir.interpreter.ssa import write_raw
@@ -201,23 +222,33 @@ def _write_raw(frame: Frame, var: object, value: Value) -> None:
         frame.variables[var] = value
 
 
-def _is_word_variable(var: object) -> bool:
-    """A temporary, a Yul variable or a uint256 local: assigned words as they are."""
-    if isinstance(var, TemporaryVariable):
-        return True
-    t = getattr(var, "type", None)
-    if not isinstance(var, LocalVariable) or isinstance(var, ReferenceVariable):
-        return False
-    return isinstance(t, ElementaryType) and t.name == "uint256" and not var.is_storage
+_YUL_VARIABLES: dict[Function, set[object]] = {}
+
+
+def _yul_variables(function: Function) -> set[object]:
+    """The variables that Yul code of `function` declares."""
+    variables = _YUL_VARIABLES.get(function)
+    if variables is None:
+        variables: set[object] = {
+            node.variable_declaration
+            for node in function.nodes
+            if node.type is NodeType.VARIABLE and is_yul(node)
+        }
+        _YUL_VARIABLES[function] = variables
+    return variables
 
 
 def write_word(interp: "Interpreter", frame: Frame, var: object, word: int) -> None:
     """`var := word` in assembly."""
-    if _is_word_variable(var):
+    declared = _declared(var)
+    if isinstance(var, TemporaryVariable) or declared in _yul_variables(frame.function):
         _write_raw(frame, var, word)
         return
-    check_number(word)
-    declared = _declared(var)
+    if _is_memory_reference(declared):
+        # A pointer to a memory value: any address, approximate or not
+        interp.write(frame, var, memory_of(interp).object_at(word, _type(var), read=False))
+        return
+    check_value(word)
     if isinstance(declared, StateVariable):
         _store_slot(interp, frame, declared, word)
         return
@@ -228,19 +259,33 @@ def write_word(interp: "Interpreter", frame: Frame, var: object, word: int) -> N
         frame.location(var).store((word & 0xFFFFFFFF).to_bytes(4, "big"))
         return
     if isinstance(var, ReferenceVariable):
-        frame.location(var).store(value_of(word, t))
+        frame.location(var).store(clean_value_of(word, t))
         return
-    interp.write(frame, var, _value_of_word(interp, declared, word, t))
+    interp.write(frame, var, _value_of_word(declared, word, t))
 
 
-def _value_of_word(interp: "Interpreter", declared: object, word: int, t: Type) -> Value:
+def _type(var: object) -> Type:
+    t = getattr(var, "type", None)
+    if not isinstance(t, Type):
+        raise Unsupported(f"assignment in assembly to {var} of unknown type")
+    return t
+
+
+def _is_memory_reference(declared: object) -> bool:
+    return (
+        isinstance(declared, LocalVariable)
+        and _is_reference(declared)
+        and not declared.is_storage
+        and declared.location != "calldata"
+    )
+
+
+def _value_of_word(declared: object, word: int, t: Type) -> Value:
     if is_value_type(t):
-        return value_of(word, t)
+        return clean_value_of(word, t)
     if isinstance(declared, LocalVariable) and declared.is_storage:
         return StorageRef(t, word, 0)
-    if isinstance(declared, LocalVariable) and declared.location == "calldata":
-        raise Unsupported(f"assignment of the calldata variable {declared.name} in assembly")
-    return memory_of(interp).object_at(word, t, read=False)
+    raise Unsupported(f"assignment of the calldata variable {declared} in assembly")
 
 
 def _store_slot(interp: "Interpreter", frame: Frame, declared: StateVariable, word: int) -> None:
@@ -336,7 +381,8 @@ def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     # sdiv, smod, slt, sgt and sar convert their operands to int256 (the shift amount of sar
     # stays unsigned)
     signed = _is_signed(ir.variable_left)
-    write_word(interp, frame, ir.lvalue, binary_word(ir.type.value, a, b, signed))
+    result = derived(binary_word(ir.type.value, a, b, signed), a, b)
+    write_word(interp, frame, ir.lvalue, result)
 
 
 def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -344,7 +390,7 @@ def _unary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     value = read_word(interp, frame, ir.rvalue)
     check_number(value)
     result = int(value == 0) if ir.type is UnaryType.BANG else ~value & WORD_MASK
-    write_word(interp, frame, ir.lvalue, result)
+    write_word(interp, frame, ir.lvalue, derived(result, value))
 
 
 def _type_conversion(interp: "Interpreter", frame: Frame, ir: Operation) -> None:

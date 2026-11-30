@@ -73,6 +73,7 @@ class TxResult:
 @dataclass
 class Snapshot:
     storages: dict[int, dict[int, int]]
+    transient_storages: dict[int, dict[int, int]]
     immutables: dict[int, dict[StateVariable, Value]]
     instances: dict[int, ContractInstance]
     balances: dict[int, int]
@@ -125,6 +126,9 @@ class World:
     def snapshot(self) -> Snapshot:
         return Snapshot(
             storages={a: dict(i.storage.words) for a, i in self.instances.items()},
+            transient_storages={
+                a: dict(i.storage.transient_words) for a, i in self.instances.items()
+            },
             immutables={a: dict(i.immutables) for a, i in self.instances.items()},
             instances=dict(self.instances),
             balances=dict(self.balances),
@@ -143,6 +147,7 @@ class World:
         self.instances = dict(snapshot.instances)
         for address, instance in self.instances.items():
             instance.storage.words = dict(snapshot.storages[address])
+            instance.storage.transient_words = dict(snapshot.transient_storages[address])
             instance.immutables.clear()
             instance.immutables.update(snapshot.immutables[address])
         self.balances = dict(snapshot.balances)
@@ -152,6 +157,9 @@ class World:
         del self.logs[snapshot.log_count :]
 
     def end_transaction(self) -> None:
+        for instance in self.instances.values():
+            # EIP-1153: the transient storage is cleared at the end of the transaction
+            instance.storage.transient_words.clear()
         for address in self.destroyed:
             self.instances.pop(address, None)
             self.balances.pop(address, None)

@@ -23,8 +23,8 @@ TEST_DATA = [
     *sorted(TEST_DATA_DIR.glob("*.vy")),
     TEST_DATA_DIR / "modules" / "main.vy",
 ]
-# The interpreter does not model transient storage
-UNSUPPORTED = {"state": "transient storage variable lock"}
+# Programs with a feature the interpreter does not model: contract -> reason
+UNSUPPORTED: dict[str, str] = {}
 TRANSACTIONS = 80
 
 

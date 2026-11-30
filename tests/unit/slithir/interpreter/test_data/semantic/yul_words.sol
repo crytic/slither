@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Written for Slither in solc's semantic test format: the arithmetic of inline assembly, on
 // unchecked words (division by zero is zero), with the signed operations, and the words of
-// Solidity values (signed integers sign extended, bytesN left aligned, bool 0 or 1)
+// Solidity values (signed integers sign extended, bytesN left aligned, bool 0 or 1); assigning a word
+// with dirty bits to a smaller type is not modelled
 contract C {
     function arithmetic(uint256 a, uint256 b) public pure returns (uint256 q, uint256 r, uint256 e, uint256 s) {
         assembly {
@@ -38,14 +39,6 @@ contract C {
             back := x
         }
     }
-
-    function narrow() public pure returns (uint8 n, bytes1 f, address a) {
-        assembly {
-            n := 0x1234
-            f := 0x1234
-            a := not(0)
-        }
-    }
 }
 // ----
 // arithmetic(uint256,uint256): 7, 0 -> 0, 0, 1, 7
@@ -53,4 +46,3 @@ contract C {
 // signed(int256,int256): -7, 2 -> -3, -1, true, -1
 // bits(uint256): 0x1ff -> 0xff, -1, 0, 0
 // words(int8,bytes2,bool): -1, "ab", true -> -1, 0x6162000000000000000000000000000000000000000000000000000000000000, 1, -1
-// narrow() -> 0x34, 0x00, 0xffffffffffffffffffffffffffffffffffffffff

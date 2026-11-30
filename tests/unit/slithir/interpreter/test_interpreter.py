@@ -584,3 +584,31 @@ def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source)
         log = Deployed(slither, "Tryer").call("emitSigned()").logs[0]
         assert log.topics == (keccak(text="Ev(int256)"),)
         assert log.data == encode(["int256"], [-1])
+
+
+UNMODELLED_ASSEMBLY = """
+contract Asm {
+    function freePointer() external pure returns (uint256 p) {
+        assembly { p := mload(0x40) }
+    }
+    function dirty() external pure returns (uint8 r) {
+        assembly { r := 0x1234 }
+    }
+    function pointerInMemory() external pure returns (uint256) {
+        uint256[] memory a = new uint256[](2);
+        assembly { mstore(add(a, 0x20), 7) }
+        return a[0];
+    }
+}
+"""
+
+
+def test_assembly_reports_what_it_does_not_model(slither_from_solidity_source) -> None:
+    """Solidity allocations do not move the interpreter's free memory pointer like solc's, and
+    solc handles dirty bits depending on their use: neither may leave assembly as a value."""
+    with slither_from_solidity_source(UNMODELLED_ASSEMBLY, "0.8.19") as slither:
+        c = Deployed(slither, "Asm")
+        for signature in ("freePointer()", "dirty()"):
+            with pytest.raises(Unsupported):
+                c.call(signature)
+        assert c.returns("pointerInMemory()", [], [], ["uint256"]) == (7,)
