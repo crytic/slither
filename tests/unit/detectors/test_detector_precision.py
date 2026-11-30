@@ -842,8 +842,9 @@ def test_timestamp_skips_range_checks(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(TIMESTAMP_RANGE_CHECKS, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
     assert [d.split("(")[0] for d in descriptions] == ["C.f"]
+    # One comparison: the node of `t > deadline` (printed as the whole `||` expression)
+    assert descriptions[0].count("\n\t- ") == 1
     assert "t > deadline" in descriptions[0]
-    assert "4294967295" not in descriptions[0] and "2 ** 32" not in descriptions[0]
 
 
 CREATE_WITH_VALUE = """
