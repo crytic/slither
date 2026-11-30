@@ -41,6 +41,7 @@ from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.elementary_type import ElementaryType, ElementaryTypeName
 from slither.core.variables.local_variable import LocalVariable
+from slither.solc_parsing.ast.fields import tuple_type_components
 from slither.utils.expression_effects import (
     is_constant,
     may_revert_or_have_effects,
@@ -437,7 +438,7 @@ class _Lowering:
             return [self._variable("ternary", conditional, _elementary(type_string))]
         return [
             self._variable("ternary", conditional, _elementary(component), component)
-            for component in _tuple_components(type_string)
+            for component in tuple_type_components(type_string)
         ]
 
     def _read(self, variables: list[LocalVariable], model: Expression) -> Expression:
@@ -552,22 +553,6 @@ def _elementary(type_string: str | None) -> ElementaryType | None:
         return None
     name = type_string.removesuffix(" memory").removesuffix(" payable")
     return ElementaryType(name) if name in ElementaryTypeName else None
-
-
-def _tuple_components(type_string: str) -> list[str]:
-    """The component types of `tuple(a,b)`, as solc prints them (none for `tuple()`)."""
-    inner = type_string[len("tuple(") : -1]
-    if not inner:
-        return []
-    components: list[str] = []
-    depth, start = 0, 0
-    for index, char in enumerate(inner):
-        depth += {"(": 1, ")": -1}.get(char, 0)
-        if char == "," and depth == 0:
-            components.append(inner[start:index])
-            start = index + 1
-    components.append(inner[start:])
-    return components
 
 
 def _location(type_string: str | None) -> str:

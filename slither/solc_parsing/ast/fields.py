@@ -143,6 +143,33 @@ def get_documentation(raw: JsonDict) -> str | None:
     return get_str(as_dict(documentation, describe(raw)), "text")
 
 
+def tuple_type_components(type_string: str) -> list[str]:
+    """
+    The component types of solc's "tuple(T1,T2,...)", none for "tuple()". A component can be a
+    tuple itself, empty where a component is omitted ("tuple(,uint256)"), or a string literal type
+    with commas or parentheses, as in 'literal_string "a,(b"'.
+    """
+    inner = type_string.removeprefix("tuple(").removesuffix(")")
+    if not inner:
+        return []
+    components: list[str] = []
+    depth, quoted, start = 0, False, 0
+    for index, char in enumerate(inner):
+        if char == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            components.append(inner[start:index])
+            start = index + 1
+    components.append(inner[start:])
+    return components
+
+
 def get_common_type(raw: JsonDict) -> str | None:
     common_type = opt_dict(raw, "commonType")
     if common_type is None:
