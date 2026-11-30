@@ -62,3 +62,32 @@ contract MemoryCopy {
         //~| depends(contract): n <- save.n
     }
 }
+
+// Destructuring a call's results stores into storage fields and state variables
+contract Destructuring {
+    struct D { uint packed; uint other; }
+    mapping(uint => D) delays;
+    uint latest;
+
+    function update() internal view returns (uint, uint) {
+        return (block.timestamp + 1, 2);
+    }
+
+    function setField(uint id) external {
+        uint second;
+        (delays[id].packed, second) = update();
+    }
+
+    function setState() external {
+        uint second;
+        (latest, second) = update();
+    }
+
+    function readField(uint id) external view returns (uint p) {
+        p = delays[id].packed; //~ depends(contract): p <- block.timestamp
+    }
+
+    function readState() external view returns (uint l) {
+        l = latest; //~ depends(contract): l <- block.timestamp
+    }
+}

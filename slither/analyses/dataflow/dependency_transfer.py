@@ -456,8 +456,8 @@ class FunctionDependency:
         path = AccessPath(LocalRoot(ir.tuple)).extend(Element(Const(ir.index)))
         written = work.paths.get(path)
         deps = self.operand(ir.tuple, work) if written is None else written | {ir.tuple}
-        work.variables[lvalue] = deps
-        self.record(ir, lvalue, work, [ir.tuple])
+        # `(s.f, x) = g()` stores into s.f and `(stateVar, x) = g()` into stateVar
+        self.assign(ir, lvalue, deps, work)
 
     def _return(self, ir: Return, work: Work) -> None:
         if self.replay is None:
