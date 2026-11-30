@@ -53,6 +53,18 @@ def test_bytes_literal_keys_are_covered() -> None:
         assert report.checked > 0
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="slither/analyses/storage_pointer: the storage reference returned by a call in a "
+    "state variable initializer (slitherConstructorVariables) points nowhere",
+)
+def test_initializer_call_results_are_covered(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    path = CORPUS.parent / "storage_pointer_initializer.sol"
+    reports = check_file(path, "0.8.28", seed=5, transactions=5)
+    assert not [v for report in reports for v in report.violations]
+
+
 @pytest.mark.parametrize(
     ("query", "empty"),
     [("points_to_paths", lambda function, variable: frozenset()), ("may_alias", lambda *_: False)],
