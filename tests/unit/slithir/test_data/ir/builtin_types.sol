@@ -23,6 +23,11 @@ contract TypeMembers {
         return type(IAnswer).name;
     }
 
+    // crytic/slither#2129: the length of the code of an address
+    function codeLength() external view returns (uint256) {
+        return msg.sender.code.length;
+    }
+
     // crytic/slither#2645: in parentheses
     function parenthesizedMax() external pure returns (uint8) {
         return (type(uint8)).max;

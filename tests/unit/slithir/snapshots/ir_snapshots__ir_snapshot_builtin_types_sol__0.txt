@@ -61,14 +61,26 @@ slithir.contract @TypeMembers {
     %8 = slithir.assign "IAnswer":string : string
     slithir.return %8
   }
+  slithir.func external @codeLength() -> (uint256) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %9 = slithir.call.builtin "code(address)"(msg.sender) : bytes
+    %ref.3 = slithir.length %9 {points_to = %9} : uint256
+    slithir.return %ref.3
+  ssa:
+    %9 = slithir.call.builtin "code(address)"(msg.sender) : bytes
+    %ref.3 = slithir.length %9 {points_to = %9} : uint256
+    slithir.return %ref.3
+  }
   slithir.func external @parenthesizedMax() -> (uint8) attributes {view, pure} {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %10 = slithir.assign 255:uint8 : uint8
-    slithir.return %10
+    %11 = slithir.assign 255:uint8 : uint8
+    slithir.return %11
   ssa:
-    %10 = slithir.assign 255:uint8 : uint8
-    slithir.return %10
+    %11 = slithir.assign 255:uint8 : uint8
+    slithir.return %11
   }
 }

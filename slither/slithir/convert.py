@@ -2605,6 +2605,10 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
             temporary.set_type(lvalue_type)
         for later in irs[idx:]:
             _replace_in_operation(later, lvalue, temporary)
+            # A reference into the value, as the length of `a.code.length`
+            later_lvalue = later.lvalue if isinstance(later, OperationWithLValue) else None
+            if isinstance(later_lvalue, ReferenceVariable) and later_lvalue.points_to is lvalue:
+                later_lvalue.points_to = temporary
 
 
 def convert_require_errors(irs: list[Operation]) -> list[Operation]:
