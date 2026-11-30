@@ -13,7 +13,7 @@ revert.
 """
 
 from collections.abc import Callable, Hashable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
@@ -208,6 +208,24 @@ class EffectEntry:
         return CallContext(entry=self)
 
 
+@dataclass
+class _CodeFacts:
+    """What the summaries derive from the code alone, whichever variables they assume
+    trusted: the instances deciding trust (see EffectSummaries.is_trusted) share it."""
+
+    relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
+    representatives: dict["SlitherCompilationUnit", dict[Function, Function]] = field(
+        default_factory=dict
+    )
+    components: dict["SlitherCompilationUnit", dict[Function, frozenset[Function]]] = field(
+        default_factory=dict
+    )
+    origins: dict["SlitherCompilationUnit", Origins] = field(default_factory=dict)
+    restored: dict[StateVariable, bool] = field(default_factory=dict)
+    fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
+    applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
+
+
 class EffectSummaries:
     """Effect summaries of functions, computed by the shared interprocedural engine.
 
@@ -227,16 +245,17 @@ class EffectSummaries:
     this analysis has no meaning for: it needs the frame and the entry facts).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, code: "_CodeFacts | None" = None) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
-        self._relative: dict[Node, RelativeUpdates] = {}
-        self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
-        self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
         self._trusted: dict[StateVariable, bool] = {}
-        self._origins: dict[SlitherCompilationUnit, Origins] = {}
-        self._restored: dict[StateVariable, bool] = {}
-        self._fixed: dict[StateVariable, Hashable | None] = {}
-        self._applied: dict[SlitherCompilationUnit, frozenset[str]] = {}
+        self._code = code if code is not None else _CodeFacts()
+        self._relative = self._code.relative
+        self._representatives = self._code.representatives
+        self._components = self._code.components
+        self._origins = self._code.origins
+        self._restored = self._code.restored
+        self._fixed = self._code.fixed
+        self._applied = self._code.applied
 
     # region InterproceduralAnalysis
 
@@ -360,7 +379,7 @@ class EffectSummaries:
             trusted = variable.is_immutable or variable.is_constant
             trusted = trusted or self.is_deployment_fixed(variable)
             if not trusted:
-                assuming = EffectSummaries()
+                assuming = EffectSummaries(self._code)
                 assuming._trusted = {**self._trusted, variable: True}
                 trusted = not assuming._set_by_anyone(variable)
             self._trusted[variable] = trusted
