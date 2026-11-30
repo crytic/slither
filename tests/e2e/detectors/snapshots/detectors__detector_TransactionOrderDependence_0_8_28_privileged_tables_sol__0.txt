@@ -1,0 +1,7 @@
+Transaction order dependence in OpenClub.pay(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/privileged_tables.sol#50-53):
+	Ether transfers:
+	- to.transfer(limit) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/privileged_tables.sol#52)
+	depend on state variables that other users can write first:
+	- limit, written by:
+		- OpenClub.setLimit(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/privileged_tables.sol#45-48)
+

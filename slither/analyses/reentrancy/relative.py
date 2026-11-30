@@ -1,9 +1,12 @@
 """Recognize relative updates of a storage slot inside one node.
 
-x += a, x = x + a and x = x - a read x only to update it. Telling these
-reads and writes apart from plain ones lets the reentrancy analysis see that
-two increments of the same balance commute.
+x += a, x = x + a and x = x - a read x only to update it, and so do x = x.add(a) and
+x = add(x, a) with SafeMath-style helpers (pure functions returning the sum or the
+difference of their two parameters). Telling these reads and writes apart from plain
+ones lets the reentrancy analysis see that two increments of the same balance commute.
 """
+
+from weakref import WeakKeyDictionary
 
 from dataclasses import dataclass, field
 
@@ -11,7 +14,18 @@ from slither.analyses.reentrancy.state import AccessKind
 from slither.core.cfg.node import Node
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import Assignment, Binary, BinaryType, Index, Member, Operation
+from slither.core.declarations.function import Function
+from slither.slithir.operations import (
+    Assignment,
+    Binary,
+    BinaryType,
+    Index,
+    InternalCall,
+    LibraryCall,
+    Member,
+    Operation,
+    Return,
+)
 from slither.slithir.variables.constant import Constant
 
 SyntacticKey = tuple[object, ...]
@@ -73,20 +87,86 @@ def relative_kind(ir: Binary) -> AccessKind | None:
     return AccessKind.WRITE_DECREMENT
 
 
+_helpers: "WeakKeyDictionary[Function, BinaryType | None]" = WeakKeyDictionary()
+
+
+def arithmetic_helper(function: Function) -> BinaryType | None:
+    """ADDITION or SUBTRACTION if function touches no state and returns that operation of
+    its two parameters, in this order (SafeMath's add and sub, which revert on overflow)."""
+    if function not in _helpers:
+        _helpers[function] = _arithmetic_helper(function)
+    return _helpers[function]
+
+
+def _arithmetic_helper(function: Function) -> BinaryType | None:
+    parameters = function.parameters
+    touches_state = (
+        function.state_variables_read
+        or function.state_variables_written
+        or function.high_level_calls
+        or function.low_level_calls
+    )
+    if touches_state or len(parameters) != 2:
+        return None
+    operations: set[BinaryType] = set()
+    binaries = {
+        id(ir.lvalue): ir for node in function.nodes for ir in node.irs if isinstance(ir, Binary)
+    }
+    for node in function.nodes:
+        for ir in node.irs:
+            if isinstance(ir, Assignment) and id(ir.rvalue) in binaries:
+                binaries[id(ir.lvalue)] = binaries[id(ir.rvalue)]
+            if not isinstance(ir, Return):
+                continue
+            if len(ir.values) != 1 or id(ir.values[0]) not in binaries:
+                return None
+            binary = binaries[id(ir.values[0])]
+            if (binary.variable_left, binary.variable_right) != tuple(parameters):
+                return None
+            operations.add(binary.type)
+    if len(operations) != 1:
+        return None
+    operation = operations.pop()
+    return operation if operation in (BinaryType.ADDITION, BinaryType.SUBTRACTION) else None
+
+
+def _helper_update(ir: Operation) -> tuple[object, object, AccessKind] | None:
+    """(x, a, kind) of TMP = add(x, a) or x.add(a)."""
+    if not isinstance(ir, (InternalCall, LibraryCall)) or len(ir.arguments) != 2:
+        return None
+    function = ir.function
+    if not isinstance(function, Function):
+        return None
+    operation = arithmetic_helper(function)
+    if operation is BinaryType.ADDITION:
+        return ir.arguments[0], ir.arguments[1], AccessKind.WRITE_INCREMENT
+    if operation is BinaryType.SUBTRACTION:
+        return ir.arguments[0], ir.arguments[1], AccessKind.WRITE_DECREMENT_CHECKED
+    return None
+
+
 def relative_updates(node: Node) -> RelativeUpdates:
     keys = _reference_keys(node)
     result = RelativeUpdates()
-    candidates: dict[int, tuple[Binary, object, AccessKind]] = {}
+    candidates: dict[int, tuple[Operation, object, AccessKind]] = {}
     for ir in node.irs:
-        if isinstance(ir, Binary) and ir.type in (BinaryType.ADDITION, BinaryType.SUBTRACTION):
+        helper = _helper_update(ir)
+        if helper is not None and isinstance(ir, (InternalCall, LibraryCall)):
+            left, right, kind = helper
+            operand = left if _key(left, keys) is not None else None
+            if kind is AccessKind.WRITE_INCREMENT and operand is None:
+                operand = right if _key(right, keys) is not None else None
+            if operand is not None and _key(ir.lvalue, keys) is None:
+                candidates[id(ir.lvalue)] = (ir, operand, kind)
+        elif isinstance(ir, Binary) and ir.type in (BinaryType.ADDITION, BinaryType.SUBTRACTION):
             operand = _relative_operand(ir, keys)
             kind = relative_kind(ir)
             if operand is not None and kind is not None and _key(ir.lvalue, keys) is None:
                 candidates[id(ir.lvalue)] = (ir, operand, kind)
         elif isinstance(ir, Assignment) and id(ir.rvalue) in candidates:
-            binary, operand, kind = candidates[id(ir.rvalue)]
+            update, operand, kind = candidates[id(ir.rvalue)]
             target = _key(ir.lvalue, keys)
             if target is not None and target == _key(operand, keys):
-                result.update_reads.add((id(binary), id(operand)))
+                result.update_reads.add((id(update), id(operand)))
                 result.writes[ir] = kind
     return result

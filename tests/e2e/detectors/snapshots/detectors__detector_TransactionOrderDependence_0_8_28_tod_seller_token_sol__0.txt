@@ -1,0 +1,7 @@
+Transaction order dependence in Escrow.buy(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_seller_token.sol#22-30):
+	Ether transfers:
+	- seller.transfer(msg.value) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_seller_token.sol#26)
+	depend on state variables that other users can write first:
+	- sales, written by:
+		- Escrow.offer(IToken,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_seller_token.sol#18-20)
+

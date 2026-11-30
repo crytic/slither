@@ -12,7 +12,7 @@ storage facts are pruned, so a function reentered while a lock is held is seen t
 revert.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -33,6 +33,7 @@ from slither.analyses.access_path import (
     StateRoot,
     Step,
     Sym,
+    Top,
     CALLER,
     OTHER_CALLER,
     state_path,
@@ -62,6 +63,7 @@ from slither.analyses.reentrancy.values import (
     PASSED,
     Unchanged,
     constant_value,
+    fixed_address,
     fold_binary,
     inverse_dependencies,
     key_of,
@@ -79,7 +81,10 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function, FunctionLanguage
+from slither.core.declarations.modifier import Modifier
 from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -111,6 +116,7 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -224,6 +230,8 @@ class EffectSummaries:
         self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
         self._trusted: dict[StateVariable, bool] = {}
         self._created: dict[StateVariable, Contract | None] = {}
+        self._restored: dict[StateVariable, bool] = {}
+        self._fixed: dict[StateVariable, Hashable | None] = {}
 
     # region InterproceduralAnalysis
 
@@ -336,13 +344,20 @@ class EffectSummaries:
         return self._relative[node]
 
     def is_trusted(self, variable: StateVariable) -> bool:
-        """An address no attacker can set: immutable, written only by constructors, or by
-        entry points that only a privileged account (msg.sender == owner) completes."""
+        """A variable no attacker can set: immutable, written only by constructors, or by
+        entry points that only a privileged account (msg.sender == owner) completes.
+
+        Deciding it evaluates the writers in a separate instance that assumes the variable
+        trusted while it does (a greatest fixpoint: a table of owners only owners extend),
+        so the summaries of this instance never depend on the assumption."""
         trusted = self._trusted.get(variable)
         if trusted is None:
-            trusted = (
-                variable.is_immutable or variable.is_constant or not self._set_by_anyone(variable)
-            )
+            trusted = variable.is_immutable or variable.is_constant
+            trusted = trusted or self.is_deployment_fixed(variable)
+            if not trusted:
+                assuming = EffectSummaries()
+                assuming._trusted = {**self._trusted, variable: True}
+                trusted = not assuming._set_by_anyone(variable)
             self._trusted[variable] = trusted
         return trusted
 
@@ -363,6 +378,29 @@ class EffectSummaries:
                 ):
                     return True
         return False
+
+    def is_deployment_fixed(self, variable: StateVariable) -> bool:
+        return self.fixed_value(variable) is not None
+
+    def fixed_value(self, variable: StateVariable) -> Hashable | None:
+        """The value every write of the variable stores: the same constant, or what the
+        same argument-free call to such a variable returns (Oraclize's resolver: `OAR =
+        ...(0x1d3B..)`, then `oraclize = OraclizeI(OAR.getAddress())`). Whoever writes it,
+        and in whatever order, it then holds that value.
+
+        That a resolver at a fixed address returns the same address every time is assumed."""
+        if variable not in self._fixed:
+            self._fixed[variable] = None
+            self._fixed[variable] = _deployment_value(variable, self.is_deployment_fixed)
+        return self._fixed[variable]
+
+    def is_restored_lock(self, variable: StateVariable) -> bool:
+        """Only modifiers write the variable, and each restores the value it loaded first
+        (`_locks = bitlocks; ...; _; bitlocks = _locks`): a bitmask lock, released after
+        the body by every function holding it."""
+        if variable not in self._restored:
+            self._restored[variable] = _is_restored_lock(variable)
+        return self._restored[variable]
 
     def created_contract(self, variable: StateVariable) -> Contract | None:
         """The contract every value written to the variable is a new instance of: calls to
@@ -636,8 +674,9 @@ class NodeTransfer:
             if isinstance(ir, Condition):
                 self.state.recheck(loads(self.value(ir.value)))
         if not _guards_revert(self.node):
+            # A slot the transaction wrote since the last call holds what it wrote
             read = self.state.reads.paths_from(self.node, reads_before)
-            self.state.conditions |= frozenset(read)
+            self.state.conditions |= frozenset(read) - self.state.stores.keys()
 
     def _dependencies(self, ir: Operation) -> frozenset[AccessPath]:
         dependencies: frozenset[AccessPath] = frozenset()
@@ -680,6 +719,22 @@ class NodeTransfer:
             return True
         summary = self.summaries.remote_summary(implementation)
         return any(i.flags.callback or i.flags.limited_gas for i in summary.calls.values())
+
+    def _consider(self, value: SymValue, written: frozenset[AccessPath] = frozenset()) -> None:
+        """value decides what the caller receives (see EffectState.consideration)."""
+        dependencies = storage_dependencies(value) - written
+        if dependencies:
+            self.state.consideration |= dependencies
+
+    def _pays_fixed_recipient(self, ir: Operation) -> bool:
+        """The recipient is a parameter or a constant: whoever sends the transaction, the
+        same address is paid."""
+        destination = getattr(ir, "destination", None)
+        value = self.value(destination)
+        if isinstance(value, Const):
+            return True
+        principal = self.frame.principal
+        return isinstance(value, Sym) and value != principal and value not in (CALLER, THIS)
 
     def _delegates_to_this(self, ir: LowLevelCall) -> bool:
         return ir.function_name == "delegatecall" and self.value(ir.destination) == THIS
@@ -724,7 +779,10 @@ class NodeTransfer:
                 return self._load_balance()
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
-            return literal_value(variable) if variable.is_constant else TOP
+            value = literal_value(variable) if variable.is_constant else TOP
+            if isinstance(value, Top) and (variable.is_constant or variable.is_immutable):
+                return fixed_address(variable.canonical_name)
+            return value
         paths = self.paths(variable)
         if paths:
             return self._load(paths)
@@ -743,7 +801,22 @@ class NodeTransfer:
             return self.state.facts[path]
         if path in self.state.stores:
             return self.state.stores[path]
+        if self._is_unprivileged_membership(path):
+            return Const(False)
         return Stored(path, frozenset(self.state.active))
+
+    def _is_unprivileged_membership(self, path: AccessPath) -> bool:
+        """roles[msg.sender] in an attacker's frame, for a table of booleans that only
+        privileged accounts or constructors write: the attacker is in no such table."""
+        frame = self.frame
+        if not frame.is_attacker or frame.principal == THIS or len(path.steps) != 1:
+            return False
+        step, root = path.steps[0], path.root
+        if not isinstance(step, Element) or step.key != frame.principal:
+            return False
+        if not isinstance(root, StateRoot) or not _is_bool_mapping(root.variable):
+            return False
+        return self.summaries.is_trusted(root.variable)
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -778,7 +851,9 @@ class NodeTransfer:
                 continue
             kind = self.read_kind(ir, variable)
             for path in self.paths(variable):
-                accesses.add(Access(path, (self.node,), kind, self.feeds_call))
+                own = kind is AccessKind.READ and path in self.state.own
+                access_kind = AccessKind.READ_OWN if own else kind
+                accesses.add(Access(path, (self.node,), access_kind, self.feeds_call))
         self.state.add_accesses(frozenset(accesses), frozenset())
 
     def write(self, paths: frozenset[AccessPath], value: SymValue, kind: AccessKind) -> None:
@@ -788,6 +863,9 @@ class NodeTransfer:
             self.state.facts = kill_facts(self.state.facts, path)
             self.state.kill_store(path)
             self.written_roots.add(path.root)
+        self.state.kill_own(paths)
+        if len(paths) == 1 and next(iter(paths)).is_precise:
+            self.state.own |= paths
         if len(paths) == 1:
             path = next(iter(paths))
             if path.is_precise and isinstance(value, (Const, Sym)):
@@ -796,6 +874,9 @@ class NodeTransfer:
                 self.state.stores[path] = value
         accesses = frozenset(Access(p, (self.node,), kind, self.feeds_call) for p in paths)
         self.state.add_accesses(accesses, frozenset(), loads(value))
+        if any(_keyed_by(p, self.frame.principal) for p in paths):
+            # x += a reads x only to update it
+            self._consider(value, paths)
 
     def define(self, lvalue: object, value: SymValue, kind: AccessKind = AccessKind.WRITE) -> None:
         """Assign value to lvalue: a storage write, or a local variable update."""
@@ -858,9 +939,14 @@ class NodeTransfer:
         if flags is not None:
             if isinstance(ir, LowLevelCall) and self._delegates_to_this(ir):
                 flags = replace(flags, self_delegate=True)
+            if flags.sends_eth and self._pays_fixed_recipient(ir):
+                flags = replace(flags, fixed_recipient=True)
             self.reads(ir)
             self._feeding_loads(ir)
             inverse = frozenset().union(*(inverse_dependencies(self.value(v)) for v in ir.read))
+            if any(self.value(a) == self.frame.principal for a in getattr(ir, "arguments", [])):
+                for variable in ir.read:
+                    self._consider(self.value(variable))
             self.state.add_call((ir,), flags, self._dependencies(ir), inverse)
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
@@ -1021,6 +1107,75 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
     return failed
 
 
+def _deployment_value(
+    variable: StateVariable, fixed: Callable[[StateVariable], bool]
+) -> Hashable | None:
+    """The value every write stores, if the same constant or the same argument-free call
+    result of a fixed variable."""
+    values: set[Hashable] = set()
+    for contract in variable.contract.compilation_unit.contracts:
+        for function in contract.functions_and_modifiers_declared:
+            if variable not in function.state_variables_written:
+                continue
+            for node in function.nodes:
+                for ir in node.irs:
+                    if isinstance(ir, OperationWithLValue) and ir.lvalue is variable:
+                        values.add(_fixed_value(node, ir, fixed))
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _fixed_value(
+    node: Node, ir: Operation, fixed: Callable[[StateVariable], bool]
+) -> Hashable | None:
+    """The constant ir assigns, or the (destination, function) of the argument-free call
+    to a fixed variable whose result it assigns, possibly converted; None otherwise."""
+    value = ir.rvalue if isinstance(ir, Assignment) else None
+    for _ in range(_MAX_BRANCH_WALK):
+        if isinstance(value, Constant):
+            return ("constant", str(value.value))
+        producer = next(
+            (o for o in node.irs if isinstance(o, OperationWithLValue) and o.lvalue is value),
+            None,
+        )
+        if isinstance(producer, TypeConversion):
+            value = producer.variable
+        elif isinstance(producer, HighLevelCall) and not producer.arguments:
+            destination = _destination_variable(node, producer.destination)
+            if destination is None or not fixed(destination):
+                return None
+            return ("call", destination.canonical_name, str(producer.function_name))
+        else:
+            return None
+    return None
+
+
+def _is_restored_lock(variable: StateVariable) -> bool:
+    writers = [
+        function
+        for contract in variable.contract.compilation_unit.contracts
+        for function in contract.functions_and_modifiers_declared
+        if variable in function.state_variables_written
+    ]
+    return bool(writers) and all(
+        isinstance(w, Modifier) and _restores(w, variable) for w in writers
+    )
+
+
+def _restores(modifier: Modifier, variable: StateVariable) -> bool:
+    """modifier saves variable to a local and writes it back, after its placeholder."""
+    saved: set[int] = set()
+    placeholder = False
+    for node in modifier.nodes:
+        placeholder = placeholder or node.type is NodeType.PLACEHOLDER
+        for ir in node.irs:
+            if isinstance(ir, Assignment) and ir.rvalue is variable:
+                saved.add(id(ir.lvalue))
+            elif isinstance(ir, Assignment) and ir.lvalue is variable:
+                if placeholder and id(ir.rvalue) in saved:
+                    return True
+    return False
+
+
 def _created_contract(variable: StateVariable) -> Contract | None:
     created: set[Contract | None] = set()
     for contract in variable.contract.compilation_unit.contracts:
@@ -1029,10 +1184,23 @@ def _created_contract(variable: StateVariable) -> Contract | None:
                 continue
             for node in function.nodes:
                 for ir in node.irs:
-                    if isinstance(ir, OperationWithLValue) and ir.lvalue is variable:
+                    if isinstance(ir, OperationWithLValue) and _writes_into(ir, variable):
                         value = ir.rvalue if isinstance(ir, Assignment) else None
                         created.add(_instance_of(function, value))
     return _single(created)
+
+
+def _writes_into(ir: OperationWithLValue, variable: StateVariable) -> bool:
+    """ir writes the variable, or an element of it (an array or a mapping of instances),
+    not its length."""
+    lvalue = ir.lvalue
+    if lvalue is variable:
+        return True
+    if isinstance(ir, (Index, Member, Length)):
+        return False
+    if not isinstance(lvalue, ReferenceVariable) or lvalue.points_to_origin is not variable:
+        return False
+    return not any(isinstance(o, Length) and o.lvalue is lvalue for o in ir.node.irs)
 
 
 def _instance_of(function: Function, value: object, depth: int = 0) -> Contract | None:
@@ -1069,15 +1237,49 @@ def _single(created: set[Contract | None]) -> Contract | None:
     return next(iter(created))
 
 
-def _destination_variable(node: Node, destination: object) -> StateVariable | None:
-    """The state variable a call's destination is, or is converted from in the node."""
+def _is_bool_mapping(variable: StateVariable) -> bool:
+    kind = variable.type
+    return (
+        isinstance(kind, MappingType)
+        and isinstance(kind.type_to, ElementaryType)
+        and kind.type_to.name == "bool"
+    )
+
+
+def _keyed_by(path: AccessPath, principal: Sym) -> bool:
+    return any(isinstance(step, Element) and step.key == principal for step in path.steps)
+
+
+def _destination_variable(node: Node, destination: object, depth: int = 0) -> StateVariable | None:
+    """The state variable a call's destination is, an element of, or a conversion of in
+    the node; or, for a local variable, what every assignment of it in the function
+    copies (`SmartPool pool = pools[i]`)."""
     if isinstance(destination, StateVariable):
         return destination
+    if depth > _MAX_BRANCH_WALK:
+        return None
+    if isinstance(destination, ReferenceVariable):
+        origin = destination.points_to_origin
+        return origin if isinstance(origin, StateVariable) else None
     for ir in node.irs:
         if isinstance(ir, TypeConversion) and ir.lvalue is destination:
-            variable = ir.variable
-            return variable if isinstance(variable, StateVariable) else None
+            return _destination_variable(node, ir.variable, depth + 1)
+    if isinstance(destination, LocalVariable) and not destination.is_storage:
+        return _local_origin(node, destination, depth)
     return None
+
+
+def _local_origin(node: Node, local: LocalVariable, depth: int) -> StateVariable | None:
+    function = node.function
+    origins: set[StateVariable | None] = set()
+    for other in function.nodes:
+        for ir in other.irs:
+            if isinstance(ir, OperationWithLValue) and ir.lvalue is local:
+                value = ir.rvalue if isinstance(ir, Assignment) else None
+                origins.add(_destination_variable(other, value, depth + 1))
+    if len(origins) != 1:
+        return None
+    return next(iter(origins))
 
 
 def _compound_kind(ir: Binary) -> AccessKind:
