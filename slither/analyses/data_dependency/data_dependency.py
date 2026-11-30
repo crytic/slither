@@ -412,21 +412,9 @@ def _lazy_non_ssa(
     table: Mapping[SUPPORTED_TYPES, set[SUPPORTED_TYPES]],
 ) -> Mapping[SUPPORTED_TYPES, set[SUPPORTED_TYPES]]:
     """convert_to_non_ssa(table), each entry computed when first read."""
-    from slither.analyses.data_dependency.context_sensitive import LazyTable
+    from slither.analyses.data_dependency.context_sensitive import NonSsaTable
 
-    versions: dict[SUPPORTED_TYPES, list[SUPPORTED_TYPES]] = {}
-
-    def keys() -> Iterable[SUPPORTED_TYPES]:
-        for var in table:
-            versions.setdefault(convert_variable_to_non_ssa(var), []).append(var)
-        return versions.keys()
-
-    def entry(var: SUPPORTED_TYPES) -> set[SUPPORTED_TYPES]:
-        return {
-            convert_variable_to_non_ssa(dep) for version in versions[var] for dep in table[version]
-        }
-
-    return LazyTable(keys, entry)
+    return NonSsaTable(table)
 
 
 def compute_dependency_contract(

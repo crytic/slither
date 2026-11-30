@@ -13,7 +13,8 @@ The results use the same context keys as the context-insensitive analysis, so
   (`StorageRead`) is closed over at the contract level.
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from abc import abstractmethod
+from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeVar
 
@@ -23,6 +24,7 @@ from slither.analyses.dataflow.dependency import Binding, DependencyDriver, subs
 from slither.analyses.dataflow.dependency_transfer import Dep, Replay, Source
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
+from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 
 if TYPE_CHECKING:
@@ -130,77 +132,130 @@ def _function_instances(
 
 K = TypeVar("K")
 V = TypeVar("V")
+# The keys and values of the non-SSA tables (data_dependency.SUPPORTED_TYPES)
+SupportedType = Variable | SolidityVariable
 
 
 class LazyTable(Mapping[K, V]):
     """A read-only dependency table whose values are computed when first read."""
 
-    def __init__(self, keys: Callable[[], Iterable[K]], compute: Callable[[K], V]) -> None:
-        self._keys_of = keys
-        self._keys: dict[K, None] | None = None
-        self._compute = compute
-        self._values: dict[K, V] = {}
+    __slots__ = ("_values",)
 
-    def _key_order(self) -> dict[K, None]:
-        if self._keys is None:
-            keys: dict[K, None] = {}
-            for key in self._keys_of():
-                keys[key] = None
-            self._keys = keys
-            return keys
-        return self._keys
+    def __init__(self) -> None:
+        self._values: dict[K, V] | None = None
 
-    def __getitem__(self, var: K) -> V:
-        value = self._values.get(var)
-        if value is None:
-            if var not in self._key_order():
-                raise KeyError(var)
-            value = self._compute(var)
-            self._values[var] = value
+    @abstractmethod
+    def _keyed(self) -> Mapping[K, object]:
+        """A mapping whose keys are the table's keys, in order."""
+
+    @abstractmethod
+    def _compute(self, key: K) -> V:
+        """The value of key, a key of the table."""
+
+    def __getitem__(self, key: K) -> V:
+        values = self._values
+        if values is not None and key in values:
+            return values[key]
+        if key not in self._keyed():
+            raise KeyError(key)
+        value = self._compute(key)
+        if values is None:
+            values = dict[K, V]()
+            self._values = values
+        values[key] = value
         return value
 
-    def __contains__(self, var: object) -> bool:
-        return var in self._key_order()
+    def __contains__(self, key: object) -> bool:
+        return key in self._keyed()
 
     def __iter__(self) -> Iterator[K]:
-        return iter(self._key_order())
+        return iter(self._keyed())
 
     def __len__(self) -> int:
-        return len(self._key_order())
+        return len(self._keyed())
 
 
 EMPTY_TABLE: Mapping[Variable, set[Source]] = MappingProxyType({})
 
 
 def _function_table(instance: _Instance | None) -> Mapping[Variable, set[Source]]:
-    if instance is None:
-        return EMPTY_TABLE
-    return LazyTable(
-        lambda: instance.table.keys(), lambda var: _finish(var, instance.deps(var), None)
-    )
+    return EMPTY_TABLE if instance is None else FunctionTable(instance)
+
+
+class FunctionTable(LazyTable[Variable, set[Source]]):
+    """A function's table: its variables' sources in all its contexts."""
+
+    __slots__ = ("_instance",)
+
+    def __init__(self, instance: _Instance) -> None:
+        super().__init__()
+        self._instance = instance
+
+    def _keyed(self) -> Mapping[Variable, object]:
+        return self._instance.table
+
+    def _compute(self, key: Variable) -> set[Source]:
+        return _finish(key, self._instance.deps(key), None)
 
 
 class ContractTable(LazyTable[Variable, set[Source]]):
     """The union of the tables of a contract's functions, with storage read at transaction
     start resolved through what any of the functions writes there."""
 
+    __slots__ = ("_holders", "_members", "_storage")
+
     def __init__(self, members: list[_Instance | None], formals: "_Formals") -> None:
+        super().__init__()
         self._members = [instance for instance in members if instance is not None]
-        self._holders: dict[Variable, list[_Instance]] = {}
+        self._holders: dict[Variable, list[_Instance]] | None = None
         self._storage = _StorageResolver(self._members, formals)
-        super().__init__(self._merged_keys, self._entry)
 
-    def _merged_keys(self) -> Iterable[Variable]:
-        for instance in self._members:
-            for var in instance.table:
-                self._holders.setdefault(var, []).append(instance)
-        return self._holders.keys()
+    def _keyed(self) -> Mapping[Variable, list[_Instance]]:
+        holders = self._holders
+        if holders is None:
+            holders = dict[Variable, list[_Instance]]()
+            for instance in self._members:
+                for var in instance.table:
+                    holders.setdefault(var, []).append(instance)
+            self._holders = holders
+        return holders
 
-    def _entry(self, var: Variable) -> set[Source]:
+    def _compute(self, key: Variable) -> set[Source]:
         merged: set[Dep] = set()
-        for instance in self._holders[var]:
-            merged |= instance.deps(var)
-        return _finish(var, merged, self._storage)
+        for instance in self._keyed()[key]:
+            merged |= instance.deps(key)
+        return _finish(key, merged, self._storage)
+
+
+class NonSsaTable(LazyTable[SupportedType, set[SupportedType]]):
+    """convert_to_non_ssa(table): each non-SSA variable's sources, over all its versions."""
+
+    __slots__ = ("_table", "_versions")
+
+    def __init__(self, table: Mapping[SupportedType, set[SupportedType]]) -> None:
+        super().__init__()
+        self._table = table
+        self._versions: dict[SupportedType, list[SupportedType]] | None = None
+
+    def _keyed(self) -> Mapping[SupportedType, list[SupportedType]]:
+        from slither.analyses.data_dependency.data_dependency import convert_variable_to_non_ssa
+
+        versions = self._versions
+        if versions is None:
+            versions = dict[SupportedType, list[SupportedType]]()
+            for var in self._table:
+                versions.setdefault(convert_variable_to_non_ssa(var), []).append(var)
+            self._versions = versions
+        return versions
+
+    def _compute(self, key: SupportedType) -> set[SupportedType]:
+        from slither.analyses.data_dependency.data_dependency import convert_variable_to_non_ssa
+
+        return {
+            convert_variable_to_non_ssa(dep)
+            for version in self._keyed()[key]
+            for dep in self._table[version]
+        }
 
 
 class _StorageResolver:
