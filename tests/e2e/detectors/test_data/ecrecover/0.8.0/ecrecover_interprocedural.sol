@@ -174,3 +174,64 @@ contract DelegationToken is Delegation {
         return nonces[user]++;
     }
 }
+
+// keyed nonces: the signed nonce must equal a per-key counter, which is incremented
+contract KeyedNonces {
+    mapping(address => mapping(uint192 => uint64)) nonces;
+    mapping(address => uint256) balances;
+    mapping(address => uint256) counters;
+
+    function _useCheckedNonce(address owner, uint256 keyNonce) internal {
+        uint192 key = uint192(keyNonce >> 64);
+        uint64 current = nonces[owner][key]++;
+        if (uint64(keyNonce) != current) revert();
+    }
+
+    function good_keyedNonce(address from, uint256 x, uint256 keyNonce, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 hash = keccak256(abi.encode(from, x, keyNonce));
+        address rec = ecrecover(hash, v, r, s);
+        require(rec != address(0) && rec == from);
+        _useCheckedNonce(from, keyNonce);
+        balances[from] -= x;
+    }
+
+    // a counter is bumped but the signature does not commit to it
+    function bad_counterNotSigned(address from, uint256 x, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 hash = keccak256(abi.encode(from, x));
+        address rec = ecrecover(hash, v, r, s);
+        require(rec != address(0) && rec == from);
+        counters[from]++;
+        balances[from] -= x;
+    }
+}
+
+// ERC-4337: only the entry point calls, and it checks the nonce in the hash it passes
+contract Account {
+    address immutable entryPoint;
+    address owner;
+    uint256 paid;
+
+    constructor(address ep) {
+        entryPoint = ep;
+        owner = msg.sender;
+    }
+
+    modifier onlyEntryPoint() {
+        _checkEntryPoint();
+        _;
+    }
+
+    function _checkEntryPoint() internal view {
+        if (msg.sender != entryPoint) revert();
+    }
+
+    function good_validateUserOp(bytes32 userOpHash, uint8 v, bytes32 r, bytes32 s, uint256 missing)
+        external
+        onlyEntryPoint
+        returns (uint256)
+    {
+        address rec = ecrecover(userOpHash, v, r, s);
+        paid += missing;
+        return rec != address(0) && rec == owner ? 0 : 1;
+    }
+}

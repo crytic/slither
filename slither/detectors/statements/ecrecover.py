@@ -18,7 +18,13 @@ from slither.analyses.dataflow.storage_values import value_with_storage
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import Nullness
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import Contract, Function, FunctionContract, SolidityFunction
+from slither.core.declarations import (
+    Contract,
+    Function,
+    FunctionContract,
+    SolidityFunction,
+    SolidityVariableComposed,
+)
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
@@ -202,11 +208,14 @@ def _records_signature(function: Function, contract: Contract, signature: list[o
 
 
 def _marks_used(function: Function, contract: Contract, digests: list[object]) -> bool:
-    """True if the function checks and sets a used flag whose keys the digest is all computed
-    from: `require(!used[from][nonce]); used[from][nonce] = true;` with from and nonce signed.
+    """True if the function consumes an entry keyed only by signed values: it sets a used
+    flag (`require(!used[from][nonce]); used[from][nonce] = true;`), or it increments a
+    counter whose value it compares with a signed value (OpenZeppelin's keyed nonces:
+    `if (nonce != _nonces[owner][key]++) revert`).
 
-    The entry must be set to a constant and its mapping read, so that storing a signed amount
-    under the signer (`allowance[owner][spender] = value`) is not taken for replay protection.
+    Storing a signed amount under the signer (`allowance[owner][spender] = value`) or
+    debiting a balance consumes nothing, and neither does a counter no signed value is
+    compared with.
     """
     sources: set[object] = set()
     for digest in digests:
@@ -214,13 +223,53 @@ def _marks_used(function: Function, contract: Contract, digests: list[object]) -
     read = set(function.all_state_variables_read())
     for node in function.all_nodes():
         for ir, base, keys in _state_writes(node):
-            if not isinstance(ir, Assignment) or not isinstance(ir.rvalue, Constant):
+            state = base.non_ssa_version
+            if state not in read or not keys:
                 continue
-            if base.non_ssa_version not in read:
+            if not all(_sources(key, contract) & sources for key in keys):
                 continue
-            if keys and all(_sources(key, contract) & sources for key in keys):
+            if _sets_flag(ir):
+                return True
+            if _increments(ir) and _compared_with_signed(function, contract, state, sources):
                 return True
     return False
+
+
+def _sets_flag(ir: Operation) -> bool:
+    return isinstance(ir, Assignment) and isinstance(ir.rvalue, Constant)
+
+
+def _increments(ir: Operation) -> bool:
+    """`x = x + c` or `x = x - c` for a constant c (what `x++` becomes)."""
+    if not isinstance(ir, Binary) or ir.type not in (BinaryType.ADDITION, BinaryType.SUBTRACTION):
+        return False
+    operands = (ir.variable_left, ir.variable_right)
+    return ir.lvalue in operands and any(isinstance(v, Constant) for v in operands)
+
+
+def _compared_with_signed(
+    function: Function, contract: Contract, state: object, sources: set[object]
+) -> bool:
+    """True if the function compares a value read from `state` with a signed value."""
+    for node in function.all_nodes():
+        for ir in node.irs_ssa:
+            if not isinstance(ir, Binary) or ir.type not in (
+                BinaryType.EQUAL,
+                BinaryType.NOT_EQUAL,
+            ):
+                continue
+            sides = [_sources(ir.variable_left, contract), _sources(ir.variable_right, contract)]
+            stored = [any(_is_version_of(v, state) for v in side) for side in sides]
+            signed = [bool(side & sources) for side in sides]
+            if (stored[0] and signed[1] and not stored[1]) or (
+                stored[1] and signed[0] and not stored[0]
+            ):
+                return True
+    return False
+
+
+def _is_version_of(value: object, state: object) -> bool:
+    return getattr(value, "non_ssa_version", None) is state
 
 
 def _sources(value: object, contract: Contract) -> set[object]:
@@ -283,10 +332,12 @@ class _Replay:
             return []
         if function.view or function.pure or not _changes_state(function):
             return []
+        trusted_caller = _restricts_caller(function)
         return [
             node
             for node, digests, signature in self._checks(function)
             if not _protected(function, contract, digests, signature)
+            and not (trusted_caller and _parameter_indices(function, digests))
         ]
 
     def _checks(self, function: Function) -> list[tuple[Node, list[object], list[object]]]:
@@ -334,6 +385,23 @@ class _Replay:
         return result
 
 
+def _restricts_caller(function: Function) -> bool:
+    """True if the function, its modifiers or its callees compare msg.sender: a digest it
+    receives from such a caller (an ERC-4337 EntryPoint, which checks the nonce in the
+    user operation hash) is that caller's to protect from replay."""
+    sender = SolidityVariableComposed("msg.sender")
+    nodes = list(function.all_nodes())
+    for modifier in function.modifiers:
+        nodes += modifier.all_nodes()
+    return any(
+        isinstance(ir, Binary)
+        and ir.type in (BinaryType.EQUAL, BinaryType.NOT_EQUAL)
+        and sender in ir.read
+        for node in nodes
+        for ir in node.irs
+    )
+
+
 def _passes_digest_on(function: Function) -> bool:
     if isinstance(function, FunctionContract) and function.contract_declarer.is_library:
         return True
@@ -375,10 +443,17 @@ class Ecrecover(AbstractDetector):
     WIKI_TITLE = "Improper use of ecrecover"
     WIKI_DESCRIPTION = (
         "`ecrecover` returns `address(0)` for an invalid signature. The detector reports "
-        "uses of the recovered address (comparisons with an address that may be zero, "
-        "storage writes, call arguments) where the analysis cannot prove it non-zero, and "
-        "state-changing functions whose signed digest neither includes state the function "
-        "updates (a nonce) nor is recorded as used."
+        "uses of the recovered address (a comparison, a storage write, a call argument) "
+        "where the value-set analysis cannot prove it non-zero. Comparing it with a state "
+        "variable that every write and the constructor keep non-zero (an owner set from "
+        "`msg.sender`) is safe; comparing it with one that may be unset is not.\n\n"
+        "It also reports state-changing functions that verify a signature, directly or "
+        "through internal and library verifiers (decided at each call site), without replay "
+        "protection: the signed digest must depend on state the function updates (a nonce), "
+        "or the function must consume an entry keyed by signed values (a used flag set to a "
+        "constant, or a counter it increments and compares with a signed nonce), or record "
+        "the digest or the signature. A digest received by a function restricted to one "
+        "caller (an ERC-4337 entry point) is left to that caller."
     )
 
     # region wiki_exploit_scenario

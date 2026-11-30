@@ -165,8 +165,8 @@ class MissingZeroAddressValidation(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#missing-zero-address-validation"
     WIKI_TITLE = "Missing zero address validation"
     WIKI_DESCRIPTION = (
-        "Detect an address parameter of a public or external function (or an address "
-        "computed from one) that is stored in an address or contract state variable, "
+        "Detect an address parameter of a public or external function or of a constructor "
+        "(base constructors included), or an address computed from one, that is stored in an address or contract state variable, "
         "receives ether, or is the target of a low-level call, directly or through an "
         "internal function, without being proven non-zero on every path. A check counts if "
         "it is a `require`/`assert`, an `if` that reverts or returns, a modifier, or a "
