@@ -71,12 +71,6 @@ def test_void_ternary_is_well_formed(slither_from_solidity_source) -> None:
         assert check_slither(slither, ("ssa",)).problems == {}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="slither/slithir/text: a Yul function is rebuilt without its parameters "
-    "(solady JSONParserLib.decodeString)",
-)
 def test_yul_function_round_trips(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(YUL_FUNCTION, "0.8.28") as slither:
         assert check_slither(slither, ("round-trip",)).problems == {}

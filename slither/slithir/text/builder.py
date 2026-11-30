@@ -393,6 +393,9 @@ class CompilationUnitBuilder:
                 if function.function_language is FunctionLanguage.Vyper:
                     # The Vyper frontend does not list return values (they have no name)
                     continue
+            if function.function_language is FunctionLanguage.Yul and role != "local":
+                # The Yul frontend lists no variable of a Yul function
+                continue
             # Like the solc frontend, unnamed variables share the "" key
             function.variables_as_dict[variable.name or ""] = variable
 
@@ -447,6 +450,10 @@ class CompilationUnitBuilder:
         """Declare the locals of a function and create its nodes and modifier calls."""
         for name, variable in builder.function.variables_as_dict.items():
             builder.locals[name] = variable
+        # Yul functions do not list their parameters and return variables
+        for variable in [*builder.function.parameters, *builder.function.returns]:
+            if variable.name is not None:
+                builder.locals.setdefault(variable.name, variable)
         for declaration in builder.syntax.unlisted_variables:
             variable = self._local_variable(declaration, "local", self._language(builder.syntax))
             variable.set_function(builder.function)
