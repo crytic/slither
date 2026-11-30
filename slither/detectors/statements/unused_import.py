@@ -1,3 +1,4 @@
+import re
 from itertools import chain
 
 from crytic_compile.utils.naming import Filename
@@ -9,6 +10,9 @@ from slither.core.declarations.import_directive import Import
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.variables.top_level_variable import TopLevelVariable
+
+
+_INHERITDOC = re.compile(r"@inheritdoc\s+([A-Za-z_$][A-Za-z0-9_$]*)")
 
 
 class UnusedImport(AbstractDetector):
@@ -27,7 +31,8 @@ class UnusedImport(AbstractDetector):
     WIKI_DESCRIPTION = (
         "Importing a file that is not used in the contract likely indicates a mistake. The "
         "import should be removed until it is needed. An import is used when the file "
-        "references a declaration it brings into scope, or when a file importing this one "
+        "references a declaration it brings into scope (`@inheritdoc` tags included), or "
+        "when a file importing this one "
         "uses such a declaration only through it. A file that uses none of its imports "
         "gathers them for its importers and is not reported."
     )
@@ -81,6 +86,17 @@ class UnusedImport(AbstractDetector):
             for definitions in self.slither._offset_to_definitions[filename].values()
             for definition in definitions
         }
+
+    def _documented_files(self, filename: Filename, scope: FileScope) -> set[Filename]:
+        """Files declaring the contracts that `@inheritdoc` tags of filename name: solc
+        resolves the tag in the file's scope, so the import bringing it in is needed."""
+        source = self.slither.source_code.get(filename.absolute, "")
+        files: set[Filename] = set()
+        for name in _INHERITDOC.findall(source):
+            contract = scope.contracts.get(name)
+            if contract is not None and contract.source_mapping is not None:
+                files.add(contract.source_mapping.filename)
+        return files
 
     @staticmethod
     def _visible_files(unit: SlitherCompilationUnit, imported: Filename) -> set[Filename]:
@@ -159,6 +175,8 @@ class UnusedImport(AbstractDetector):
         scope, or re-exports one to a file that imports the importing file."""
         provided = self._provided_files(unit, directive)
         if self._referenced_files(filename) & provided:
+            return True
+        if self._documented_files(filename, directive.scope) & provided:
             return True
         return self._is_reexported(unit, filename, provided)
 
