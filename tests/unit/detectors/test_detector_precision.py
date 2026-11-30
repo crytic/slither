@@ -165,11 +165,10 @@ def test_ecrecover_library_wrapper(slither_from_solidity_source) -> None:
     assert reported == ["L.viaLibrary", "L.viaUsingFor"]
 
 
-UNINITIALIZED_FIELDS = """
+UNINITIALIZED_ZEROED = """
 pragma solidity 0.8.30;
 contract U {
     struct S { uint x; uint y; }
-    function writeOnly() external pure returns (uint) { S memory s; s.x = 1; return s.x; }
     function readOther() external pure returns (uint) { S memory s; s.x = s.y + 1; return s.x; }
     function compound() external pure returns (uint) { S memory s; s.x += 1; return s.x; }
     function element() external pure returns (uint) {
@@ -177,17 +176,26 @@ contract U {
         a[0] = a[1] + 1;
         return a[0];
     }
+    function filledInLoop() external pure returns (address[8] memory foo) {
+        address[8] memory bar;
+        for (uint i = 0; i < 8; i++) { bar[i] = address(1); }
+        return bar;
+    }
+    function scalar() external pure returns (uint) {
+        uint z;
+        return z;
+    }
 }
 """
 
 
-def test_uninitialized_local_field_write_reading_the_struct(slither_from_solidity_source) -> None:
-    """Writing a field does not use the struct, but reading another field (or the same one,
-    in a compound assignment) in the same statement does."""
-    with slither_from_solidity_source(UNINITIALIZED_FIELDS, "0.8.30") as slither:
+def test_uninitialized_local_zero_allocated(slither_from_solidity_source) -> None:
+    """crytic/slither#884: memory structs and fixed-size memory arrays are allocated and zeroed
+    at their declaration, whatever path reaches their reads."""
+    with slither_from_solidity_source(UNINITIALIZED_ZEROED, "0.8.30") as slither:
         descriptions = _descriptions(slither, UninitializedLocalVars)
     reported = sorted(d.split(" ")[0] for d in descriptions)
-    assert reported == ["U.compound().s", "U.element().a", "U.readOther().s"]
+    assert reported == ["U.scalar().z"]
 
 
 REQUIRE_CUSTOM_ERROR = """
