@@ -230,6 +230,12 @@ def _solc_ssa_link(parser: "SlitherCompilationUnitSolc") -> None:
     link_ssa(parser.compilation_unit)
 
 
+def _frontend_dispatch(frontend: Any) -> list[str]:
+    from slither.slithir.utils.dispatch_check import check_dispatch
+
+    return check_dispatch(frontend.compilation_unit)
+
+
 def _frontend_dominators(frontend: Any) -> list[str]:
     return verify_dominators(frontend.compilation_unit)
 
@@ -244,7 +250,7 @@ SOLIDITY_PIPELINE: tuple[Pass["SlitherCompilationUnitSolc"], ...] = (
     Pass("resolution", "typed AST, declarations", "name bindings", _solc_resolution),
     Pass("bodies", "declarations, bindings", "members, expression CFGs", _solc_bodies),
     Pass("cfg", "expression CFGs", "CFGs without expression control flow", _solc_cfg),
-    Pass("ir", "CFGs", "SlithIR, read/write and call sets", _solc_ir),
+    Pass("ir", "CFGs", "SlithIR, read/write and call sets", _solc_ir, _frontend_dispatch),
     Pass("ssa", "SlithIR", "SSA per function", _solc_ssa, _frontend_dominators),
     Pass("ssa-link", "SSA", "linked SSA, SSA read/write sets", _solc_ssa_link, _frontend_ssa),
 )

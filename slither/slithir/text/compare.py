@@ -44,7 +44,17 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
-_SKIPPED_ATTRIBUTES = {"_node", "_expression", "_context", "_type_call", "_ssa_results"}
+# dispatch is how the solc frontend bound the call target in an inherited body
+# (slither.core.declarations.dispatch); the text format keeps the target only
+_SKIPPED_ATTRIBUTES = {
+    "_node",
+    "_expression",
+    "_context",
+    "_type_call",
+    "_ssa_results",
+    "_dispatch",
+    "dispatch",
+}
 
 
 def _type_key(t: object) -> str:

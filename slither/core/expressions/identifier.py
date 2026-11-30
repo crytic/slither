@@ -7,6 +7,7 @@ from slither.core.variables.variable import Variable
 
 
 if TYPE_CHECKING:
+    from slither.core.declarations.dispatch import DispatchSite
     from slither.core.solidity_types.type import Type
     from slither.core.declarations import (
         Contract,
@@ -66,6 +67,8 @@ class Identifier(Expression):
 
         self._value: IdentifierValue = value
         self._type: Type | None = None
+        # The binding-invariant form of value when it is a contract's function or modifier
+        self.dispatch: DispatchSite | None = None
 
     @property
     def type(self) -> Optional["Type"]:
