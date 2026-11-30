@@ -1,0 +1,89 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.library @A {
+  slithir.alias @Amount = uint256
+  slithir.struct @S(%x: int256)
+  slithir.enum @E(Zero, One)
+  slithir.error @Err(%code: uint256)
+}
+
+slithir.contract @ContractTypeMembers {
+  slithir.struct @T(%payload: bytes)
+  slithir.func external @decodeStruct(%t: ContractTypeMembers.T calldata) -> (int256) attributes {view, pure} {
+    slithir.ssa_signature(%t#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %ref.1 = slithir.member %t, "payload":string {points_to = %t} : bytes
+    %0 = slithir.call.builtin "abi.decode()"(%ref.1, struct @A.S) : A.S
+    %ref.2 = slithir.member %0, "x":string {points_to = %0} : int256
+    %1 = slithir.add %ref.2, 3:int256 : int256
+    slithir.return %1
+  ssa:
+    %ref.1 = slithir.member %t#0, "payload":string {points_to = %t#0} : bytes
+    %0 = slithir.call.builtin "abi.decode()"(%ref.1, struct @A.S) : A.S
+    %ref.2 = slithir.member %0, "x":string {points_to = %0} : int256
+    %1 = slithir.add %ref.2, 3:int256 : int256
+    slithir.return %1
+  }
+  slithir.func external @construct(%v: int256) -> (int256) attributes {view, pure} {
+    slithir.var %s: A.S memory
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    %2 = slithir.new_struct @A.S(%v) : A.S
+    %s = slithir.assign %2
+  ssa:
+    %2 = slithir.new_struct @A.S(%v#0) : A.S
+    %s#1 = slithir.assign %2
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.3 = slithir.member %s, "x":string {points_to = %s} : int256
+    slithir.return %ref.3
+  ssa:
+    %ref.3 = slithir.member %s#1, "x":string {points_to = %s#1} : int256
+    slithir.return %ref.3
+  }
+  slithir.func external @enumMember() -> (A.E) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %ref.4 = slithir.member enum @A.E, "One":string {points_to = enum @A.E} : A.E
+    slithir.return %ref.4
+  ssa:
+    %ref.4 = slithir.member enum @A.E, "One":string {points_to = enum @A.E} : A.E
+    slithir.return %ref.4
+  }
+  slithir.func external @wrap(%v: uint256) -> (A.Amount) attributes {view, pure} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %3 = slithir.convert %v to A.Amount : A.Amount
+    slithir.return %3
+  ssa:
+    %3 = slithir.convert %v#0 to A.Amount : A.Amount
+    slithir.return %3
+  }
+  slithir.func external @errorSelector() -> (bytes4) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.assign "0x39eabce6":bytes4 : bytes4
+    slithir.return %4
+  ssa:
+    %4 = slithir.assign "0x39eabce6":bytes4 : bytes4
+    slithir.return %4
+  }
+  slithir.func external @revertWith(%code: uint256) attributes {view, pure} {
+    slithir.ssa_signature(%code#0) -> ()
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %5 = slithir.revert_error @A.Err(uint256)(%code) : none
+  ssa:
+    %5 = slithir.revert_error @A.Err(uint256)(%code#0) : none
+    slithir.exit
+  }
+}

@@ -13,6 +13,7 @@ from slither.core.declarations import (
     Event,
     Structure,
 )
+from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions import (
     AssignmentOperation,
@@ -328,6 +329,9 @@ def may_change_state(expression: Expression | None) -> bool:
         return any(may_change_state(argument) for argument in expression.arguments)
     return any(may_change_state(child) for child in _children(expression))
 
+
+# The declarations of a contract that a member access `C.X` denotes, as types or errors
+_TYPE_MEMBERS = (Structure, Enum, TypeAlias, CustomError)
 
 # Builtins that may write state (directly, or through the code they call or create)
 _WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_", "call(")
@@ -1141,22 +1145,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, expr)
             return
 
+        if isinstance(expr, Contract) and isinstance(expression.declaration, _TYPE_MEMBERS):
+            # A type or an error declared in a contract, as in `abi.decode(d, (L.S))`, `C.E.A`
+            # or `C.Err.selector`: the declaration itself
+            set_val(expression, expression.declaration)
+            return
         if isinstance(expr, Contract):
-            # Early lookup to detect user defined types from other contracts definitions
-            # contract A { type MyInt is int}
-            # contract B { function f() public{ A.MyInt test = A.MyInt.wrap(1);}}
-            # The logic is handled by _post_call_expression
-            if expression.member_name in expr.type_aliases_as_dict:
-                set_val(expression, expr.type_aliases_as_dict[expression.member_name])
-                return
-            # Lookup errors referred to as member of contract e.g. Test.myError.selector
-            if expression.member_name in expr.custom_errors_as_dict:
-                set_val(expression, expr.custom_errors_as_dict[expression.member_name])
-                return
-            # Lookup enums when in a different contract e.g. C.E
-            if str(expression) in expr.enums_as_dict:
-                set_val(expression, expr.enums_as_dict[str(expression)])
-                return
             # C.x, with x a state variable of the contract or of a base: the variable itself
             variable = self._own_state_variable(expr, expression.member_name)
             if variable is not None:

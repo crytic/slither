@@ -712,6 +712,9 @@ def _parse_member_access(
         member_expression,
     )
     member_access.set_offset(expression.src, caller_context.compilation_unit)
+    member_access.declaration = caller_context.slither_parser.declarations.get(
+        expression.referenced_declaration
+    )
     # Only convert to SolidityVariableComposed if the base expression is NOT
     # a user-defined variable. This prevents a mistake like a parameter struct
     # named "self" in a function with a balance field being treated as Vyper's self.balance.
