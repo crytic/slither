@@ -4,9 +4,8 @@ slithir.contract @Test {
   slithir.state @variable : uint256 {visibility = internal}
   slithir.func internal @read() {
     slithir.local %read_value_read_asm_0: uint256 memory
-  ^bb0 entry_point:
+  ^bb0(@Test.variable#1: uint256) entry_point {entry_args = [[@Test.variable#0, @Test.variable#2]]}:
   ssa:
-    @Test.variable#1 = slithir.phi(@Test.variable#0, @Test.variable#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -14,10 +13,10 @@ slithir.contract @Test {
     slithir.br ^bb3
   ^bb3 expression {unchecked, yul}:
     %0 = slithir.call.builtin "sload(uint256)"(@Test.variable) : uint256
-    %read_value_read_asm_0 = slithir.assign %0 {rtype = "uint256"}
+    %read_value_read_asm_0 = slithir.assign %0
   ssa:
     %0 = slithir.call.builtin "sload(uint256)"(@Test.variable#1) : uint256
-    %read_value_read_asm_0#1 = slithir.assign %0 {rtype = "uint256"}
+    %read_value_read_asm_0#1 = slithir.assign %0
     slithir.br ^bb4
   ^bb4 end_assembly:
     slithir.exit
@@ -25,7 +24,8 @@ slithir.contract @Test {
   slithir.func internal @read_parameter(%slot: uint256) {
     slithir.local %read_value_read_parameter_asm_0: uint256 memory
     slithir.ssa_signature(%slot#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%slot#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -33,10 +33,10 @@ slithir.contract @Test {
     slithir.br ^bb3
   ^bb3 expression {unchecked, yul}:
     %1 = slithir.call.builtin "sload(uint256)"(%slot) : uint256
-    %read_value_read_parameter_asm_0 = slithir.assign %1 {rtype = "uint256"}
+    %read_value_read_parameter_asm_0 = slithir.assign %1
   ssa:
     %1 = slithir.call.builtin "sload(uint256)"(%slot#0) : uint256
-    %read_value_read_parameter_asm_0#1 = slithir.assign %1 {rtype = "uint256"}
+    %read_value_read_parameter_asm_0#1 = slithir.assign %1
     slithir.br ^bb4
   ^bb4 end_assembly:
     slithir.exit
@@ -56,7 +56,8 @@ slithir.contract @Test {
   }
   slithir.func internal @write_parameter(%slot: uint256) {
     slithir.ssa_signature(%slot#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%slot#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2

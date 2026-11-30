@@ -153,6 +153,21 @@ def dispatch(declaration: object, caller_context: CallerContextExpression) -> Bo
     return override if isinstance(override, FunctionContract) else declaration
 
 
+def bind_static(reference: int | None, caller_context: CallerContextExpression) -> Bound | None:
+    """
+    The function or modifier a qualified path such as `A.m` names, in the analyzed contract:
+    the declaration itself, with no virtual dispatch. None if reference is not a function.
+    """
+    declaration = caller_context.slither_parser.declarations.get(reference)
+    if not isinstance(declaration, FunctionContract):
+        return None
+    contract = analyzed_contract(caller_context)
+    if contract is None:
+        return declaration
+    copies = contract.modifiers if isinstance(declaration, Modifier) else contract.functions
+    return next((f for f in copies if f.id == declaration.id), declaration)
+
+
 def bind_super(full_name: str, caller_context: CallerContextExpression) -> FunctionContract | None:
     """The function or modifier "super.<full_name>" reaches in the analyzed contract."""
     from slither.solc_parsing.declarations.function import FunctionSolc

@@ -80,7 +80,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.member import MemberLeft
-from slither.slithir.tmp_operations.argument import Argument, ArgumentType
+from slither.slithir.tmp_operations.argument import Argument
 from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
@@ -89,6 +89,7 @@ from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
 from slither.slithir.utils.implicit_conversion import insert_implicit_conversions
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
+from slither.slithir.variables.constant import fixed_bytes_size
 from slither.slithir.operations.binary import binary_type_operand
 from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
@@ -183,22 +184,6 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
 # region Helpers
 ###################################################################################
 ###################################################################################
-
-
-def is_value(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "value":
-                return True
-    return False
-
-
-def is_gas(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "gas":
-                return True
-    return False
 
 
 def _fits_under_integer(val: int, can_be_int: bool, can_be_uint: bool) -> list[str]:
@@ -351,23 +336,6 @@ def is_temporary(ins: Operation) -> bool:
 ###################################################################################
 
 
-def integrate_value_gas(result: list[Operation]) -> list[Operation]:
-    """
-    Integrate value and gas temporary arguments to call instruction
-    """
-    was_changed = True
-    while was_changed:
-        # We loop until we do not find any call to value or gas
-        _set_call_origins(result)
-        to_remove, variable_to_replace = _fold_value_and_gas(result)
-        was_changed = len(to_remove) > 0
-        # Remove the call to value/gas instruction
-        result = [i for i in result if i not in to_remove]
-        if _redirect_value_and_gas_calls(result, variable_to_replace):
-            was_changed = True
-    return result
-
-
 def _set_call_origins(result: list[Operation]) -> None:
     """Link each temporary call to the operation that produced what it calls"""
     assigments: dict[str | None, OperationWithLValue] = {}
@@ -377,60 +345,6 @@ def _set_call_origins(result: list[Operation]) -> None:
         if isinstance(i, TmpCall):
             if isinstance(i.called, Variable) and i.called.name in assigments:
                 i.set_ori(assigments[i.called.name])
-
-
-def _value_or_gas(ins: Operation) -> ArgumentType | None:
-    if is_value(ins):
-        return ArgumentType.VALUE
-    if is_gas(ins):
-        return ArgumentType.GAS
-    return None
-
-
-def _fold_value_and_gas(
-    result: list[Operation],
-) -> tuple[list[Operation], dict[str | None, MemberLeft]]:
-    """
-    Turn the argument of each call to value or gas into a value or gas argument of the call.
-    Return the calls to value or gas, and the call each of their results stands for
-    """
-    to_remove: list[Operation] = []
-    variable_to_replace: dict[str | None, MemberLeft] = {}
-    for prev_ins, ins in pairwise(result):
-        # value can be shadowed, so we check that the prev ins
-        # is an Argument
-        argument_type = _value_or_gas(ins)
-        if not isinstance(prev_ins, Argument) or argument_type is None:
-            continue
-        # Types checked by is_value / is_gas
-        assert isinstance(ins, TmpCall)
-        ori = ins.ori
-        call_lvalue = ins.lvalue
-        assert isinstance(ori, Member) and call_lvalue is not None
-        prev_ins.set_type(argument_type)
-        prev_ins.call_id = ori.variable_left.name
-        to_remove.append(ins)
-        variable_to_replace[call_lvalue.name] = ori.variable_left
-    return to_remove, variable_to_replace
-
-
-def _redirect_value_and_gas_calls(
-    result: list[Operation], variable_to_replace: dict[str | None, MemberLeft]
-) -> bool:
-    """Make the calls (and their arguments) on the result of value or gas target the call"""
-    was_changed = False
-    for ins in result:
-        if isinstance(ins, TmpCall):
-            # use of while if there redirections
-            while ins.called.name in variable_to_replace:
-                was_changed = True
-                ins.call_id = variable_to_replace[ins.called.name].name
-                ins.called = variable_to_replace[ins.called.name]
-        if isinstance(ins, Argument):
-            while ins.call_id in variable_to_replace:
-                was_changed = True
-                ins.call_id = variable_to_replace[ins.call_id].name
-    return was_changed
 
 
 # endregion
@@ -470,9 +384,10 @@ def get_declared_param_names(
             [x.name for x in ins.structure.elems_ordered if not isinstance(x.type, MappingType)]
         ]
     if isinstance(ins, (InternalCall, LibraryCall, HighLevelCall)):
-        if isinstance(ins.function, Function):
-            res: list[list[str | None]] = [[p.name for p in ins.function.parameters]]
-            for f in ins.function.overrides:
+        called = ins.function if isinstance(ins, InternalCall) else ins.called_function
+        if isinstance(called, Function):
+            res: list[list[str | None]] = [[p.name for p in called.parameters]]
+            for f in called.overrides:
                 res.append([p.name for p in f.parameters])
             return res
         return None
@@ -490,7 +405,8 @@ def get_declared_param_names(
         return [c for c in candidates if not names or set(c) == names] or None
 
     assert isinstance(ins, NewContract)
-    return None
+    constructor = ins.contract_created.constructor
+    return [[p.name for p in constructor.parameters]] if constructor is not None else None
 
 
 def _events_named(ins: EventCall) -> list[Event]:
@@ -616,8 +532,6 @@ class _PendingArguments:
     """The arguments (ARG_ operations) read so far, waiting for the call they belong to"""
 
     def __init__(self) -> None:
-        self.values: dict[str | None, CallArgument] = {}
-        self.gas: dict[str | None, CallArgument] = {}
         self.data: list[CallArgument] = []
 
     def read(self, ins: Operation) -> None:
@@ -631,21 +545,10 @@ class _PendingArguments:
                 self.data.remove(converted)
 
         if isinstance(ins, Argument):
-            # In case of duplicate arguments we overwrite the value
-            # This can happen because of addr.call.value(1).value(2)
-            if ins.get_type() in [ArgumentType.GAS]:
-                self.gas[ins.call_id] = ins.argument
-            elif ins.get_type() in [ArgumentType.VALUE]:
-                self.values[ins.call_id] = ins.argument
-            else:
-                assert ins.get_type() == ArgumentType.CALL
-                self.data.append(ins.argument)
+            self.data.append(ins.argument)
 
     def attach(self, ins: Operation) -> None:
-        """Give a call the arguments, value and gas read for it"""
-        if isinstance(ins, (HighLevelCall, NewContract, InternalDynamicCall)):
-            self._attach_value_and_gas(ins)
-
+        """Give a call the arguments read for it"""
         if isinstance(ins, Call) and (ins.names is not None):
             assert isinstance(
                 ins,
@@ -670,18 +573,6 @@ class _PendingArguments:
                 self.data = ins.arguments + self.data
             ins.arguments = self.data
             self.data = []
-
-    def _attach_value_and_gas(self, ins: HighLevelCall | NewContract | InternalDynamicCall) -> None:
-        if ins.call_id in self.values:
-            call_value = self.values[ins.call_id]
-            # value(x) is called with a variable
-            assert isinstance(call_value, (Variable, SolidityVariable))
-            ins.call_value = call_value
-        if ins.call_id in self.gas and isinstance(ins, (HighLevelCall, InternalDynamicCall)):
-            call_gas = self.gas[ins.call_id]
-            # gas(x) is called with a variable
-            assert isinstance(call_gas, (Variable, SolidityVariable))
-            ins.call_gas = call_gas
 
 
 def _replace_by_propagated(result: list[Operation], idx: int, node: "Node") -> int:
@@ -911,7 +802,16 @@ def _assigned_type(ir: Assignment) -> Type | list[Type] | Function | None:
         variables(function.parameters),
         variables(function.returns),
         "external" if is_external else "internal",
+        _state_mutability(function),
     )
+
+
+def _state_mutability(function: Function) -> str:
+    if function.pure:
+        return "pure"
+    if function.view:
+        return "view"
+    return "payable" if function.payable else "nonpayable"
 
 
 def _propagate_typed_operation_types(
@@ -1091,10 +991,12 @@ _FUNCTION_VALUE_MEMBERS = {"selector": "bytes4", "address": "address"}
 
 def _is_yul_offset(ir: Member) -> bool:
     scope = ir.node.scope
+    left = ir.variable_left
+    is_calldata = isinstance(left, LocalVariable) and left.location == "calldata"
     return (
         isinstance(scope, Scope)
         and scope.is_yul
-        and isinstance(ir.variable_left, StateVariable)
+        and (isinstance(left, StateVariable) or is_calldata)
         and ir.variable_right == "offset"
     )
 
@@ -1126,7 +1028,8 @@ def _convert_member_of_value(
         s = SolidityCall(sol_func, 1, lvalue, sol_func.return_type)
         s.arguments.append(left)
         s.set_expression(ir.expression)
-        lvalue.set_type(list(sol_func.return_type))
+        (return_type,) = sol_func.return_type
+        lvalue.set_type(return_type)
         s.set_node(ir.node)
         return s
     if ir.variable_right == "codesize":
@@ -1331,32 +1234,15 @@ def _extract_call_to_inherited(
 
 def _extract_call_to_contract_member(
     ins: TmpCall, ori_left: Contract, ori_right: Constant, lvalue: LVALUE
-) -> NewStructure | EventCall | SolidityCall | LibraryCall:
-    """``C.S(...)``, ``emit L.E()``, ``revert L.Error()`` or a library call ``L.f()``"""
-    st = ori_left.get_structure_from_name(str(ori_right))
-    if st is not None:
-        op = NewStructure(st, lvalue, names=ins.names)
-        op.set_expression(ins.expression)
-        op.call_id = ins.call_id
-        return op
-
+) -> EventCall | LibraryCall:
+    """``emit L.E()`` or a library call ``L.f()``. ``C.S(...)`` and ``revert L.Error()`` bind
+    the structure or error when the member access is converted (see ExpressionToSlithIR)."""
     # For event emit through library
     # lib L { event E()}
     # ...
     # emit L.E();
     if str(ori_right) in [f.name for f in ori_left.events]:
         return _event_call(ins, ori_right)
-
-    # lib Lib { error Error()} ... revert Lib.Error()
-    custom_error = ori_left.custom_errors_as_dict.get(str(ori_right))
-    if custom_error is not None:
-        assert isinstance(custom_error, CustomError)
-        sol_function = SolidityCustomRevert(custom_error)
-        solidity_call = SolidityCall(
-            sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names
-        )
-        solidity_call.set_expression(ins.expression)
-        return solidity_call
 
     libcall = LibraryCall(
         ori_left,
@@ -1418,7 +1304,7 @@ def _extract_library_call_on_function(
     lib_call.set_node(ins.node)
     lib_call.call_gas = ins.call_gas
     lib_call.call_id = ins.call_id
-    lib_call.function = lib_func
+    lib_call.set_target(lib_func)
     lib_call.arguments.append(ori_left)
     return lib_call
 
@@ -1545,7 +1431,7 @@ def _extract_creation(
         return n
 
     if isinstance(ori, TmpNewContract):
-        new_contract = NewContract(ori.contract_type, lvalue)
+        new_contract = NewContract(ori.contract_type, lvalue, names=ins.names)
         new_contract.set_expression(ins.expression)
         new_contract.call_id = ins.call_id
         # The wei bound to a creation function held by a local (see _callable_value)
@@ -2135,7 +2021,7 @@ def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> Librar
     func = _find_library_call_target(ir, lib_contract)
     if func is None:
         return None
-    ir.function = func
+    ir.set_target(func)
     if isinstance(func, Function) and ir.names is not None:
         # The target was unknown when the arguments were attached, in call order
         ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
@@ -2268,7 +2154,8 @@ def convert_type_of_high_and_internal_level_call(
     """
     func: Function | StateVariable | None
     # The arguments of a call without target were attached in call order
-    in_call_order = ir.function is None and ir.names is not None
+    resolved = ir.function is not None if isinstance(ir, InternalCall) else ir.is_resolved
+    in_call_order = not resolved and ir.names is not None
     if isinstance(ir, InternalCall):
         func = _find_internal_call_target(ir, contract)
     else:
@@ -2288,7 +2175,7 @@ def convert_type_of_high_and_internal_level_call(
         assert isinstance(func, Function), "internal calls only target functions"
         ir.function = func
     else:
-        ir.function = func
+        ir.set_target(func)
     if in_call_order and isinstance(func, Function):
         assert ir.names is not None
         ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
@@ -2411,7 +2298,7 @@ def find_references_origin(irs: list[Operation]) -> None:
 
 
 def remove_unused(result: list[Operation]) -> list[Operation]:
-    """Remove the member accesses whose value is not used, and type(X) of elementary types"""
+    """Remove the member accesses and the type(X) whose value is not used"""
     removed = True
 
     if not result:
@@ -2443,14 +2330,13 @@ def _used_names(result: list[Operation]) -> list[str]:
 def _is_unused(ins: Operation, to_keep: list[str], last_elem: Operation) -> bool:
     if isinstance(ins, Member):
         return _member_lvalue(ins).name not in to_keep and ins != last_elem
-    # Remove type(X) if X is an elementary type
-    # This assume that type(X) is only used with min/max
-    # If Solidity introduces other operation, we might remove this removal
-    return (
-        isinstance(ins, SolidityCall)
-        and ins.function == SolidityFunction("type()")
-        and isinstance(ins.arguments[0], ElementaryType)
-    )
+    # type(X) does nothing at runtime: its members (min, max, interfaceId, name...) are replaced
+    # by their values, and type(X) of an elementary type only has min and max
+    if not isinstance(ins, SolidityCall) or ins.function != SolidityFunction("type()"):
+        return False
+    lvalue = ins.lvalue
+    unread = lvalue is not None and lvalue.name not in to_keep and ins != last_elem
+    return unread or isinstance(ins.arguments[0], ElementaryType)
 
 
 # endregion
@@ -2470,12 +2356,7 @@ def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
 
 
 def convert_constant_types(irs: list[Operation]) -> None:
-    """
-    late conversion of uint -> type for constant (Literal)
-    :param irs:
-    :return:
-    """
-    # TODO: implement instances lookup for events, NewContract
+    """Give the number literals the int or bytesN type they are converted to"""
     was_changed = True
     while was_changed:
         was_changed = False
@@ -2485,11 +2366,20 @@ def convert_constant_types(irs: list[Operation]) -> None:
 
 
 def _retype_constants(ir: Operation) -> bool:
-    """Give the literals used as int values an int type. Return True if a type changed"""
-    if isinstance(ir, (Assignment, Binary)):
+    """Retype the literals of ir to the type they are converted to. Return True if one changed"""
+    scope = ir.node.scope
+    if isinstance(scope, Scope) and scope.is_yul:
+        # A Yul literal is a word, whatever the variable it is assigned to
+        return False
+    if isinstance(ir, Assignment):
+        lvalue = ir.lvalue
+        return lvalue is not None and _retype_literal(ir.rvalue, lvalue.type)
+    if isinstance(ir, Binary):
         return _retype_operands(ir)
     if isinstance(ir, (HighLevelCall, InternalCall)):
         return _retype_call_arguments(ir)
+    if isinstance(ir, EventCall):
+        return _retype_event_arguments(ir)
     if isinstance(ir, NewStructure):
         field_types = [elem.type for elem in ir.structure.elems_ordered]
         return _retype_arguments(ir.arguments, field_types)
@@ -2498,32 +2388,60 @@ def _retype_constants(ir: Operation) -> bool:
     return False
 
 
-def _retype_to_int(value: object, int_type: str) -> bool:
-    """Give a literal of a non-int elementary type the type int_type"""
-    if not isinstance(value, Constant):
+def _retype_literal(value: object, target: object) -> bool:
+    """
+    Give a number literal the type of the signed int or bytesN it is converted to (the literals
+    are uint256 otherwise), as in `int8 x = 5` or `bytes32 b = 0`. Return True if it changed
+    """
+    if not isinstance(value, Constant) or not isinstance(target, ElementaryType):
         return False
     value_type = value.type
-    if not isinstance(value_type, ElementaryType) or value_type.type in ElementaryTypeInt:
+    if not isinstance(value_type, ElementaryType) or value_type == target:
         return False
-    value.set_type(ElementaryType(int_type))
+    if target.type in ElementaryTypeInt:
+        if value_type.type in ElementaryTypeInt:
+            return False
+        value.set_type(ElementaryType(target.type))
+        return True
+    size = fixed_bytes_size(target)
+    number = value.value
+    if size is None or value_type.type not in Uint + ElementaryTypeInt:
+        return False
+    if not isinstance(number, int) or not 0 <= number < 2 ** (8 * size):
+        return False
+    value.convert_to_fixed_bytes(target)
     return True
 
 
-def _retype_operands(ir: Assignment | Binary) -> bool:
+def _retype_operands(ir: Binary) -> bool:
+    """The literals of an arithmetic operation have its type; of a comparison, the other side's"""
+    if BinaryType.return_bool(ir.type):
+        left, right = ir.variable_left, ir.variable_right
+        left_type = left.type if isinstance(left, Variable) else None
+        right_type = right.type if isinstance(right, Variable) else None
+        changed = _retype_literal(left, right_type) if not isinstance(right, Constant) else False
+        return _retype_literal(right, left_type) if not isinstance(left, Constant) else changed
     lvalue = ir.lvalue
     lvalue_type = lvalue.type if lvalue is not None else None
-    if not isinstance(lvalue_type, ElementaryType) or lvalue_type.type not in ElementaryTypeInt:
-        return False
     changed = False
     for r in ir.read:
         # A shift amount or an exponent is unsigned, whatever the type of the operation
-        if not _is_shift_amount_or_exponent(ir, r) and _retype_to_int(r, lvalue_type.type):
+        if not _is_shift_amount_or_exponent(ir, r) and _retype_literal(r, lvalue_type):
             changed = True
     return changed
 
 
+def _retype_event_arguments(ir: EventCall) -> bool:
+    """Retype the literal arguments of an event, if its declaration is known (not overloaded
+    with as many parameters)"""
+    events = [e for e in _events_named(ir) if len(e.elems) == len(ir.arguments)]
+    if len(events) != 1:
+        return False
+    return _retype_arguments(ir.arguments, [elem.type for elem in events[0].elems])
+
+
 def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
-    func = ir.function
+    func = ir.function if isinstance(ir, InternalCall) else ir.called_function or ir.called_getter
     types: list[Type] | list[Type | list[Type] | Function | None]
     if isinstance(func, StateVariable):
         types = export_nested_types_from_variable(func)
@@ -2537,35 +2455,30 @@ def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
 
 
 def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]) -> bool:
-    """Retype the literal arguments passed as int parameters (variables keep their type)"""
+    """Retype the literal arguments passed as int or bytesN parameters"""
     changed = False
     # Before solc 0.5, a structure constructor omits the mapping fields
     for arg, t in zip(arguments, types, strict=False):
-        if isinstance(t, ElementaryType) and t.type in ElementaryTypeInt:
-            if _retype_to_int(arg, t.type):
-                changed = True
+        if _retype_literal(arg, t):
+            changed = True
     return changed
 
 
 def _retype_init_array(ir: InitArray) -> bool:
+    """The number literals of an array literal have its element type: `[1, 2]` is a uint8[2]"""
     lvalue = ir.lvalue
     lvalue_type = lvalue.type if lvalue is not None else None
     if not isinstance(lvalue_type, ArrayType) or not isinstance(lvalue_type.type, ElementaryType):
         return False
     elem_type = lvalue_type.type
-    if elem_type.type not in ElementaryTypeInt:
-        return False
     changed = False
     for r in ir.read:
-        if not isinstance(r, Constant):
+        if not isinstance(r, Constant) or not isinstance(r.type, ElementaryType):
             continue
-        r_type = r.type
-        if (
-            isinstance(r_type, ArrayType)
-            and isinstance(r_type.type, ElementaryType)
-            and r_type.type.type not in ElementaryTypeInt
-        ):
+        if elem_type.type in Uint and r.type.type in Uint and r.type != elem_type:
             r.set_type(ElementaryType(elem_type.type))
+            changed = True
+        elif _retype_literal(r, elem_type):
             changed = True
     return changed
 
@@ -2613,7 +2526,7 @@ def _find_source_mapping_references(irs: list[Operation]) -> None:
             ir.contract_created.references.append(expression.source_mapping)
 
         if isinstance(ir, HighLevelCall):
-            function = ir.function
+            function = ir.called_function or ir.called_getter
             # None if the target of the call was not resolved
             if function is not None:
                 function.references.append(expression.source_mapping)
@@ -2676,6 +2589,10 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
             temporary.set_type(lvalue_type)
         for later in irs[idx:]:
             _replace_in_operation(later, lvalue, temporary)
+            # A reference into the value, as the length of `a.code.length`
+            later_lvalue = later.lvalue if isinstance(later, OperationWithLValue) else None
+            if isinstance(later_lvalue, ReferenceVariable) and later_lvalue.points_to is lvalue:
+                later_lvalue.points_to = temporary
 
 
 def convert_require_errors(irs: list[Operation]) -> list[Operation]:
@@ -2716,7 +2633,7 @@ def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -
     Apply a set of heuristic to improve slithIR
     """
 
-    irs = integrate_value_gas(irs)
+    _set_call_origins(irs)
 
     irs = propagate_type_and_convert_call(irs, node)
     irs = convert_require_errors(irs)

@@ -111,7 +111,8 @@ class FunctionContract(Function, ContractLevel):
             [str(x) for x in self.modifiers],
             [str(x) for x in self.state_variables_read + self.solidity_variables_read],
             [str(x) for x in self.state_variables_written],
-            [str(x) for x in self.internal_calls],
+            # The calls of functions and of builtins
+            [str(x) for x in [*self.internal_calls, *self.solidity_calls]],
             [str(x) for x in self.external_calls_as_expressions],
             compute_cyclomatic_complexity(self),
         )
@@ -126,14 +127,8 @@ class FunctionContract(Function, ContractLevel):
     def generate_slithir_ssa(
         self, all_ssa_state_variables_instances: dict[str, "StateIRVariable"]
     ) -> None:
-        from slither.slithir.utils.ssa import add_ssa_ir, transform_slithir_vars_to_ssa
-        from slither.core.dominators.utils import (
-            compute_dominance_frontier,
-            compute_dominators,
-        )
+        from slither.slithir.utils.ssa import add_ssa_ir
 
-        compute_dominators(self.nodes)
-        compute_dominance_frontier(self.nodes)
-        transform_slithir_vars_to_ssa(self)
+        self.prepare_slithir_ssa()
         if not self.contract.is_incorrectly_constructed:
             add_ssa_ir(self, all_ssa_state_variables_instances)

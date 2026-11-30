@@ -526,10 +526,17 @@ class CompilationUnitBuilder:
 
     def _analyze(self, has_ssa: bool) -> None:
         compilation_unit = self.compilation_unit
-        for function in compilation_unit.functions_and_modifiers:
+        # The state variable initializers are not functions of the unit (see _declare_functions)
+        functions = compilation_unit.functions_and_modifiers + [
+            f
+            for contract in compilation_unit.contracts
+            for f in contract.functions_declared
+            if f.function_type in _CONSTRUCTOR_VARIABLES
+        ]
+        for function in functions:
             function.generate_slithir_and_analyze()
         if has_ssa:
-            for function in compilation_unit.functions_and_modifiers:
+            for function in functions:
                 compute_dominators(function.nodes)
                 compute_dominance_frontier(function.nodes)
         else:
@@ -537,13 +544,31 @@ class CompilationUnitBuilder:
                 contract.convert_expression_to_slithir_ssa()
             for function in compilation_unit.functions_top_level:
                 function.generate_slithir_ssa({})
-        compilation_unit.finish_ssa(fix_phi=not has_ssa)
+        compilation_unit.finish_ssa(link=not has_ssa)
         compute_dependency(compilation_unit)
         if compilation_unit.is_solidity:
             # Vyper storage slots come from the compiler's layout, which the text does not hold
             compilation_unit.compute_storage_layout()
 
     # endregion
+
+    def _link_overrides(self) -> None:
+        """The base functions each function overrides, and the functions overriding each"""
+        for function, syntax, _ in self._bodies:
+            for ref in syntax.overrides:
+                base = self.symbols.function(ref)
+                assert isinstance(function, FunctionContract) and isinstance(base, FunctionContract)
+                function.overrides.append(base)
+                base.overridden_by.append(function)
+
+    def _set_fully_implemented(self) -> None:
+        """solc's fullyImplemented: the contract implements every function it has (an
+        interface never does)"""
+        for contract in self.compilation_unit.contracts:
+            functions = [f for f in contract.functions + contract.modifiers if not f.is_shadowed]
+            contract.is_fully_implemented = not contract.is_interface and all(
+                f.is_implemented for f in functions
+            )
 
     def build(self) -> SlitherCompilationUnit:
         self._declare_contracts()
@@ -553,6 +578,8 @@ class CompilationUnitBuilder:
         self._declare_events_and_errors()
         self._declare_variables()
         self._declare_functions()
+        self._link_overrides()
+        self._set_fully_implemented()
         self._build_bodies()
         self._analyze(self.syntax.ssa)
         self.core.add_compilation_unit(self.compilation_unit)

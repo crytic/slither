@@ -5,6 +5,7 @@ from slither.core.variables.function_type_variable import FunctionTypeVariable
 
 
 FUNCTION_TYPE_VISIBILITIES = ("internal", "external")
+FUNCTION_TYPE_MUTABILITIES = ("pure", "view", "nonpayable", "payable")
 
 
 class FunctionType(Type):
@@ -13,19 +14,27 @@ class FunctionType(Type):
         params: list[FunctionTypeVariable],
         return_values: list[FunctionTypeVariable],
         visibility: str = "internal",
+        state_mutability: str = "nonpayable",
     ) -> None:
         """visibility: "internal" (a code pointer) or "external" (an address and a selector)"""
         assert all(isinstance(x, FunctionTypeVariable) for x in params)
         assert all(isinstance(x, FunctionTypeVariable) for x in return_values)
         assert visibility in FUNCTION_TYPE_VISIBILITIES, visibility
+        assert state_mutability in FUNCTION_TYPE_MUTABILITIES, state_mutability
         super().__init__()
         self._params: list[FunctionTypeVariable] = params
         self._return_values: list[FunctionTypeVariable] = return_values
         self._visibility = visibility
+        self._state_mutability = state_mutability
 
     @property
     def visibility(self) -> str:
         return self._visibility
+
+    @property
+    def state_mutability(self) -> str:
+        """pure, view, nonpayable or payable"""
+        return self._state_mutability
 
     @property
     def is_external(self) -> bool:
@@ -58,9 +67,12 @@ class FunctionType(Type):
         # x.name may be empty
         params = ",".join([str(x.type) for x in self._params])
         return_values = ",".join([str(x.type) for x in self._return_values])
+        text = f"function({params}) {self._visibility}"
+        if self._state_mutability != "nonpayable":
+            text += f" {self._state_mutability}"
         if return_values:
-            return f"function({params}) returns({return_values})"
-        return f"function({params})"
+            return f"{text} returns({return_values})"
+        return text
 
     @property
     def parameters_signature(self) -> str:
@@ -95,5 +107,6 @@ class FunctionType(Type):
             and self._visibility == other._visibility
         )
 
-    def __hash__(self):
-        return hash(str(self))
+    def __hash__(self) -> int:
+        # The state mutability is not part of the equality: a pure function converts to a view one
+        return hash((self.parameters_signature, self.signature, self._visibility))

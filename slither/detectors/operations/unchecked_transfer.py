@@ -49,7 +49,7 @@ Several tokens do not revert in case of failure and return false. If one of thes
     def _is_instance(self, ir: Operation) -> bool:
         return (
             isinstance(ir, HighLevelCall)
-            and isinstance(ir.function, Function)
-            and ir.function.solidity_signature
+            and ir.called_function is not None
+            and ir.called_function.solidity_signature
             in ["transfer(address,uint256)", "transferFrom(address,address,uint256)"]
         )

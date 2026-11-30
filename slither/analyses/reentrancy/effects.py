@@ -504,10 +504,10 @@ def _self_call_target(ir: Operation) -> Function | None:
     contract's code; None for other operations."""
     if not isinstance(ir, HighLevelCall):
         return None
-    destination, target = ir.destination, ir.function
+    destination, target = ir.destination, ir.called_function
     if not (isinstance(destination, SolidityVariable) and destination.name == "this"):
         return None
-    if isinstance(target, Function) and target.entry_point is not None:
+    if target is not None and target.entry_point is not None:
         return target
     return None
 
@@ -695,9 +695,9 @@ class NodeTransfer:
         attacker sets: it does not call back (SAILFISH's owner-set targets)."""
         if not isinstance(ir, HighLevelCall) or ir.call_value is not None:
             return False
-        target = ir.function
-        getter = isinstance(target, StateVariable)
-        if not getter and not (isinstance(target, Function) and (target.view or target.pure)):
+        target = ir.called_function
+        getter = ir.called_getter is not None
+        if not getter and not (target is not None and (target.view or target.pure)):
             return False
         variable = _destination_variable(self.node, ir.destination)
         return variable is not None and self.summaries.is_trusted(variable)
@@ -707,10 +707,10 @@ class NodeTransfer:
         created (it runs that contract's function): only through the calls it makes."""
         variable = _destination_variable(self.node, ir.destination)
         created = self.summaries.created_contract(variable) if variable is not None else None
-        target = ir.function
+        target = ir.called_function
         if created is None or isinstance(ir, LibraryCall):
             return True
-        if isinstance(target, StateVariable):
+        if ir.called_getter is not None:
             return False
         if not isinstance(target, Function):
             return True
@@ -898,7 +898,7 @@ class NodeTransfer:
         elif isinstance(ir, (InternalCall, LibraryCall)):
             self.internal_call(ir, ir.function, self.frame)
         elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
-            self.internal_call(ir, ir.function, replace(self.frame, principal=THIS))
+            self.internal_call(ir, ir.called_function, replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
         elif isinstance(ir, EventCall):
@@ -1026,13 +1026,14 @@ class NodeTransfer:
 
         Only the reads of getters and views are the caller's: they return the stored value."""
         instance = self.value(ir.destination)
-        target = ir.function
-        if isinstance(target, StateVariable):
-            path = remote_path(state_path(target), instance)
+        variable = ir.called_getter
+        if variable is not None:
+            path = remote_path(state_path(variable), instance)
             getter = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
             self.state.add_accesses(frozenset({getter}), frozenset())
             return
-        if not isinstance(target, Function) or target.entry_point is None:
+        target = ir.called_function
+        if target is None or target.entry_point is None:
             return
         summary = self.summaries.remote_summary(target)
         # A state-changing function's reads are checks of its own consistency; the caller

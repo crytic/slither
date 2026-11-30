@@ -3,7 +3,8 @@ slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = 
 slithir.contract @InternalCallReorderTest {
   slithir.func internal @internal_func(%a: uint256, %b: bool, %c: uint256) {
     slithir.ssa_signature(%a#0, %b#0, %c#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: bool, %c#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.exit
   }
   slithir.func external @caller() {
@@ -20,7 +21,8 @@ slithir.contract @InternalCallReorderTest {
 slithir.contract @A {
   slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual} {
     slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%e#0: uint256, %q#0: uint256, %w#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @b() {
@@ -37,7 +39,8 @@ slithir.contract @A {
 slithir.contract @B {bases = [@A]} {
   slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual, shadowed, from = @A} {
     slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%e#0: uint256, %q#0: uint256, %w#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @b() attributes {from = @A} {
@@ -49,9 +52,10 @@ slithir.contract @B {bases = [@A]} {
     slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
     slithir.exit
   }
-  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows} {
+  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows, overrides = [func @A.a(uint256, uint256, uint256), func @B::A.a(uint256, uint256, uint256)]} {
     slithir.ssa_signature(%q#0, %ww#0, %e#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%q#0: uint256, %ww#0: uint256, %e#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.exit
   }
 }

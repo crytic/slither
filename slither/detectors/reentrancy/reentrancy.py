@@ -252,8 +252,7 @@ def _add_callee_accesses(
     operations: list[Operation] = []
     for ir in node.internal_calls + node.library_calls:
         function = ir.function
-        # Filter to Function, as internal_call can be a solidity call
-        if not isinstance(function, Function) or not isinstance(ir, (InternalCall, LibraryCall)):
+        if not isinstance(function, Function):
             continue
         callee_reads, callee_writes = call_state_variable_nodes(ir)
         for read, read_nodes in callee_reads.items():

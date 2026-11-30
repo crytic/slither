@@ -1,10 +1,10 @@
-Reentrancy in ReentrancyBalanceTest.bad3(IERC20) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#47-55):
+Reentrancy in ReentrancyBalanceTest.bad6(IERC20) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#76-85):
 	External call allowing reentrancy:
-	- (success,None) = msg.sender.call() (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#50)
+	- IExternalCall(msg.sender).pay(amount_to_pay) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#79)
 	Balance read before the call:
-	- balance_before = tk.balanceOf(address(this)) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#49)
+	- balance_before = tk.balanceOf(address(this)) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#78)
 	Possible stale balance used after the call in a condition:
-	- tk.balanceOf(address(this)) - balance_before > amount_to_pay (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#52)
+	- require(bool,string)(balance_after - balance_before >= amount_to_pay,"Insufficient balance") (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#81-84)
 		- stale variable `balance_before`
 
 Reentrancy in ReentrancyBalanceTest.bad4(IERC20,bool) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#58-67):
@@ -16,13 +16,13 @@ Reentrancy in ReentrancyBalanceTest.bad4(IERC20,bool) (tests/e2e/detectors/test_
 	- tk.balanceOf(address(this)) - balance_before > amount_to_pay (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#64)
 		- stale variable `balance_before`
 
-Reentrancy in ReentrancyBalanceTest.bad6(IERC20) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#76-85):
+Reentrancy in ReentrancyBalanceTest.bad3(IERC20) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#47-55):
 	External call allowing reentrancy:
-	- IExternalCall(msg.sender).pay(amount_to_pay) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#79)
+	- (success,None) = msg.sender.call("") (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#50)
 	Balance read before the call:
-	- balance_before = tk.balanceOf(address(this)) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#78)
+	- balance_before = tk.balanceOf(address(this)) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#49)
 	Possible stale balance used after the call in a condition:
-	- require(bool,string)(balance_after - balance_before >= amount_to_pay,Insufficient balance) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#81-84)
+	- tk.balanceOf(address(this)) - balance_before > amount_to_pay (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#52)
 		- stale variable `balance_before`
 
 Reentrancy in ReentrancyBalanceTest.bad5() (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#69-74):
@@ -40,7 +40,7 @@ Reentrancy in ReentrancyBalanceTest.bad1(IERC20) (tests/e2e/detectors/test_data/
 	Balance read before the call:
 	- balance_before = tk.balanceOf(address(this)) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#24)
 	Possible stale balance used after the call in a condition:
-	- require(bool,string)(tk.balanceOf(address(this)) - balance_before >= amount_to_pay,Insufficient balance) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#26-29)
+	- require(bool,string)(tk.balanceOf(address(this)) - balance_before >= amount_to_pay,"Insufficient balance") (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#26-29)
 		- stale variable `balance_before`
 
 Reentrancy in ReentrancyBalanceTest.bad2(IERC20) (tests/e2e/detectors/test_data/reentrancy-balance/0.8.10/reentrancy_balance.sol#33-40):

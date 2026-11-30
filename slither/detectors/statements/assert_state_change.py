@@ -29,23 +29,19 @@ def detect_assert_state_change(
 
     # Loop for each function and modifier.
     for function in contract.functions_declared + list(contract.modifiers_declared):
-        for ir_call in function.internal_calls:
+        for ir_call in function.solidity_calls:
             # Detect assert() calls
-            if (
-                ir_call.function is not None
-                and ir_call.function.name == "assert(bool)"
-                and (
-                    # Detect direct changes to state
-                    ir_call.node.state_variables_written
-                    or
-                    # Detect changes to state via function calls
-                    any(
-                        ir
-                        for ir in ir_call.node.irs
-                        if isinstance(ir, InternalCall)
-                        and ir.function
-                        and ir.function.state_variables_written
-                    )
+            if ir_call.function.name == "assert(bool)" and (
+                # Detect direct changes to state
+                ir_call.node.state_variables_written
+                or
+                # Detect changes to state via function calls
+                any(
+                    ir
+                    for ir in ir_call.node.irs
+                    if isinstance(ir, InternalCall)
+                    and ir.function
+                    and ir.function.state_variables_written
                 )
             ):
                 results.append((function, ir_call.node))

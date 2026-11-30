@@ -12,6 +12,10 @@ if TYPE_CHECKING:
 _NUMERIC_TYPES: frozenset[str] = frozenset(Int + Uint + Fixed + Ufixed + ["address"])
 
 
+# The escape sequences of a string literal for the characters that cannot be written as is
+_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"})
+
+
 class Literal(Expression):
     def __init__(
         self,
@@ -71,8 +75,15 @@ class Literal(Expression):
         if self._cached_str is not None:
             return self._cached_str
 
-        # Non-numeric types (e.g., string literals) - return value as-is
-        return str(self._value)
+        value = self._value
+        if isinstance(value, bytes):
+            return "0x" + value.hex()
+        if str(self._type) != "string" or not isinstance(value, str):
+            # bool and address literals
+            return str(value)
+        if self._hex_written:
+            return f'hex"{value[2:]}"'
+        return '"' + value.translate(_ESCAPES) + '"'
 
     def __eq__(self, other: Any) -> bool:
         if not isinstance(other, Literal):

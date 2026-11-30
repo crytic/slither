@@ -11,9 +11,8 @@ slithir.contract @ShadowedMember {
   slithir.state @a : Pair {visibility = internal}
   slithir.func external @f() -> (uint256) attributes {view} {
     slithir.var %a: uint256
-  ^bb0 entry_point:
+  ^bb0(@ShadowedMember.a#1: Pair) entry_point {entry_args = [[@ShadowedMember.a#0, @ShadowedMember.a#1]]}:
   ssa:
-    @ShadowedMember.a#1 = slithir.phi(@ShadowedMember.a#0, @ShadowedMember.a#1) {nodes = []}
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
     %ref.0 = slithir.member @ShadowedMember.a, "z":string {points_to = @ShadowedMember.a} : uint256
@@ -34,7 +33,8 @@ slithir.contract @ConditionalArguments {
     slithir.var %ternary_0: uint8
     slithir.var %ternary_1: uint8
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 return:
     %3 = slithir.convert %ternary_0 to uint256 : uint256
@@ -52,7 +52,7 @@ slithir.contract @ConditionalArguments {
   ssa:
     %0 = slithir.gt %x#0, 0:uint256 : bool
     slithir.cond_br %0, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb6
   ^bb4 expression:
@@ -71,7 +71,7 @@ slithir.contract @ConditionalArguments {
   ssa:
     %1 = slithir.gt %x#0, 1:uint256 : bool
     slithir.cond_br %1, ^bb8, ^bb9
-  ^bb7(%ternary_1#1) end_if:
+  ^bb7(%ternary_1#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb8 expression:
@@ -87,16 +87,14 @@ slithir.contract @ConditionalArguments {
   }
   slithir.func private @g(%x: uint256, %y: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0, %y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, %y#0: uint256) entry_point {entry_args = [[%3: uint256], [%4: uint256]]}:
   ssa:
-    %x#1 = slithir.phi(%3: uint256) {nodes = []}
-    %y#1 = slithir.phi(%4: uint256) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %5 = slithir.add %x, %y : uint256
     slithir.return %5
   ssa:
-    %5 = slithir.add %x#1, %y#1 : uint256
+    %5 = slithir.add %x#0, %y#0 : uint256
     slithir.return %5
   }
 }
@@ -105,7 +103,8 @@ slithir.contract @ArrayCopies {
   slithir.func public @copy(%arr: uint256[] memory) -> (uint256) attributes {view, pure} {
     slithir.var %arr2: uint256[] memory
     slithir.ssa_signature(%arr#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%arr#0: uint256[]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %arr2}:
     %arr2 = slithir.assign %arr
@@ -121,26 +120,25 @@ slithir.contract @ArrayCopies {
   }
   slithir.func public @fromCall(%n: uint256) -> (%x: uint256[] memory) attributes {view, pure} {
     slithir.ssa_signature(%n#0) -> (%x#0)
-  ^bb0 entry_point:
+  ^bb0(%n#0: uint256) entry_point {entry_args = [[%7: uint256]]}:
   ssa:
-    %n#1 = slithir.phi(%7: uint256, %n#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 if:
     %6 = slithir.gt %n, 0:uint256 : bool
     slithir.condition %6
   ssa:
-    %6 = slithir.gt %n#1, 0:uint256 : bool
+    %6 = slithir.gt %n#0, 0:uint256 : bool
     slithir.cond_br %6, ^bb2, ^bb3(%x#0)
   ^bb2 expression:
     %7 = slithir.sub %n, 1:uint256 : uint256
     %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) : uint256[]
     %x = slithir.assign %8 {rtype = "uint256[] memory"}
   ssa:
-    %7 = slithir.sub %n#1, 1:uint256 : uint256
+    %7 = slithir.sub %n#0, 1:uint256 : uint256
     %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) : uint256[]
     %x#1 = slithir.assign %8 {rtype = "uint256[] memory"}
     slithir.br ^bb3(%x#1)
-  ^bb3(%x#2) end_if:
+  ^bb3(%x#2: uint256[]) end_if:
   ssa:
     slithir.br ^bb4
   ^bb4 return:
@@ -175,10 +173,8 @@ slithir.contract @FunctionMembers {
     slithir.var %ok: bool {from_tuple = 0}
     slithir.var %out: bytes memory {from_tuple = 1}
     slithir.ssa_signature(%x#0, %data#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, %data#0: bytes, @FunctionMembers.callee#1: Callee, @FunctionMembers.delegated#1: function(Callee, address, uint256, bytes) external) entry_point {entry_args = [[], [], [@FunctionMembers.callee#0], [@FunctionMembers.delegated#0, @FunctionMembers.delegated#1]]}:
   ssa:
-    @FunctionMembers.callee#1 = slithir.phi(@FunctionMembers.callee#0) {nodes = []}
-    @FunctionMembers.delegated#1 = slithir.phi(@FunctionMembers.delegated#0, @FunctionMembers.delegated#1) {nodes = []}
     slithir.br ^bb1
   ^bb1 variable {decl = %ok}:
     slithir.br ^bb2
@@ -218,7 +214,8 @@ slithir.contract @DecodeShadowedStruct {
   slithir.func external @f(%payload: bytes memory) -> (uint256) attributes {view, pure} {
     slithir.var %B: DecodeShadowedStruct.B memory
     slithir.ssa_signature(%payload#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%payload#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %B}:
     %14 = slithir.call.builtin "abi.decode()"(%payload, struct @DecodeShadowedStruct.B) : DecodeShadowedStruct.B
@@ -243,7 +240,8 @@ slithir.contract @NestedConditionalCondition {
     slithir.var %ternary_0: bool
     slithir.var %ternary_1: uint8
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 return:
     %18 = slithir.convert %ternary_1 to uint256 : uint256
@@ -257,7 +255,7 @@ slithir.contract @NestedConditionalCondition {
   ssa:
     %15 = slithir.ne %x#0, 10:uint256 : bool
     slithir.cond_br %15, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: bool) end_if:
   ssa:
     slithir.br ^bb6
   ^bb4 expression:
@@ -278,7 +276,7 @@ slithir.contract @NestedConditionalCondition {
     slithir.condition %ternary_0
   ssa:
     slithir.cond_br %ternary_0#1, ^bb8, ^bb9
-  ^bb7(%ternary_1#1) end_if:
+  ^bb7(%ternary_1#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb8 expression:
@@ -305,7 +303,8 @@ slithir.contract @DecodeLibraryEnum {
     slithir.var %z: uint256 {from_tuple = 1}
     slithir.var %m: uint256
     slithir.ssa_signature(%data#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%data#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %x}:
     %19 = slithir.call.builtin "abi.decode()"(%data, enum @EnumLib.E) : EnumLib.E
@@ -354,7 +353,8 @@ slithir.contract @DecodeLibraryEnum {
 slithir.contract @LiteralOperandType {
   slithir.func external @f(%x: uint40) -> (%res: uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> (%res#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint40) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %26 = slithir.mul %x, 50:uint40 : uint40
@@ -379,16 +379,14 @@ slithir.contract @AssemblyBranchLocals {
     slithir.local %"AssemblyBranchLocals.f(uint256, uint256)::w": uint256
     slithir.local %"AssemblyBranchLocals.f(uint256, uint256)::w_scope_1": uint256
     slithir.ssa_signature(%v#0, %w#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256, %w#0: uint256) entry_point {entry_args = [[%"AssemblyBranchLocals.f(uint256, uint256)::v"#1, %"AssemblyBranchLocals.f(uint256, uint256)::v_scope_0"#1], [%"AssemblyBranchLocals.f(uint256, uint256)::w"#1, %"AssemblyBranchLocals.f(uint256, uint256)::w_scope_1"#1]]}:
   ssa:
-    %v#1 = slithir.phi(%"AssemblyBranchLocals.f(uint256, uint256)::v"#1, %"AssemblyBranchLocals.f(uint256, uint256)::v_scope_0"#1, %v#0) {nodes = []}
-    %w#1 = slithir.phi(%"AssemblyBranchLocals.f(uint256, uint256)::w"#1, %"AssemblyBranchLocals.f(uint256, uint256)::w_scope_1"#1, %w#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %28 = slithir.add %v, %w : uint256
     slithir.return %28
   ssa:
-    %28 = slithir.add %v#1, %w#1 : uint256
+    %28 = slithir.add %v#0, %w#0 : uint256
     slithir.return %28
   }
   slithir.func public @f(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
@@ -397,7 +395,8 @@ slithir.contract @AssemblyBranchLocals {
     slithir.var %v_scope_0: uint256
     slithir.var %w_scope_1: uint256
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %29 = slithir.gt %a, 0:uint256 : bool
@@ -413,17 +412,17 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb5
   ^bb5 expression {unchecked, yul}:
     %30 = slithir.add %b, 1:uint256 : uint256
-    %v = slithir.assign %30 {rtype = "None"}
+    %v = slithir.assign %30
   ssa:
     %30 = slithir.add %b#0, 1:uint256 : uint256
-    %v#1 = slithir.assign %30 {rtype = "None"}
+    %v#1 = slithir.assign %30
     slithir.br ^bb6
   ^bb6 expression {unchecked, yul}:
     %31 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %b) : uint256
-    %w = slithir.assign %31 {rtype = "None"}
+    %w = slithir.assign %31
   ssa:
     %31 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %b#0) : uint256
-    %w#1 = slithir.assign %31 {rtype = "None"}
+    %w#1 = slithir.assign %31
     slithir.br ^bb7
   ^bb7 end_assembly:
     slithir.br ^bb8
@@ -441,17 +440,17 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb12
   ^bb12 expression {unchecked, yul}:
     %33 = slithir.add %b, 2:uint256 : uint256
-    %v_scope_0 = slithir.assign %33 {rtype = "None"}
+    %v_scope_0 = slithir.assign %33
   ssa:
     %33 = slithir.add %b#0, 2:uint256 : uint256
-    %v_scope_0#1 = slithir.assign %33 {rtype = "None"}
+    %v_scope_0#1 = slithir.assign %33
     slithir.br ^bb13
   ^bb13 expression {unchecked, yul}:
     %34 = slithir.call.builtin "byte(uint256,uint256)"(1:uint256, %b) : uint256
-    %w_scope_1 = slithir.assign %34 {rtype = "None"}
+    %w_scope_1 = slithir.assign %34
   ssa:
     %34 = slithir.call.builtin "byte(uint256,uint256)"(1:uint256, %b#0) : uint256
-    %w_scope_1#1 = slithir.assign %34 {rtype = "None"}
+    %w_scope_1#1 = slithir.assign %34
     slithir.br ^bb14
   ^bb14 end_assembly:
     slithir.br ^bb15
@@ -467,7 +466,8 @@ slithir.contract @AssemblyBranchLocals {
 slithir.library @FixedArrayLib {
   slithir.func internal @sum(%a: uint8[2] memory) -> (uint8) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint8[2]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %ref.12 = slithir.index %a[0:uint256] {points_to = %a} : uint8
@@ -487,11 +487,11 @@ slithir.contract @AttachedToLiteral {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   ssa:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   }
@@ -501,15 +501,15 @@ slithir.library @NestedLiteralConstant {
   slithir.state @value : uint8 {visibility = internal, constant}
   slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
   ^bb0 other_entry_point {dead}:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8
     @NestedLiteralConstant.value = slithir.assign %ref.16
   ssa:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8
@@ -534,7 +534,8 @@ slithir.contract @ReadsNestedLiteralConstant {
 slithir.library @LengthLib {
   slithir.func internal @len(%a: uint256[6] memory) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256[6]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %ref.18 = slithir.length %a {points_to = %a} : uint256
@@ -549,7 +550,8 @@ slithir.contract @TopLevelConstantLength {
   slithir.func external @f(%s: IntegrityState memory) -> (uint256) attributes {view, pure} {
     slithir.var %a: uint256[6] memory
     slithir.ssa_signature(%s#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%s#0: IntegrityState) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
     slithir.br ^bb2
@@ -578,13 +580,12 @@ slithir.contract @TryInLoop {
     slithir.var %k: uint256
     slithir.var %v: uint256 memory
     slithir.ssa_signature(%n#0) -> (%s#0)
-  ^bb0 entry_point:
+  ^bb0(%n#0: uint256, @TryInLoop.counter#1: ICounter) entry_point {entry_args = [[], [@TryInLoop.counter#0, @TryInLoop.counter#2]]}:
   ssa:
-    @TryInLoop.counter#1 = slithir.phi(@TryInLoop.counter#0, @TryInLoop.counter#2) {nodes = []}
     slithir.br ^bb3
   ^bb1 start_loop:
     slithir.br ^bb4(%s#0, @TryInLoop.counter#1, %k#1)
-  ^bb2(%s#2) end_loop:
+  ^bb2(%s#2: uint256) end_loop:
   ssa:
     slithir.br ^bb20
   ^bb3 variable {decl = %k}:
@@ -592,7 +593,7 @@ slithir.contract @TryInLoop {
   ssa:
     %k#1 = slithir.assign 0:uint256
     slithir.br ^bb1
-  ^bb4(%s#1, @TryInLoop.counter#2, %k#2) if_loop:
+  ^bb4(%s#1: uint256, @TryInLoop.counter#2: ICounter, %k#2: uint256) if_loop:
     %45 = slithir.lt %k, %n : bool
     slithir.condition %45
   ssa:
@@ -601,8 +602,7 @@ slithir.contract @TryInLoop {
   ^bb5 try:
     %46 = slithir.call.external @TryInLoop.counter, "f"(%k) {target = func @ICounter.f(uint256)} : uint256
   ssa:
-    %46 = slithir.call.external @TryInLoop.counter#2, "f"(%k#2) {target = func @ICounter.f(uint256)} : uint256
-    @TryInLoop.counter#3 = slithir.phi_callback(@TryInLoop.counter#2) {nodes = [^bb5], callee = 0, base = @TryInLoop.counter#2}
+    %46, @TryInLoop.counter#3 = slithir.call.external @TryInLoop.counter#2, "f"(%k#2) {target = func @ICounter.f(uint256), results = [state(@TryInLoop.counter#2)]} : uint256
     slithir.br ^bb6, ^bb14, ^bb16
   ^bb6 catch_normal {clause = success(%v)}:
     %v = slithir.assign %46
@@ -650,7 +650,7 @@ slithir.contract @TryInLoop {
     slithir.br ^bb2(%s#1)
   ^bb18 end_try:
     slithir.br ^bb19(%s#3, @TryInLoop.counter#3)
-  ^bb19(%s#4, @TryInLoop.counter#4) expression:
+  ^bb19(%s#4: uint256, @TryInLoop.counter#4: ICounter) expression:
     %49 = slithir.assign %k : uint256
     %k = slithir.add %k, 1:uint256
   ssa:
@@ -675,10 +675,8 @@ slithir.contract @ConditionalStructMembers {
   slithir.func external @pick(%c: bool) -> (Holder.S memory) attributes {view} {
     slithir.var %ternary_0: Holder.S storage
     slithir.ssa_signature(%c#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%c#0: bool, @ConditionalStructMembers.a#1: Holder.S, @ConditionalStructMembers.b#1: Holder.S) entry_point {entry_args = [[], [@ConditionalStructMembers.a#0, @ConditionalStructMembers.a#2], [@ConditionalStructMembers.b#0, @ConditionalStructMembers.b#2]]}:
   ssa:
-    @ConditionalStructMembers.a#1 = slithir.phi(@ConditionalStructMembers.a#0, @ConditionalStructMembers.a#2) {nodes = []}
-    @ConditionalStructMembers.b#1 = slithir.phi(@ConditionalStructMembers.b#0, @ConditionalStructMembers.b#2) {nodes = []}
     slithir.br ^bb2
   ^bb1 return:
     slithir.return %ternary_0
@@ -688,7 +686,7 @@ slithir.contract @ConditionalStructMembers {
     slithir.condition %c
   ssa:
     slithir.cond_br %c#0, ^bb4, ^bb5
-  ^bb3(%ternary_0#1{@ConditionalStructMembers.a#1, @ConditionalStructMembers.b#1}) end_if:
+  ^bb3(%ternary_0#1{@ConditionalStructMembers.a#1, @ConditionalStructMembers.b#1}: Holder.S) end_if:
   ssa:
     slithir.br ^bb1
   ^bb4 expression:
@@ -711,13 +709,11 @@ slithir.contract @ConditionalStructMembers {
     %51 = slithir.new_array Holder[](%ternary_0#1) : Holder[]
     @ConditionalStructMembers.holders#1 = slithir.assign %51
     slithir.exit
-  ^bb1 if {dead}:
+  ^bb1(@ConditionalStructMembers.a#2: Holder.S, @ConditionalStructMembers.b#2: Holder.S) if {dead, entry_args = [[@ConditionalStructMembers.a#0, @ConditionalStructMembers.a#2], [@ConditionalStructMembers.b#0, @ConditionalStructMembers.b#2]]}:
     slithir.condition true:bool
   ssa:
-    @ConditionalStructMembers.a#2 = slithir.phi(@ConditionalStructMembers.a#0, @ConditionalStructMembers.a#2) {nodes = []}
-    @ConditionalStructMembers.b#2 = slithir.phi(@ConditionalStructMembers.b#0, @ConditionalStructMembers.b#2) {nodes = []}
     slithir.cond_br true:bool, ^bb3, ^bb4
-  ^bb2(%ternary_0#1) end_if {dead}:
+  ^bb2(%ternary_0#1: uint32) end_if {dead}:
   ssa:
     slithir.br ^bb0
   ^bb3 expression {dead}:
@@ -742,20 +738,19 @@ slithir.contract @TupleEvaluationOrder {
   slithir.state @a : uint256 {visibility = public}
   slithir.state @b : uint256 {visibility = public}
   slithir.func public @f() {
-  ^bb0 entry_point:
+  ^bb0(@TupleEvaluationOrder.index#1: uint256) entry_point {entry_args = [[@TupleEvaluationOrder.index#0, @TupleEvaluationOrder.index#2]]}:
   ssa:
-    @TupleEvaluationOrder.index#1 = slithir.phi(@TupleEvaluationOrder.index#0, @TupleEvaluationOrder.index#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %52 = slithir.assign @TupleEvaluationOrder.index : uint256
     @TupleEvaluationOrder.index = slithir.add @TupleEvaluationOrder.index, 1:uint256
-    @TupleEvaluationOrder.a = slithir.assign %52 {rtype = "tuple()"}
-    @TupleEvaluationOrder.b = slithir.assign @TupleEvaluationOrder.index {rtype = "tuple()"}
+    @TupleEvaluationOrder.a = slithir.assign %52
+    @TupleEvaluationOrder.b = slithir.assign @TupleEvaluationOrder.index
   ssa:
     %52 = slithir.assign @TupleEvaluationOrder.index#1 : uint256
     @TupleEvaluationOrder.index#2 = slithir.add @TupleEvaluationOrder.index#1, 1:uint256
-    @TupleEvaluationOrder.a#1 = slithir.assign %52 {rtype = "tuple()"}
-    @TupleEvaluationOrder.b#1 = slithir.assign @TupleEvaluationOrder.index#2 {rtype = "tuple()"}
+    @TupleEvaluationOrder.a#1 = slithir.assign %52
+    @TupleEvaluationOrder.b#1 = slithir.assign @TupleEvaluationOrder.index#2
     slithir.exit
   }
 }
@@ -774,7 +769,8 @@ slithir.contract @ConditionalFunction {
     slithir.var %x: function()
     slithir.var %ternary_0: function()
     slithir.ssa_signature(%c#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%c#0: bool) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb3
   ^bb1 variable {decl = %x}:
     %x = slithir.assign %ternary_0
@@ -790,7 +786,7 @@ slithir.contract @ConditionalFunction {
     slithir.condition %c
   ssa:
     slithir.cond_br %c#0, ^bb5, ^bb6
-  ^bb4(%ternary_0#1) end_if:
+  ^bb4(%ternary_0#1: function()) end_if:
   ssa:
     slithir.br ^bb1
   ^bb5 expression:
@@ -815,7 +811,7 @@ slithir.contract @ConditionalFunction {
     slithir.condition true:bool
   ssa:
     slithir.cond_br true:bool, ^bb3, ^bb4
-  ^bb2(%ternary_0#1) end_if {dead}:
+  ^bb2(%ternary_0#1: function()) end_if {dead}:
   ssa:
     slithir.br ^bb0
   ^bb3 expression {dead}:
@@ -879,12 +875,14 @@ slithir.contract @EmptyNestedTuple {
 slithir.contract @ArrayOverloads {
   slithir.func external @f(%arr: uint256[2] calldata) {
     slithir.ssa_signature(%arr#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%arr#0: uint256[2]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
   slithir.func external @f(%arr: uint256[4] calldata) {
     slithir.ssa_signature(%arr#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%arr#0: uint256[4]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
 }
@@ -892,7 +890,8 @@ slithir.contract @ArrayOverloads {
 slithir.contract @CallsArrayOverloads {
   slithir.func public @g(%o: ArrayOverloads, %num: uint256) {
     slithir.ssa_signature(%o#0, %num#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%o#0: ArrayOverloads, %num#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %56 = slithir.init_array [0:uint256, %num] : uint256[2]
@@ -916,7 +915,8 @@ slithir.contract @CallsArrayOverloads {
 slithir.library @MulDiv {
   slithir.func internal @mulDiv(%x: uint256, %y: uint256, %d: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0, %y#0, %d#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256, %y#0: uint256, %d#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %61 = slithir.mul %x, %y : uint256
@@ -932,7 +932,8 @@ slithir.library @MulDiv {
 slithir.library @Narrow {
   slithir.func internal @toUint128(%value: uint256) -> (uint128) attributes {view, pure} {
     slithir.ssa_signature(%value#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%value#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %64 = slithir.assign 340282366920938463463374607431768211455:uint128 : uint128
@@ -958,9 +959,8 @@ slithir.library @Percentages {
   slithir.state @HUNDRED_PERCENT : BPS {visibility = public, constant, value = 10000}
   slithir.func internal @percentOf(%bps: BPS, %amount: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%bps#0, %amount#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%bps#0: BPS, %amount#0: uint256, @Percentages.HUNDRED_PERCENT#1: BPS) entry_point {entry_args = [[], [], [@Percentages.HUNDRED_PERCENT#0, @Percentages.HUNDRED_PERCENT#2]]}:
   ssa:
-    @Percentages.HUNDRED_PERCENT#1 = slithir.phi(@Percentages.HUNDRED_PERCENT#0, @Percentages.HUNDRED_PERCENT#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %69 = slithir.convert %bps to uint16 : uint16
@@ -992,9 +992,8 @@ slithir.contract @UserTypeUsingFor {
   slithir.state @FULL : BPS {visibility = private, constant, value = 10000}
   slithir.func external @f(%a: uint128) -> (uint128) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint128, @UserTypeUsingFor.FULL#1: BPS) entry_point {entry_args = [[], [@UserTypeUsingFor.FULL#0, @UserTypeUsingFor.FULL#2]]}:
   ssa:
-    @UserTypeUsingFor.FULL#1 = slithir.phi(@UserTypeUsingFor.FULL#0, @UserTypeUsingFor.FULL#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %78 = slithir.convert %a to uint256 : uint256
@@ -1025,16 +1024,17 @@ slithir.contract @UserTypeUsingFor {
 slithir.contract @YulLoopOnParameter {
   slithir.func external @f(%p: uint256, %q: uint256, %e: uint256) -> (%l: uint256) attributes {view, pure} {
     slithir.ssa_signature(%p#0, %q#0, %e#0) -> (%l#0)
-  ^bb0 entry_point:
+  ^bb0(%p#0: uint256, %q#0: uint256, %e#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %81 = slithir.call @YulLoopOnParameter.f.asm_0.cmp(uint256, uint256, uint256)(%p, %q, %e) : uint256
-    %l = slithir.assign %81 {rtype = "None"}
+    %l = slithir.assign %81
   ssa:
     %81 = slithir.call @YulLoopOnParameter.f.asm_0.cmp(uint256, uint256, uint256)(%p#0, %q#0, %e#0) : uint256
-    %l#1 = slithir.assign %81 {rtype = "None"}
+    %l#1 = slithir.assign %81
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1048,11 +1048,8 @@ slithir.contract @YulLoopOnParameter {
     slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::p": uint256 memory
     slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::q": uint256 memory
     slithir.ssa_signature(%p__f_asm_0_cmp#0, %q__f_asm_0_cmp#0, %e__f_asm_0_cmp#0) -> (%_l_f_asm_0_cmp#0)
-  ^bb0 assembly {unchecked, yul}:
+  ^bb0(%p__f_asm_0_cmp#0: uint256, %q__f_asm_0_cmp#0: uint256, %e__f_asm_0_cmp#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulLoopOnParameter.f(uint256, uint256, uint256)::p"#0], [%"YulLoopOnParameter.f(uint256, uint256, uint256)::q"#0], [%"YulLoopOnParameter.f(uint256, uint256, uint256)::e"#0]]}:
   ssa:
-    %p__f_asm_0_cmp#1 = slithir.phi(%"YulLoopOnParameter.f(uint256, uint256, uint256)::p"#0) {nodes = []}
-    %q__f_asm_0_cmp#1 = slithir.phi(%"YulLoopOnParameter.f(uint256, uint256, uint256)::q"#0) {nodes = []}
-    %e__f_asm_0_cmp#1 = slithir.phi(%"YulLoopOnParameter.f(uint256, uint256, uint256)::e"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 entry_point {unchecked, yul}:
     slithir.br ^bb2
@@ -1070,16 +1067,16 @@ slithir.contract @YulLoopOnParameter {
     slithir.exit
   ^bb8 expression {unchecked, yul}:
     %82 = slithir.sub %e__f_asm_0_cmp, %q__f_asm_0_cmp : uint256
-    %e__f_asm_0_cmp = slithir.assign %82 {rtype = "None"}
+    %e__f_asm_0_cmp = slithir.assign %82
   ssa:
     %82 = slithir.sub %e__f_asm_0_cmp#0, %q__f_asm_0_cmp#0 : uint256
-    %e__f_asm_0_cmp#2 = slithir.assign %82 {rtype = "None"}
-    slithir.br ^bb9(%e__f_asm_0_cmp#2, %_l_f_asm_0_cmp#0)
-  ^bb9(%e__f_asm_0_cmp#3, %_l_f_asm_0_cmp#1) if_loop {unchecked, yul}:
+    %e__f_asm_0_cmp#1 = slithir.assign %82
+    slithir.br ^bb9(%e__f_asm_0_cmp#1, %_l_f_asm_0_cmp#0)
+  ^bb9(%e__f_asm_0_cmp#2: uint256, %_l_f_asm_0_cmp#1: uint256) if_loop {unchecked, yul}:
     %83 = slithir.lt %_l_f_asm_0_cmp, %e__f_asm_0_cmp : bool
     slithir.condition %83
   ssa:
-    %83 = slithir.lt %_l_f_asm_0_cmp#1, %e__f_asm_0_cmp#3 : bool
+    %83 = slithir.lt %_l_f_asm_0_cmp#1, %e__f_asm_0_cmp#2 : bool
     slithir.cond_br %83, ^bb10, ^bb7
   ^bb10 expression {unchecked, yul}:
     %84 = slithir.add %p__f_asm_0_cmp, %_l_f_asm_0_cmp : uint256
@@ -1090,7 +1087,7 @@ slithir.contract @YulLoopOnParameter {
     %89 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %88) : uint256
     %90 = slithir.not %89 : uint256
     %91 = slithir.mul %90, %e__f_asm_0_cmp : uint256
-    %e__f_asm_0_cmp = slithir.assign %91 {rtype = "None"}
+    %e__f_asm_0_cmp = slithir.assign %91
   ssa:
     %84 = slithir.add %p__f_asm_0_cmp#0, %_l_f_asm_0_cmp#1 : uint256
     %85 = slithir.call.builtin "mload(uint256)"(%84) : uint256
@@ -1099,32 +1096,33 @@ slithir.contract @YulLoopOnParameter {
     %88 = slithir.xor %85, %87 : uint256
     %89 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %88) : uint256
     %90 = slithir.not %89 : uint256
-    %91 = slithir.mul %90, %e__f_asm_0_cmp#3 : uint256
-    %e__f_asm_0_cmp#4 = slithir.assign %91 {rtype = "None"}
+    %91 = slithir.mul %90, %e__f_asm_0_cmp#2 : uint256
+    %e__f_asm_0_cmp#3 = slithir.assign %91
     slithir.br ^bb11
   ^bb11 expression {unchecked, yul}:
     %92 = slithir.add %_l_f_asm_0_cmp, 1:uint256 : uint256
-    %_l_f_asm_0_cmp = slithir.assign %92 {rtype = "None"}
+    %_l_f_asm_0_cmp = slithir.assign %92
   ssa:
     %92 = slithir.add %_l_f_asm_0_cmp#1, 1:uint256 : uint256
-    %_l_f_asm_0_cmp#2 = slithir.assign %92 {rtype = "None"}
-    slithir.br ^bb9(%e__f_asm_0_cmp#4, %_l_f_asm_0_cmp#2)
+    %_l_f_asm_0_cmp#2 = slithir.assign %92
+    slithir.br ^bb9(%e__f_asm_0_cmp#3, %_l_f_asm_0_cmp#2)
   }
 }
 
 slithir.contract @YulFunctionsOfOverloads {
   slithir.func internal @f(%p0: bytes32) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%p0#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%p0#0: bytes32) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %93 = slithir.call @YulFunctionsOfOverloads.f.asm_0.g(uint256)(%p0) : uint256
-    %r = slithir.assign %93 {rtype = "None"}
+    %r = slithir.assign %93
   ssa:
     %93 = slithir.call @YulFunctionsOfOverloads.f.asm_0.g(uint256)(%p0#0) : uint256
-    %r#1 = slithir.assign %93 {rtype = "None"}
+    %r#1 = slithir.assign %93
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1135,16 +1133,17 @@ slithir.contract @YulFunctionsOfOverloads {
   }
   slithir.func internal @f(%p0: bytes32, %p1: bytes32) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%p0#0, %p1#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%p0#0: bytes32, %p1#0: bytes32) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %94 = slithir.call @YulFunctionsOfOverloads.f.asm_1.g(uint256, uint256)(%p0, %p1) : uint256
-    %r = slithir.assign %94 {rtype = "None"}
+    %r = slithir.assign %94
   ssa:
     %94 = slithir.call @YulFunctionsOfOverloads.f.asm_1.g(uint256, uint256)(%p0#0, %p1#0) : uint256
-    %r#1 = slithir.assign %94 {rtype = "None"}
+    %r#1 = slithir.assign %94
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1157,22 +1156,21 @@ slithir.contract @YulFunctionsOfOverloads {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)(0:uint256, 0:uint256) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)(0:uint256) : uint256
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   ssa:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)(0:uint256, 0:uint256) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)(0:uint256) : uint256
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   }
   slithir.func private @g(%w_f_asm_0_g: uint256 memory) -> (%v_f_asm_0_g: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_0"]} {
     slithir.local %"YulFunctionsOfOverloads.f(bytes32)::p0": bytes32 memory
     slithir.ssa_signature(%w_f_asm_0_g#0) -> (%v_f_asm_0_g#0)
-  ^bb0 assembly {unchecked, yul}:
+  ^bb0(%w_f_asm_0_g#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulFunctionsOfOverloads.f(bytes32)::p0"#0]]}:
   ssa:
-    %w_f_asm_0_g#1 = slithir.phi(%"YulFunctionsOfOverloads.f(bytes32)::p0"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 entry_point {unchecked, yul}:
     slithir.br ^bb2
@@ -1181,19 +1179,17 @@ slithir.contract @YulFunctionsOfOverloads {
   ^bb3 variable {unchecked, yul, decl = %v_f_asm_0_g}:
     slithir.br ^bb4
   ^bb4 expression {unchecked, yul}:
-    %v_f_asm_0_g = slithir.assign %w_f_asm_0_g {rtype = "None"}
+    %v_f_asm_0_g = slithir.assign %w_f_asm_0_g
   ssa:
-    %v_f_asm_0_g#1 = slithir.assign %w_f_asm_0_g#0 {rtype = "None"}
+    %v_f_asm_0_g#1 = slithir.assign %w_f_asm_0_g#0
     slithir.exit
   }
   slithir.func private @g(%w_f_asm_1_g: uint256 memory, %x_f_asm_1_g: uint256 memory) -> (%v_f_asm_1_g: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_1"]} {
     slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0": bytes32 memory
     slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1": bytes32 memory
     slithir.ssa_signature(%w_f_asm_1_g#0, %x_f_asm_1_g#0) -> (%v_f_asm_1_g#0)
-  ^bb0 assembly {unchecked, yul}:
+  ^bb0(%w_f_asm_1_g#0: uint256, %x_f_asm_1_g#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0"#0], [%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1"#0]]}:
   ssa:
-    %w_f_asm_1_g#1 = slithir.phi(%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0"#0) {nodes = []}
-    %x_f_asm_1_g#1 = slithir.phi(%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 entry_point {unchecked, yul}:
     slithir.br ^bb2
@@ -1205,10 +1201,10 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.br ^bb5
   ^bb5 expression {unchecked, yul}:
     %98 = slithir.add %w_f_asm_1_g, %x_f_asm_1_g : uint256
-    %v_f_asm_1_g = slithir.assign %98 {rtype = "None"}
+    %v_f_asm_1_g = slithir.assign %98
   ssa:
     %98 = slithir.add %w_f_asm_1_g#0, %x_f_asm_1_g#0 : uint256
-    %v_f_asm_1_g#1 = slithir.assign %98 {rtype = "None"}
+    %v_f_asm_1_g#1 = slithir.assign %98
     slithir.exit
   }
 }

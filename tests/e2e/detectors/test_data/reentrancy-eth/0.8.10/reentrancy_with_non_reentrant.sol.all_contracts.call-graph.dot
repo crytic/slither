@@ -1,0 +1,69 @@
+strict digraph {
+rankdir="LR"
+node [shape=box]
+subgraph cluster_450_TestBugWithPublicVariable {
+label = "TestBugWithPublicVariable"
+"450_withdraw(uint256)" [label="withdraw(uint256)"]
+"450_withdraw_internal(uint256)" [label="withdraw_internal(uint256)"]
+"450_withdraw(uint256)" -> "450_nonReentrant()"
+"450_withdraw(uint256)" -> "450_withdraw_internal(uint256)"
+}subgraph cluster_4_Receiver {
+label = "Receiver"
+"4_send_funds()" [label="send_funds()"]
+}subgraph cluster_523_TestWithBugNonReentrantRead {
+label = "TestWithBugNonReentrantRead"
+"523_read()" [label="read()"]
+"523_withdraw(uint256)" [label="withdraw(uint256)"]
+"523_withdraw(uint256)" -> "523_nonReentrant()"
+}subgraph cluster_176_TestWithoutBug {
+label = "TestWithoutBug"
+"176_withdraw(uint256)" [label="withdraw(uint256)"]
+"176_withdraw_all()" [label="withdraw_all()"]
+"176_withdraw_all()" -> "176_nonReentrant()"
+"176_withdraw(uint256)" -> "176_nonReentrant()"
+}subgraph cluster_278_TestWithBugInternal {
+label = "TestWithBugInternal"
+"278_withdraw(uint256)" [label="withdraw(uint256)"]
+"278_withdraw_internal(uint256)" [label="withdraw_internal(uint256)"]
+"278_withdraw_all()" [label="withdraw_all()"]
+"278_withdraw_all_internal()" [label="withdraw_all_internal()"]
+"278_withdraw(uint256)" -> "278_nonReentrant()"
+"278_withdraw_all()" -> "278_withdraw_all_internal()"
+"278_withdraw(uint256)" -> "278_withdraw_internal(uint256)"
+}subgraph cluster_89_TestWithBug {
+label = "TestWithBug"
+"89_withdraw(uint256)" [label="withdraw(uint256)"]
+"89_withdraw_all()" [label="withdraw_all()"]
+"89_withdraw(uint256)" -> "89_nonReentrant()"
+}subgraph cluster_382_TestWithoutBugInternal {
+label = "TestWithoutBugInternal"
+"382_withdraw_internal(uint256)" [label="withdraw_internal(uint256)"]
+"382_withdraw_all_internal()" [label="withdraw_all_internal()"]
+"382_withdraw_all()" [label="withdraw_all()"]
+"382_withdraw(uint256)" [label="withdraw(uint256)"]
+"382_withdraw_all()" -> "382_withdraw_all_internal()"
+"382_withdraw(uint256)" -> "382_nonReentrant()"
+"382_withdraw(uint256)" -> "382_withdraw_internal(uint256)"
+"382_withdraw_all()" -> "382_nonReentrant()"
+}subgraph cluster_solidity {
+label = "[Solidity]"
+"require(bool)" 
+"382_withdraw_internal(uint256)" -> "require(bool)"
+"176_withdraw(uint256)" -> "require(bool)"
+"89_withdraw(uint256)" -> "require(bool)"
+"523_withdraw(uint256)" -> "require(bool)"
+"450_withdraw_internal(uint256)" -> "require(bool)"
+"278_withdraw_internal(uint256)" -> "require(bool)"
+}"278_withdraw_internal(uint256)" -> "4_send_funds()"
+"176_withdraw_all()" -> "4_send_funds()"
+"89_withdraw_all()" -> "4_send_funds()"
+"382_withdraw_all_internal()" -> "4_send_funds()"
+"523_withdraw(uint256)" -> "4_send_funds()"
+"176_withdraw(uint256)" -> "4_send_funds()"
+"278_withdraw_all_internal()" -> "4_send_funds()"
+"450_withdraw_internal(uint256)" -> "4_send_funds()"
+"89_withdraw(uint256)" -> "4_send_funds()"
+"382_withdraw_internal(uint256)" -> "4_send_funds()"subgraph cluster_toplevel {
+label = "[Top Level]"
+}
+}

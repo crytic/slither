@@ -68,6 +68,7 @@ _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
     all_detectors.IncorrectUnaryExpressionDetection: "AST expressions",
     all_detectors.OptimismDeprecation: "AST expressions",
     all_detectors.RedundantStatements: "AST expressions",
+    all_detectors.UnusedImport: "import directives",
 }
 # Programs that test `// slither-disable` comments, which the text does not keep
 _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
@@ -76,12 +77,7 @@ _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
 _DIVERGES: dict[str, str] = {
     "ABIEncoderV2Array-0.4.25-storage_ABIEncoderV2_array.sol": "the compiler version",
     "ABIEncoderV2Array-0.5.9-storage_ABIEncoderV2_array.sol": "the compiler version",
-    "ConstantFunctionsAsm-0.4.25-constant.sol": "the compiler version",
-    "ReturnInsteadOfLeave-0.8.10-incorrect_return.sol": "Function.contains_assembly",
-    "ShiftParameterMixup-0.6.11-shift_parameter_mixup.sol": "Function.contains_assembly",
-    "ShiftParameterMixup-0.7.6-shift_parameter_mixup.sol": "Function.contains_assembly",
     "IncorrectUsingFor-0.8.17-IncorrectUsingForTopLevel.sol": "top-level using-for directives",
-    "DeadCode-0.8.0-dead-code.sol": "one finding is reported twice",
     "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
     **{
         f"MsgValueInLoop-{version}-msg_value_loop.sol": "a false positive in good2"

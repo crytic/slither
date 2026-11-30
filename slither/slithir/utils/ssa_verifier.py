@@ -8,35 +8,45 @@ The verifier checks, for one function at a time:
   to a version that exists (undefined-version);
 - every use of a local or state variable reads the version that reaches it
   (stale-version) and never a point where several versions reach without a
-  merge (missing-merge); a PhiCallback uses the version before the call
-  (rvalue_no_callback), and an entry phi uses no version of the function;
-- every merge receives exactly the versions that reach the ends of the
-  predecessors of its node (block-argument);
-- locals belong to the function that uses them (foreign-local);
-- every phi merges at least one value (empty-merge).
+  block parameter (missing-merge); a result of an operation (Operation.ssa_results)
+  uses the version before the operation, and a state result's sources are versions
+  of other functions;
+- every block argument is the version that reaches the end of its predecessor
+  (block-argument);
+- locals belong to the function that uses them (foreign-local).
 
-Version 0 of a local or state variable denotes its initial value (parameter,
-zero value or storage at entry) and is available everywhere.
+Definitions are the block parameters, the lvalues of the operations and their results,
+in the order of slither.slithir.utils.ssa_form.ssa_sequence (a WEAK result before its
+operation, the others after).
+
+Every version read must be defined in the function: the parameters are the entry
+block's parameters (version 0), and so are the state variables read at entry. Version 0
+of another local is its zero value, defined at entry and by its declarations without
+value.
+
+The verifier also checks the merges against classic reaching definitions computed on
+the non-SSA IR (reaching-definitions, slither.slithir.utils.ssa_reaching).
 
 On the exceptional edges of a TRY node (to its catch clauses) the try call
-reverted: the state versions its PhiCallbacks define do not reach the clauses.
+reverted: the state results of the call do not reach the clauses.
 """
 
 from dataclasses import dataclass
 
 from slither.core.cfg.node import Node, NodeType
 from slither.slithir.utils.ssa_builder import dedup, is_store
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
+from slither.slithir.utils.ssa_reaching import check_reaching_definitions
 from slither.utils.utils import unroll
 from slither.core.declarations.function import Function
 from slither.slithir.operations import (
-    BlockArgumentPhi,
     HighLevelCall,
     InternalDynamicCall,
     NewContract,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
+    SSAResult,
 )
 from slither.slithir.variables import (
     LocalIRVariable,
@@ -90,27 +100,27 @@ def _version_key(variable: object) -> VersionKey | None:
     return None
 
 
-def is_join_phi(ir: Operation, node: Node) -> bool:
-    """A phi merging values at a control-flow join (not an entry, call or alias phi)"""
-    if not isinstance(ir, Phi) or isinstance(ir, PhiCallback):
-        return False
-    return bool(node.fathers) and ir.nodes != {node}
-
-
-def _defined_lvalue(ir: Operation) -> object | None:
-    """The variable an operation defines (stores through references define nothing)"""
+def _defined_lvalue(ir: SSAStep) -> object | None:
+    """The variable a step defines (stores through references define nothing: the version
+    they write is their WEAK result)"""
+    if isinstance(ir, (BlockParameter, SSAResult)):
+        return ir.lvalue
     if not isinstance(ir, OperationWithLValue) or is_store(ir):
         return None
     return ir.lvalue
 
 
-def _defined_version(ir: Operation) -> tuple[Family, int] | None:
+def _defined_version(ir: SSAStep) -> tuple[Family, int] | None:
     defined = _defined_lvalue(ir)
     if isinstance(defined, (LocalIRVariable, StateIRVariable)):
-        family = _family(defined)
-        assert family is not None
-        return (family, defined.index)
+        return _defined_version_of(defined)
     return None
+
+
+def _defined_version_of(variable: SSAVariable) -> tuple[Family, int]:
+    family = _family(variable)
+    assert family is not None
+    return (family, variable.index)
 
 
 class _FunctionVerifier:
@@ -126,6 +136,10 @@ class _FunctionVerifier:
         self._reach_out: dict[Node, ReachState] = {}
         # For TRY nodes: the state reaching the catch clauses (the try call reverted)
         self._reach_out_reverted: dict[Node, ReachState] = {}
+        # The block parameters, operations and results of each node, in order
+        self._steps: dict[Node, list[SSAStep]] = {
+            node: list(ssa_sequence(node)) for node in self._nodes
+        }
 
     def _report(self, kind: str, node: Node, message: str) -> None:
         name = self._function.canonical_name
@@ -176,14 +190,17 @@ class _FunctionVerifier:
 
     def _collect_definitions(self) -> None:
         for node in self._nodes:
-            for position, ir in enumerate(node.irs_ssa):
-                key = _version_key(_defined_lvalue(ir))
-                if key is None:
-                    continue
-                if key in self._defs:
-                    self._report("multiple-definitions", node, f"{ir} redefines a version")
-                    continue
-                self._defs[key] = (node, position)
+            for position, step in enumerate(self._steps[node]):
+                self._define(node, position, _defined_lvalue(step), str(step))
+
+    def _define(self, node: Node, position: int, variable: object, definition: str) -> None:
+        key = _version_key(variable)
+        if key is None:
+            return
+        if key in self._defs:
+            self._report("multiple-definitions", node, f"{definition} redefines a version")
+            return
+        self._defs[key] = (node, position)
 
     def _transfer(self, node: Node, state: ReachState, reverted: bool = False) -> ReachState:
         """State after node; with reverted, the definitions of the try call are dropped"""
@@ -191,12 +208,13 @@ class _FunctionVerifier:
         declared = node.variable_declaration
         if declared is not None:
             declared_family: Family = ("local", id(declared), declared.name or "")
-            defined = [_defined_version(ir) for ir in node.irs_ssa]
+            defined = [_defined_version(step) for step in self._steps[node]]
             if not any(d is not None and d[0] == declared_family for d in defined):
                 out[declared_family] = _INITIAL
-        for ir in node.irs_ssa:
-            if reverted and isinstance(ir, PhiCallback) and ir.callee_ir is not None:
-                if ir.callee_ir is _try_call_ssa(node):
+        tried = _try_call_ssa(node) if reverted else None
+        for ir in self._steps[node]:
+            if isinstance(ir, SSAResult) and tried is not None and ir.operation is tried:
+                if ir.kind is ResultKind.STATE:
                     continue
             version = _defined_version(ir)
             if version is not None:
@@ -237,10 +255,9 @@ class _FunctionVerifier:
             if changed:
                 worklist += [son for son in node.sons if son not in worklist]
 
-    def _check_block_arguments(self, node: Node) -> bool:
-        """Check the arguments passed to the block parameters; False if their shape is wrong"""
+    def _check_block_arguments(self, node: Node) -> None:
+        """Check the arguments passed to the block parameters"""
         params = node.ssa_block_params
-        well_formed = True
         for father in dedup(self._fathers(node)):
             args = father.ssa_jump_args(node)
             if args is None or len(args) != len(params):
@@ -248,14 +265,12 @@ class _FunctionVerifier:
                     count = "no" if args is None else len(args)
                     message = f"{len(params)} parameters, {count} arguments from {father}"
                     self._report("block-argument", node, message)
-                    well_formed = False
                 continue
             for param, arg in zip(params, args, strict=True):
                 if _family(param) != _family(arg) or str(param.type) != str(arg.type):
                     self._report("block-argument", node, f"{param} receives {arg} from {father}")
                 else:
                     self._check_jump_argument(node, father, param, arg)
-        return well_formed
 
     def _check_jump_argument(
         self, node: Node, father: Node, param: SSAVariable, arg: SSAVariable
@@ -263,38 +278,42 @@ class _FunctionVerifier:
         """The argument a predecessor passes is the version reaching the end of the predecessor"""
         family = _family(arg)
         assert family is not None
+        if _version_key(arg) not in self._defs and not self._is_zero_value(arg):
+            self._report("undefined-version", node, f"{father} passes {arg}, never defined")
+            return
         reaching = (self._out_on_edge(father, node) or {}).get(family, _INITIAL)
         if reaching != {arg.index}:
             message = f"{param} receives {arg} from {father}, where {sorted(reaching)} reach"
             self._report("block-argument", node, message)
 
     def _check_node(self, node: Node) -> None:
-        arguments_well_formed = self._check_block_arguments(node)
+        self._check_block_arguments(node)
         state = dict(self._reach_in.get(node, {}))
-        for position, ir in enumerate(node.irs_ssa):
-            if is_join_phi(ir, node):
-                if arguments_well_formed or not isinstance(ir, BlockArgumentPhi):
-                    self._check_join_phi(node, ir)
-            else:
-                self._check_uses(node, position, ir, state)
-            if isinstance(ir, Phi) and not isinstance(ir, BlockArgumentPhi) and not ir.rvalues:
-                self._report("empty-merge", node, f"{ir.lvalue} merges no value")
+        for position, ir in enumerate(self._steps[node]):
+            self._check_uses(node, position, ir, state)
             defined = _defined_lvalue(ir)
             self._check_foreign_local(node, defined)
             version = _defined_version(ir)
             if version is not None:
                 state[version[0]] = frozenset({version[1]})
 
-    def _check_uses(self, node: Node, position: int, ir: Operation, state: ReachState) -> None:
-        if isinstance(ir, PhiCallback):
-            # The other rvalues are versions of other functions (see Function.fix_phi)
-            self._check_use(node, position, ir.rvalue_no_callback, state)
-        elif not self._is_entry_phi(ir, node):
-            for used in unroll(ir.read):
-                self._check_use(node, position, used, state)
+    def _check_uses(self, node: Node, position: int, ir: SSAStep, state: ReachState) -> None:
+        if isinstance(ir, BlockParameter):
+            # Its arguments are checked on the edges (_check_block_arguments)
+            return
+        if isinstance(ir, SSAResult) and ir.kind is ResultKind.STATE:
+            # The sources are versions of other functions (see Function.link_ssa)
+            self._check_use(node, position, ir.previous, state)
+            return
+        for used in unroll(ir.read):
+            self._check_use(node, position, used, state)
 
-    def _is_entry_phi(self, ir: Operation, node: Node) -> bool:
-        return isinstance(ir, Phi) and node is self._function.entry_point
+    def _is_zero_value(self, variable: object) -> bool:
+        """Version 0 of a local that is not a parameter: its zero value, defined at entry and
+        by its declarations without value"""
+        if not isinstance(variable, LocalIRVariable) or variable.index != 0:
+            return False
+        return all(variable is not p for p in self._function.parameters_ssa)
 
     def _check_foreign_local(self, node: Node, variable: object) -> None:
         if isinstance(variable, LocalIRVariable) and variable.function is not self._function:
@@ -314,7 +333,7 @@ class _FunctionVerifier:
         family, version = key
         is_variable = family[0] in ("local", "state")
         definition = self._defs.get(key)
-        if definition is None and not (is_variable and version == 0):
+        if definition is None and not self._is_zero_value(used):
             self._report("undefined-version", node, f"{used} is never defined")
             return
         if definition is not None and not self._dominates(definition, node, position):
@@ -326,27 +345,6 @@ class _FunctionVerifier:
             self._report("missing-merge", node, f"{used} read while {sorted(reaching)} reach")
         elif version not in reaching:
             self._report("stale-version", node, f"{used} read while {sorted(reaching)} reaches")
-
-    def _check_join_phi(self, node: Node, phi: Operation) -> None:
-        assert isinstance(phi, Phi)
-        family = _family(phi.lvalue)
-        if family is None:
-            self._report("block-argument", node, f"merge defines {phi.lvalue}")
-            return
-        expected: set[int] = set()
-        for father in self._fathers(node):
-            expected |= (self._out_on_edge(father, node) or {}).get(family, _INITIAL)
-        actual: set[int] = set()
-        for value in phi.rvalues:
-            if not isinstance(value, (LocalIRVariable, StateIRVariable)):
-                self._report("block-argument", node, f"{phi.lvalue} receives {value}")
-            elif _family(value) != family:
-                self._report("block-argument", node, f"{phi.lvalue} receives {value}")
-            else:
-                actual.add(value.index)
-        if actual != expected:
-            message = f"{phi.lvalue} merges {sorted(actual)}, predecessors carry {sorted(expected)}"
-            self._report("block-argument", node, message)
 
 
 def _try_call_ssa(node: Node) -> Operation | None:
@@ -361,4 +359,8 @@ def verify_function_ssa(function: Function) -> list[SSAViolation]:
     """Return the SSA violations found in function (empty when well-formed)"""
     if not function.is_implemented or function.entry_point is None:
         return []
-    return _FunctionVerifier(function).run()
+    violations = _FunctionVerifier(function).run()
+    name = function.canonical_name
+    for message in check_reaching_definitions(function):
+        violations.append(SSAViolation("reaching-definitions", name, "", message))
+    return violations

@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import re
 from functools import singledispatch
@@ -56,7 +57,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAlias
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
-from slither.solc_parsing.resolution.binding import bind, bind_super
+from slither.solc_parsing.resolution.binding import bind, bind_static, bind_super
 from slither.solc_parsing.solidity_types.type_parsing import (
     UnknownType,
     parse_type,
@@ -188,11 +189,23 @@ def _callee_declaration(callee: n.Expression, caller_context: CallerContextExpre
     return caller_context.slither_parser.declarations.get(callee.referenced_declaration)
 
 
+def _unparenthesized(expression: n.Expression) -> n.Expression:
+    """The expression e of `(e)`"""
+    while (
+        isinstance(expression, n.TupleExpression)
+        and not expression.is_inline_array
+        and len(expression.components) == 1
+        and expression.components[0] is not None
+    ):
+        expression = expression.components[0]
+    return expression
+
+
 def _calls_function_value(
     expression: n.FunctionCall, caller_context: CallerContextExpression
 ) -> bool:
     """See CallExpression.calls_function_value"""
-    callee = expression.expression
+    callee = _unparenthesized(expression.expression)
     if expression.kind != "functionCall":
         return False
     if isinstance(callee, (n.Identifier, n.FunctionCallOptions, n.NewExpression)):
@@ -243,11 +256,62 @@ def _declared_names(
     return [str(name) for name in names]
 
 
+def _has_member_call_options(caller_context: CallerContextExpression) -> bool:
+    """`f.value(v)` and `f.gas(g)` set the options of a call before Solidity 0.7.0"""
+    major, minor = (
+        int(part) for part in caller_context.compilation_unit.solc_version.split(".")[:2]
+    )
+    return (major, minor) < (0, 7)
+
+
+def _member_call_option(callee: n.Expression) -> tuple[str, n.Expression, n.Expression] | None:
+    """
+    For a callee `f.value(v)` or `f.gas(g)` that sets a call option: the option, its value and f.
+
+    The option is a builtin member of a function value: a user function named value or gas,
+    as in `I(a).value(3)` or `L.gas(x)`, is a member with a declaration.
+    """
+    if not isinstance(callee, n.FunctionCall) or callee.kind != "functionCall":
+        return None
+    member = callee.expression
+    if not isinstance(member, n.MemberAccess) or member.member_name not in ("value", "gas"):
+        return None
+    if member.referenced_declaration is not None or len(callee.arguments) != 1:
+        return None
+    # Legacy ASTs of solc < 0.4.12 have no type for `(new C)` and no declarations for members
+    if not (_unparenthesized(member.expression).type_string or "").startswith("function "):
+        return None
+    return member.member_name, callee.arguments[0], member.expression
+
+
+def _peel_member_call_options(
+    expression: n.FunctionCall, caller_context: CallerContextExpression
+) -> tuple[n.FunctionCall, list[tuple[str, n.Expression]]]:
+    """
+    The call `f.value(v).gas(g)(args)` as `f(args)` and its options, in the order written.
+    The last setting of an option is the one the call uses.
+    """
+    if not _has_member_call_options(caller_context):
+        return expression, []
+    options: list[tuple[str, n.Expression]] = []
+    callee = expression.expression
+    option = _member_call_option(callee)
+    while option is not None:
+        name, value, callee = option
+        options.insert(0, (name, value))
+        option = _member_call_option(callee)
+    return dataclasses.replace(expression, expression=callee), options
+
+
 def parse_call(
     expression: n.FunctionCall, caller_context: CallerContextExpression
 ) -> CallExpression | TypeConversion:
     if expression.is_type_conversion:
         return _parse_type_conversion(expression, caller_context)
+    binds_option = (
+        _has_member_call_options(caller_context) and _member_call_option(expression) is not None
+    )
+    expression, member_options = _peel_member_call_options(expression, caller_context)
 
     type_return = _type_string(expression)
     called = parse_expression(expression.expression, caller_context)
@@ -264,13 +328,17 @@ def parse_call(
     call_expression.attached_function = _attached_function(expression, caller_context)
     call_expression.declared_names = _declared_names(expression, caller_context)
 
-    # The gas/value/salt information is only available here if the syntax {gas:, value:} was used
-    # For .gas().value(), the members are function calls, converted later (see convert.py)
+    options: dict[str, Expression] = {}
     if isinstance(expression.expression, n.FunctionCallOptions):
         options = _call_options(expression.expression, caller_context)
-        call_expression.call_gas = options.get("gas")
-        call_expression.call_value = options.get("value")
-        call_expression.call_salt = options.get("salt")
+    call_expression.binds_option = binds_option
+    call_expression.member_options = [
+        (name, parse_expression(value, caller_context)) for name, value in member_options
+    ]
+    options.update(call_expression.member_options)
+    call_expression.call_gas = options.get("gas")
+    call_expression.call_value = options.get("value")
+    call_expression.call_salt = options.get("salt")
     return call_expression
 
 
@@ -321,9 +389,18 @@ def parse_modifier_invocation(
     invocation: n.ModifierInvocation, caller_context: CallerContextExpression
 ) -> CallExpression:
     name = invocation.modifier_name
-    if isinstance(name, n.IdentifierPath):
+    static = None
+    if isinstance(name, n.IdentifierPath) and "." in name.name:
+        # `A.m` names A's modifier, not the override of the analyzed contract
+        static = bind_static(name.referenced_declaration, caller_context)
+    called: Expression
+    if static is not None:
+        called = Identifier(static)
+        called.set_offset(name.src, caller_context.compilation_unit)
+        _add_reference(static, called)
+    elif isinstance(name, n.IdentifierPath):
         # Introduced with solc 0.8
-        called: Expression = _identifier_from_declaration(
+        called = _identifier_from_declaration(
             name.name, name, name.referenced_declaration, caller_context
         )
     else:
@@ -618,13 +695,7 @@ def _is_module(expression: n.Expression, caller_context: CallerContextExpression
 
 def _is_super(expression: n.Expression, caller_context: CallerContextExpression) -> bool:
     """True if expression is the builtin `super`, possibly parenthesized as in `(super).f`"""
-    while (
-        isinstance(expression, n.TupleExpression)
-        and not expression.is_inline_array
-        and len(expression.components) == 1
-        and expression.components[0] is not None
-    ):
-        expression = expression.components[0]
+    expression = _unparenthesized(expression)
     if not isinstance(expression, n.Identifier) or expression.name != "super":
         return False
     declarations = caller_context.slither_parser.declarations
@@ -650,6 +721,9 @@ def _parse_member_access(
         member_expression,
     )
     member_access.set_offset(expression.src, caller_context.compilation_unit)
+    member_access.declaration = caller_context.slither_parser.declarations.get(
+        expression.referenced_declaration
+    )
     # Only convert to SolidityVariableComposed if the base expression is NOT
     # a user-defined variable. This prevents a mistake like a parameter struct
     # named "self" in a function with a balance field being treated as Vyper's self.balance.

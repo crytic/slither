@@ -1,0 +1,16 @@
+strict digraph {
+rankdir="LR"
+node [shape=box]
+subgraph cluster_523_TestWithBugNonReentrantRead {
+label = "TestWithBugNonReentrantRead"
+"523_read()" [label="read()"]
+"523_withdraw(uint256)" [label="withdraw(uint256)"]
+"523_withdraw(uint256)" -> "523_nonReentrant()"
+}subgraph cluster_solidity {
+label = "[Solidity]"
+"require(bool)" 
+"523_withdraw(uint256)" -> "require(bool)"
+}subgraph cluster_toplevel {
+label = "[Top Level]"
+}
+}

@@ -14,18 +14,19 @@ slithir.contract @C {
     slithir.var %ternary_0: uint256
     slithir.var %ternary_1: uint256
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %min}:
     slithir.br ^bb2
   ^bb2 variable {decl = %max}:
     slithir.br ^bb4
   ^bb3 expression:
-    %min = slithir.assign %ternary_0 {rtype = "tuple()"}
-    %max = slithir.assign %ternary_1 {rtype = "tuple()"}
+    %min = slithir.assign %ternary_0
+    %max = slithir.assign %ternary_1
   ssa:
-    %min#1 = slithir.assign %ternary_0#1 {rtype = "tuple()"}
-    %max#1 = slithir.assign %ternary_1#1 {rtype = "tuple()"}
+    %min#1 = slithir.assign %ternary_0#1
+    %max#1 = slithir.assign %ternary_1#1
     slithir.exit
   ^bb4 if:
     %0 = slithir.lt %a, %b : bool
@@ -33,22 +34,22 @@ slithir.contract @C {
   ssa:
     %0 = slithir.lt %a#0, %b#0 : bool
     slithir.cond_br %0, ^bb6, ^bb7
-  ^bb5(%ternary_0#1, %ternary_1#1) end_if:
+  ^bb5(%ternary_0#1: uint256, %ternary_1#1: uint256) end_if:
   ssa:
     slithir.br ^bb3
   ^bb6 expression:
-    %ternary_0 = slithir.assign %a {rtype = "tuple(uint256,uint256)"}
-    %ternary_1 = slithir.assign %b {rtype = "tuple(uint256,uint256)"}
+    %ternary_0 = slithir.assign %a
+    %ternary_1 = slithir.assign %b
   ssa:
-    %ternary_0#2 = slithir.assign %a#0 {rtype = "tuple(uint256,uint256)"}
-    %ternary_1#2 = slithir.assign %b#0 {rtype = "tuple(uint256,uint256)"}
+    %ternary_0#2 = slithir.assign %a#0
+    %ternary_1#2 = slithir.assign %b#0
     slithir.br ^bb5(%ternary_0#2, %ternary_1#2)
   ^bb7 expression:
-    %ternary_0 = slithir.assign %b {rtype = "tuple(uint256,uint256)"}
-    %ternary_1 = slithir.assign %a {rtype = "tuple(uint256,uint256)"}
+    %ternary_0 = slithir.assign %b
+    %ternary_1 = slithir.assign %a
   ssa:
-    %ternary_0#3 = slithir.assign %b#0 {rtype = "tuple(uint256,uint256)"}
-    %ternary_1#3 = slithir.assign %a#0 {rtype = "tuple(uint256,uint256)"}
+    %ternary_0#3 = slithir.assign %b#0
+    %ternary_1#3 = slithir.assign %a#0
     slithir.br ^bb5(%ternary_0#3, %ternary_1#3)
   }
   slithir.func external @b(%a: address, %b: address) {
@@ -57,18 +58,19 @@ slithir.contract @C {
     slithir.var %ternary_0: address
     slithir.var %ternary_1: address
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: address, %b#0: address) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %tokenA}:
     slithir.br ^bb2
   ^bb2 variable {decl = %tokenB}:
     slithir.br ^bb4
   ^bb3 expression:
-    %tokenA = slithir.assign %ternary_0 {rtype = "tuple()"}
-    %tokenB = slithir.assign %ternary_1 {rtype = "tuple()"}
+    %tokenA = slithir.assign %ternary_0
+    %tokenB = slithir.assign %ternary_1
   ssa:
-    %tokenA#1 = slithir.assign %ternary_0#1 {rtype = "tuple()"}
-    %tokenB#1 = slithir.assign %ternary_1#1 {rtype = "tuple()"}
+    %tokenA#1 = slithir.assign %ternary_0#1
+    %tokenB#1 = slithir.assign %ternary_1#1
     slithir.exit
   ^bb4 if:
     %1 = slithir.lt %a, %b : bool
@@ -76,30 +78,29 @@ slithir.contract @C {
   ssa:
     %1 = slithir.lt %a#0, %b#0 : bool
     slithir.cond_br %1, ^bb6, ^bb7
-  ^bb5(%ternary_0#1, %ternary_1#1) end_if:
+  ^bb5(%ternary_0#1: address, %ternary_1#1: address) end_if:
   ssa:
     slithir.br ^bb3
   ^bb6 expression:
-    %ternary_0 = slithir.assign %a {rtype = "tuple(address,address)"}
-    %ternary_1 = slithir.assign %b {rtype = "tuple(address,address)"}
+    %ternary_0 = slithir.assign %a
+    %ternary_1 = slithir.assign %b
   ssa:
-    %ternary_0#2 = slithir.assign %a#0 {rtype = "tuple(address,address)"}
-    %ternary_1#2 = slithir.assign %b#0 {rtype = "tuple(address,address)"}
+    %ternary_0#2 = slithir.assign %a#0
+    %ternary_1#2 = slithir.assign %b#0
     slithir.br ^bb5(%ternary_0#2, %ternary_1#2)
   ^bb7 expression:
-    %ternary_0 = slithir.assign %b {rtype = "tuple(address,address)"}
-    %ternary_1 = slithir.assign %a {rtype = "tuple(address,address)"}
+    %ternary_0 = slithir.assign %b
+    %ternary_1 = slithir.assign %a
   ssa:
-    %ternary_0#3 = slithir.assign %b#0 {rtype = "tuple(address,address)"}
-    %ternary_1#3 = slithir.assign %a#0 {rtype = "tuple(address,address)"}
+    %ternary_0#3 = slithir.assign %b#0
+    %ternary_1#3 = slithir.assign %a#0
     slithir.br ^bb5(%ternary_0#3, %ternary_1#3)
   }
   slithir.func external @c(%strAddress: bytes memory, %i: uint256, %padding: uint256, %length: uint256) {
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%strAddress#0, %i#0, %padding#0, %length#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%strAddress#0: bytes, %i#0: uint256, %padding#0: uint256, %length#0: uint256, @C.char#1: bytes) entry_point {entry_args = [[], [], [], [], [@C.char#0, @C.char#2]]}:
   ssa:
-    @C.char#1 = slithir.phi(@C.char#0, @C.char#2) {nodes = []}
     slithir.br ^bb2
   ^bb1 expression:
     %ref.0 = slithir.index %strAddress[%ternary_0] {points_to = %strAddress} : none
@@ -108,8 +109,7 @@ slithir.contract @C {
   ssa:
     %ref.0 = slithir.index %strAddress#0[%ternary_0#1] {points_to = %strAddress#0} : none
     %ref.1 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#2} : none
-    @C.char#2 = slithir.phi(@C.char#1) {nodes = [^bb1]}
-    %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2} : none
+    %ref.1, @C.char#2 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2, results = [weak(@C.char#1)]} : none
     slithir.exit
   ^bb2 if:
     %2 = slithir.add %padding, 2:uint256 : uint256
@@ -119,7 +119,7 @@ slithir.contract @C {
     %2 = slithir.add %padding#0, 2:uint256 : uint256
     %3 = slithir.lt %i#0, %2 : bool
     slithir.cond_br %3, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint256) end_if:
   ssa:
     slithir.br ^bb1
   ^bb4 expression:
@@ -141,7 +141,8 @@ slithir.contract @C {
     slithir.var %a: bytes1
     slithir.var %ternary_0: uint8
     slithir.ssa_signature(%cond#0, %x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%cond#0: bool, %x#0: bytes) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %a}:
     %6 = slithir.convert %ternary_0 to uint256 : uint256
@@ -156,7 +157,7 @@ slithir.contract @C {
     slithir.condition %cond
   ssa:
     slithir.cond_br %cond#0, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb4 expression:
@@ -175,7 +176,8 @@ slithir.contract @C {
     slithir.var %ternary_0: uint8
     slithir.var %ternary_1: uint256
     slithir.ssa_signature(%one#0, %two#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%one#0: address, %two#0: address) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %x}:
     %9 = slithir.convert %one to Test : Test
@@ -192,7 +194,7 @@ slithir.contract @C {
   ssa:
     %7 = slithir.eq msg.sender, %two#0 : bool
     slithir.cond_br %7, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb6
   ^bb4 expression:
@@ -209,7 +211,7 @@ slithir.contract @C {
     slithir.condition true:bool
   ssa:
     slithir.cond_br true:bool, ^bb8, ^bb9
-  ^bb7(%ternary_1#1) end_if:
+  ^bb7(%ternary_1#1: uint256) end_if:
   ssa:
     slithir.br ^bb1
   ^bb8 expression:
@@ -231,7 +233,8 @@ slithir.contract @C {
     slithir.var %ternary_1: uint256
     slithir.var %ternary_2: uint8
     slithir.ssa_signature(%one#0, %two#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%one#0: address, %two#0: address) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %x}:
     %15 = slithir.convert %one to Test : Test
@@ -248,7 +251,7 @@ slithir.contract @C {
   ssa:
     %11 = slithir.eq msg.sender, %two#0 : bool
     slithir.cond_br %11, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb6
   ^bb4 expression:
@@ -265,7 +268,7 @@ slithir.contract @C {
     slithir.condition true:bool
   ssa:
     slithir.cond_br true:bool, ^bb8, ^bb13
-  ^bb7(%ternary_1#1) end_if:
+  ^bb7(%ternary_1#1: uint256) end_if:
   ssa:
     slithir.br ^bb1
   ^bb8 if:
@@ -274,7 +277,7 @@ slithir.contract @C {
   ssa:
     %12 = slithir.eq 1:uint8, 1:uint8 : bool
     slithir.cond_br %12, ^bb10, ^bb11
-  ^bb9(%ternary_2#1) end_if:
+  ^bb9(%ternary_2#1: uint8) end_if:
   ssa:
     slithir.br ^bb12
   ^bb10 expression:
@@ -306,9 +309,8 @@ slithir.contract @C {
     slithir.var %x: uint256 {from_tuple = 1}
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%one#0, %cond#0, %a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%one#0: address, %cond#0: bool, %a#0: uint256, %b#0: uint256, @C.myIntegers#1: uint256[]) entry_point {entry_args = [[], [], [], [], [@C.myIntegers#0, @C.myIntegers#1]]}:
   ssa:
-    @C.myIntegers#1 = slithir.phi(@C.myIntegers#0, @C.myIntegers#1) {nodes = []}
     slithir.br ^bb1
   ^bb1 variable {decl = %x}:
     slithir.br ^bb3
@@ -327,7 +329,7 @@ slithir.contract @C {
     slithir.condition %cond
   ssa:
     slithir.cond_br %cond#0, ^bb5, ^bb6
-  ^bb4(%ternary_0#1) end_if:
+  ^bb4(%ternary_0#1: uint256) end_if:
   ssa:
     slithir.br ^bb2
   ^bb5 expression:
@@ -345,7 +347,8 @@ slithir.contract @C {
     slithir.var %a: bytes memory
     slithir.var %ternary_0: uint8
     slithir.ssa_signature(%cond#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%cond#0: bool) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %a}:
     %19 = slithir.new_elementary bytes(%ternary_0) : bytes
@@ -358,7 +361,7 @@ slithir.contract @C {
     slithir.condition %cond
   ssa:
     slithir.cond_br %cond#0, ^bb4, ^bb5
-  ^bb3(%ternary_0#1) end_if:
+  ^bb3(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb4 expression:
@@ -377,9 +380,8 @@ slithir.contract @C {
 slithir.contract @D {
   slithir.func internal @values(%n: uint256) -> (uint256, uint256) {
     slithir.ssa_signature(%n#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%n#0: uint256) entry_point {entry_args = [[%21: uint256]]}:
   ssa:
-    %n#1 = slithir.phi(%21: uint256) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     slithir.return 0:uint256, 1:uint256
@@ -390,7 +392,8 @@ slithir.contract @D {
     slithir.var %a: uint256
     slithir.var %ternary_0: uint8
     slithir.ssa_signature(%n#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%n#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
     slithir.br ^bb3
@@ -409,7 +412,7 @@ slithir.contract @D {
   ssa:
     %20 = slithir.gt %n#0, 0:uint256 : bool
     slithir.cond_br %20, ^bb5, ^bb6
-  ^bb4(%ternary_0#1) end_if:
+  ^bb4(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb2
   ^bb5 expression:

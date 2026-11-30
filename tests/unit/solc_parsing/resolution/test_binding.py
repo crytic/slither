@@ -3,8 +3,9 @@ slither binds every name to the declaration solc references, and resolves the ca
 using-for issues whose root cause was name resolution.
 
 The binding check walks the expressions of every function analyzed in the contract declaring it
-(where virtual dispatch does not apply), and compares the declaration each Identifier denotes with
-solc's referencedDeclaration, through their source locations.
+(where virtual dispatch does not apply), modifier invocations included, and compares the
+declaration each Identifier denotes with solc's referencedDeclaration, through their source
+locations.
 """
 
 import shutil
@@ -64,7 +65,9 @@ def _solc_references(crytic_compile: CryticCompile) -> dict[Location, Location]:
                     continue
                 if "id" in node and "src" in node:
                     nodes[node["id"]] = node["src"]
-                if node.get("nodeType") == "Identifier" and node.get("referencedDeclaration"):
+                # IdentifierPath: the name of a modifier invocation, as in `A.m` (solc >= 0.8)
+                is_name = node.get("nodeType") in ("Identifier", "IdentifierPath")
+                if is_name and node.get("referencedDeclaration"):
                     references.append((node["src"], node["referencedDeclaration"]))
                 stack.extend(node.values())
     return {

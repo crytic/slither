@@ -106,7 +106,10 @@ def _modifier_call(
         frame.stopped = False
         interp.restart_body(frame, entry)
         if frame.ssa:
-            # The state versions after the modifier call (PhiCallback) start the body
+            # The state versions the modifier call defines start the body
+            from slither.slithir.interpreter.ssa import record_results
+
+            record_results(interp, frame, ir)
             position = next(i for i, op in enumerate(node.irs_ssa) if op is ir)
             for op in node.irs_ssa[position + 1 :]:
                 interp.execute(frame, op)
@@ -155,8 +158,8 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
 
 def _library_call(interp: "Interpreter", frame: Frame, ir: LibraryCall) -> None:
     function = ir.function
-    if not isinstance(function, Function):
-        raise Unsupported(f"library call to {function}")
+    if function is None:
+        raise Unsupported(f"library call to {ir.function_name}")
     args = _arguments(interp, frame, ir)
     if function.visibility not in ("internal", "private"):
         args = [
@@ -201,9 +204,9 @@ def _is_try_call(frame: Frame, ir: Operation) -> bool:
 
 
 def _external_target(ir: HighLevelCall) -> Function | StateVariable:
-    target = ir.function
-    if not isinstance(target, Function | StateVariable):
-        raise Unsupported(f"external call to {target}")
+    target = ir.called_function or ir.called_getter
+    if target is None:
+        raise Unsupported(f"external call to {ir.function_name}")
     return target
 
 
@@ -233,10 +236,10 @@ def _is_static(interp: "Interpreter", ir: HighLevelCall | InternalDynamicCall) -
     """solc (>= 0.5.0) calls view and pure functions, getters included, with STATICCALL."""
     if interp.vyper or interp.version < (0, 5, 0) or not isinstance(ir, HighLevelCall):
         return False
-    target = ir.function
-    if isinstance(target, StateVariable):
+    if ir.called_getter is not None:
         return True
-    return isinstance(target, Function) and (target.view or target.pure)
+    target = ir.called_function
+    return target is not None and (target.view or target.pure)
 
 
 def _returned_data(

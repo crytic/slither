@@ -7,7 +7,8 @@ slithir.contract @NegativeLiteralsAreConstants {
     slithir.var %w: int256
     slithir.var %big: int128
     slithir.ssa_signature(%y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%y#0: int16) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %x}:
     %x = slithir.assign -5:int8
@@ -54,7 +55,8 @@ slithir.contract @LiteralArithmeticIsFolded {
 slithir.contract @NegationOfReferenceIsTypedByTheReference {
   slithir.func external @f(%data: int256[] memory) -> (int256) attributes {view, pure} {
     slithir.ssa_signature(%data#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%data#0: int256[]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %ref.0 = slithir.index %data[0:uint256] {points_to = %data} : int256
@@ -70,7 +72,8 @@ slithir.contract @NegationOfReferenceIsTypedByTheReference {
 slithir.contract @ShiftAmountLiteralKeepsAnUnsignedType {
   slithir.func external @f(%x: int8) -> (int8) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: int8) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %3 = slithir.shr %x, 200:uint256 : int8
@@ -93,13 +96,11 @@ slithir.contract @ValueMembersAreTemporariesK {
   ^bb1 return:
     %5 = slithir.assign "0x26121ff0":bytes4 : bytes4
     %6 = slithir.assign "0x002ff0672f372fbe844b353429d4510ea5e43683af134c54f75f789ff57bc0c0":bytes32 : bytes32
-    %4 = slithir.call.builtin "type()"(contract @ValueMembersAreTemporariesI) {returns = (type<ValueMembersAreTemporariesI>)} : type<ValueMembersAreTemporariesI>
     %7 = slithir.assign "0x26121ff0":bytes4 : bytes4
     slithir.return %5, %6, %7
   ssa:
     %5 = slithir.assign "0x26121ff0":bytes4 : bytes4
     %6 = slithir.assign "0x002ff0672f372fbe844b353429d4510ea5e43683af134c54f75f789ff57bc0c0":bytes32 : bytes32
-    %4 = slithir.call.builtin "type()"(contract @ValueMembersAreTemporariesI) {returns = (type<ValueMembersAreTemporariesI>)} : type<ValueMembersAreTemporariesI>
     %7 = slithir.assign "0x26121ff0":bytes4 : bytes4
     slithir.return %5, %6, %7
   }
@@ -117,11 +118,9 @@ slithir.contract @ValueMembersAreTemporariesK {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %9 = slithir.call.builtin "type()"(contract @ValueMembersAreTemporariesChild) {returns = (type<ValueMembersAreTemporariesChild>)} : type<ValueMembersAreTemporariesChild>
     %10 = slithir.assign "0x6080604052348015600f57600080fd5b50603f80601d6000396000f3fe6080604052600080fdfea2646970667358221220677fcc473737fcf9d2a2d4501d43e9d8f889d8981b6b0e910ce51a96245c12f964736f6c63430008130033":bytes orig("hex\"6080604052348015600f57600080fd5b50603f80601d6000396000f3fe6080604052600080fdfea2646970667358221220677fcc473737fcf9d2a2d4501d43e9d8f889d8981b6b0e910ce51a96245c12f964736f6c63430008130033\"") : bytes
     slithir.return %10
   ssa:
-    %9 = slithir.call.builtin "type()"(contract @ValueMembersAreTemporariesChild) {returns = (type<ValueMembersAreTemporariesChild>)} : type<ValueMembersAreTemporariesChild>
     %10 = slithir.assign "0x6080604052348015600f57600080fd5b50603f80601d6000396000f3fe6080604052600080fdfea2646970667358221220677fcc473737fcf9d2a2d4501d43e9d8f889d8981b6b0e910ce51a96245c12f964736f6c63430008130033":bytes orig("hex\"6080604052348015600f57600080fd5b50603f80601d6000396000f3fe6080604052600080fdfea2646970667358221220677fcc473737fcf9d2a2d4501d43e9d8f889d8981b6b0e910ce51a96245c12f964736f6c63430008130033\"") : bytes
     slithir.return %10
   }

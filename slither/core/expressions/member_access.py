@@ -9,6 +9,8 @@ class MemberAccess(Expression):
         self._type: str | None = member_type
         self._member_name: str = member_name
         self._expression: Expression = expression
+        # The declaration the member denotes, as solc binds it (Solidity), as in `L.S` or `C.E`
+        self.declaration: object | None = None
 
     @property
     def expression(self) -> Expression:

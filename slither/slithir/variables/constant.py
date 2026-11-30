@@ -66,6 +66,15 @@ class Constant(SlithIRVariable):
 
         self._name = str(self._val)
 
+    def convert_to_fixed_bytes(self, constant_type: ElementaryType) -> None:
+        """Give a number constant converted to a bytesN, as in `bytes32 b = 0`, that type"""
+        size = fixed_bytes_size(constant_type)
+        value = self._val
+        assert size is not None and isinstance(value, int) and not isinstance(value, bool)
+        self._type = constant_type
+        self._val = "0x" + value.to_bytes(size, "big").hex()
+        self._name = self._val
+
     @property
     def value(self) -> bool | int | str:
         """
@@ -87,6 +96,19 @@ class Constant(SlithIRVariable):
             return bytes.fromhex(value[2:])
         if self._type.name in ("bytes", "string") and self._original_value.startswith('hex"'):
             return bytes.fromhex(value[2:])
+        return None
+
+    def converted_to_fixed_bytes(self, size: int) -> bytes | None:
+        """The value of `bytesN(c)` for N = size: the first bytes of a string (UTF-8) or of a
+        hex literal, or the bytes of a number. None for a bool."""
+        value = self._val
+        raw = self.bytes_value()
+        if raw is None and isinstance(value, str):
+            raw = value.encode("utf8")
+        if raw is not None:
+            return raw[:size].ljust(size, b"\0")
+        if isinstance(value, int) and not isinstance(value, bool):
+            return (value % (1 << (8 * size))).to_bytes(size, "big")
         return None
 
     @property

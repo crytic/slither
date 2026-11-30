@@ -1,7 +1,7 @@
 Reentrancy in Bank.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#11-15):
 	External calls:
 	- _send(amount) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#14)
-		- (ok,None) = msg.sender.call{value: amount}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#25)
+		- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#25)
 	State variables written after the call(s):
 	- _send(amount) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#14)
 		- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/issue_2544_internal_send.sol#27)

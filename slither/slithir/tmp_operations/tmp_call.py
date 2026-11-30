@@ -12,7 +12,7 @@ from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import LVALUE
 from slither.slithir.operations.member import MemberLeft
 
-# SolidityFunction/Variable: set by convert; MemberLeft: set by integrate_value_gas
+# SolidityFunction/Variable: set by convert
 TmpCalled = (
     Contract
     | Variable

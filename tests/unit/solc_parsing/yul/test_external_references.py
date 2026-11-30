@@ -44,7 +44,7 @@ def test_assembly_references(solc_binary_path) -> None:
         "s = x",
         "o = 0",
         "n = c.length",
-        "co = c",
+        "co = c.offset",
     ]
     assert _assembly_expressions(_function(slither, "pointer()")) == [
         "addr = fp.address",

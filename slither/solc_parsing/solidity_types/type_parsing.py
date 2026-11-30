@@ -161,7 +161,9 @@ def _function_type_from_name(name: str, find: Callable[[str], Type]) -> Function
         name,
     )
     assert len(found) == 1
-    visibility = "external" if "external" in found[0][1].split() else "internal"
+    qualifiers = found[0][1].split()
+    visibility = "external" if "external" in qualifiers else "internal"
+    mutability = next((q for q in qualifiers if q in ("pure", "view", "payable")), "nonpayable")
 
     def variables(type_names: str) -> list[FunctionTypeVariable]:
         result = []
@@ -172,7 +174,7 @@ def _function_type_from_name(name: str, find: Callable[[str], Type]) -> Function
                 result.append(var)
         return result
 
-    return FunctionType(variables(found[0][0]), variables(found[0][2]), visibility)
+    return FunctionType(variables(found[0][0]), variables(found[0][2]), visibility, mutability)
 
 
 def _add_type_references(type_found: Type, src: str, sl: "SlitherCompilationUnit") -> None:
@@ -398,6 +400,7 @@ def _parse_function_type_name(
         parse_variables(t.parameter_types),
         parse_variables(t.return_parameter_types),
         "external" if t.visibility == "external" else "internal",
+        t.state_mutability or "nonpayable",
     )
 
 
