@@ -1130,7 +1130,18 @@ def _contract_header(contract: Contract) -> str:
         attributes.append(f"calls = [{names}]")
     if contract.custom_storage_layout is not None:
         attributes.append(f"layout = {contract.custom_storage_layout}")
+    if _allocates_module_storage(contract):
+        storage = ", ".join(_format_state(v) for v in contract.state_variables_ordered)
+        attributes.append(f"storage = [{storage}]")
     return f"{DIALECT}{kind} @{quote_name(name)}{attribute_dict(attributes)} {{"
+
+
+def _allocates_module_storage(contract: Contract) -> bool:
+    """Whether a Vyper module allocates the storage of the modules it initializes
+    (``initializes: lib``): its state variables are not only the ones it declares."""
+    if not contract.compilation_unit.is_vyper:
+        return False
+    return contract.state_variables_ordered != contract.state_variables_declared
 
 
 def _struct(structure: Structure) -> str:

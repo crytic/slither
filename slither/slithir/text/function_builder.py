@@ -881,7 +881,7 @@ def _new_struct(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None
     name = _text(op, op.name, "a structure")
     if name not in b.symbols.structures:
         raise IRTextBuildError(f"unknown structure {name}", op.line)
-    return NewStructure(b.symbols.structures[name], _temporary(op, lv), op.names)
+    return NewStructure(b.symbols.structures[name], _lvalue(op, lv), op.names)
 
 
 def _new_contract(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:

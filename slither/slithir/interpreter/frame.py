@@ -5,6 +5,7 @@ from typing import Protocol
 
 from slither.core.declarations.function import Function
 from slither.core.solidity_types.type import Type
+from slither.slithir.operations.operation import Operation
 from slither.slithir.interpreter.errors import InterpreterError, Panic, PanicCodes, Unsupported
 from slither.slithir.interpreter.machine import ContractInstance, Message
 from slither.slithir.interpreter.storage import Storage
@@ -244,6 +245,16 @@ class Frame:
         self.arguments: dict[object, Value] = {}
         # The offsets in the calldata of the calldata parameters (for assembly)
         self.calldata: dict[object, int] = {}
+        # The operation running, and for the initializer of a constant, whether its arithmetic
+        # is checked: the reader's (see Interpreter.read_constant)
+        self.operation: Operation | None = None
+        self.checked: bool | None = None
+
+    def is_checked(self, operation: Operation) -> bool:
+        """Whether the arithmetic of operation reverts on overflow (from solc 0.8)."""
+        if self.checked is not None:
+            return self.checked
+        return operation.node.scope.is_checked
 
     @property
     def storage(self) -> Storage:

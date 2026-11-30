@@ -877,6 +877,8 @@ class Parser:
                 contract.base_constructors_called = names
         elif key == "layout":
             contract.storage_layout = self._expect_int()
+        elif key == "storage":
+            contract.storage = self._bracket_list(self._symbol)
         else:
             raise self._unknown(key, "contract")
 
