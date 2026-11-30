@@ -149,6 +149,11 @@ Some detectors have custom elements output via the `additional_fields` field of 
 - `reentrancy` (all variants):
   - `underlying_type` (result-element, string): Specifies the type of result element. Is one of `external_calls`, `external_calls_sending_eth`, or `variables_written`.
 
+- `timestamp`, `incorrect-equality`, `arbitrary-send-eth`, `controlled-delegatecall`, `controlled-array-length`, `weak-prng`, `missing-zero-check`, `encode-packed-collision`, `return-bomb`, `events-access`, `events-maths`:
+  - `flow` (result, list): How the reported value came to depend on the source the finding rests on, one entry per explained value. Each entry has `source` (string: the source, e.g. `block.timestamp`, or `x (parameter of C.f(uint256))`), `steps` (list of `node` elements, each with `additional_fields.flow_kind`: `source` reads the source, `call` passes it to a callee at that call site, `return` returns it to that call site, `store` writes the storage a later step reads, `flow` any other step) and `sink` (the reported node element). The path is the one the detector's dependency query found; straight-line copies inside a function are collapsed to the first and the last.
+- `arbitrary-send-erc20`, `arbitrary-send-erc20-permit`:
+  - `origin` (result, list): The user input the `from` of the transfer comes from, in the format of `flow`. The finding rests on `from` not depending on `msg.sender` or `this`; the origin says where it comes from instead.
+
 ## Slither Check Upgradeability
 
 The `slither-check-upgradeability` tool also produces JSON output (with the use of the `--json` option). At the top level, this JSON output will appear in the format similar to that of Slither above:
