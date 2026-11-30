@@ -2315,6 +2315,10 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "owner_set_view_target.sol", "0.4.24"),
     Test(all_detectors.TransactionOrderDependence, "owner_set_view_target.sol", "0.4.24"),
     Test(all_detectors.ReentrancyBenign, "benign_locked.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "created_instance_calls.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "created_instance_calls.sol", "0.8.28"),
+    Test(all_detectors.ReadOnlyReentrancy, "created_instance_calls.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "created_instance_calls.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"
