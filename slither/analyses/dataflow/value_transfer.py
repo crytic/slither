@@ -24,12 +24,14 @@ from slither.analyses.dataflow.ssa import (
     phi_incoming,
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
+from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
-from slither.core.declarations import SolidityVariable
+from slither.core.declarations import Contract, SolidityVariable
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Assignment,
@@ -323,6 +325,9 @@ class FunctionValues:
         if isinstance(var, SolidityVariable):
             return NONZERO if var.name in NONZERO_SOURCES else TOP
         if isinstance(var, Variable):
+            constant = self.driver.state_constant(getattr(var, "non_ssa_version", None) or var)
+            if constant is not None:
+                return constant
             known = values.get(var)
             if known is not None and not known.is_top:
                 return known
@@ -516,6 +521,15 @@ def type_bounds(type_: object) -> tuple[int, int] | None:
     return 0, (1 << bits) - 1
 
 
+def state_constant(var: StateVariable) -> AbstractValue | None:
+    """The value of a `constant` state variable of integer or address type, if it folds."""
+    bounds = type_bounds(var.type)
+    value = folded_constant(var)
+    if bounds is None or value is None or not bounds[0] <= value <= bounds[1]:
+        return None
+    return AbstractValue.constant(value)
+
+
 def _constant(var: Constant) -> AbstractValue:
     value = var.value
     if isinstance(value, bool):
@@ -547,15 +561,21 @@ SAME_VALUE_TYPES = {"address", "uint160", "bytes20"}
 def _preserves_value(ir: TypeConversion) -> bool:
     """Conversions that keep the integer value (and so its nullness)."""
     source_type = ir.variable.type if isinstance(ir.variable, Variable) else None
-    target = str(ir.type)
-    source = str(source_type) if source_type is not None else ""
-    source = "address" if source == "address payable" else source
-    target = "address" if target == "address payable" else target
+    source = _value_type_name(source_type) if source_type is not None else ""
+    target = _value_type_name(ir.type)
     if source in SAME_VALUE_TYPES and target in SAME_VALUE_TYPES:
         return True
     return (
         source.startswith("uint") and target.startswith("uint") and _width(target) >= _width(source)
     )
+
+
+def _value_type_name(type_: object) -> str:
+    """The name of a type, with a contract type and `address payable` as `address`."""
+    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract):
+        return "address"
+    name = str(type_)
+    return "address" if name == "address payable" else name
 
 
 def _width(name: str) -> int:

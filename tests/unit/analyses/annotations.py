@@ -30,7 +30,9 @@ hold. A line belongs to the innermost function or modifier around it.
     writes: s, t             the state variables the function writes, transitively, exactly
     reads: s, t              the state variables the function reads, transitively, exactly
     value: x == 6            value analysis proves it where the line reads x; also
-                             `x != 0`, `x >= 1`, `x <= 9` and `x in [1, 9]`
+                             `x != 0`, `x >= 1`, `x <= 9` and `x in [1, 9]`; qualifier
+                             `storage` adds what a state variable holds between
+                             transactions (storage_values.py)
     unreachable              value analysis proves the line unreachable
     stale: PATH by f, g      reentrancy hazards of the calls on the line, by access path
     destructive: PATH by f   (`by` lists entry points that must be among the reentered
@@ -68,6 +70,7 @@ from slither.analyses.data_dependency.data_dependency import (
     is_dependent,
     is_tainted,
 )
+from slither.analyses.dataflow.storage_values import value_with_storage
 from slither.analyses.dataflow.value_analysis import value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.analyses.reentrancy.hazards import CallSiteHazards, reentrancy_hazards
@@ -105,7 +108,11 @@ HAZARDS = {
     "benign": "benign_writes",
 }
 CONTEXTS = ("contract", "function")
-QUALIFIERS: dict[str, tuple[str, ...]] = {"depends": CONTEXTS, "tainted": (*CONTEXTS, "inputs")}
+QUALIFIERS: dict[str, tuple[str, ...]] = {
+    "depends": CONTEXTS,
+    "tainted": (*CONTEXTS, "inputs"),
+    "value": ("storage",),
+}
 
 Named = LocalVariable | StateVariable | SolidityVariable
 
@@ -474,7 +481,10 @@ def check_value(checker: Checker, site: Site, annotation: Annotation) -> Verdict
         raise AnnotationError(f"expected `NAME OP VALUE` in `{annotation}`")
     node, ir, read = _read_at(site, resolve(fact["var"], site))
     driver = value_analysis(node.compilation_unit)
-    value = driver.value_before(node, ir, read)
+    if "storage" in annotation.qualifiers:
+        value = value_with_storage(driver, node, ir, read)
+    else:
+        value = driver.value_before(node, ir, read)
     proved = value is not None and _proves(value, fact["op"], fact["rhs"].strip())
     return Verdict(proved != annotation.negated, f"{fact['var']}: {_describe(value)}")
 

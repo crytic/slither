@@ -16,17 +16,24 @@ from typing import TYPE_CHECKING
 from slither.analyses.dataflow.engine import Solution, Strategy, solve
 from slither.analyses.dataflow.interproc import GENERAL, CallContext, SummaryEngine
 from slither.analyses.dataflow.ssa import parameter_entry_versions
-from slither.analyses.dataflow.value_transfer import CallCheck, FunctionValues, ValueState
+from slither.analyses.dataflow.value_transfer import (
+    CallCheck,
+    FunctionValues,
+    ValueState,
+    state_constant,
+)
 from slither.analyses.dataflow.values import TOP, AbstractValue, Nullness
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, Return
 from slither.slithir.operations.operation import Operation
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
+    from slither.core.declarations.contract import Contract
 
 Values = tuple[AbstractValue, ...]
 KEY_VALUE_ANALYSIS = "VALUE_ANALYSIS"
@@ -81,6 +88,10 @@ class ValueDriver:
     _solutions: dict[Function, tuple[FunctionValues, Solution[ValueState]]] = field(
         default_factory=dict
     )
+    _constants: dict[StateVariable, AbstractValue | None] = field(default_factory=dict)
+    storage_values: dict[tuple["Contract", StateVariable], AbstractValue] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         self.engine = SummaryEngine(self, k=self.k)
@@ -114,6 +125,14 @@ class ValueDriver:
             cached = self._solve(function, GENERAL)
             self._solutions[function] = cached
         return cached
+
+    def state_constant(self, var: object) -> AbstractValue | None:
+        """The value of `var` if it is a `constant` state variable that folds."""
+        if not isinstance(var, StateVariable) or not var.is_constant:
+            return None
+        if var not in self._constants:
+            self._constants[var] = state_constant(var)
+        return self._constants[var]
 
     def value_before(self, node: Node, ir: Operation, var: object) -> AbstractValue | None:
         """Value of `var` just before `ir` runs; None if the point is unreachable."""
@@ -254,7 +273,6 @@ def value_analysis(compilation_unit: "SlitherCompilationUnit") -> ValueDriver:
         driver = ValueDriver()
         compilation_unit.context[KEY_VALUE_ANALYSIS] = driver
     return driver
-
 
 def is_nonzero_before(driver: ValueDriver, node: Node, variable: Variable) -> bool:
     """True if every read of `variable` (any SSA version) in `node` is proven non-zero."""
