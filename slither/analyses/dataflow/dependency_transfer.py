@@ -30,6 +30,7 @@ from slither.analyses.access_path import (
 )
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.graph import Direction
+from slither.analyses.dataflow.interproc import has_body
 from slither.analyses.dataflow.lattice import SetMap
 from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
@@ -161,10 +162,6 @@ class Work:
         return DepState(SetMap(self.variables), SetMap(self.paths))
 
 
-def _has_body(function: object) -> bool:
-    return isinstance(function, Function) and function.is_implemented and bool(function.nodes)
-
-
 class FunctionDependency:
     """Forward dependency analysis of one function, parametric in its formals."""
 
@@ -219,7 +216,7 @@ class FunctionDependency:
             self._new_structure(ir, ir.lvalue, work)
         elif isinstance(ir, Assignment) and self._copy_fields(ir, work):
             pass
-        elif isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
+        elif isinstance(ir, (InternalCall, LibraryCall)) and has_body(ir.function):
             self.driver.apply_call(self, ir, work)
         elif isinstance(ir, InternalDynamicCall) and self.driver.apply_dynamic_call(self, ir, work):
             pass

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar
 
 from slither.analyses.dataflow.graph import Direction
-from slither.analyses.dataflow.interproc import CallContext
+from slither.analyses.dataflow.interproc import CallContext, has_body
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     parameter_versions,
@@ -228,7 +228,7 @@ class FunctionValues:
     ) -> dict[Variable, AbstractValue] | None:
         if isinstance(ir, SolidityCall):
             return self._solidity_call(ir, values)
-        if isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
+        if isinstance(ir, (InternalCall, LibraryCall)) and has_body(ir.function):
             # a library function runs the same checks, inlined or through DELEGATECALL
             return self.driver.apply_call(self, ir, values)
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
@@ -599,10 +599,6 @@ def _value_type_name(type_: object) -> str:
 def _width(name: str) -> int:
     digits = name.removeprefix("uint")
     return int(digits) if digits.isdigit() else 256
-
-
-def _has_body(function: object) -> bool:
-    return isinstance(function, Function) and function.is_implemented and bool(function.nodes)
 
 
 def _alias_classes(function: Function) -> dict[Variable, tuple[Variable, ...]]:

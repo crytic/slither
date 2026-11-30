@@ -47,6 +47,11 @@ class CallContext:
 GENERAL = CallContext()
 
 
+def has_body(function: object) -> bool:
+    """Whether a call to function can be summarized from its body."""
+    return isinstance(function, Function) and function.is_implemented and bool(function.nodes)
+
+
 class InterproceduralAnalysis(Protocol[S]):
     def bottom_summary(self, function: Function, context: CallContext) -> S:
         """Approximation used for a recursive call before its summary is known."""
