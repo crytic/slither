@@ -111,3 +111,32 @@ contract Seeded {
         uint256 copy = e; //~ depends(contract): copy <- block.timestamp
     }
 }
+
+// An array laid out by hand at a seeded hash: its elements stay in that hash's region
+contract HandArray {
+    uint256 constant LIST_SEED = 0xee9853bb;
+    uint256 constant TIME_SEED = 0x1234abcd;
+
+    function stamp(uint256 i) external {
+        assembly {
+            mstore(0x00, TIME_SEED)
+            sstore(add(keccak256(0x00, 0x20), i), timestamp())
+        }
+    }
+
+    function element(uint256 i) external view returns (uint256 e) {
+        assembly {
+            mstore(0x00, LIST_SEED)
+            e := sload(add(keccak256(0x00, 0x20), i))
+        }
+        uint256 copy = e; //~ !depends(contract): copy <- block.timestamp
+    }
+
+    function stampedElement(uint256 i) external view returns (uint256 e) {
+        assembly {
+            mstore(0x00, TIME_SEED)
+            e := sload(add(keccak256(0x00, 0x20), i))
+        }
+        uint256 copy = e; //~ depends(contract): copy <- block.timestamp
+    }
+}

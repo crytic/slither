@@ -32,7 +32,8 @@ from slither.slithir.operations import (
 from slither.slithir.variables import Constant, StateIRVariable
 
 _HASHES = ("keccak256(", "sha3(")
-# Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element)
+# Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element),
+# and so does adding any value to it (an array element)
 _OFFSETS = (BinaryType.ADDITION, BinaryType.SUBTRACTION, BinaryType.OR, BinaryType.CARET)
 _KEY_DEFINITIONS = "SLOTS_SSA_DEFINITIONS"
 
@@ -64,6 +65,10 @@ def _hash_of(ir: Operation, function: Function, seen: set[Function]) -> Operatio
             return _hash_of_value(left, function, seen)
         if isinstance(left, Constant):
             return _hash_of_value(right, function, seen)
+        if ir.type is BinaryType.ADDITION:
+            # keccak256(p) + i: an element of the region at that hash, as solc lays out
+            # dynamic arrays (offsets far smaller than the distance between two hashes)
+            return _hash_of_value(left, function, seen) or _hash_of_value(right, function, seen)
         return None
     if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
         return _returned_hash(ir.function, seen)
