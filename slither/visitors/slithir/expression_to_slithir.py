@@ -817,11 +817,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
             and len(args) > 0
             and isinstance(args[0], StateVariable)
             and not args[0].is_constant
+            and not args[0].is_transient
         ):
             # In assembly, a state variable denotes its slot (`x.slot`), and a constant its
             # value: `sstore(x.slot, v)` is the assignment `x := v` of the whole slot word (the
             # interpreter writes the word, whatever the type of x; analyses see the write of x).
-            # `sload(x.slot)` stays a call reading the slot.
+            # `sload(x.slot)` stays a call reading the slot. For a transient x, sstore writes
+            # the persistent slot with the number of x's transient slot: it stays a call.
             var = Assignment(args[0], args[1], ElementaryType("uint256"))
             self._result.append(var)
             set_val(expression, args[0])

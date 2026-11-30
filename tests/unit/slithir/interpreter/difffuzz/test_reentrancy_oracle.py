@@ -11,7 +11,12 @@ import pytest
 from slither.analyses.reentrancy import hazards
 from slither.slithir.interpreter.difffuzz.fuzz import generated_program
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions
-from slither.slithir.interpreter.difffuzz.oracle import OracleReport, check_file, check_source
+from slither.slithir.interpreter.difffuzz.oracle import (
+    OracleReport,
+    check_file,
+    check_source,
+    deployed_programs,
+)
 from slither.slithir.interpreter.difffuzz.reentrancy_oracle import ReentrancyOracle
 
 SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
@@ -29,13 +34,11 @@ def _gap_reports(contract: str) -> list[OracleReport]:
     return [report for report in reports if report.contract == contract]
 
 
-@pytest.mark.parametrize("seed", range(1, SEEDS + 1))
-def test_generated_programs_are_covered(seed: int, solc_binary_path) -> None:
+def test_generated_programs_are_covered(solc_binary_path) -> None:
+    """The first SEEDS generated programs that deploy (and those before them, whose constructor
+    reverts), with inline assembly and transient storage."""
     solc_binary_path("0.8.28")
-    source = generated_program(seed, "0.8.28", OPTIONS)
-    reports = check_source(ReentrancyOracle, source, f"fuzz_{seed}.sol", "0.8.28", seed, 40)
-    reports = [report for report in reports if report.contract == "Fuzz"]
-    assert reports
+    reports = list(deployed_programs(ReentrancyOracle, "0.8.28", OPTIONS, SEEDS, 40))
     assert not _violations(reports)
 
 

@@ -63,7 +63,9 @@ from slither.slithir.operations import (
     OperationWithLValue,
     Phi,
     PhiCallback,
+    SolidityCall,
 )
+from slither.slithir.operations.phi_callback import StateChange
 from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa_targets
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.slithir.operations.phi import PhiRValue
@@ -131,10 +133,26 @@ def deletes_through_pointer(ir: Operation) -> bool:
     return isinstance(lvalue, LocalVariable) and lvalue.is_storage
 
 
+# Assembly builtins that may change storage without naming a state variable: raw writes, and
+# calls and creations, which may reenter
+STATE_CHANGING_BUILTINS = {
+    "sstore(uint256,uint256)",
+    "tstore(uint256,uint256)",
+    "call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+    "callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)",
+    "create(uint256,uint256,uint256)",
+    "create2(uint256,uint256,uint256,uint256)",
+}
+
+
 def may_modify_state(ir: Operation) -> bool:
-    """Calls after which state variables are given a new version (PhiCallback)"""
+    """Operations after which state variables are given a new version (PhiCallback): calls,
+    and assembly writing raw storage or calling (`sstore(x.slot, v)` is lowered to `x := v`)"""
     if isinstance(ir, LibraryCall):
         return False
+    if isinstance(ir, SolidityCall):
+        return ir.function.name in STATE_CHANGING_BUILTINS
     return isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall))
 
 
@@ -656,7 +674,8 @@ class SSABuilder:
                 node.add_ssa_ir(operation)
             if may_modify_state(ir):
                 assert isinstance(
-                    new_ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
+                    new_ir,
+                    (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall, SolidityCall),
                 )
                 self._add_call_phis(node, position, new_ir, states)
         if tried is not None:
@@ -694,7 +713,7 @@ class SSABuilder:
         self,
         node: Node,
         position: int,
-        call: InternalCall | HighLevelCall | InternalDynamicCall | LowLevelCall | None,
+        call: StateChange | None,
         states: dict[str, StateIRVariable],
     ) -> None:
         live = self._live_after_call[(node, position)]

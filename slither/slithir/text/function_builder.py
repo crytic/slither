@@ -79,6 +79,7 @@ from slither.slithir.operations.member import MemberLeft
 from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
 from slither.slithir.variables.variable import SlithIRVariable
+from slither.slithir.utils.ssa_builder import may_modify_state
 from slither.slithir.utils.utils import LVALUE, RVALUE, CallArgument
 from slither.slithir.text.syntax import (
     BuiltinVariable,
@@ -896,9 +897,9 @@ def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Op
     if (op.number is None and not op.no_callee) or b.current_node is None:
         raise IRTextBuildError("PHI_CALLBACK needs the index of its call", op.line)
     callee = None if op.number is None else _callee(op, b.current_node, op.number)
-    calls = (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall)
-    if callee is not None and not isinstance(callee, calls):
-        raise _fail(op, "a call", callee)
+    calls = (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall, SolidityCall)
+    if callee is not None and not (isinstance(callee, calls) and may_modify_state(callee)):
+        raise _fail(op, "a call or an assembly builtin changing storage", callee)
     lvalue = _phi_variable(op, lv)
     base = _phi_variable(op, b.option(op, "base"))
     if not isinstance(lvalue, StateIRVariable) or not isinstance(base, StateIRVariable):
