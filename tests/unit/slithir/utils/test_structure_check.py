@@ -65,8 +65,27 @@ contract C {
 """
 
 
-def test_delete_through_conversion_is_well_formed(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(DELETE_THROUGH_CONVERSION, "0.8.28") as slither:
+# solc semanticTests structs/copy_recursive_struct_memory_source_contains_target.sol: the store
+# read the version of root before the one it defines
+STORE_READING_ITS_TARGET = """
+contract C {
+    struct Node {
+        Node[] children;
+        uint256 balance;
+    }
+    function f() external pure returns (uint256) {
+        Node memory root;
+        root.children = new Node[](2);
+        root.children[0] = root;
+        return root.children[0].balance;
+    }
+}
+"""
+
+
+@pytest.mark.parametrize("source", [DELETE_THROUGH_CONVERSION, STORE_READING_ITS_TARGET])
+def test_stores_are_well_formed(source: str, slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(source, "0.8.28") as slither:
         assert check_slither(slither).problems == {}
 
 

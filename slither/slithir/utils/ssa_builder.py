@@ -739,7 +739,7 @@ class SSABuilder:
         lvalue = new_ir.lvalue
         if is_store(new_ir):
             assert isinstance(lvalue, ReferenceVariable)
-            return self._define_through_reference(node, position, lvalue, locals_, states)
+            return self._define_through_reference(node, position, new_ir, locals_, states)
         if isinstance(new_ir, Length) or not isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
             return [], []
         family = self._family(lvalue)
@@ -758,10 +758,12 @@ class SSABuilder:
         self,
         node: Node,
         position: int,
-        reference: ReferenceVariable,
+        store: OperationWithLValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
     ) -> tuple[list[Operation], list[Operation]]:
+        reference = store.lvalue
+        assert isinstance(reference, ReferenceVariable)
         last = reference
         while isinstance(last.points_to, ReferenceVariable):
             last = last.points_to
@@ -778,6 +780,9 @@ class SSABuilder:
         version = self._new_version(family, locals_, states)
         last.points_to = version
         before: list[Operation] = [_phi(version, node, [previous])]
+        # The store reads the variable it writes through (root.children[0] = root) after the
+        # phi, which copies the value
+        _replace_reads(store, previous, version)
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
             return before, self._alias_phis(node, position, version, locals_, states)
         return before, []
@@ -858,6 +863,17 @@ def own_targets(targets: Iterable[PointerTarget], function: Function) -> set[Poi
     placeholder stands for storage the caller received, as the callee's own placeholder does.
     """
     return {t for t in targets if not isinstance(t, LocalIRVariable) or t.function is function}
+
+
+def _replace_reads(ir: Operation, old: object, new: object) -> None:
+    """Make the operands of ir read `new` where they read `old` (its lvalue is left)."""
+    for name, value in vars(ir).items():
+        if name == "_lvalue":
+            continue
+        if value is old:
+            setattr(ir, name, new)
+        elif isinstance(value, list) and any(item is old for item in value):
+            setattr(ir, name, [new if item is old else item for item in value])
 
 
 def propagate_storage_references(nodes: list[Node]) -> None:
