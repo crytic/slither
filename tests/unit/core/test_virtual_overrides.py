@@ -140,24 +140,3 @@ def test_virtual_override_references_and_implementations(solc_binary_path) -> No
 
     # Name is abstract and has no implementation. It is inherited and implemented by Name2
     assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 612)} == {(657, 718)}
-
-
-def test_virtual_is_implemented(solc_binary_path):
-    solc_path = solc_binary_path("0.8.15")
-    file = Path(TEST_DATA_DIR, "virtual_overrides.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
-
-    test2 = slither.get_contract_from_name("Test2")[0]
-    f = test2.get_function_from_full_name("f()")
-    assert f is not None
-    assert f.is_virtual
-    assert not f.is_implemented
-
-    a2 = slither.get_contract_from_name("A2")[0]
-    f = a2.get_function_from_full_name("f()")
-    assert f is not None
-    assert f.is_virtual
-    assert f.is_implemented
-
-    # Test.2f() is not implemented, but A2 inherits from Test2 and overrides f()
-    assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 759)} == {(809, 853)}

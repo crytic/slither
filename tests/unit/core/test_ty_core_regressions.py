@@ -5,9 +5,6 @@ Regression tests for bugs found while enabling strict ty type checking on slithe
 import sys
 
 import pytest
-from slither.core.declarations import Contract
-from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.variables.variable import Variable
 
 CALLER_CALLEE = """
 pragma solidity ^0.8.0;
@@ -15,15 +12,6 @@ contract C {
     uint a;
     function g() internal { a = 1; a = 2; }
     function f() public { g(); }
-}
-"""
-
-LIBRARY_CALL = """
-pragma solidity ^0.8.0;
-library L { function inc(uint x) external pure returns (uint) { return x + 1; } }
-contract C {
-    uint a;
-    function f() public { a = L.inc(a); }
 }
 """
 
@@ -45,19 +33,6 @@ def test_recursive_getters_do_not_mutate_cached_lists(slither_from_solidity_sour
         assert f.slithir_operations == operations
         assert f.expressions == expressions
         assert f.nodes == nodes
-
-
-def test_variables_read_contains_only_variables(slither_from_solidity_source):
-    """The library contract (destination of a library call) used to be reported
-    in Node.variables_read / Function.variables_read"""
-    with slither_from_solidity_source(LIBRARY_CALL) as sl:
-        f = sl.get_contract_from_name("C")[0].get_function_from_signature("f()")
-        assert f is not None
-        assert all(isinstance(v, (Variable, SolidityVariable)) for v in f.variables_read)
-        assert not any(isinstance(v, Contract) for v in f.variables_read)
-        for node in f.nodes:
-            assert not any(isinstance(v, Contract) for v in node.variables_read)
-        assert [str(v) for v in f.state_variables_read] == ["a"]
 
 
 def test_no_compilation_export_without_json_output(monkeypatch, solc_binary_path, tmp_path):

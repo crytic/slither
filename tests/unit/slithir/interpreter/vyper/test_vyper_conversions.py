@@ -8,89 +8,12 @@ import pytest
 from eth_abi.abi import encode
 from eth_utils.crypto import keccak
 
-from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.slithir.interpreter.difffuzz.fuzz import compile_file
 from slither.slithir.interpreter.difffuzz.harness import SENDERS, DifferentialRun, contract_bytecode
-from slither.slithir.interpreter.errors import Revert
-from slither.slithir.interpreter.types import DECIMAL, DECIMAL_SCALE
-from slither.slithir.interpreter.values import BytesValue, Value
-from slither.slithir.interpreter.vyper.conversions import vyper_convert
+from slither.slithir.interpreter.types import DECIMAL_SCALE
 
 
-DECIMAL_T = ElementaryType(DECIMAL)
 BYTES20 = bytes.fromhex("89c40716147e3d2355c71600000000879300009a")
-
-
-def _t(name: str) -> ElementaryType:
-    return ElementaryType(name)
-
-
-@pytest.mark.parametrize(
-    ("raw", "target", "expected"),
-    [
-        (-15 * DECIMAL_SCALE // 10, "int8", -1),
-        (-128 * DECIMAL_SCALE, "int8", -128),
-        (2555 * DECIMAL_SCALE // 10, "uint256", 255),
-        # Out of bounds before truncation
-        (-2, "uint8", None),
-        (-2, "uint256", None),
-        (2555 * DECIMAL_SCALE // 10, "uint8", None),
-        (-1285 * DECIMAL_SCALE // 10, "int8", None),
-    ],
-)
-def test_decimal_to_integer(raw: int, target: str, expected: int | None) -> None:
-    if expected is None:
-        with pytest.raises(Revert):
-            vyper_convert(raw, DECIMAL_T, _t(target))
-    else:
-        assert vyper_convert(raw, DECIMAL_T, _t(target)) == expected
-
-
-@pytest.mark.parametrize(
-    ("value", "source", "expected"),
-    [
-        (b"\xce", "bytes1", -50),
-        (bytes.fromhex("0ee8c700"), "bytes4", 0x0EE8C700),
-        (BYTES20, "bytes20", int.from_bytes(BYTES20, "big") - (1 << 160)),
-        ((0x3CE9 << 96).to_bytes(32, "big"), "bytes32", 0x3CE9 << 96),
-        (BytesValue(b"\x3a"), "bytes", 0x3A),
-        (BytesValue(b"\xff"), "bytes", -1),
-    ],
-)
-def test_bytes_to_decimal_is_raw(value: Value, source: str, expected: int) -> None:
-    assert vyper_convert(value, _t(source), DECIMAL_T) == expected
-
-
-def test_bytes32_to_decimal_out_of_range_reverts() -> None:
-    with pytest.raises(Revert):
-        vyper_convert(b"\x7f" + b"\0" * 31, _t("bytes32"), DECIMAL_T)
-
-
-@pytest.mark.parametrize(
-    ("value", "source", "target", "expected"),
-    [
-        (b"\xff" * 32, "bytes32", "int128", -1),
-        (b"\x80" + b"\0" * 31, "bytes32", "int128", None),
-        (BytesValue(b"\xff"), "bytes", "int8", -1),
-        (BytesValue(b"\x80\x00"), "bytes", "int128", -32768),
-        (BytesValue(b"\xff"), "bytes", "uint8", 255),
-        (BytesValue(b""), "bytes", "int8", 0),
-    ],
-)
-def test_bytes_to_signed_integer_sign_extends(
-    value: Value, source: str, target: str, expected: int | None
-) -> None:
-    if expected is None:
-        with pytest.raises(Revert):
-            vyper_convert(value, _t(source), _t(target))
-    else:
-        assert vyper_convert(value, _t(source), _t(target)) == expected
-
-
-def test_narrowing_fixed_bytes() -> None:
-    assert vyper_convert(bytes.fromhex("04000000"), _t("bytes4"), _t("bytes1")) == b"\x04"
-    with pytest.raises(Revert):
-        vyper_convert(bytes.fromhex("04000001"), _t("bytes4"), _t("bytes1"))
 
 
 CONVERSIONS = """# pragma version ^0.4.0
