@@ -84,3 +84,21 @@ contract CodeSize {
         return uint160(a) + size; //~ !value: a != 0
     }
 }
+
+interface ITarget {
+    function f() external;
+}
+
+// A high-level call reverts on an account without code: past it, the target is non-zero
+contract HighLevelCalls {
+    function called(ITarget t) external returns (ITarget) {
+        t.f();
+        return t; //~ value: t != 0
+    }
+
+    // a failure in try is caught
+    function tried(ITarget t) external returns (ITarget) {
+        try t.f() {} catch {}
+        return t; //~ !value: t != 0
+    }
+}

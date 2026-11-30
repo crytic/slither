@@ -1,21 +1,27 @@
-MissingZeroCheckDataflow.bad_one_branch(address,bool).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#49) lacks a zero-check on :
-		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#53)
+MissingZeroCheckDataflow.bad_owner_compare(address).addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#36) lacks a zero-check on :
+		- owner = addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#38)
 
-MissingZeroCheckDataflow.bad_owner_compare(address).addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#31) lacks a zero-check on :
-		- owner = addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#33)
+MissingZeroCheckDataflow.bad_other_compare(address).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#42) lacks a zero-check on :
+		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#44)
 
-MissingZeroCheckDataflow.bad_late_check(address).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#57) lacks a zero-check on :
+MissingZeroCheckDataflow.bad_late_try(IModule).module (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#90) lacks a zero-check on :
+		- hook = module (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#91)
+
+MissingZeroCheckDataflow.bad_modifier_on_other_arg(address,address).b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#95) lacks a zero-check on :
+		- admin = b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#96)
+
+MissingZeroCheckDataflow.bad_late_check_one_branch(address,bool).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#68) lacks a zero-check on :
+		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#69)
+
+MissingZeroCheckDataflow.bad_disjunction(address,bool).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#48) lacks a zero-check on :
+		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#50)
+
+MissingZeroCheckDataflow.bad_late_call_one_branch(IModule,bool).module (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#82) lacks a zero-check on :
+		- hook = module (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#83)
+
+MissingZeroCheckDataflow.bad_one_branch(address,bool).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#54) lacks a zero-check on :
 		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#58)
 
-MissingZeroCheckDataflow.bad_send(address).to (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#127) lacks a zero-check on :
-		- to.transfer(address(this).balance) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#128)
-
-MissingZeroCheckDataflow.bad_other_compare(address).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#37) lacks a zero-check on :
-		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#39)
-
-MissingZeroCheckDataflow.bad_disjunction(address,bool).newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#43) lacks a zero-check on :
-		- owner = newOwner (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#45)
-
-MissingZeroCheckDataflow.bad_modifier_on_other_arg(address,address).b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#62) lacks a zero-check on :
-		- admin = b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#63)
+MissingZeroCheckDataflow.bad_send(address).to (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#160) lacks a zero-check on :
+		- to.transfer(address(this).balance) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/missing_zero_address_validation.sol#161)
 

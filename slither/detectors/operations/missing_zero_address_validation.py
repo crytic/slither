@@ -68,8 +68,12 @@ class _Sinks:
                 for value, proof in self._values(node, ir):
                     if isinstance(value, Constant) or not isinstance(value, Variable):
                         continue
-                    if not _proven_nonzero(proof):
-                        found.append((node, value))
+                    if _proven_nonzero(proof):
+                        continue
+                    # a check after the sink on every path to a normal exit reverts the sink
+                    if _proven_nonzero(self._driver.value_at_exit(function, value)):
+                        continue
+                    found.append((node, value))
         return found
 
     def _values(self, node: Node, ir: Operation) -> list[tuple[object, AbstractValue | None]]:
@@ -171,9 +175,11 @@ class MissingZeroAddressValidation(AbstractDetector):
         "internal function, without being proven non-zero on every path. A check counts if "
         "it is a `require`/`assert`, an `if` that reverts or returns, a modifier, or a "
         "helper function, and if it compares the address with zero (a literal or a "
-        "constant). A comparison with any other address, such as `msg.sender == owner`, "
-        "does not count. High-level calls are not sinks: calling an account without code "
-        "reverts."
+        "constant) or requires code at the address (`code.length`, `extcodesize`, or a "
+        "high-level call, which reverts on an account without code). A check after the "
+        "sink counts when it is on every path to a normal exit, since its revert undoes "
+        "the sink. A comparison with any other address, such as `msg.sender == owner`, "
+        "does not count. High-level calls are not sinks."
     )
 
     # region wiki_exploit_scenario
