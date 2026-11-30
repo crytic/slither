@@ -28,7 +28,7 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import InternalCall, Return
+from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
 
 if TYPE_CHECKING:
@@ -172,7 +172,10 @@ class ValueDriver:
         return self.value_before(node, irs[position + 1], var)
 
     def apply_call(
-        self, caller: FunctionValues, ir: InternalCall, values: dict[Variable, AbstractValue]
+        self,
+        caller: FunctionValues,
+        ir: InternalCall | LibraryCall,
+        values: dict[Variable, AbstractValue],
     ) -> dict[Variable, AbstractValue] | None:
         callee = ir.function
         if not isinstance(callee, Function):

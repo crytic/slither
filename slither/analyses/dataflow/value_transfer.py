@@ -38,6 +38,7 @@ from slither.slithir.operations import (
     Condition,
     InternalCall,
     Length,
+    LibraryCall,
     NewContract,
     OperationWithLValue,
     Phi,
@@ -229,7 +230,8 @@ class FunctionValues:
     ) -> dict[Variable, AbstractValue] | None:
         if isinstance(ir, SolidityCall):
             return self._solidity_call(ir, values)
-        if isinstance(ir, InternalCall) and _has_body(ir.function):
+        if isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
+            # a library function runs the same checks, inlined or through DELEGATECALL
             return self.driver.apply_call(self, ir, values)
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return values
