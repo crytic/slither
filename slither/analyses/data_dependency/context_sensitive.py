@@ -13,13 +13,14 @@ The results use the same context keys as the context-insensitive analysis, so
   (`StorageRead`) is closed over at the contract level.
 """
 
-from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, TypeVar
 
 from slither.analyses.access_path import AccessPath, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
-from slither.analyses.dataflow.dependency_transfer import Dep, Source
+from slither.analyses.dataflow.dependency_transfer import Dep, Replay, Source
 from slither.analyses.dataflow.ssa import parameter_entry_versions
 from slither.core.declarations import Function
 from slither.core.variables.variable import Variable
@@ -29,39 +30,41 @@ if TYPE_CHECKING:
 
 KEY_DRIVER = "DATA_DEPENDENCY_DRIVER"
 
-Table = dict[Variable, set[Dep]]
-
 
 def compute_context_sensitive(
     compilation_unit: "SlitherCompilationUnit", keys: tuple[str, str]
 ) -> None:
     """Store the SSA dependency tables under `keys` (all functions, unprotected functions).
 
+    The tables are read-only mappings whose entries are computed when first read: most
+    variables are never queried, and an entry costs as much as its transitive dependencies.
     When a function or contract has the same table from unprotected roots as from every
-    root, both keys hold the same table object: the tables are read-only.
+    root, both keys hold the same table object.
     """
     key_ssa, key_unprotected = keys
     driver = DependencyDriver()
     compilation_unit.context[KEY_DRIVER] = driver
     functions = _all_functions(compilation_unit)
+    protected = {f: f.is_protected() for f in functions}
     formals = _Formals()
-    raw, raw_unprotected = _function_tables(driver, functions, formals)
+    instances, unprotected_instances = _function_instances(driver, functions, protected, formals)
     for function in functions:
-        table = _finish(raw[function], None)
+        table = _function_table(instances.get(function))
         function.context[key_ssa] = table
-        if raw_unprotected[function] is not raw[function]:
-            table = _finish(raw_unprotected[function], None)
+        unprotected = unprotected_instances.get(function)
+        if unprotected is not instances.get(function):
+            table = _function_table(unprotected)
         function.context[key_unprotected] = table
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
-        unprotected = [f for f in members if not f.is_protected()]
-        table = _contract_table(driver, raw, members, formals)
+        everyone = [instances.get(f) for f in members]
+        table = ContractTable(everyone, formals)
         contract.context[key_ssa] = table
-        same = len(unprotected) == len(members) and all(
-            raw_unprotected[f] is raw[f] for f in members
-        )
-        if not same:
-            table = _contract_table(driver, raw_unprotected, unprotected, formals)
+        unprotected = [unprotected_instances.get(f) for f in members if not protected[f]]
+        if len(unprotected) != len(everyone) or any(
+            mine is not theirs for mine, theirs in zip(unprotected, everyone, strict=True)
+        ):
+            table = ContractTable(unprotected, formals)
         contract.context[key_unprotected] = table
     driver.release_summaries()
 
@@ -76,44 +79,173 @@ def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]
     return list(seen)
 
 
-def _function_tables(
-    driver: DependencyDriver, functions: list[Function], formals: "_Formals"
-) -> tuple[dict[Function, Table], dict[Function, Table]]:
-    """Each function's table in all its contexts: from every root, and from unprotected roots.
+class _Instance:
+    """A function's dependencies in all its contexts (formals substituted, then replaced by
+    the parameters they stand for), computed per variable when first asked."""
 
-    A table from unprotected roots is kept only for unprotected functions. It is the table
-    from every root, as the same object, when the function's contexts bind it the same way.
-    """
-    unprotected = [f for f in functions if not f.is_protected()]
+    def __init__(self, replay: Replay, binding: Binding, formals: "_Formals") -> None:
+        self.table = replay.table
+        self.exit_paths = replay.exit_paths
+        self._binding = binding
+        self._formals = formals
+        self._cache: dict[Variable, set[Dep]] = {}
+
+    def deps(self, var: Variable) -> set[Dep]:
+        cached = self._cache.get(var)
+        if cached is None:
+            cached = self._formals.canonical(substitute(self.table[var], self._binding))
+            self._cache[var] = cached
+        return cached
+
+
+def _function_instances(
+    driver: DependencyDriver,
+    functions: list[Function],
+    protected: dict[Function, bool],
+    formals: "_Formals",
+) -> tuple[dict[Function, _Instance], dict[Function, _Instance]]:
+    """Each function's instance in its contexts from every root, and from unprotected roots
+    (for unprotected functions only). The two are the same object when the function's
+    contexts bind it the same way."""
+    unprotected = [f for f in functions if not protected[f]]
     bindings = driver.context_bindings(functions)
     unprotected_bindings = driver.context_bindings(unprotected)
-    raw = _instantiate(driver, bindings, functions, formals)
-    differing = [f for f in unprotected if unprotected_bindings.get(f) != bindings.get(f)]
-    raw_unprotected = _instantiate(driver, unprotected_bindings, differing, formals)
-    for function in unprotected:
-        raw_unprotected.setdefault(function, raw[function])
-    for function in functions:
-        raw_unprotected.setdefault(function, {})
-    return raw, raw_unprotected
-
-
-def _instantiate(
-    driver: DependencyDriver,
-    bindings: dict[Function, Binding],
-    functions: list[Function],
-    formals: "_Formals",
-) -> dict[Function, Table]:
-    tables: dict[Function, Table] = {}
+    instances: dict[Function, _Instance] = {}
     for function in functions:
         binding = bindings.get(function)
+        if binding is not None:
+            instances[function] = _Instance(driver.analyze(function), binding, formals)
+    unprotected_instances: dict[Function, _Instance] = {}
+    for function in unprotected:
+        binding = unprotected_bindings.get(function)
         if binding is None:
-            tables[function] = {}
             continue
-        table = driver.analyze(function).table
-        tables[function] = {
-            var: formals.canonical(substitute(deps, binding)) for var, deps in table.items()
-        }
-    return tables
+        if binding == bindings.get(function):
+            unprotected_instances[function] = instances[function]
+        else:
+            replay = driver.analyze(function)
+            unprotected_instances[function] = _Instance(replay, binding, formals)
+    return instances, unprotected_instances
+
+
+K = TypeVar("K")
+V = TypeVar("V")
+
+
+class LazyTable(Mapping[K, V]):
+    """A read-only dependency table whose values are computed when first read."""
+
+    def __init__(self, keys: Callable[[], Iterable[K]], compute: Callable[[K], V]) -> None:
+        self._keys_of = keys
+        self._keys: dict[K, None] | None = None
+        self._compute = compute
+        self._values: dict[K, V] = {}
+
+    def _key_order(self) -> dict[K, None]:
+        if self._keys is None:
+            keys: dict[K, None] = {}
+            for key in self._keys_of():
+                keys[key] = None
+            self._keys = keys
+            return keys
+        return self._keys
+
+    def __getitem__(self, var: K) -> V:
+        value = self._values.get(var)
+        if value is None:
+            if var not in self._key_order():
+                raise KeyError(var)
+            value = self._compute(var)
+            self._values[var] = value
+        return value
+
+    def __contains__(self, var: object) -> bool:
+        return var in self._key_order()
+
+    def __iter__(self) -> Iterator[K]:
+        return iter(self._key_order())
+
+    def __len__(self) -> int:
+        return len(self._key_order())
+
+
+EMPTY_TABLE: Mapping[Variable, set[Source]] = MappingProxyType({})
+
+
+def _function_table(instance: _Instance | None) -> Mapping[Variable, set[Source]]:
+    if instance is None:
+        return EMPTY_TABLE
+    return LazyTable(
+        lambda: instance.table.keys(), lambda var: _finish(var, instance.deps(var), None)
+    )
+
+
+class ContractTable(LazyTable[Variable, set[Source]]):
+    """The union of the tables of a contract's functions, with storage read at transaction
+    start resolved through what any of the functions writes there."""
+
+    def __init__(self, members: list[_Instance | None], formals: "_Formals") -> None:
+        self._members = [instance for instance in members if instance is not None]
+        self._holders: dict[Variable, list[_Instance]] = {}
+        self._storage = _StorageResolver(self._members, formals)
+        super().__init__(self._merged_keys, self._entry)
+
+    def _merged_keys(self) -> Iterable[Variable]:
+        for instance in self._members:
+            for var in instance.table:
+                self._holders.setdefault(var, []).append(instance)
+        return self._holders.keys()
+
+    def _entry(self, var: Variable) -> set[Source]:
+        merged: set[Dep] = set()
+        for instance in self._holders[var]:
+            merged |= instance.deps(var)
+        return _finish(var, merged, self._storage)
+
+
+class _StorageResolver:
+    """Variables each storage read may depend on, through any chain of storage writes of the
+    contract's functions: the direct sources of every storage read reachable from it."""
+
+    def __init__(self, members: list[_Instance], formals: "_Formals") -> None:
+        self._members = members
+        self._formals = formals
+        self._writes: dict[AccessPath, set[Dep]] | None = None
+        self._direct: dict[StorageRead, tuple[set[Source], set[StorageRead]]] = {}
+        self._resolved: dict[StorageRead, set[Source]] = {}
+
+    def resolved(self, marker: StorageRead) -> set[Source]:
+        cached = self._resolved.get(marker)
+        if cached is not None:
+            return cached
+        result: set[Source] = set()
+        seen = {marker}
+        pending = [marker]
+        while pending:
+            variables, nested = self._direct_of(pending.pop())
+            result |= variables
+            for other in nested - seen:
+                seen.add(other)
+                pending.append(other)
+        self._resolved[marker] = result
+        return result
+
+    def _direct_of(self, marker: StorageRead) -> tuple[set[Source], set[StorageRead]]:
+        direct = self._direct.get(marker)
+        if direct is None:
+            direct = _direct_sources(marker, self._storage_writes())
+            self._direct[marker] = direct
+        return direct
+
+    def _storage_writes(self) -> dict[AccessPath, set[Dep]]:
+        if self._writes is None:
+            writes: dict[AccessPath, set[Dep]] = {}
+            for instance in self._members:
+                for path, deps in instance.exit_paths.items():
+                    if isinstance(path.root, StateRoot):
+                        writes.setdefault(path, set()).update(self._formals.canonical(deps))
+            self._writes = writes
+        return self._writes
 
 
 class _Formals:
@@ -142,70 +274,17 @@ class _Formals:
         return result
 
 
-def _finish(
-    table: Table, resolved: dict[StorageRead, set[Source]] | None
-) -> dict[Variable, set[Source]]:
-    result: dict[Variable, set[Source]] = {}
-    for var, deps in table.items():
-        values: set[Source] = set()
-        for dep in deps:
-            if isinstance(dep, StorageRead):
-                if resolved is not None:
-                    values |= resolved.get(dep, set())
-            elif not isinstance(dep, Formal):
-                values.add(dep)
-        values.discard(var)
-        result[var] = values
-    return result
-
-
-def _contract_table(
-    driver: DependencyDriver,
-    raw: dict[Function, Table],
-    members: Sequence[Function],
-    formals: _Formals,
-) -> dict[Variable, set[Source]]:
-    merged: Table = {}
-    for function in members:
-        for var, deps in raw.get(function, {}).items():
-            merged.setdefault(var, set()).update(deps)
-    storage = _storage_writes(driver, members, formals)
-    markers = {d for deps in merged.values() for d in deps if isinstance(d, StorageRead)}
-    return _finish(merged, resolve_storage(markers, storage))
-
-
-def _storage_writes(
-    driver: DependencyDriver, members: Sequence[Function], formals: _Formals
-) -> dict[AccessPath, set[Dep]]:
-    writes: dict[AccessPath, set[Dep]] = {}
-    for function in members:
-        for path, deps in driver.analyze(function).exit_paths.items():
-            if isinstance(path.root, StateRoot):
-                writes.setdefault(path, set()).update(formals.canonical(deps))
-    return writes
-
-
-def resolve_storage(
-    markers: set[StorageRead], writes: dict[AccessPath, set[Dep]]
-) -> dict[StorageRead, set[Source]]:
-    """Variables each storage read may depend on, through any chain of storage writes."""
-    direct: dict[StorageRead, tuple[set[Source], set[StorageRead]]] = {}
-    pending = list(markers)
-    while pending:
-        marker = pending.pop()
-        if marker not in direct:
-            direct[marker] = _direct_sources(marker, writes)
-            pending.extend(direct[marker][1])
-    resolved = {marker: set(entry[0]) for marker, entry in direct.items()}
-    changed = True
-    while changed:
-        changed = False
-        for marker, (_, nested) in direct.items():
-            before = len(resolved[marker])
-            for other in nested:
-                resolved[marker] |= resolved[other]
-            changed = changed or len(resolved[marker]) != before
-    return resolved
+def _finish(var: Variable, deps: Iterable[Dep], storage: _StorageResolver | None) -> set[Source]:
+    """The sources of var: storage reads resolved (at the contract level), formals dropped."""
+    values: set[Source] = set()
+    for dep in deps:
+        if isinstance(dep, StorageRead):
+            if storage is not None:
+                values |= storage.resolved(dep)
+        elif not isinstance(dep, Formal):
+            values.add(dep)
+    values.discard(var)
+    return values
 
 
 def _direct_sources(

@@ -213,18 +213,18 @@ class DependencyDriver:
         return cached
 
     def release_summaries(self) -> None:
-        """Free the summaries and tables once the dependency tables are built.
+        """Free the summaries once the dependency tables are set up.
 
-        The flow edges and definitions of each function are kept for the data flow graph.
+        Each function's table and exit paths are kept for the dependency tables, which
+        compute their entries when first read, and its flow edges and definitions for the
+        data flow graph.
         """
         self._released = True
         self.engine = SummaryEngine(self, k=0)
         self._formals.clear()
         self._returned.clear()
         for replay in self.results.values():
-            replay.table = {}
             replay.returns = []
-            replay.exit_paths = {}
             replay.call_sites = []
 
     # endregion
