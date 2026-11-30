@@ -25,7 +25,7 @@ from slither.core.expressions.self_identifier import SelfIdentifier
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.solidity_types.elementary_type import ElementaryType, MaxValues, MinValues
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import UserDefinedType, ContractType
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.exceptions import ParsingError
 from slither.utils.function import get_function_id
@@ -150,9 +150,9 @@ def _interface_function(func: Attribute, arity: int, ctx: ExpressionContext) -> 
     if decl is not None:
         return ctx.module.unit.declared_function(decl, arity=arity)
     receiver_type = value_type(func.value, ctx)
-    interface = receiver_type.type if isinstance(receiver_type, UserDefinedType) else None
-    if not isinstance(interface, Contract):
+    if not isinstance(receiver_type, ContractType):
         return None
+    interface = receiver_type.type
     return next((f for f in interface.functions if _takes(f, func.attr, arity)), None)
 
 

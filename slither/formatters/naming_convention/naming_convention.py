@@ -19,7 +19,13 @@ from slither.slithir.operations import (
     Operation,
 )
 from slither.core.declarations import Modifier, Event
-from slither.core.solidity_types import UserDefinedType, MappingType
+from slither.core.solidity_types import (
+    ContractType,
+    EnumType,
+    MappingType,
+    StructureType,
+    UserDefinedType,
+)
 from slither.core.declarations import Enum, Contract, Structure, Function
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
 from slither.core.variables.local_variable import LocalVariable
@@ -351,41 +357,39 @@ def _explore_type(
     start: int,
     end: int,
 ) -> None:
-    if isinstance(custom_type, UserDefinedType):
+    if isinstance(custom_type, (EnumType, ContractType)):
         # Patch type based on contract/enum
-        if isinstance(custom_type.type, (Enum, Contract)):
-            if custom_type.type == target:
-                old_str = custom_type.type.name
-                new_str = convert(old_str, slither)
+        if custom_type.type == target:
+            old_str = custom_type.type.name
+            new_str = convert(old_str, slither)
 
-                loc_start = start
-                if _is_var_declaration(slither, filename_source_code, start):
-                    loc_end = loc_start + len("var")
-                else:
-                    loc_end = loc_start + len(old_str)
+            loc_start = start
+            if _is_var_declaration(slither, filename_source_code, start):
+                loc_end = loc_start + len("var")
+            else:
+                loc_end = loc_start + len(old_str)
 
-                create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
+            create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
 
-        else:
-            # Patch type based on structure
-            assert isinstance(custom_type.type, Structure)
-            if custom_type.type == target:
-                old_str = custom_type.type.name
-                new_str = convert(old_str, slither)
+    elif isinstance(custom_type, StructureType):
+        # Patch type based on structure
+        if custom_type.type == target:
+            old_str = custom_type.type.name
+            new_str = convert(old_str, slither)
 
-                loc_start = start
-                if _is_var_declaration(slither, filename_source_code, start):
-                    loc_end = loc_start + len("var")
-                else:
-                    loc_end = loc_start + len(old_str)
+            loc_start = start
+            if _is_var_declaration(slither, filename_source_code, start):
+                loc_end = loc_start + len("var")
+            else:
+                loc_end = loc_start + len(old_str)
 
-                create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
+            create_patch(result, filename_source_code, loc_start, loc_end, old_str, new_str)
 
-            # Structure contain a list of elements, that might need patching
-            # .elems return a list of VariableStructure
-            _explore_variables_declaration(
-                slither, list(custom_type.type.elems.values()), result, target, convert
-            )
+        # Structure contain a list of elements, that might need patching
+        # .elems return a list of VariableStructure
+        _explore_variables_declaration(
+            slither, list(custom_type.type.elems.values()), result, target, convert
+        )
 
     if isinstance(custom_type, MappingType):
         _explore_mapping_type(

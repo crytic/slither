@@ -15,7 +15,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.expression import Expression
-from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -1098,7 +1098,7 @@ class Node(SourceMapping):
         dest_type = (
             destination.type if isinstance(destination, (Variable, SolidityVariable)) else None
         )
-        if isinstance(dest_type, UserDefinedType) and isinstance(dest_type.type, Contract):
+        if isinstance(dest_type, ContractType):
             return dest_type.type
         raise self._unresolved_call(ir, f"the destination has the type {dest_type}, not a contract")
 

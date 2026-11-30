@@ -152,6 +152,11 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 - `verify_function_ssa`, an SSA verifier.
 - `Operation.lvalue`: None on the operations that write nothing, so reading it needs no
   `isinstance(ir, OperationWithLValue)`.
+- `ContractType`, `StructureType` and `EnumType` (in `slither.core.solidity_types`), the
+  subclasses of `UserDefinedType` that `UserDefinedType(t)` returns. Their `.type` is the
+  `Contract`, `Structure` or `Enum`, so `isinstance(t, ContractType)` does what
+  `isinstance(t, UserDefinedType) and isinstance(t.type, Contract)` did. `UserDefinedType`
+  checks, equality and hashing are unchanged.
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
 
 ## Development

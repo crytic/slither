@@ -43,6 +43,7 @@ from slither.core.solidity_types import (
     MappingType,
     TypeAlias,
     TypeInformation,
+    ContractType,
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -1231,7 +1232,7 @@ def _pragma(pragma: Pragma) -> str:
 
 def _using_target(target: object) -> str:
     """A library (contract @L) or a function (func @f(T)) attached by a using for directive"""
-    if isinstance(target, UserDefinedType) and isinstance(target.type, Contract):
+    if isinstance(target, ContractType):
         return f"contract @{contract_text_name(target.type)}"
     if isinstance(target, Function):
         return "func " + function_ref(target)

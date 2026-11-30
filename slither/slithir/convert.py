@@ -28,6 +28,8 @@ from slither.core.solidity_types import (
     ElementaryType,
     FunctionType,
     MappingType,
+    ContractType,
+    StructureType,
     UserDefinedType,
     TypeInformation,
 )
@@ -891,7 +893,7 @@ def _propagate_high_level_call(
     new_ir = _convert_using_for_call(ir, node, t)
     if new_ir is not None:
         return new_ir
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Contract):
+    if isinstance(t, ContractType):
         # the target contract of the IR is the t_type (the destination of the call)
         return convert_type_of_high_and_internal_level_call(ir, t.type)
     if _is_address(t) or (isinstance(t, TypeAlias) and _is_address(t.underlying_type)):
@@ -1339,9 +1341,7 @@ def _function_library_candidates(
             # Using for with list of functions, this is the function called
             if lib_contract_type.name == name:
                 candidates.append(lib_contract_type)
-        elif isinstance(lib_contract_type, UserDefinedType) and isinstance(
-            lib_contract_type.type, Contract
-        ):
+        elif isinstance(lib_contract_type, ContractType):
             lib_contract = lib_contract_type.type
             candidates += [f for f in lib_contract.functions if f.name == name]
     return candidates
@@ -1935,7 +1935,7 @@ def _library_of(destination: object) -> Contract | None:
     """The library of a `using for` target: a library function or a library type"""
     if isinstance(destination, FunctionContract) and destination.contract.is_library:
         return destination.contract
-    if isinstance(destination, UserDefinedType) and isinstance(destination.type, Contract):
+    if isinstance(destination, ContractType):
         return destination.type
     return None
 
@@ -2002,9 +2002,8 @@ def get_type(
     Convert a type to a str
     If the instance is a Contract, return 'address' instead
     """
-    if isinstance(t, UserDefinedType):
-        if isinstance(t.type, Contract):
-            return "address"
+    if isinstance(t, ContractType):
+        return "address"
     return str(t)
 
 
@@ -2095,7 +2094,7 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
     :param return_type:
     :return:
     """
-    if isinstance(return_type, UserDefinedType) and isinstance(return_type.type, Structure):
+    if isinstance(return_type, StructureType):
         ret: list[Type] = []
         for v in return_type.type.elems_ordered:
             elem_type = v.type
@@ -2250,11 +2249,7 @@ def _type_call_result(
     # If the return type is a structure, but the lvalue is a tuple
     # We convert the type of the structure to a list of element
     # TODO: explore to replace all tuple variables by structures
-    if (
-        isinstance(lvalue, TupleVariable)
-        and isinstance(return_type, UserDefinedType)
-        and isinstance(return_type.type, Structure)
-    ):
+    if isinstance(lvalue, TupleVariable) and isinstance(return_type, StructureType):
         return_type = _convert_to_structure_to_list(return_type)
     assert lvalue is not None
     lvalue.set_type(return_type)

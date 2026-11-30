@@ -25,10 +25,10 @@ from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue, 
 from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
-from slither.core.declarations import Contract, SolidityVariable
+from slither.core.declarations import SolidityVariable
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
-from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
@@ -594,7 +594,7 @@ def _preserves_value(ir: TypeConversion) -> bool:
 
 def _value_type_name(type_: object) -> str:
     """The name of a type, with a contract type and `address payable` as `address`."""
-    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract):
+    if isinstance(type_, ContractType):
         return "address"
     name = str(type_)
     return "address" if name == "address payable" else name

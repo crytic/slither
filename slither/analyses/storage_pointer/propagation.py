@@ -75,8 +75,12 @@ from slither.analyses.storage_pointer.results import (
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
-from slither.core.declarations.structure import Structure
-from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    MappingType,
+    StructureType,
+)
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -113,7 +117,7 @@ def is_reference_type(variable_type: object) -> bool:
         return True
     if isinstance(variable_type, ElementaryType):
         return variable_type.is_dynamic
-    return isinstance(variable_type, UserDefinedType) and isinstance(variable_type.type, Structure)
+    return isinstance(variable_type, StructureType)
 
 
 def is_storage_pointer(variable: object) -> bool:

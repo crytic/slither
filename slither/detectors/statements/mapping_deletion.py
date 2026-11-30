@@ -7,7 +7,7 @@ from slither.core.declarations import Structure
 from slither.core.declarations.contract import Contract
 from slither.core.variables.variable import Variable
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.solidity_types import MappingType, UserDefinedType
+from slither.core.solidity_types import MappingType, StructureType
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -80,7 +80,7 @@ The mapping `balances` is never deleted, so `remove` does not work as intended."
         f: FunctionContract,
         node: Node,
     ):
-        if isinstance(value.type, UserDefinedType) and isinstance(value.type.type, Structure):
+        if isinstance(value.type, StructureType):
             st = value.type.type
             if any(isinstance(e.type, MappingType) for e in st.elems.values()):
                 ret.append((f, st, node))

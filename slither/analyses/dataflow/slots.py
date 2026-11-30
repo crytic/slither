@@ -11,9 +11,12 @@ from collections.abc import Callable
 from typing import cast
 
 from slither.core.declarations.function import Function
-from slither.core.declarations.structure import Structure
-from slither.core.solidity_types import ArrayType, ElementaryType, MappingType, UserDefinedType
-from slither.core.solidity_types.type import Type
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    MappingType,
+    StructureType,
+)
 from slither.analyses.access_path import HashInput
 from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.variables.state_variable import StateVariable
@@ -247,6 +250,6 @@ def has_hashed_storage(type_: object) -> bool:
         return type_.is_dynamic or has_hashed_storage(type_.type)
     if isinstance(type_, ElementaryType):
         return type_.name in ("bytes", "string")
-    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Structure):
+    if isinstance(type_, StructureType):
         return any(has_hashed_storage(elem.type) for elem in type_.type.elems_ordered)
     return False

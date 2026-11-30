@@ -1,11 +1,10 @@
 from typing import TYPE_CHECKING
 
 from slither.core.variables.variable import Variable
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.elementary_type import ElementaryType
 
-from slither.core.declarations.structure import Structure
 
 if TYPE_CHECKING:
     from slither.core.declarations import Function
@@ -68,10 +67,7 @@ class LocalVariable(Variable):
         if isinstance(self.type, (ArrayType, MappingType)):
             return True
 
-        if isinstance(self.type, UserDefinedType):
-            return isinstance(self.type.type, Structure)
-
-        return False
+        return isinstance(self.type, StructureType)
 
     @property
     def canonical_name(self) -> str:
