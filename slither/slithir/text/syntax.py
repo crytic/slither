@@ -51,6 +51,7 @@ class FunctionTypeSyntax:
     params: tuple["TypeSyntax", ...]
     returns: tuple["TypeSyntax", ...]
     visibility: str = "internal"
+    state_mutability: str = "nonpayable"
 
 
 @dataclass(frozen=True)

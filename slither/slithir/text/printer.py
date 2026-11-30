@@ -207,6 +207,8 @@ def format_type(t: object) -> str:
 def _format_function_type(t: FunctionType) -> str:
     params = ", ".join(format_type(p.type) for p in t.params)
     text = f"function({params})" + (" external" if t.is_external else "")
+    if t.state_mutability != "nonpayable":
+        text += f" {t.state_mutability}"
     if t.return_values:
         returns = ", ".join(format_type(r.type) for r in t.return_values)
         return f"{text} -> ({returns})"

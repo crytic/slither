@@ -800,7 +800,16 @@ def _assigned_type(ir: Assignment) -> Type | list[Type] | Function | None:
         variables(function.parameters),
         variables(function.returns),
         "external" if is_external else "internal",
+        _state_mutability(function),
     )
+
+
+def _state_mutability(function: Function) -> str:
+    if function.pure:
+        return "pure"
+    if function.view:
+        return "view"
+    return "payable" if function.payable else "nonpayable"
 
 
 def _propagate_typed_operation_types(

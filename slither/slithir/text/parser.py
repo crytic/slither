@@ -245,11 +245,15 @@ class Parser:
     def _function_type(self) -> FunctionTypeSyntax:
         params = self._type_list()
         visibility = "external" if self._accept("external") else "internal"
+        mutability = "nonpayable"
+        for candidate in ("pure", "view", "payable"):
+            if self._accept(candidate):
+                mutability = candidate
         returns: tuple[TypeSyntax, ...] = ()
         if self._at("->") and self._peek().text == "(":
             self._advance()
             returns = self._type_list()
-        return FunctionTypeSyntax(params, returns, visibility)
+        return FunctionTypeSyntax(params, returns, visibility, mutability)
 
     def _angle_types(self, count: int) -> list[TypeSyntax]:
         self._expect("<")
