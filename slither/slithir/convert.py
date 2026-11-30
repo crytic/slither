@@ -1126,7 +1126,8 @@ def _convert_member_of_value(
         s = SolidityCall(sol_func, 1, lvalue, sol_func.return_type)
         s.arguments.append(left)
         s.set_expression(ir.expression)
-        lvalue.set_type(list(sol_func.return_type))
+        (return_type,) = sol_func.return_type
+        lvalue.set_type(return_type)
         s.set_node(ir.node)
         return s
     if ir.variable_right == "codesize":
