@@ -91,23 +91,28 @@ def _lazy_parameter(data: bytes, t: Type, head: int) -> Value:
 def _check_parameter(data: bytes, t: Type, offset: int) -> None:
     """solc's abi_decode of a dynamic calldata parameter starting at `offset`."""
     end = len(data)
-    if is_dynamic_bytes(t) or (isinstance(t, ArrayType) and fixed_length(t) is None):
-        if not offset + 31 < end:
-            raise Revert(b"", f"calldata array at {offset} past the end of the data")
+    if not isinstance(t, ArrayType) and not is_dynamic_bytes(t):
+        if end - offset < static_size(t):
+            raise Revert(b"", "calldata struct runs past the end of the data")
+        return
+    if not offset + 31 < end:
+        raise Revert(b"", f"calldata array at {offset} past the end of the data")
+    if _has_length(t):
         length = _load(data, offset)
         if length > _MAX_LENGTH:
             raise Revert(b"", f"calldata length {length} out of range")
-        if offset + _WORD + length * _stride(t) > end:
-            raise Revert(b"", "calldata array runs past the end of the data")
-        return
-    if isinstance(t, ArrayType):
-        if not offset + 31 < end:
-            raise Revert(b"", f"calldata array at {offset} past the end of the data")
-        if offset + (fixed_length(t) or 0) * _WORD > end:
-            raise Revert(b"", "calldata array runs past the end of the data")
-        return
-    if end - offset < static_size(t):
-        raise Revert(b"", "calldata struct runs past the end of the data")
+        items_end = offset + _WORD + length * _stride(t)
+    else:
+        # A static array of dynamically encoded items: their offsets
+        assert isinstance(t, ArrayType)
+        items_end = offset + (fixed_length(t) or 0) * _WORD
+    if items_end > end:
+        raise Revert(b"", "calldata array runs past the end of the data")
+
+
+def _has_length(t: Type) -> bool:
+    """`bytes`, `string` or a dynamic array, encoded after their length."""
+    return is_dynamic_bytes(t) or (isinstance(t, ArrayType) and fixed_length(t) is None)
 
 
 def _stride(t: Type) -> int:
@@ -137,13 +142,12 @@ def _tail(data: bytes, t: Type, base: int, pointer: int) -> int:
     if not _signed(relative) < _signed(end - base - (_WORD - 1)):
         raise Revert(b"", f"calldata offset {relative} past the end of the data")
     address = (base + relative) % _MODULUS
-    t = unalias(t)
-    if is_dynamic_bytes(t) or (isinstance(t, ArrayType) and fixed_length(t) is None):
+    if _has_length(unalias(t)):
         length = _load(data, address)
         if length > _MAX_LENGTH:
             raise Revert(b"", f"calldata length {length} out of range")
         items = (address + _WORD) % _MODULUS
-        if _signed(items) > _signed(end - length * _stride(t)):
+        if _signed(items) > _signed(end - length * _stride(unalias(t))):
             raise Revert(b"", "calldata array runs past the end of the data")
     return address
 

@@ -681,8 +681,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 self._result.append(operation)
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
-        if _assigned_callable(expression) is not None:
-            return
+        # An event or a creation function assigned to a local (see _assign_callable)
+        if _assigned_callable(expression) is None:
+            self._convert_assignment_operation(expression)
+
+    def _convert_assignment_operation(self, expression: AssignmentOperation) -> None:
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         operation: Operation
