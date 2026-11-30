@@ -2455,6 +2455,7 @@ ALL_TESTS = [
     Test(all_detectors.ReentrancyReadBeforeWritten, "tod_public_initializer.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "tod_public_initializer.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_public_initializer.sol", "0.8.28"),
+    Test(all_detectors.ReadOnlyReentrancy, "read_only_lock_checking_views.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"
