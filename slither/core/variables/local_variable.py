@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 
 class LocalVariable(Variable):
+    __slots__ = ("_function", "_location")
+
     def __init__(self) -> None:
         super().__init__()
         self._location: str | None = None

@@ -26,6 +26,21 @@ TmpCalled = (
 
 
 class TmpCall(OperationWithLValue):
+    __slots__ = (
+        "_called",
+        "_callid",
+        "_gas",
+        "_names",
+        "_nbr_arguments",
+        "_ori",
+        "_salt",
+        "_type_call",
+        "_value",
+        "call_default",
+        "revert_on_failure",
+        "skip_contract_check",
+    )
+
     def __init__(
         self,
         called: TmpCalled,

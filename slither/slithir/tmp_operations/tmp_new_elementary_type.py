@@ -4,6 +4,8 @@ from slither.core.variables.variable import Variable
 
 
 class TmpNewElementaryType(OperationWithLValue):
+    __slots__ = ("_type",)
+
     def __init__(self, new_type: ElementaryType, lvalue: Variable) -> None:
         assert isinstance(new_type, ElementaryType)
         super().__init__()

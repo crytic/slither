@@ -1058,7 +1058,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
-            _locals_in(list(vars(op).values()), found)
+            _locals_in([value for _, value in op.attributes()], found)
         if ssa:
             _locals_in(node.ssa_entry_args or [], found)
     listed = function.variables + function.parameters + function.returns

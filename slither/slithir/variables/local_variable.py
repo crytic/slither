@@ -6,6 +6,8 @@ RefersTo = set[SlithIRVariable | TemporaryVariable] | list[SlithIRVariable | Tem
 
 
 class LocalIRVariable(LocalVariable, SlithIRVariable):
+    __slots__ = ("_index", "_is_storage", "_non_ssa_version", "_refers_to")
+
     def __init__(self, local_variable: LocalVariable) -> None:
         assert isinstance(local_variable, LocalVariable)
 

@@ -4,6 +4,8 @@ from slither.slithir.variables.temporary import TemporaryVariable
 
 
 class TmpNewArray(OperationWithLValue):
+    __slots__ = ("_array_type",)
+
     def __init__(
         self,
         array_type: Type,

@@ -18,7 +18,7 @@ only the entry and declarations without value may reach it.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
@@ -55,7 +55,7 @@ T = TypeVar("T")
 
 
 @dataclass
-class ForwardFlow(Generic[T]):
+class ForwardFlow[T]:
     """The states before and after each node of a forward analysis on the CFG"""
 
     into: dict[Node, dict[Family, frozenset[T]]] = field(default_factory=dict)

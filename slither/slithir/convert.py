@@ -2554,7 +2554,7 @@ def _contains(value: object, old: Variable) -> bool:
 
 def _replace_in_operation(ir: Operation, old: Variable, new: Variable) -> None:
     """Replace every use of old by new in the operands of ir."""
-    for name, value in list(vars(ir).items()):
+    for name, value in ir.attributes():
         if name not in ("_node", "_expression") and _contains(value, old):
             setattr(ir, name, _replaced(value, old, new))
 

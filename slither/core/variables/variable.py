@@ -15,6 +15,18 @@ if TYPE_CHECKING:
 
 
 class Variable(SourceMapping):
+    __slots__ = (
+        "_initial_expression",
+        "_initialized",
+        "_is_constant",
+        "_is_immutable",
+        "_is_reentrant",
+        "_name",
+        "_type",
+        "_visibility",
+        "_write_protection",
+    )
+
     def __init__(self) -> None:
         super().__init__()
         self._name: str | None = None

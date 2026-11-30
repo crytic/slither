@@ -1,5 +1,5 @@
 import math
-from typing import TYPE_CHECKING, TypeAlias as _TypeAlias
+from typing import TYPE_CHECKING
 
 from slither.core.solidity_types import (
     ArrayType,
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from slither.core.declarations import Enum
 
 # A type as it appears in a signature: structures are unrolled into (nested) lists of types
-SignatureType: _TypeAlias = "Type | list[SignatureType]"
+type SignatureType = "Type | list[SignatureType]"
 
 
 def variable_solidity_type(variable: Variable) -> Type:

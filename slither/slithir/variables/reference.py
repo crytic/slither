@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 
 
 class ReferenceVariable(Variable):
+    __slots__ = ("_index", "_node", "_points_to")
+
     def __init__(self, node: "Node", index: int | None = None) -> None:
         super().__init__()
         if index is None:

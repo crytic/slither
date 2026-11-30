@@ -177,7 +177,7 @@ def _describe_value(value: object) -> Description:
 
 def describe_operation(op: Operation) -> Description:
     description: dict[str, Description] = {"class": type(op).__name__}
-    for name, value in sorted(vars(op).items()):
+    for name, value in sorted(op.attributes()):
         if name in _SKIPPED_ATTRIBUTES:
             continue
         described = _describe_value(value)

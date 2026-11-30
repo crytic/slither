@@ -225,7 +225,7 @@ def _abi_decode(
     if lvalue is None:
         return None
     raw = lvalue.type
-    types = [t for t in raw if isinstance(t, Type)] if isinstance(raw, list) else [type_of(lvalue)]
+    types = list(raw) if isinstance(raw, list) else [type_of(lvalue)]
     values = abi_decode(bytes_of(args[0]), types, interp.coder_v1(frame.instance.contract))
     return tuple(values) if isinstance(lvalue, TupleVariable) else values[0]
 
