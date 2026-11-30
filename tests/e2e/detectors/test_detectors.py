@@ -1462,6 +1462,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.ShiftParameterMixup,
+        "shift_yul_operands.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.MissingInheritance,
         "unimplemented_interface.sol",
         "0.4.25",
@@ -1797,6 +1802,11 @@ ALL_TESTS = [
         all_detectors.IncorrectOperatorExponentiation,
         "incorrect_exp.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.IncorrectOperatorExponentiation,
+        "incorrect_exp_yul.sol",
+        "0.8.28",
     ),
     Test(
         all_detectors.TautologicalCompare,

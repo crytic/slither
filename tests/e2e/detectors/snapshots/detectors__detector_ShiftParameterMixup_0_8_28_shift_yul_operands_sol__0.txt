@@ -1,0 +1,4 @@
+C.badShift(uint256) (tests/e2e/detectors/test_data/incorrect-shift/0.8.28/shift_yul_operands.sol#24-28) contains an incorrect shift operation: r = 8 >> a (tests/e2e/detectors/test_data/incorrect-shift/0.8.28/shift_yul_operands.sol#26)
+
+C.badSelector(uint256) (tests/e2e/detectors/test_data/incorrect-shift/0.8.28/shift_yul_operands.sol#31-35) contains an incorrect shift operation: r = 224 << s (tests/e2e/detectors/test_data/incorrect-shift/0.8.28/shift_yul_operands.sol#33)
+
