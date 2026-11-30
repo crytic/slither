@@ -1,0 +1,41 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.contract @YulWords {
+  slithir.func public @sum(%data: uint256[] memory) -> (%first: uint256, %mask: uint256) attributes {view, pure} {
+    slithir.local %start_sum_asm_0: uint256 memory
+    slithir.ssa_signature(%data#0) -> (%first#0, %mask#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 variable {unchecked, yul, decl = %start_sum_asm_0}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %0 = slithir.add %data, 32:uint256 orig("0x20") : uint256
+    %start_sum_asm_0 = slithir.assign %0 {rtype = "uint256"}
+  ssa:
+    %0 = slithir.add %data#0, 32:uint256 orig("0x20") : uint256
+    %start_sum_asm_0#1 = slithir.assign %0 {rtype = "uint256"}
+    slithir.br ^bb4
+  ^bb4 expression {unchecked, yul}:
+    %1 = slithir.call.builtin "mload(uint256)"(%start_sum_asm_0) : uint256
+    %first = slithir.assign %1 {rtype = "None"}
+  ssa:
+    %1 = slithir.call.builtin "mload(uint256)"(%start_sum_asm_0#1) : uint256
+    %first#1 = slithir.assign %1 {rtype = "None"}
+    slithir.br ^bb5
+  ^bb5 expression {unchecked, yul}:
+    %2 = slithir.bnot %data : uint256
+    %mask = slithir.assign %2 {rtype = "None"}
+  ssa:
+    %2 = slithir.bnot %data#0 : uint256
+    %mask#1 = slithir.assign %2 {rtype = "None"}
+    slithir.br ^bb6
+  ^bb6 end_assembly:
+    slithir.br ^bb7
+  ^bb7 return:
+    slithir.return %first, %mask
+  ssa:
+    slithir.return %first#1, %mask#1
+  }
+}

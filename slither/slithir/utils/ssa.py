@@ -223,7 +223,13 @@ def _copy_catch(ir: Catch, instances: SSAInstances) -> Operation:
 def _copy_binary(ir: Binary, instances: SSAInstances) -> Operation:
     lvalue = get(ir.lvalue, instances)
     left = get(ir.variable_left, instances)
-    return Binary(lvalue, left, get(ir.variable_right, instances), ir.type)
+    copy = Binary(lvalue, left, get(ir.variable_right, instances), ir.type)
+    # The result keeps the type of the original, which the operands alone do not give (a word
+    # in Yul)
+    original = ir.lvalue
+    if original is not None and lvalue is not None:
+        lvalue.set_type(original.type)
+    return copy
 
 
 def _copy_code_size(ir: CodeSize, instances: SSAInstances) -> Operation:

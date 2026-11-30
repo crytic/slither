@@ -413,6 +413,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # and Yul computes on 256-bit words (exp(256, 0x8000) is 0)
         scope = node.scope
         in_yul = isinstance(scope, Scope) and scope.is_yul
+        self._in_yul = in_yul
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity and not in_yul
         self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
@@ -819,6 +820,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
         else:
             operation = Binary(val, left, right, _binary_to_binary[expression.type])
             _type_from_common_type(operation, expression)
+            if self._in_yul and not BinaryType.return_bool(operation.type):
+                # A Yul value is a word, whatever its operands denote: add(arr, 0x20) is an
+                # address, not an array
+                val.set_type(ElementaryType("uint256"))
             operation.set_expression(expression)
             self._result.append(operation)
 
@@ -1239,6 +1244,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
         operation: Operation
         if expression.type in [UnaryOperationType.BANG, UnaryOperationType.TILD]:
             lvalue = TemporaryVariable(self._node)
+            if self._in_yul and expression.type is UnaryOperationType.TILD:
+                lvalue.set_type(ElementaryType("uint256"))
             operation = Unary(lvalue, value, _unary_to_unary[expression.type])
             operation.set_expression(expression)
             self._result.append(operation)
