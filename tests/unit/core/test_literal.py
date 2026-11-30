@@ -35,7 +35,14 @@ class TestLiteralCaching:
         """String literals should not be cached."""
         lit = Literal("hello world", "string")
         assert lit._cached_str is None
-        assert str(lit) == "hello world"
+        assert str(lit) == '"hello world"'
+
+    def test_string_literal_is_written_as_in_source(self):
+        """crytic/slither#2538: a string literal is quoted, and escaped where it must be"""
+        assert str(Literal('say "hi"\n', "string")) == '"say \\"hi\\"\\n"'
+        assert str(Literal("0xaaeeaa", "string", hex_written=True)) == 'hex"aaeeaa"'
+        assert str(Literal("0xaaeeaa", "string")) == '"0xaaeeaa"'
+        assert str(Literal("true", "bool")) == "true"
 
     def test_subdenomination_uses_converted_value(self):
         """Literals with subdenomination should use converted_value, not cache."""

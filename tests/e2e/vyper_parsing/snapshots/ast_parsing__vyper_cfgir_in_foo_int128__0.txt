@@ -58,7 +58,7 @@ CONDITION TMP_27"];
 8[label="Node Type: EXPRESSION 8
 
 EXPRESSION:
-revert(string)(nope)
+revert(string)("nope")
 
 IRs:
 TMP_28(None) = SOLIDITY_CALL revert(string)(nope)"];

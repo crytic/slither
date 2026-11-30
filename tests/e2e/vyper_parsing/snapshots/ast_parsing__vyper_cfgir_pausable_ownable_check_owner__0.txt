@@ -5,7 +5,7 @@ digraph{
 1[label="Node Type: EXPRESSION 1
 
 EXPRESSION:
-require(bool,string)(msg.sender == self.owner,ownable: caller is not the owner)
+require(bool,string)(msg.sender == self.owner,"ownable: caller is not the owner")
 
 IRs:
 TMP_28(bool) = msg.sender == owner
