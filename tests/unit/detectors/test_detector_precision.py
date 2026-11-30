@@ -774,6 +774,44 @@ def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> 
     assert descriptions[0].count("_isLatest(clock())") == 1
 
 
+TIMESTAMP_LIBRARY_CHAIN = """
+pragma solidity 0.8.30;
+library Checkpoints {
+    struct Trace { uint48[] keys; }
+    function push(Trace storage self, uint48 key) internal returns (bool) {
+        return _insert(self.keys, key);
+    }
+    function _insert(uint48[] storage keys, uint48 key) private returns (bool) {
+        uint256 len = keys.length;
+        if (len > 0 && keys[len - 1] == key) { return false; }
+        keys.push(key);
+        return true;
+    }
+}
+abstract contract Votes {
+    using Checkpoints for Checkpoints.Trace;
+    Checkpoints.Trace store;
+    function clock() public view virtual returns (uint48) { return uint48(block.number); }
+    function _push() internal returns (bool) { return store.push(clock()); }
+    function touch() external returns (bool) { return _push(); }
+}
+contract TimestampVotes is Votes {
+    function clock() public view override returns (uint48) { return uint48(block.timestamp); }
+}
+"""
+
+
+def test_timestamp_call_site_through_library_calls(slither_from_solidity_source) -> None:
+    """The key compared in a library's private function comes from a library call's argument:
+    the call site passing clock() is reported, through the library's own internal call."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_LIBRARY_CHAIN, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["Votes._push"]
+    assert "store.push(clock())" in descriptions[0]
+
+
 CREATE_WITH_VALUE = """
 # pragma version ^0.4.0
 @external

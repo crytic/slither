@@ -190,13 +190,24 @@ def _versions(function: Function, variable: Variable) -> list[Variable]:
     return versions.get(variable, [])
 
 
+KEY_CALL_SITES = "DATA_DEPENDENCY_CALL_SITES"
+CallSites = dict[Function, list[tuple[Node, InternalCall | LibraryCall]]]
+
+
 def _calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
-    calls: list[tuple[Node, InternalCall | LibraryCall]] = []
-    for node in sorted({reach.node for reach in function.reachable_from_nodes}, key=str):
-        for ir in node.irs_ssa:
-            if isinstance(ir, (InternalCall, LibraryCall)) and ir.function is function:
-                calls.append((node, ir))
-    return calls
+    """The internal and library calls to function in its compilation unit (SSA)."""
+    unit = function.compilation_unit
+    if KEY_CALL_SITES not in unit.context:
+        sites: CallSites = {}
+        for caller in unit.functions_and_modifiers:
+            for node in caller.nodes:
+                for ir in node.irs_ssa:
+                    if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
+                        ir.function, Function
+                    ):
+                        sites.setdefault(ir.function, []).append((node, ir))
+        unit.context[KEY_CALL_SITES] = sites
+    return cast("CallSites", unit.context[KEY_CALL_SITES]).get(function, [])
 
 
 def _tainting_call_sites(
