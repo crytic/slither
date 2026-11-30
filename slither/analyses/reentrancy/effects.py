@@ -500,7 +500,7 @@ class EffectSummaries:
     def _modifier_bindings(
         modifier: Function, nodes: list[Node], env: dict[Variable, SymValue], frame: Frame
     ) -> dict[Variable, SymValue]:
-        calls = [ir for node in nodes for ir in node.irs if isinstance(ir, InternalCall)]
+        calls = [ir for node in nodes for ir in node.irs_of(InternalCall)]
         if not calls:
             return {}
         bindings: dict[Variable, SymValue] = {}
@@ -659,7 +659,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if node.type is NodeType.TRY:
             return _try_successors(node, post)
         son_true, son_false = node.son_true, node.son_false
-        conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
+        conditions = node.irs_of(Condition)
         if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
         transfer = NodeTransfer(self.summaries, self.frame, node, post)
@@ -724,9 +724,8 @@ class NodeTransfer:
         self._missed_writes()
         if self.node.type not in (NodeType.IF, NodeType.IFLOOP):
             return
-        for ir in self.node.irs:
-            if isinstance(ir, Condition):
-                self.state.recheck(loads(self.value(ir.value)))
+        for ir in self.node.irs_of(Condition):
+            self.state.recheck(loads(self.value(ir.value)))
         if not _guards_revert(self.node):
             # A slot the transaction wrote since the last call holds what it wrote
             read = self.state.reads.paths_from(self.node, reads_before)
@@ -743,7 +742,7 @@ class NodeTransfer:
         """(slot, constant, True) if condition is `slot == constant` with the slot loaded
         from storage (False for !=)."""
         binary = next(
-            (ir for ir in self.node.irs if isinstance(ir, Binary) and ir.lvalue is condition),
+            (ir for ir in self.node.irs_of(Binary) if ir.lvalue is condition),
             None,
         )
         if binary is None or binary.type not in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
@@ -1326,7 +1325,7 @@ def _fixed_value(
                 return ("network", node.function.canonical_name)
             return ("constant", str(value.value))
         producer = next(
-            (o for o in node.irs if isinstance(o, OperationWithLValue) and o.lvalue is value),
+            (o for o in node.irs_of(OperationWithLValue) if o.lvalue is value),
             None,
         )
         if isinstance(producer, TypeConversion):
@@ -1449,7 +1448,7 @@ def _selector(head: SymValue, encoder: str) -> int | None:
 
 def _encoded_function(node: Node, function: object) -> str | None:
     """The name of the function abi.encodeCall encodes a call of (`token.transferFrom`)."""
-    member = next((ir for ir in node.irs if isinstance(ir, Member) and ir.lvalue is function), None)
+    member = next((ir for ir in node.irs_of(Member) if ir.lvalue is function), None)
     return None if member is None else str(member.variable_right)
 
 
@@ -1481,8 +1480,8 @@ def _destination_variable(node: Node, destination: object, depth: int = 0) -> St
     if isinstance(destination, ReferenceVariable):
         origin = destination.points_to_origin
         return origin if isinstance(origin, StateVariable) else None
-    for ir in node.irs:
-        if isinstance(ir, TypeConversion) and ir.lvalue is destination:
+    for ir in node.irs_of(TypeConversion):
+        if ir.lvalue is destination:
             return _destination_variable(node, ir.variable, depth + 1)
     if isinstance(destination, LocalVariable) and not destination.is_storage:
         return _local_origin(node, destination, depth)

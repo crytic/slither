@@ -171,7 +171,7 @@ class Origins:
             return self._returns[key]
         self._returns[key] = None
         origins: set[Origin] = set()
-        returns = [ir for node in function.nodes for ir in node.irs if isinstance(ir, Return)]
+        returns = [ir for node in function.nodes for ir in node.irs_of(Return)]
         for ir in returns:
             values = ir.values
             origins.add(

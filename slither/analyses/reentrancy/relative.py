@@ -109,9 +109,7 @@ def _arithmetic_helper(function: Function) -> BinaryType | None:
     if touches_state or len(parameters) != 2:
         return None
     operations: set[BinaryType] = set()
-    binaries = {
-        id(ir.lvalue): ir for node in function.nodes for ir in node.irs if isinstance(ir, Binary)
-    }
+    binaries = {id(ir.lvalue): ir for node in function.nodes for ir in node.irs_of(Binary)}
     for node in function.nodes:
         for ir in node.irs:
             if isinstance(ir, Assignment) and id(ir.rvalue) in binaries:
