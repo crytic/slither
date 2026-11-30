@@ -24,7 +24,7 @@ def is_revert(node: Node) -> bool:
             or ir.function.name == "revert(string)"
             or ir.function.name.startswith("revert ")  # SolidityCustomRevert
         )
-        for ir in node.internal_calls
+        for ir in node.solidity_calls
     )
 
 

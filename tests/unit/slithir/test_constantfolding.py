@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from Crypto.Hash import keccak
+
 from slither import Slither
 from slither.printers.guidance.echidna import ConstantValue, _extract_constants
 
@@ -21,3 +23,21 @@ def test_enum_max_min(solc_binary_path) -> None:
         ConstantValue(value="100", type="uint256"),
         ConstantValue(value="4294967295", type="uint32"),
     }
+
+
+def test_bytes_constants_are_their_bytes(solc_binary_path) -> None:
+    slither = Slither(
+        Path(TEST_DATA_DIR, "bytes_constants.sol").as_posix(), solc=solc_binary_path("0.8.19")
+    )
+    contracts = slither.get_contract_from_name("BytesConstants")
+
+    constants = _extract_constants(contracts)[0]["BytesConstants"]["use()"]
+
+    def bytes32_value(raw: bytes) -> ConstantValue:
+        return ConstantValue(value="0x" + raw.ljust(32, b"\0").hex(), type="bytes32")
+
+    hash_of_hex = keccak.new(digest_bits=256, data=bytes.fromhex("aaeeaa")).digest()
+    assert bytes32_value(b"0xaaeeaa") in constants
+    assert bytes32_value(bytes.fromhex("aaeeaa")) in constants
+    assert bytes32_value(b"UmbrellaFeeds") in constants
+    assert bytes32_value(hash_of_hex) in constants

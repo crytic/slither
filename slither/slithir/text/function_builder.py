@@ -455,6 +455,8 @@ class FunctionBodyBuilder:
                 NodeType[syntax.node_type], syntax.node_id, self._scope(syntax, scopes), file_scope
             )
             node.set_function(self.function)
+            # A node of inline assembly (the yul attribute of its block)
+            node.is_yul = syntax.yul
             node.set_offset(self.source(syntax.line), self.function.compilation_unit)
             node.set_is_reachable(not syntax.dead)
             self._set_node_details(node, syntax)
@@ -777,7 +779,7 @@ def _high_level_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable |
     if target is not None:
         if not isinstance(target, (Function, StateVariable)):
             raise _fail(op, "a function or state variable target", target)
-        ir.function = target
+        ir.set_target(target)
     b.set_call_options(ir, op)
     return ir
 

@@ -1,4 +1,4 @@
 Deployer.refundAll(bytes32,address) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_sender_argument.sol#18-22) sends eth to arbitrary user
 	Dangerous calls:
-	- (ok,None) = refund.call{value: address(this).balance}() (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_sender_argument.sol#20)
+	- (ok,None) = refund.call{value: address(this).balance}("") (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_sender_argument.sol#20)
 

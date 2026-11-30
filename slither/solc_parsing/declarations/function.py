@@ -724,7 +724,6 @@ class FunctionSolc(CallerContextExpression):
     def _parse_inline_assembly(
         self, statement: n.InlineAssembly, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
-        self._function.contains_assembly = True
         # Added with solc 0.6 - the yul code is an AST
         if statement.yul is not None and not self.compilation_unit.core.skip_assembly:
             yul_object = self._new_yul_block(statement.src, scope, statement.external_references)

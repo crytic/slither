@@ -1,6 +1,6 @@
 Read-only reentrancy in MutexInline.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.7.6/issue_2618_mutex.sol#8-18):
 	External calls:
-	- (success,None) = msg.sender.call{value: amount}() (tests/e2e/detectors/test_data/read-only-reentrancy/0.7.6/issue_2618_mutex.sol#13)
+	- (success,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.7.6/issue_2618_mutex.sol#13)
 	State variables written after the call(s):
 	- balances[msg.sender] = balance - amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.7.6/issue_2618_mutex.sol#15)
 	MutexInline.balances (tests/e2e/detectors/test_data/read-only-reentrancy/0.7.6/issue_2618_mutex.sol#6) can be read during the call(s) by:

@@ -160,6 +160,7 @@ class _Lowering:
             if not self._contains_control(expression):
                 continue
             self.origin, self.created = ExpressionControlFlow(), []
+            self.origin.source_text = str(expression)
             sons = len(node.sons)
             if node.type in _CONDITIONS and len(node.sons) == 2:
                 self._lower_condition(node, expression)
@@ -234,6 +235,7 @@ class _Lowering:
         if mapping is not None:
             variable.set_offset(mapping, self.function.compilation_unit)
         self.function.variables_as_dict[name] = variable
+        self.origin.variables.add(variable)
         return variable
 
     def _reference(self, variable: LocalVariable, model: Expression) -> Identifier:

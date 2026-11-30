@@ -36,9 +36,9 @@ def _may_reference_length(op: Operation, array: StateVariable) -> bool:
         )
     return (
         isinstance(op, HighLevelCall)
-        and isinstance(op.function, Function)
-        and not op.function.view
-        and not op.function.pure
+        and op.called_function is not None
+        and not op.called_function.view
+        and not op.called_function.pure
     )
 
 

@@ -414,6 +414,10 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         ref = interp.state_ref(frame.instance, declared)
         frame.locations[ir.lvalue] = ValueLocation(ref.offset)
         return
+    is_calldata = isinstance(declared, LocalVariable) and declared.location == "calldata"
+    if is_calldata and str(ir.variable_right) == "offset":
+        frame.locations[ir.lvalue] = ValueLocation(_calldata_offset(frame, declared))
+        return
     from slither.slithir.interpreter.operations import member
 
     member(interp, frame, ir)

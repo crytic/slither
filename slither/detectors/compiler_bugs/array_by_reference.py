@@ -16,6 +16,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.utils.utils import CallArgument
+from slither.slithir.operations import HighLevelCall
 from slither.utils.output import Output
 
 
@@ -137,7 +138,7 @@ As a result, Bob's usage of the contract is incorrect."""
             for function in contract.functions_and_modifiers_declared:
                 for ir in [ir for _, ir in function.high_level_calls] + function.internal_calls:
                     # Verify this references a function in our array modifying functions collection.
-                    called = ir.function
+                    called = ir.called_function if isinstance(ir, HighLevelCall) else ir.function
                     if (
                         not isinstance(called, FunctionContract)
                         or called not in array_modifying_funcs

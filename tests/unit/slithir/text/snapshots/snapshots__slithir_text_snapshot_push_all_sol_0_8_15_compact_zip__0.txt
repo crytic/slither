@@ -6,7 +6,7 @@ slithir.contract @C {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %0 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %ref.1 = slithir.length @C.arr {points_to = @C.arr} : uint256
     %2 = slithir.assign %ref.1 : uint256
     %3 = slithir.add %2, 1:uint256 : uint256

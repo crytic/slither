@@ -10,9 +10,9 @@ slithir.library @Slots {
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
-    %r = slithir.assign %slot {rtype = "None"}
+    %r = slithir.assign %slot {rtype = uint256}
   ssa:
-    %r#1{%STORAGE_r#0} = slithir.assign %slot#0 {rtype = "None"}
+    %r#1{%STORAGE_r#0} = slithir.assign %slot#0 {rtype = uint256}
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4

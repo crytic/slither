@@ -60,8 +60,10 @@ def _conversions(node: Node) -> list[tuple[str, str]]:
 
 
 def _parameter_types(ir: Operation) -> list[str] | None:
-    if isinstance(ir, (InternalCall, HighLevelCall)) and isinstance(ir.function, Function):
+    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
         return [str(p.type) for p in ir.function.parameters]
+    if isinstance(ir, HighLevelCall) and ir.called_function is not None:
+        return [str(p.type) for p in ir.called_function.parameters]
     if isinstance(ir, NewContract) and ir.contract_created.constructor:
         return [str(p.type) for p in ir.contract_created.constructor.parameters]
     if isinstance(ir, NewStructure):

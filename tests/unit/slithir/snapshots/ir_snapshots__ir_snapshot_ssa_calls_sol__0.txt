@@ -217,9 +217,9 @@ slithir.contract @Issue2210_ {
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
-    %casted = slithir.assign %a {rtype = "None"}
+    %casted = slithir.assign %a {rtype = uint256}
   ssa:
-    %casted#1 = slithir.assign %a#0 {rtype = "None"}
+    %casted#1 = slithir.assign %a#0 {rtype = uint256}
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4

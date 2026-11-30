@@ -1,7 +1,7 @@
 Reentrancy in Masks.mintNFT(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#17-24):
 	External calls:
 	- _safeMint(msg.sender,mintIndex) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#22)
-		- IERC721Receiver(to).onERC721Received(msg.sender,address(0),id,) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#30)
+		- IERC721Receiver(to).onERC721Received(msg.sender,address(0),id,"") (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#30)
 	State variables written after the call(s):
 	- _safeMint(msg.sender,mintIndex) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#22)
 		- supply += 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_940_loop_mint.sol#28)

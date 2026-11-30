@@ -412,17 +412,17 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb5
   ^bb5 expression {unchecked, yul}:
     %30 = slithir.add %b, 1:uint256 : uint256
-    %v = slithir.assign %30 {rtype = "None"}
+    %v = slithir.assign %30
   ssa:
     %30 = slithir.add %b#0, 1:uint256 : uint256
-    %v#1 = slithir.assign %30 {rtype = "None"}
+    %v#1 = slithir.assign %30
     slithir.br ^bb6
   ^bb6 expression {unchecked, yul}:
     %31 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %b) : uint256
-    %w = slithir.assign %31 {rtype = "None"}
+    %w = slithir.assign %31
   ssa:
     %31 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %b#0) : uint256
-    %w#1 = slithir.assign %31 {rtype = "None"}
+    %w#1 = slithir.assign %31
     slithir.br ^bb7
   ^bb7 end_assembly:
     slithir.br ^bb8
@@ -440,17 +440,17 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb12
   ^bb12 expression {unchecked, yul}:
     %33 = slithir.add %b, 2:uint256 : uint256
-    %v_scope_0 = slithir.assign %33 {rtype = "None"}
+    %v_scope_0 = slithir.assign %33
   ssa:
     %33 = slithir.add %b#0, 2:uint256 : uint256
-    %v_scope_0#1 = slithir.assign %33 {rtype = "None"}
+    %v_scope_0#1 = slithir.assign %33
     slithir.br ^bb13
   ^bb13 expression {unchecked, yul}:
     %34 = slithir.call.builtin "byte(uint256,uint256)"(1:uint256, %b) : uint256
-    %w_scope_1 = slithir.assign %34 {rtype = "None"}
+    %w_scope_1 = slithir.assign %34
   ssa:
     %34 = slithir.call.builtin "byte(uint256,uint256)"(1:uint256, %b#0) : uint256
-    %w_scope_1#1 = slithir.assign %34 {rtype = "None"}
+    %w_scope_1#1 = slithir.assign %34
     slithir.br ^bb14
   ^bb14 end_assembly:
     slithir.br ^bb15
@@ -487,11 +487,11 @@ slithir.contract @AttachedToLiteral {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   ssa:
-    %37 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %37 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     %38 = slithir.call.library contract @FixedArrayLib, "sum"(%37) {nargs = 0, target = func @FixedArrayLib.sum(uint8[2])} : uint8
     slithir.return %38
   }
@@ -501,15 +501,15 @@ slithir.library @NestedLiteralConstant {
   slithir.state @value : uint8 {visibility = internal, constant}
   slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
   ^bb0 other_entry_point {dead}:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8
     @NestedLiteralConstant.value = slithir.assign %ref.16
   ssa:
-    %39 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
-    %40 = slithir.init_array [3:uint256, 4:uint256] : uint8[2]
+    %39 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
+    %40 = slithir.init_array [3:uint8, 4:uint8] : uint8[2]
     %41 = slithir.init_array [%39, %40] : uint8[2][2]
     %ref.15 = slithir.index %41[1:uint256] {points_to = %41} : uint8[2]
     %ref.16 = slithir.index %ref.15[0:uint256] {points_to = %ref.15} : uint8
@@ -744,13 +744,13 @@ slithir.contract @TupleEvaluationOrder {
   ^bb1 expression:
     %52 = slithir.assign @TupleEvaluationOrder.index : uint256
     @TupleEvaluationOrder.index = slithir.add @TupleEvaluationOrder.index, 1:uint256
-    @TupleEvaluationOrder.a = slithir.assign %52 {rtype = "tuple()"}
-    @TupleEvaluationOrder.b = slithir.assign @TupleEvaluationOrder.index {rtype = "tuple()"}
+    @TupleEvaluationOrder.a = slithir.assign %52
+    @TupleEvaluationOrder.b = slithir.assign @TupleEvaluationOrder.index
   ssa:
     %52 = slithir.assign @TupleEvaluationOrder.index#1 : uint256
     @TupleEvaluationOrder.index#2 = slithir.add @TupleEvaluationOrder.index#1, 1:uint256
-    @TupleEvaluationOrder.a#1 = slithir.assign %52 {rtype = "tuple()"}
-    @TupleEvaluationOrder.b#1 = slithir.assign @TupleEvaluationOrder.index#2 {rtype = "tuple()"}
+    @TupleEvaluationOrder.a#1 = slithir.assign %52
+    @TupleEvaluationOrder.b#1 = slithir.assign @TupleEvaluationOrder.index#2
     slithir.exit
   }
 }
@@ -1031,10 +1031,10 @@ slithir.contract @YulLoopOnParameter {
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %81 = slithir.call @YulLoopOnParameter.f.asm_0.cmp(uint256, uint256, uint256)(%p, %q, %e) : uint256
-    %l = slithir.assign %81 {rtype = "None"}
+    %l = slithir.assign %81
   ssa:
     %81 = slithir.call @YulLoopOnParameter.f.asm_0.cmp(uint256, uint256, uint256)(%p#0, %q#0, %e#0) : uint256
-    %l#1 = slithir.assign %81 {rtype = "None"}
+    %l#1 = slithir.assign %81
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1067,10 +1067,10 @@ slithir.contract @YulLoopOnParameter {
     slithir.exit
   ^bb8 expression {unchecked, yul}:
     %82 = slithir.sub %e__f_asm_0_cmp, %q__f_asm_0_cmp : uint256
-    %e__f_asm_0_cmp = slithir.assign %82 {rtype = "None"}
+    %e__f_asm_0_cmp = slithir.assign %82
   ssa:
     %82 = slithir.sub %e__f_asm_0_cmp#0, %q__f_asm_0_cmp#0 : uint256
-    %e__f_asm_0_cmp#1 = slithir.assign %82 {rtype = "None"}
+    %e__f_asm_0_cmp#1 = slithir.assign %82
     slithir.br ^bb9(%e__f_asm_0_cmp#1, %_l_f_asm_0_cmp#0)
   ^bb9(%e__f_asm_0_cmp#2: uint256, %_l_f_asm_0_cmp#1: uint256) if_loop {unchecked, yul}:
     %83 = slithir.lt %_l_f_asm_0_cmp, %e__f_asm_0_cmp : bool
@@ -1087,7 +1087,7 @@ slithir.contract @YulLoopOnParameter {
     %89 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %88) : uint256
     %90 = slithir.not %89 : uint256
     %91 = slithir.mul %90, %e__f_asm_0_cmp : uint256
-    %e__f_asm_0_cmp = slithir.assign %91 {rtype = "None"}
+    %e__f_asm_0_cmp = slithir.assign %91
   ssa:
     %84 = slithir.add %p__f_asm_0_cmp#0, %_l_f_asm_0_cmp#1 : uint256
     %85 = slithir.call.builtin "mload(uint256)"(%84) : uint256
@@ -1097,14 +1097,14 @@ slithir.contract @YulLoopOnParameter {
     %89 = slithir.call.builtin "byte(uint256,uint256)"(0:uint256, %88) : uint256
     %90 = slithir.not %89 : uint256
     %91 = slithir.mul %90, %e__f_asm_0_cmp#2 : uint256
-    %e__f_asm_0_cmp#3 = slithir.assign %91 {rtype = "None"}
+    %e__f_asm_0_cmp#3 = slithir.assign %91
     slithir.br ^bb11
   ^bb11 expression {unchecked, yul}:
     %92 = slithir.add %_l_f_asm_0_cmp, 1:uint256 : uint256
-    %_l_f_asm_0_cmp = slithir.assign %92 {rtype = "None"}
+    %_l_f_asm_0_cmp = slithir.assign %92
   ssa:
     %92 = slithir.add %_l_f_asm_0_cmp#1, 1:uint256 : uint256
-    %_l_f_asm_0_cmp#2 = slithir.assign %92 {rtype = "None"}
+    %_l_f_asm_0_cmp#2 = slithir.assign %92
     slithir.br ^bb9(%e__f_asm_0_cmp#3, %_l_f_asm_0_cmp#2)
   }
 }
@@ -1119,10 +1119,10 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %93 = slithir.call @YulFunctionsOfOverloads.f.asm_0.g(uint256)(%p0) : uint256
-    %r = slithir.assign %93 {rtype = "None"}
+    %r = slithir.assign %93
   ssa:
     %93 = slithir.call @YulFunctionsOfOverloads.f.asm_0.g(uint256)(%p0#0) : uint256
-    %r#1 = slithir.assign %93 {rtype = "None"}
+    %r#1 = slithir.assign %93
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1140,10 +1140,10 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %94 = slithir.call @YulFunctionsOfOverloads.f.asm_1.g(uint256, uint256)(%p0, %p1) : uint256
-    %r = slithir.assign %94 {rtype = "None"}
+    %r = slithir.assign %94
   ssa:
     %94 = slithir.call @YulFunctionsOfOverloads.f.asm_1.g(uint256, uint256)(%p0#0, %p1#0) : uint256
-    %r#1 = slithir.assign %94 {rtype = "None"}
+    %r#1 = slithir.assign %94
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4
@@ -1156,13 +1156,13 @@ slithir.contract @YulFunctionsOfOverloads {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)(0:uint256, 0:uint256) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)(0:uint256) : uint256
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   ssa:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)(0:uint256, 0:uint256) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)(0:uint256) : uint256
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   }
@@ -1179,9 +1179,9 @@ slithir.contract @YulFunctionsOfOverloads {
   ^bb3 variable {unchecked, yul, decl = %v_f_asm_0_g}:
     slithir.br ^bb4
   ^bb4 expression {unchecked, yul}:
-    %v_f_asm_0_g = slithir.assign %w_f_asm_0_g {rtype = "None"}
+    %v_f_asm_0_g = slithir.assign %w_f_asm_0_g
   ssa:
-    %v_f_asm_0_g#1 = slithir.assign %w_f_asm_0_g#0 {rtype = "None"}
+    %v_f_asm_0_g#1 = slithir.assign %w_f_asm_0_g#0
     slithir.exit
   }
   slithir.func private @g(%w_f_asm_1_g: uint256 memory, %x_f_asm_1_g: uint256 memory) -> (%v_f_asm_1_g: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_1"]} {
@@ -1201,10 +1201,10 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.br ^bb5
   ^bb5 expression {unchecked, yul}:
     %98 = slithir.add %w_f_asm_1_g, %x_f_asm_1_g : uint256
-    %v_f_asm_1_g = slithir.assign %98 {rtype = "None"}
+    %v_f_asm_1_g = slithir.assign %98
   ssa:
     %98 = slithir.add %w_f_asm_1_g#0, %x_f_asm_1_g#0 : uint256
-    %v_f_asm_1_g#1 = slithir.assign %98 {rtype = "None"}
+    %v_f_asm_1_g#1 = slithir.assign %98
     slithir.exit
   }
 }

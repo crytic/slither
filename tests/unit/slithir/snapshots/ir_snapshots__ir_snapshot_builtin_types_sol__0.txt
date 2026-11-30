@@ -1,0 +1,86 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.contract @BuiltinTypes {
+  slithir.func external @blockHashes() -> (%a: bytes32, %w: uint256) attributes {view} {
+    slithir.ssa_signature() -> (%a#0, %w#0)
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.sub block.number, 1:uint256 : uint256
+    %1 = slithir.call.builtin "blockhash(uint256)"(%0) : bytes32
+    %a = slithir.assign %1 {rtype = "bytes32"}
+  ssa:
+    %0 = slithir.sub block.number, 1:uint256 : uint256
+    %1 = slithir.call.builtin "blockhash(uint256)"(%0) : bytes32
+    %a#1 = slithir.assign %1 {rtype = "bytes32"}
+    slithir.br ^bb2
+  ^bb2 assembly {unchecked, yul}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %2 = slithir.call.builtin "number()"() : uint256
+    %3 = slithir.sub %2, 1:uint256 : uint256
+    %4 = slithir.call.builtin "blockhash(uint256)"(%3) {returns = (uint256)} : uint256
+    %w = slithir.assign %4
+  ssa:
+    %2 = slithir.call.builtin "number()"() : uint256
+    %3 = slithir.sub %2, 1:uint256 : uint256
+    %4 = slithir.call.builtin "blockhash(uint256)"(%3) {returns = (uint256)} : uint256
+    %w#1 = slithir.assign %4
+    slithir.br ^bb4
+  ^bb4 end_assembly:
+    slithir.br ^bb5
+  ^bb5 return:
+    slithir.return %a, %w
+  ssa:
+    slithir.return %a#1, %w#1
+  }
+}
+
+slithir.interface @IAnswer {
+  slithir.func external @answer() -> (uint256) attributes {unimplemented}
+}
+
+slithir.contract @TypeMembers {
+  slithir.func external @interfaceId() -> (bytes4) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %6 = slithir.assign "0x85bb7d69":bytes4 : bytes4
+    slithir.return %6
+  ssa:
+    %6 = slithir.assign "0x85bb7d69":bytes4 : bytes4
+    slithir.return %6
+  }
+  slithir.func external @name() -> (string memory) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %8 = slithir.assign "IAnswer":string : string
+    slithir.return %8
+  ssa:
+    %8 = slithir.assign "IAnswer":string : string
+    slithir.return %8
+  }
+  slithir.func external @codeLength() -> (uint256) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %9 = slithir.call.builtin "code(address)"(msg.sender) : bytes
+    %ref.3 = slithir.length %9 {points_to = %9} : uint256
+    slithir.return %ref.3
+  ssa:
+    %9 = slithir.call.builtin "code(address)"(msg.sender) : bytes
+    %ref.3 = slithir.length %9 {points_to = %9} : uint256
+    slithir.return %ref.3
+  }
+  slithir.func external @parenthesizedMax() -> (uint8) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %11 = slithir.assign 255:uint8 : uint8
+    slithir.return %11
+  ssa:
+    %11 = slithir.assign 255:uint8 : uint8
+    slithir.return %11
+  }
+}

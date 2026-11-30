@@ -1,6 +1,6 @@
 Transaction order dependence in Splitter.payout(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#26-33):
 	Ether transfers:
-	- a.call.value(pot * shares[id] / 100)() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#31)
+	- a.call.value(pot * shares[id] / 100)("") (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#31)
 	- b.transfer(pot * (100 - shares[id]) / 100) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_destructive_write.sol#32)
 	depend on state variables that other users can write first:
 	- first, written by:

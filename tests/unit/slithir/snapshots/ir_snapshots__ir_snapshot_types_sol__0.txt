@@ -34,14 +34,14 @@ slithir.contract @BytesPushElementIsBytes1 {
     %2 = slithir.add %1, 1:uint256 : uint256
     %ref.3 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b} : uint256
     %ref.4 = slithir.index @BytesPushElementIsBytes1.b[%1] {points_to = @BytesPushElementIsBytes1.b} : bytes1
-    %ref.4 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b} : bytes1
+    %ref.4 = slithir.assign "0x01":bytes1 {rtype = uint256, points_to = @BytesPushElementIsBytes1.b} : bytes1
   ssa:
     %ref.3 = slithir.length @BytesPushElementIsBytes1.b#1 {points_to = @BytesPushElementIsBytes1.b#2} : uint256
     %1 = slithir.assign %ref.3 : uint256
     %2 = slithir.add %1, 1:uint256 : uint256
     %ref.3, @BytesPushElementIsBytes1.b#2 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b#2, results = [weak(@BytesPushElementIsBytes1.b#1)]} : uint256
     %ref.4 = slithir.index @BytesPushElementIsBytes1.b#2[%1] {points_to = @BytesPushElementIsBytes1.b#3} : bytes1
-    %ref.4, @BytesPushElementIsBytes1.b#3 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b#3, results = [weak(@BytesPushElementIsBytes1.b#2)]} : bytes1
+    %ref.4, @BytesPushElementIsBytes1.b#3 = slithir.assign "0x01":bytes1 {rtype = uint256, points_to = @BytesPushElementIsBytes1.b#3, results = [weak(@BytesPushElementIsBytes1.b#2)]} : bytes1
     slithir.br ^bb2
   ^bb2 expression:
     %ref.6 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
@@ -85,14 +85,14 @@ slithir.contract @TupleSwapReadsComponentsBeforeAssigning {
     %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
     %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
     %8 = slithir.assign %a : uint256
-    %a = slithir.assign %ref.12 {rtype = "tuple()"}
-    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
+    %a = slithir.assign %ref.12
+    %ref.13 = slithir.assign %8 {rtype = none, points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
   ssa:
     %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#1} : uint256
     %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
     %8 = slithir.assign %a#0 : uint256
-    %a#1 = slithir.assign %ref.12 {rtype = "tuple()"}
-    %ref.13, @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2, results = [weak(@TupleSwapReadsComponentsBeforeAssigning.m#1)]} : uint256
+    %a#1 = slithir.assign %ref.12
+    %ref.13, @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.assign %8 {rtype = none, points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2, results = [weak(@TupleSwapReadsComponentsBeforeAssigning.m#1)]} : uint256
     slithir.br ^bb2
   ^bb2 return:
     slithir.return %a

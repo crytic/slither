@@ -19,10 +19,10 @@ slithir.contract @OverloadedCallWithInlineArrayArgument {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %0 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     slithir.call.external this, "f"(%0) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
   ssa:
-    %0 = slithir.init_array [1:uint256, 2:uint256] : uint8[2]
+    %0 = slithir.init_array [1:uint8, 2:uint8] : uint8[2]
     slithir.call.external this, "f"(%0) {target = func @OverloadedCallWithInlineArrayArgument.f(uint8[2])}
     slithir.exit
   }
@@ -47,13 +47,11 @@ slithir.contract @AbiDecodeTupleTypesAreTypesC {
   ^bb2 variable {decl = %x}:
     slithir.br ^bb3
   ^bb3 expression:
-    %ref.2 = slithir.member contract @AbiDecodeTupleTypesAreTypesL, "S":string {points_to = contract @AbiDecodeTupleTypesAreTypesL} : none
-    %tuple.0 = slithir.call.builtin "abi.decode()"(%d, [%ref.2, type uint256]) : none
+    %tuple.0 = slithir.call.builtin "abi.decode()"(%d, [struct @AbiDecodeTupleTypesAreTypesL.S, type uint256]) : (AbiDecodeTupleTypesAreTypesL.S, uint256)
     %s = slithir.unpack %tuple.0[0]
     %x = slithir.unpack %tuple.0[1]
   ssa:
-    %ref.2 = slithir.member contract @AbiDecodeTupleTypesAreTypesL, "S":string {points_to = contract @AbiDecodeTupleTypesAreTypesL} : none
-    %tuple.0 = slithir.call.builtin "abi.decode()"(%d#0, [%ref.2, type uint256]) : none
+    %tuple.0 = slithir.call.builtin "abi.decode()"(%d#0, [struct @AbiDecodeTupleTypesAreTypesL.S, type uint256]) : (AbiDecodeTupleTypesAreTypesL.S, uint256)
     %s#1 = slithir.unpack %tuple.0[0]
     %x#1 = slithir.unpack %tuple.0[1]
     slithir.br ^bb4
@@ -71,13 +69,13 @@ slithir.contract @AbiDecodeTupleTypesAreTypesC {
     %b#1 = slithir.unpack %tuple.1[1]
     slithir.br ^bb7
   ^bb7 return:
-    %ref.4 = slithir.member %s, "a":string {points_to = %s} : uint256
-    %2 = slithir.add %ref.4, %x : uint256
+    %ref.3 = slithir.member %s, "a":string {points_to = %s} : uint256
+    %2 = slithir.add %ref.3, %x : uint256
     %3 = slithir.add %2, %y : uint256
     slithir.return %3
   ssa:
-    %ref.4 = slithir.member %s#1, "a":string {points_to = %s#1} : uint256
-    %2 = slithir.add %ref.4, %x#1 : uint256
+    %ref.3 = slithir.member %s#1, "a":string {points_to = %s#1} : uint256
+    %2 = slithir.add %ref.3, %x#1 : uint256
     %3 = slithir.add %2, %y#1 : uint256
     slithir.return %3
   }
@@ -198,13 +196,13 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
   ^bb1 expression:
     %13 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
     %14 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
-    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%14] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
-    %ref.7 = slithir.assign %13 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.6 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%14] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.6 = slithir.assign %13 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
   ssa:
     %13, @AssignmentEvaluatesRightHandSideFirst.t#8 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#7, @AssignmentEvaluatesRightHandSideFirst.t#4)]} : uint256
     %14, @AssignmentEvaluatesRightHandSideFirst.t#9 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#8, @AssignmentEvaluatesRightHandSideFirst.t#2)]} : uint256
-    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#1[%14] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#2} : uint256
-    %ref.7, @AssignmentEvaluatesRightHandSideFirst.m#2 = slithir.assign %13 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m#2, results = [weak(@AssignmentEvaluatesRightHandSideFirst.m#1)]} : uint256
+    %ref.6 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#1[%14] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#2} : uint256
+    %ref.6, @AssignmentEvaluatesRightHandSideFirst.m#2 = slithir.assign %13 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.m#2, results = [weak(@AssignmentEvaluatesRightHandSideFirst.m#1)]} : uint256
     slithir.exit
   }
   slithir.func external @compound() {
@@ -214,13 +212,13 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
   ^bb1 expression:
     %15 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
     %16 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
-    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%16] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
-    %ref.8 = slithir.add %ref.8, %15 {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m[%16] {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
+    %ref.7 = slithir.add %ref.7, %15 {points_to = @AssignmentEvaluatesRightHandSideFirst.m} : uint256
   ssa:
     %15, @AssignmentEvaluatesRightHandSideFirst.t#11 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#10, @AssignmentEvaluatesRightHandSideFirst.t#4)]} : uint256
     %16, @AssignmentEvaluatesRightHandSideFirst.t#12 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#11, @AssignmentEvaluatesRightHandSideFirst.t#2)]} : uint256
-    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#3[%16] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#4} : uint256
-    %ref.8, @AssignmentEvaluatesRightHandSideFirst.m#4 = slithir.add %ref.8, %15 {points_to = @AssignmentEvaluatesRightHandSideFirst.m#4, results = [weak(@AssignmentEvaluatesRightHandSideFirst.m#3)]} : uint256
+    %ref.7 = slithir.index @AssignmentEvaluatesRightHandSideFirst.m#3[%16] {points_to = @AssignmentEvaluatesRightHandSideFirst.m#4} : uint256
+    %ref.7, @AssignmentEvaluatesRightHandSideFirst.m#4 = slithir.add %ref.7, %15 {points_to = @AssignmentEvaluatesRightHandSideFirst.m#4, results = [weak(@AssignmentEvaluatesRightHandSideFirst.m#3)]} : uint256
     slithir.exit
   }
   slithir.func external @tuple() {
@@ -230,19 +228,19 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
   ^bb1 expression:
     %17 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
     %18 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
-    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
     %19 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
-    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.10 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.9 = slithir.assign %17 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.9 = slithir.assign 4:uint256 {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.8 = slithir.assign %17 {rtype = none, points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
   ssa:
     %17, @AssignmentEvaluatesRightHandSideFirst.t#14 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#13, @AssignmentEvaluatesRightHandSideFirst.t#4)]} : uint256
     %18, @AssignmentEvaluatesRightHandSideFirst.t#15 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#14, @AssignmentEvaluatesRightHandSideFirst.t#2)]} : uint256
-    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#1[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#3} : uint256
+    %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#1[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#3} : uint256
     %19, @AssignmentEvaluatesRightHandSideFirst.t#16 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#15, @AssignmentEvaluatesRightHandSideFirst.t#6)]} : uint256
-    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#1[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#2} : uint256
-    %ref.10, @AssignmentEvaluatesRightHandSideFirst.arr#2 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#2, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#1)]} : uint256
-    %ref.9, @AssignmentEvaluatesRightHandSideFirst.arr#3 = slithir.assign %17 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#3, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#2)]} : uint256
+    %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#1[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#2} : uint256
+    %ref.9, @AssignmentEvaluatesRightHandSideFirst.arr#2 = slithir.assign 4:uint256 {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#2, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#1)]} : uint256
+    %ref.8, @AssignmentEvaluatesRightHandSideFirst.arr#3 = slithir.assign %17 {rtype = none, points_to = @AssignmentEvaluatesRightHandSideFirst.arr#3, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#2)]} : uint256
     slithir.exit
   }
   slithir.func external @nested() {
@@ -252,19 +250,19 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
   ^bb1 expression:
     %20 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
     %21 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
-    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.11 = slithir.assign %20 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.10 = slithir.assign %20 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
     %22 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() : uint256
-    %ref.12 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%22] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.12 = slithir.assign %ref.11 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%22] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.11 = slithir.assign %ref.10 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
   ssa:
     %20, @AssignmentEvaluatesRightHandSideFirst.t#18 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#17, @AssignmentEvaluatesRightHandSideFirst.t#4)]} : uint256
     %21, @AssignmentEvaluatesRightHandSideFirst.t#19 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#18, @AssignmentEvaluatesRightHandSideFirst.t#6)]} : uint256
-    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#4[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
-    %ref.11, @AssignmentEvaluatesRightHandSideFirst.arr#5 = slithir.assign %20 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#4)]} : uint256
+    %ref.10 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#4[%21] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
+    %ref.10, @AssignmentEvaluatesRightHandSideFirst.arr#5 = slithir.assign %20 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#4)]} : uint256
     %22, @AssignmentEvaluatesRightHandSideFirst.t#20 = slithir.call @AssignmentEvaluatesRightHandSideFirst.l()() {results = [state(@AssignmentEvaluatesRightHandSideFirst.t#19, @AssignmentEvaluatesRightHandSideFirst.t#2)]} : uint256
-    %ref.12 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#5[%22] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
-    %ref.12, @AssignmentEvaluatesRightHandSideFirst.arr#6 = slithir.assign %ref.11 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#5)]} : uint256
+    %ref.11 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#5[%22] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
+    %ref.11, @AssignmentEvaluatesRightHandSideFirst.arr#6 = slithir.assign %ref.10 {rtype = "uint256", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6, results = [weak(@AssignmentEvaluatesRightHandSideFirst.arr#5)]} : uint256
     slithir.exit
   }
 }

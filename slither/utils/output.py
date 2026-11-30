@@ -274,8 +274,8 @@ def _convert_to_description(d: AllSupportedOutput) -> str:
         raise SlitherError(f"{d} does not inherit from SourceMapping, conversion impossible")
 
     if isinstance(d, Node):
-        if d.expression:
-            return _format_with_location(str(d.expression), d.source_mapping)
+        if d.source_text:
+            return _format_with_location(d.source_text, d.source_mapping)
         return _format_with_location(str(d), d.source_mapping)
 
     if hasattr(d, "canonical_name"):
@@ -641,7 +641,7 @@ class Output:
         type_specific_fields = {
             "parent": _create_parent_element(node),
         }
-        node_name = str(node.expression) if node.expression else ""
+        node_name = node.source_text
         element = _create_base_element(
             "node",
             node_name,

@@ -14,12 +14,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %0 = slithir.call.builtin "type()"(enum @D.E) {returns = (type<D.E>)} : type<D.E>
     %1 = slithir.assign 2:uint256 {rtype = D.E} : uint256
     %2 = slithir.convert %1 to uint256 : uint256
     slithir.return %2
   ssa:
-    %0 = slithir.call.builtin "type()"(enum @D.E) {returns = (type<D.E>)} : type<D.E>
     %1 = slithir.assign 2:uint256 {rtype = D.E} : uint256
     %2 = slithir.convert %1 to uint256 : uint256
     slithir.return %2
@@ -28,12 +26,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %3 = slithir.call.builtin "type()"(enum @Q.E) {returns = (type<Q.E>)} : type<Q.E>
     %4 = slithir.assign 0:uint256 {rtype = Q.E} : uint256
     %5 = slithir.convert %4 to uint256 : uint256
     slithir.return %5
   ssa:
-    %3 = slithir.call.builtin "type()"(enum @Q.E) {returns = (type<Q.E>)} : type<Q.E>
     %4 = slithir.assign 0:uint256 {rtype = Q.E} : uint256
     %5 = slithir.convert %4 to uint256 : uint256
     slithir.return %5
@@ -42,12 +38,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %6 = slithir.call.builtin "type()"(enum @Z.E) {returns = (type<Z.E>)} : type<Z.E>
     %7 = slithir.assign 1:uint256 {rtype = Z.E} : uint256
     %8 = slithir.convert %7 to uint256 : uint256
     slithir.return %8
   ssa:
-    %6 = slithir.call.builtin "type()"(enum @Z.E) {returns = (type<Z.E>)} : type<Z.E>
     %7 = slithir.assign 1:uint256 {rtype = Z.E} : uint256
     %8 = slithir.convert %7 to uint256 : uint256
     slithir.return %8
@@ -56,12 +50,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %9 = slithir.call.builtin "type()"(enum @D.E) {returns = (type<D.E>)} : type<D.E>
     %10 = slithir.assign 0:uint256 {rtype = D.E} : uint256
     %11 = slithir.convert %10 to uint256 : uint256
     slithir.return %11
   ssa:
-    %9 = slithir.call.builtin "type()"(enum @D.E) {returns = (type<D.E>)} : type<D.E>
     %10 = slithir.assign 0:uint256 {rtype = D.E} : uint256
     %11 = slithir.convert %10 to uint256 : uint256
     slithir.return %11
@@ -70,12 +62,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %12 = slithir.call.builtin "type()"(enum @Q.E) {returns = (type<Q.E>)} : type<Q.E>
     %13 = slithir.assign 0:uint256 {rtype = Q.E} : uint256
     %14 = slithir.convert %13 to uint256 : uint256
     slithir.return %14
   ssa:
-    %12 = slithir.call.builtin "type()"(enum @Q.E) {returns = (type<Q.E>)} : type<Q.E>
     %13 = slithir.assign 0:uint256 {rtype = Q.E} : uint256
     %14 = slithir.convert %13 to uint256 : uint256
     slithir.return %14
@@ -84,12 +74,10 @@ slithir.contract @D {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %15 = slithir.call.builtin "type()"(enum @Z.E) {returns = (type<Z.E>)} : type<Z.E>
     %16 = slithir.assign 0:uint256 {rtype = Z.E} : uint256
     %17 = slithir.convert %16 to uint256 : uint256
     slithir.return %17
   ssa:
-    %15 = slithir.call.builtin "type()"(enum @Z.E) {returns = (type<Z.E>)} : type<Z.E>
     %16 = slithir.assign 0:uint256 {rtype = Z.E} : uint256
     %17 = slithir.convert %16 to uint256 : uint256
     slithir.return %17

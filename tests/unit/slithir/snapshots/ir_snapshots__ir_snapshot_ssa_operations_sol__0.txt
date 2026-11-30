@@ -719,7 +719,7 @@ slithir.contract @IRCoverage {
     slithir.return 1:uint256, 2:uint256
   }
   slithir.func external @testInternalDynamicCall(%a: uint256) -> (uint256) attributes {view, pure} {
-    slithir.var %f: function(uint256) -> (uint256)
+    slithir.var %f: function(uint256) pure -> (uint256)
     slithir.ssa_signature(%a#0) -> ()
   ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
@@ -730,10 +730,10 @@ slithir.contract @IRCoverage {
     %f#1 = slithir.assign func @IRCoverage._helper(uint256)
     slithir.br ^bb2
   ^bb2 return:
-    %57 = slithir.call.indirect %f(%a) {ftype = function(uint256) -> (uint256)} : uint256
+    %57 = slithir.call.indirect %f(%a) {ftype = function(uint256) pure -> (uint256)} : uint256
     slithir.return %57
   ssa:
-    %57 = slithir.call.indirect %f#1(%a#0) {ftype = function(uint256) -> (uint256)} : uint256
+    %57 = slithir.call.indirect %f#1(%a#0) {ftype = function(uint256) pure -> (uint256)} : uint256
     slithir.return %57
   }
   slithir.func external @testNewElementaryType() -> (bytes memory) attributes {view, pure} {

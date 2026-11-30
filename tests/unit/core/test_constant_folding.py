@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from Crypto.Hash import keccak
 
 from slither import Slither
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
@@ -173,3 +174,23 @@ def test_constant_folding_non_numeric_constants(slither_from_solidity_source) ->
         assert same_bool is not None and same_bool.expression is not None
         with pytest.raises(NotConstant):
             ConstantFolding(same_bool.expression, "bool").result()
+
+
+def test_constant_folding_conversions(solc_binary_path) -> None:
+    """An explicit conversion keeps the first bytes of a bytesN and the low bits of an int"""
+    solc_path = solc_binary_path("0.8.0")
+    path = Path(CONSTANT_FOLDING_TEST_ROOT, "constant_folding_conversions.sol").as_posix()
+    contract = Slither(path, solc=solc_path).get_contract_from_name("C")[0]
+
+    def folded(name: str) -> object:
+        variable = contract.get_state_variable_from_name(name)
+        assert variable is not None and variable.expression is not None
+        return ConstantFolding(variable.expression, str(variable.type)).result().value
+
+    digest = keccak.new(digest_bits=256, data=b"eip1967.proxy.implementation").digest()
+    slot = int.from_bytes(digest, "big") - 1
+    assert folded("SELECTOR") == bytes.fromhex("a9059cbb")
+    assert folded("SLOT") == slot.to_bytes(32, "big")
+    assert folded("PADDED") == bytes.fromhex("ab00")
+    assert folded("TRUNCATED") == 0x34
+    assert folded("NEGATIVE") == -1

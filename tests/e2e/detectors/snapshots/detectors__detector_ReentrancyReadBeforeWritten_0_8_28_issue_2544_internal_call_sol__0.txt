@@ -1,7 +1,7 @@
 Reentrancy in T1.re() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#7-10):
 	External calls:
 	- re2() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#9)
-		- (ok,None) = address(1).call() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#13)
+		- (ok,None) = address(1).call("") (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#13)
 	State variables written after the call(s):
 	- re2() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#9)
 		- x = 9 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/issue_2544_internal_call.sol#15)
