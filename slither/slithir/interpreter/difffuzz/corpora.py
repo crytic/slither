@@ -320,7 +320,8 @@ def _run_case(task: _Task) -> CaseResult:
         return CaseResult(name, case, CRASH, f"harness: {type(error).__name__}: {error}")
 
 
-def _use_vyper(vyper_bin: str) -> None:
+def use_vyper(vyper_bin: str) -> None:
+    """Put the vyper executable of the directory `vyper_bin` (if given) first on the PATH."""
     if vyper_bin:
         os.environ["PATH"] = f"{vyper_bin}{os.pathsep}{os.environ.get('PATH', '')}"
 
@@ -330,7 +331,7 @@ def run_corpus(name: str, cache: Path, options: RunOptions) -> Iterator[CaseResu
     process stopped after `options.timeout` seconds (results come in completion order)."""
     corpus = CORPORA[name]
     root = fetch(corpus.repo, cache)
-    _use_vyper(options.vyper_bin)
+    use_vyper(options.vyper_bin)
     tasks = [
         (name, root, case, payload, options) for case, payload in _cases(corpus, root, options)
     ]

@@ -15,6 +15,7 @@ from slither.slithir.interpreter.difffuzz.corpora import (
     result_json,
     run_corpus,
     run_semantic_case,
+    use_vyper,
 )
 from slither.slithir.interpreter.difffuzz.fuzz import (
     report_json,
@@ -239,7 +240,6 @@ def _run_corpora(args: argparse.Namespace) -> int:
 
 def _run_oracle(args: argparse.Namespace) -> int:
     import functools
-    import os
 
     from slither.slithir.interpreter.difffuzz import oracle_campaign as oc
 
@@ -251,8 +251,7 @@ def _run_oracle(args: argparse.Namespace) -> int:
         version = "vyper" if args.files[0].suffix == ".vy" else args.solc
         cases = [oc.FileCase(path, version, args.via_ir) for path in args.files]
     else:
-        if args.vyper_bin:
-            os.environ["PATH"] = f"{args.vyper_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        use_vyper(args.vyper_bin)
         cache = args.cache or cache_directory()
         cases = oc.corpus_cases(args.corpus, cache, _PIPELINES[args.pipeline])
         cases = [case for case in cases if args.match in case.name][: args.limit]
