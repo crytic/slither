@@ -1437,6 +1437,11 @@ ALL_TESTS = [
         "0.8.0",
     ),
     Test(
+        all_detectors.DeadCode,
+        "function_values.sol",
+        "0.8.0",
+    ),
+    Test(
         all_detectors.WriteAfterWrite,
         "write-after-write.sol",
         "0.8.0",
