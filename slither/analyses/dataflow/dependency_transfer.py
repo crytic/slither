@@ -156,7 +156,6 @@ class Replay:
     exit_paths: dict[AccessPath, Deps] = field(default_factory=dict)
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
-    definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
     # Per internal call: the callee and the storage this transaction wrote before the call,
     # which the callee's storage reads see
     entry_paths: list[tuple[Function, dict[AccessPath, Deps]]] = field(default_factory=list)
@@ -580,7 +579,6 @@ class FunctionDependency:
         replay.table[lvalue] = work.variables.get(lvalue, EMPTY)
         if not self.driver.record_flow:
             return
-        replay.definitions.setdefault(lvalue, []).append(ir)
         for source in sources:
             if isinstance(source, AccessPath):
                 replay.edges.append(FlowEdge(source, lvalue, ir, "load"))

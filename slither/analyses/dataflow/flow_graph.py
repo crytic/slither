@@ -6,7 +6,8 @@ from its source to its target through one operation: within a function (`local`)
 into or out of a location (`store`, `load`), from an argument into a callee's
 parameter (`call`) or from a callee's returned value into the caller (`return`).
 
-`definitions` answers "which operations created this variable" and `explain`
+`definitions` answers "which operations created this variable" across functions (the
+def-use index of each function, `slither.analyses.dataflow.def_use`), and `explain`
 returns a shortest chain of edges showing how a source reaches a sink. Paths through
 calls are matched: a flow that enters a callee from one call site must return to
 the same call site.
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from slither.analyses.access_path import AccessPath
+from slither.analyses.dataflow import def_use
 from slither.analyses.dataflow.dependency import DependencyDriver
 from slither.analyses.dataflow.dependency_transfer import FlowEdge
 from slither.core.variables.variable import Variable
@@ -32,6 +34,7 @@ from slither.slithir.variables import (
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
+    from slither.core.declarations import Function
 
 GraphNode = Variable | AccessPath
 State = tuple[GraphNode, tuple[SSAStep, ...]]
@@ -43,16 +46,15 @@ KEY_FLOW_GRAPH = "DATA_FLOW_GRAPH"
 class DataFlowGraph:
     edges: list[FlowEdge] = field(default_factory=list)
     _incoming: dict[GraphNode, list[FlowEdge]] = field(default_factory=dict)
-    _definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
+    functions: list["Function"] = field(default_factory=list)
 
     @staticmethod
     def from_driver(driver: DependencyDriver) -> "DataFlowGraph":
         graph = DataFlowGraph()
-        for replay in driver.results.values():
+        for function, replay in driver.results.items():
+            graph.functions.append(function)
             for edge in replay.edges:
                 graph.add(edge)
-            for var, operations in replay.definitions.items():
-                graph._definitions.setdefault(var, []).extend(operations)
         return graph
 
     def add(self, edge: FlowEdge) -> None:
@@ -63,16 +65,10 @@ class DataFlowGraph:
         return list(self._incoming.get(node, []))
 
     def definitions(self, variable: Variable) -> list[SSAStep]:
-        """Operations (or block parameters) defining `variable` (every SSA version for a
-        non-SSA variable)."""
-        direct = self._definitions.get(variable)
-        if direct is not None:
-            return list(direct)
+        """Operations and results defining `variable` in any function (every SSA version's
+        writes for a non-SSA variable)."""
         return [
-            operation
-            for var, operations in self._definitions.items()
-            if non_ssa(var) is variable
-            for operation in operations
+            step for function in self.functions for step in def_use.definitions(function, variable)
         ]
 
     def explain(self, sink: GraphNode, source: GraphNode) -> list[FlowEdge] | None:

@@ -31,6 +31,7 @@ from slither.analyses.data_dependency.data_dependency import (
     taint_sources,
 )
 from slither.analyses.dataflow.markers import Formal, StorageRead
+from slither.analyses.dataflow import def_use
 from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
@@ -58,7 +59,6 @@ from slither.slithir.variables import (
 )
 
 _MAX_DEPTH = 64
-_KEY_DEFINITIONS = "EXPLAIN_SSA_DEFINITIONS"
 _SSA_VERSIONS = (
     LocalIRVariable,
     StateIRVariable,
@@ -271,8 +271,8 @@ class _Witness:
     def _walk_definition(
         self, function: Function, value: object, depth: int
     ) -> tuple[list[FlowStep], object] | None:
-        definition = _definitions(function).get(value)
-        if definition is None:
+        definition = def_use.definition(function, value) if isinstance(value, Variable) else None
+        if definition is None or (isinstance(definition, BlockParameter) and definition.is_entry):
             return self._walk_entry(function, value, depth)
         if self._is_source(value):
             # A source defined in function (a balance read): where it is read
@@ -382,29 +382,10 @@ class _Witness:
     # endregion
 
 
-def _definitions(function: Function) -> dict[object, SSAStep]:
-    """Each SSA version's definition: an operation, a block parameter or a result."""
-    if _KEY_DEFINITIONS in function.context:
-        return cast("dict[object, SSAStep]", function.context[_KEY_DEFINITIONS])
-    definitions: dict[object, SSAStep] = {}
-    for node in function.nodes:
-        for step in ssa_sequence(node):
-            if isinstance(step, BlockParameter) and step.is_entry:
-                continue
-            lvalue = getattr(step, "lvalue", None)
-            if lvalue is not None and lvalue not in definitions:
-                definitions[lvalue] = step
-    function.context[_KEY_DEFINITIONS] = definitions
-    return definitions
-
-
-def _versions(function: Function, variable: Variable) -> list[object]:
+def _versions(function: Function, variable: Variable) -> list[Variable]:
     if isinstance(variable, _SSA_VERSIONS + (ReferenceVariable,)):
         return []
-    # Entry versions (parameters, storage at entry) are only read
-    read = (v for node in function.nodes for ir in node.irs_ssa for v in ir.read)
-    versions = {v for v in [*_definitions(function), *read] if _non_ssa(v) is variable}
-    return sorted(versions, key=str)
+    return sorted(def_use.versions(function, variable), key=str)
 
 
 def _returned(function: Function) -> Iterator[tuple[object, Node]]:
