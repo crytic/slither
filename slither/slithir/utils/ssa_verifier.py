@@ -19,8 +19,13 @@ Definitions are the block parameters, the lvalues of the operations and their re
 in the order of slither.slithir.utils.ssa_form.ssa_sequence (a WEAK result before its
 operation, the others after).
 
-Version 0 of a local or state variable denotes its initial value (parameter,
-zero value or storage at entry) and is available everywhere.
+Every version read must be defined in the function: the parameters are the entry
+block's parameters (version 0), and so are the state variables read at entry. Version 0
+of another local is its zero value, defined at entry and by its declarations without
+value.
+
+The verifier also checks the merges against classic reaching definitions computed on
+the non-SSA IR (reaching-definitions, slither.slithir.utils.ssa_reaching).
 
 On the exceptional edges of a TRY node (to its catch clauses) the try call
 reverted: the state results of the call do not reach the clauses.
@@ -31,6 +36,7 @@ from dataclasses import dataclass
 from slither.core.cfg.node import Node, NodeType
 from slither.slithir.utils.ssa_builder import dedup, is_store
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
+from slither.slithir.utils.ssa_reaching import check_reaching_definitions
 from slither.utils.utils import unroll
 from slither.core.declarations.function import Function
 from slither.slithir.operations import (
@@ -272,6 +278,9 @@ class _FunctionVerifier:
         """The argument a predecessor passes is the version reaching the end of the predecessor"""
         family = _family(arg)
         assert family is not None
+        if _version_key(arg) not in self._defs and not self._is_zero_value(arg):
+            self._report("undefined-version", node, f"{father} passes {arg}, never defined")
+            return
         reaching = (self._out_on_edge(father, node) or {}).get(family, _INITIAL)
         if reaching != {arg.index}:
             message = f"{param} receives {arg} from {father}, where {sorted(reaching)} reach"
@@ -299,6 +308,13 @@ class _FunctionVerifier:
         for used in unroll(ir.read):
             self._check_use(node, position, used, state)
 
+    def _is_zero_value(self, variable: object) -> bool:
+        """Version 0 of a local that is not a parameter: its zero value, defined at entry and
+        by its declarations without value"""
+        if not isinstance(variable, LocalIRVariable) or variable.index != 0:
+            return False
+        return all(variable is not p for p in self._function.parameters_ssa)
+
     def _check_foreign_local(self, node: Node, variable: object) -> None:
         if isinstance(variable, LocalIRVariable) and variable.function is not self._function:
             self._report("foreign-local", node, f"{variable} belongs to {variable.function}")
@@ -317,7 +333,7 @@ class _FunctionVerifier:
         family, version = key
         is_variable = family[0] in ("local", "state")
         definition = self._defs.get(key)
-        if definition is None and not (is_variable and version == 0):
+        if definition is None and not self._is_zero_value(used):
             self._report("undefined-version", node, f"{used} is never defined")
             return
         if definition is not None and not self._dominates(definition, node, position):
@@ -343,4 +359,8 @@ def verify_function_ssa(function: Function) -> list[SSAViolation]:
     """Return the SSA violations found in function (empty when well-formed)"""
     if not function.is_implemented or function.entry_point is None:
         return []
-    return _FunctionVerifier(function).run()
+    violations = _FunctionVerifier(function).run()
+    name = function.canonical_name
+    for message in check_reaching_definitions(function):
+        violations.append(SSAViolation("reaching-definitions", name, "", message))
+    return violations

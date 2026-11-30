@@ -63,7 +63,7 @@ def test_stale_version_is_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
         f = _function(slither)
         _replace_returned_value(f, _initial_version(f))
-        assert _kinds(f) == {"stale-version"}
+        assert _kinds(f) == {"stale-version", "reaching-definitions"}
 
 
 def test_undefined_version_is_reported(slither_from_solidity_source) -> None:
@@ -74,7 +74,7 @@ def test_undefined_version_is_reported(slither_from_solidity_source) -> None:
         missing = LocalIRVariable(returned)
         missing.index = 99
         _replace_returned_value(f, missing)
-        assert _kinds(f) == {"undefined-version"}
+        assert _kinds(f) == {"undefined-version", "reaching-definitions"}
 
 
 def test_multiple_definitions_are_reported(slither_from_solidity_source) -> None:
@@ -122,7 +122,7 @@ def test_swapped_block_arguments_are_reported(slither_from_solidity_source) -> N
         assert entry_args is not None and latch_args is not None
         entry_side.set_ssa_jump_args(header, latch_args)
         latch.set_ssa_jump_args(header, entry_args)
-        assert _kinds(f) == {"block-argument"}
+        assert _kinds(f) == {"block-argument", "reaching-definitions"}
 
 
 def test_stale_version_before_call_is_reported(slither_from_solidity_source) -> None:
@@ -132,9 +132,10 @@ def test_stale_version_before_call_is_reported(slither_from_solidity_source) -> 
         uint s;
         function g() internal { s = 1; }
         function f() public returns (uint) {
+            uint before = s;
             s = 2;
             g();
-            return s;
+            return s + before;
         }
     }
     """
@@ -143,5 +144,47 @@ def test_stale_version_before_call_is_reported(slither_from_solidity_source) -> 
         assert f is not None
         assert verify_function_ssa(f) == []
         result = next(r for n in f.nodes for ir in n.irs_ssa for r in ir.ssa_results)
-        result.previous = StateIRVariable(result.previous)
-        assert _kinds(f) == {"stale-version"}
+        entry = f.entry_point
+        assert entry is not None
+        # The version of s at entry, overwritten before the call
+        [at_entry] = [p for p in entry.ssa_block_params if isinstance(p, StateIRVariable)]
+        result.previous = at_entry
+        assert _kinds(f) == {"stale-version", "reaching-definitions"}
+
+
+CALL_SOURCE = """
+contract C {
+    uint s;
+    function g() internal { s = 1; }
+    function f(uint p) public returns (uint) {
+        g();
+        return s + p;
+    }
+}
+"""
+
+
+def test_read_of_a_dropped_state_result_is_reported(slither_from_solidity_source) -> None:
+    """A call's state results are definitions: reading one the call no longer defines fails"""
+    with slither_from_solidity_source(CALL_SOURCE) as slither:
+        f = slither.get_contract_from_name("C")[0].get_function_from_signature("f(uint256)")
+        assert f is not None
+        assert verify_function_ssa(f) == []
+        [call] = [ir for n in f.nodes for ir in n.irs_ssa if ir.ssa_results]
+        call.set_ssa_results([])
+        assert "undefined-version" in _kinds(f)
+
+
+def test_parameter_without_entry_parameter_is_reported(slither_from_solidity_source) -> None:
+    """The parameters are defined by the entry block, version 0 included (#1102)"""
+    with slither_from_solidity_source(CALL_SOURCE) as slither:
+        f = slither.get_contract_from_name("C")[0].get_function_from_signature("f(uint256)")
+        assert f is not None
+        entry = f.entry_point
+        assert entry is not None
+        params = entry.ssa_block_params
+        entry_args = entry.ssa_entry_args or []
+        kept = [(p, a) for p, a in zip(params, entry_args, strict=True) if p.name != "p"]
+        entry.set_ssa_block_params([p for p, _ in kept])
+        entry.set_ssa_entry_args([a for _, a in kept])
+        assert "undefined-version" in _kinds(f)
