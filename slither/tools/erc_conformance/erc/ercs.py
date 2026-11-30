@@ -9,6 +9,7 @@ from slither.slithir.utils.utils import CallArgument
 from slither.utils import output
 from slither.utils.erc import ERC, ERC_EVENT
 from slither.utils.type import (
+    convert_type_for_solidity_signature_to_string,
     export_nested_types_from_variable,
     export_return_type_from_variable,
 )
@@ -88,7 +89,9 @@ def _check_signature(
 
     if function_return_type is not None and len(function_return_type) > 0:
         function_return_type_str = ",".join([str(x) for x in function_return_type])
-        if function_return_type_str == return_type:
+        # The ERCs give ABI types: a contract is an address
+        abi_types = [convert_type_for_solidity_signature_to_string(x) for x in function_return_type]
+        if ",".join(abi_types) == return_type:
             txt = f"\t[✓] {sig} -> ({function_return_type_str}) (correct return type)"
             logger.info(txt)
         else:
