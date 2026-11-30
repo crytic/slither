@@ -1,4 +1,5 @@
 from slither.analyses.storage_pointer import points_to
+from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
 from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
@@ -46,6 +47,8 @@ class CacheArrayLength(AbstractDetector):
     """
     Detects `for` loops that use `length` member of some storage array in their loop condition and don't modify it.
     """
+
+    ANALYSES = (STORAGE_POINTERS,)
 
     ARGUMENT = "cache-array-length"
     HELP = (

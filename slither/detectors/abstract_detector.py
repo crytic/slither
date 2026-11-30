@@ -4,6 +4,7 @@ from logging import Logger
 from typing import TYPE_CHECKING, Any
 from collections.abc import Callable, Sequence
 
+from slither.analyses.manager import Analysis
 from slither.core.compilation_unit import SlitherCompilationUnit, Language
 from slither.core.declarations import Contract
 from slither.formatters.exceptions import FormatImpossible
@@ -84,6 +85,10 @@ class AbstractDetector(metaclass=abc.ABCMeta):
     # If the detector is meant to run on all languages, use None
     # Otherwise, use `solidity` or `vyper`
     LANGUAGE: str | None = None
+
+    # The analyses the detector uses (slither.analyses.manager): they run before it, timed
+    # apart. One left out still runs, on first use.
+    ANALYSES: tuple[Analysis[Any], ...] = ()
 
     def __init__(
         self,
@@ -192,6 +197,11 @@ class AbstractDetector(metaclass=abc.ABCMeta):
     def _detect(self) -> list[Output]:
         """TODO Documentation"""
         return []
+
+    def require_analyses(self) -> None:
+        """Compute the analyses the detector declares (ANALYSES)"""
+        for analysis in self.ANALYSES:
+            self.compilation_unit.analyses.get(analysis)
 
     def detect(self) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []

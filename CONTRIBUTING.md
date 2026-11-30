@@ -109,6 +109,17 @@ contract C {
 
 `//@` lines are directives for the whole file, `//~` annotations state a fact (`//~^` for the line above, `//~|` for the line of the previous annotation), and `!` negates it. Vyper files use `#@` and `#~`. The kinds and directives are documented in `tests/unit/analyses/annotations.py`. Prefer adding cases to an existing file of the analysis; each case should pin down one rule or past bug. A case the analysis gets wrong goes in its own file with `//@ known-bug: <component>: <bug>`, which makes it a strict xfail. A failure names the file and line, the expected and actual facts and the SlithIR of the line. Run them with `pytest tests/unit/analyses/test_ui.py -n auto`, and select files with `-k`.
 
+### Writing a detector: analyses
+
+A detector names the analyses it uses as a class attribute:
+
+```python
+class MyDetector(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
+```
+
+`ANALYSES` lists the analyses of `slither.analyses.manager` the detector relies on (`DATA_DEPENDENCY`, `STORAGE_POINTERS`, `VALUE_ANALYSIS`, `REENTRANCY_HAZARDS`, ...). They are computed on demand and cached per compilation unit, so a run of cheap detectors does not pay for them. Declared analyses run before the detectors and `--timing` reports them apart (`analysis:<name>`); one you leave out still runs on first use, inside the detector's time.
+
 ### Coordinating Changes with crytic-compile
 
 Slither depends on [crytic-compile](https://github.com/crytic/crytic-compile) for compilation. When making changes that require updates to both repos:

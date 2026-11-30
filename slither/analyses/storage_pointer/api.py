@@ -12,7 +12,7 @@ from slither.analyses.storage_pointer.results import (
     StorageCall,
 )
 from slither.analyses.storage_pointer.solver import (
-    KEY,
+    STORAGE_POINTERS,
     Bindings,
     StoragePointerResult,
     resolve,
@@ -26,8 +26,7 @@ from slither.slithir.utils.utils import CallArgument
 
 
 def storage_pointer_result(function: Function) -> StoragePointerResult | None:
-    result = function.context.get(KEY)
-    return result if isinstance(result, StoragePointerResult) else None
+    return function.compilation_unit.analyses.get(STORAGE_POINTERS).get(function)
 
 
 def function_summary(function: Function) -> FunctionSummary | None:

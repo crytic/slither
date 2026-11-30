@@ -2,6 +2,7 @@
 Module detecting usage of more than one dynamic type in abi.encodePacked() arguments which could lead to collision
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract, Function, SolidityFunction
@@ -62,6 +63,8 @@ class EncodePackedCollision(AbstractDetector):
     """
     Detect usage of more than one dynamic type in abi.encodePacked() arguments which could to collision
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "encode-packed-collision"
     HELP = "ABI encodePacked Collision"

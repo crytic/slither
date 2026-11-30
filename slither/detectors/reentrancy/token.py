@@ -1,4 +1,5 @@
 from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract, SolidityVariableComposed
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -44,6 +45,7 @@ def _detect_token_reentrant(contract: Contract) -> dict[Function, list[Node]]:
 
 
 class TokenReentrancy(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "token-reentrancy"
     HELP = "Tokens that are reentrancies unsafe"
     IMPACT = DetectorClassification.MEDIUM

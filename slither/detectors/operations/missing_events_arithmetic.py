@@ -3,6 +3,7 @@ Module detecting missing events for critical contract parameters set by owners a
 
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
@@ -22,6 +23,8 @@ class MissingEventsArithmetic(AbstractDetector):
     """
     Missing events for critical contract parameters set by owners and used in arithmetic
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "events-maths"
     HELP = "Missing Events Arithmetic"

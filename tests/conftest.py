@@ -7,6 +7,10 @@ from filelock import FileLock
 from solc_select import solc_select
 import pytest
 from slither import Slither
+from slither.pipeline import VERIFY_ENVIRONMENT_VARIABLE
+
+# Every Slither the tests build checks its IR after the passes (slither.pipeline)
+os.environ.setdefault(VERIFY_ENVIRONMENT_VARIABLE, "1")
 
 
 def pytest_configure(config):

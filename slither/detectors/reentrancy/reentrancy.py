@@ -8,6 +8,7 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 from collections import defaultdict
 from typing import TypeVar
 
+from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
@@ -280,6 +281,7 @@ def _filter_if(node: Node) -> bool:
 
 
 class Reentrancy(AbstractDetector):
+    ANALYSES = (STORAGE_POINTERS,)
     KEY = "REENTRANCY"
 
     # can_callback and can_send_eth are static method

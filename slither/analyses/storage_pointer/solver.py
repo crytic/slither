@@ -13,8 +13,9 @@ Interprocedural driver of the storage pointer analysis.
    call site (a worklist over the callers). Externally callable functions also receive
    unknown storage from outside the compilation unit.
 
-Each function's result is stored in `function.context[KEY]`, and the state variables
-accessed through storage pointers are merged into the read/write sets of its nodes.
+The result maps each function to its StoragePointerResult (`STORAGE_POINTERS`, requested
+from the compilation unit's analysis manager), and the state variables accessed through
+storage pointers are merged into the read/write sets of its nodes.
 """
 
 from collections import deque
@@ -22,6 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.analyses.access_path import AccessPath, ParamRoot, StateRoot
 from slither.analyses.storage_pointer.collect import EffectCollector
 from slither.analyses.storage_pointer.domain import (
@@ -44,7 +46,6 @@ from slither.core.variables.state_variable import StateVariable
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
 
-KEY = "STORAGE_POINTER_ANALYSIS"
 MAX_ROUNDS = 32
 
 Bindings = Mapping[int, PathSet]
@@ -95,7 +96,8 @@ def analyze_function(
 # region Call graph
 
 
-def _functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
+def storage_pointer_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
+    """The functions the analysis runs on, in a deterministic order."""
     functions: set[Function] = set(compilation_unit.functions_and_modifiers)
     functions |= set(compilation_unit.functions_top_level)
     # The compilation unit does not list the functions holding state variable initializers
@@ -266,18 +268,30 @@ def _external_bindings(function: Function) -> dict[int, PathSet]:
 # endregion
 
 
-def compute_storage_pointers(compilation_unit: "SlitherCompilationUnit") -> None:
-    """Run the analysis on every function and merge its results into the read/write sets."""
-    if compilation_unit.is_solidity:
-        # Constant slots (uninitialized and assembly pointers) are mapped to the variables there
-        compilation_unit.compute_storage_layout()
-    functions = _functions(compilation_unit)
+def compute_storage_pointers(
+    compilation_unit: "SlitherCompilationUnit",
+) -> dict[Function, StoragePointerResult]:
+    """Run the analysis on every function and merge its results into the read/write sets.
+    Request STORAGE_POINTERS rather than calling this."""
+    functions = storage_pointer_functions(compilation_unit)
+    # The read/write sets read below are the ones before the merge
+    for function in functions:
+        function.read_write_pending = False
     infos = solve_summaries(functions)
     bindings = solve_bindings(infos)
+    results: dict[Function, StoragePointerResult] = {}
     for function in functions:
         result = StoragePointerResult(infos[function], bindings.get(function, {}))
-        function.context[KEY] = result
+        results[function] = result
         _merge_into_nodes(function, result)
+    return results
+
+
+# The points-to result of each function; computing it completes the read/write sets of the
+# nodes and functions (Function.read_write_pending)
+STORAGE_POINTERS: Analysis[dict[Function, StoragePointerResult]] = Analysis(
+    "storage-pointers", compute_storage_pointers
+)
 
 
 def _merge_into_nodes(function: Function, result: StoragePointerResult) -> None:

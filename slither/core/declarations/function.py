@@ -11,6 +11,7 @@ from itertools import groupby
 from typing import Any, Generic, Protocol, TYPE_CHECKING, Optional, TypeVar, Union
 from collections.abc import Callable
 
+from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import (
     SolidityFunction,  # re-exported: imported from here by other modules
@@ -161,6 +162,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
         super().__init__()
+        # The data dependency tables are filled on first read (slither.analyses.manager)
+        self._context = AnalysisContext(compilation_unit)
         self._internal_scope: list[str] = []
         self._name: str | None = None
         self._view: bool = False
@@ -198,6 +201,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._vars_read_or_written: list[Variable | SolidityVariable] = []
         self._solidity_vars_read: list[SolidityVariable] = []
         self._state_vars_written: list[StateVariable] = []
+        # The state variables accessed through storage pointers are not yet in the read/write
+        # sets of the function and its nodes: reading one computes the storage pointer
+        # analysis (slither.pipeline sets it once the SSA is built)
+        self.read_write_pending = False
         self._internal_calls: list[InternalCall] = []
         self._solidity_calls: list[SolidityCall] = []
         self._low_level_calls: list[LowLevelCall] = []
@@ -873,6 +880,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(Variable): Variables read (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_read)
 
     @property
@@ -880,6 +889,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(Variable): Variables written (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_written)
 
     @property
@@ -887,6 +898,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(StateVariable): State variables read
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._state_vars_read)
 
     @property
@@ -901,6 +914,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(StateVariable): State variables written
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._state_vars_written)
 
     @property
@@ -908,6 +923,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(Variable): Variables read or written (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_read_or_written)
 
     @property
@@ -1966,6 +1983,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
         compute_dominators(self.nodes)
         compute_dominance_frontier(self.nodes)
         transform_slithir_vars_to_ssa(self)
+
+    def complete_read_write(self) -> None:
+        """Merge the state variables accessed through storage pointers into the read/write
+        sets of the function and its nodes (see read_write_pending)."""
+        from slither.analyses.storage_pointer import STORAGE_POINTERS
+
+        self.compilation_unit.analyses.get(STORAGE_POINTERS)
 
     def update_read_write_from_nodes(self) -> None:
         """Recompute the function read/write sets after the nodes ones were updated"""

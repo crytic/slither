@@ -1,6 +1,9 @@
 # Architecture
 
-Slither runs in stages, and each stage reads only the output of the stage before it:
+Slither runs in stages, and each stage reads only the output of the stage before it. The stages
+of each frontend are the passes listed in `slither/pipeline.py` (`SOLIDITY_PIPELINE`,
+`VYPER_PIPELINE`, `IR_TEXT_PIPELINE`), each with its inputs, outputs and a docstring; the
+analyses built on the IR are computed on demand (see [Analyses](#analyses)):
 
 ```
 Solidity source --solc--> JSON AST (compact or legacy) --> typed solc AST --+
@@ -14,9 +17,9 @@ Vyper source --vyper >= 0.4--> annotated AST + storage layout --------------+
                                                                             |  SSA construction
                                                                             v
               SSA with block arguments (node.irs_ssa)
-                                                                            |  SlitherCompilationUnit.finish_ssa
+                                                                            |  ssa-link (slither.pipeline.link_ssa)
                                                                             v
-  analyses: storage pointers, data dependency, value sets, reentrancy effects
+  analyses, on demand: storage pointers, data dependency, value sets, reentrancy
                                                                             |
                                                                             v
               detectors, printers, tools, Python API
@@ -75,12 +78,39 @@ operations. `verify_function_ssa`
 (`slither/slithir/utils/ssa_verifier.py`) checks that the result is well formed, and the
 end-to-end test corpora are checked with it. See [SSA](./SlithIR-SSA.md).
 
-Once every function has its SSA, `SlitherCompilationUnit.finish_ssa`, which all frontends
-share, propagates internal calls, binds the entry parameters and the state results of calls to
-the other functions' values (`Function.link_ssa`), computes the
-read/write sets and runs the storage pointer analysis.
+Once every function has its SSA, the `ssa-link` pass (`slither.pipeline.link_ssa`), which all
+frontends share, propagates internal calls, binds the entry parameters and the state results of
+calls to the other functions' values (`Function.link_ssa`) and computes the read/write sets. The
+state variables accessed through storage pointers join the read/write sets when they are first
+read, which runs the storage pointer analysis (`Function.read_write_pending`).
+
+With `--verify-ir`, `Slither(..., verify_ir=True)` or `SLITHER_VERIFY_IR=1` (set by the test
+suite), the dominators are checked after the `ssa` pass and the SSA after `ssa-link`; a problem
+raises.
 
 ## Analyses
+
+Each compilation unit has an analysis manager (`compilation_unit.analyses`,
+`slither/analyses/manager.py`, after LLVM's new pass manager): `analyses.get(ANALYSIS)` computes
+an analysis on its first request and caches it; `invalidate` drops it. An analysis requests the
+analyses it needs while it computes. The data dependency tables also live in the contexts of the
+contracts and functions (`KEY_SSA`, ...): reading one of these keys requests the analysis, so
+`is_dependent`, `get_dependencies` and direct context reads keep working. Detectors and printers
+declare the analyses they use in `ANALYSES`; `--timing` reports each pass (`pass:<name>`),
+analysis (`analysis:<name>`), detector and printer.
+
+| Analysis | Module | Result |
+| --- | --- | --- |
+| `STORAGE_LAYOUT` | `slither.core.compilation_unit` | slots of the state variables (Solidity) |
+| `PRE_SSA_TARGETS` | `storage_pointer.pre_ssa` | storage targets for SSA construction |
+| `STORAGE_POINTERS` | `storage_pointer.solver` | points-to per function; completes the read/write sets |
+| `DATA_DEPENDENCY` | `data_dependency.data_dependency` | dependency tables in the contexts |
+| `INTERNAL_CALL_SITES`, `LIBRARY_WORLDS`, `OPAQUE_CALLS` | `data_dependency` | parts of the data dependency |
+| `DATA_FLOW_GRAPH` | `dataflow.flow_graph` | the data flow graph |
+| `VALUE_ANALYSIS` | `dataflow.value_analysis` | value sets, per function on demand |
+| `REENTRANCY_HAZARDS` | `reentrancy.hazards` | hazards of every call site |
+| `WRITTEN_CONSTANTS` | `reentrancy.effects` | constants written by assembly |
+| `ACCESS_CONTROL` | `access_control` | caller restrictions, per function on demand |
 
 - **Dataflow framework** (`slither/analyses/dataflow`). The parts are separate modules: a
   lattice protocol (`lattice`), the control-flow view of a function (`graph`, forward or

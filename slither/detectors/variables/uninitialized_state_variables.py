@@ -9,6 +9,7 @@ The heuristic checks:
 Only analyze "leaf" contracts (contracts that are not inherited by another contract)
 """
 
+from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.analyses.storage_pointer import (
     call_site_state_writes,
     context_free_state_variables_written,
@@ -31,6 +32,8 @@ class UninitializedStateVarsDetection(AbstractDetector):
     """
     Constant function detector
     """
+
+    ANALYSES = (STORAGE_POINTERS,)
 
     ARGUMENT = "uninitialized-state"
     HELP = "Uninitialized state variables"

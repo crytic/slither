@@ -20,8 +20,10 @@ the callers pass constant slots), or ANY_TARGET.
 """
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.analyses.storage_pointer.propagation import (
     folded_constant,
     holds_pointer,
@@ -58,8 +60,6 @@ Targets = frozenset[Target]
 ANY_TARGET = "*"
 NONE: Targets = frozenset()
 ANY: Targets = frozenset({ANY_TARGET})
-KEY = "PRE_SSA_STORAGE_POINTERS"
-UNIT_KEY = "PRE_SSA_STORAGE_POINTER_RETURNS"
 MAX_ROUNDS = 32
 
 
@@ -235,11 +235,20 @@ def _callees(functions: list[Function]) -> dict[Function, list[Function]]:
     return callees
 
 
-def compute_pre_ssa_targets(functions: list[Function]) -> dict[Function, tuple[Targets, ...]]:
-    """Solve the return summaries bottom-up, store each function's FunctionTargets and return
-    the summaries."""
+@dataclass
+class PreSSATargets:
+    """The return summaries of a compilation unit's functions, and the targets of each
+    function until its SSA is built (release_pre_ssa_targets)."""
+
+    returns: dict[Function, tuple[Targets, ...]]
+    functions: dict[Function, "FunctionTargets"]
+
+
+def compute_pre_ssa_targets(functions: list[Function]) -> PreSSATargets:
+    """Solve the return summaries bottom-up, and the targets of each function."""
     callees = _callees(functions)
     returns: dict[Function, tuple[Targets, ...]] = {}
+    targets: dict[Function, FunctionTargets] = {}
     for component in strongly_connected_components(functions, callees):
         for _ in range(MAX_ROUNDS):
             changed = False
@@ -248,13 +257,13 @@ def compute_pre_ssa_targets(functions: list[Function]) -> dict[Function, tuple[T
                 summary = analysis.solve()
                 changed = changed or returns.get(function) != summary
                 returns[function] = summary
-                function.context[KEY] = analysis
+                targets[function] = analysis
             if not changed:
                 break
         else:
             for function in component:
                 returns[function] = tuple(ANY if r.is_storage else NONE for r in function.returns)
-    return returns
+    return PreSSATargets(returns, targets)
 
 
 def _unit_functions(unit: "SlitherCompilationUnit") -> list[Function]:
@@ -264,30 +273,19 @@ def _unit_functions(unit: "SlitherCompilationUnit") -> list[Function]:
     return sorted(functions, key=lambda f: (f.canonical_name, str(f.source_mapping)))
 
 
-class _UnitReturns:
-    """The return summaries of a compilation unit, kept in its context once solved."""
-
-    def __init__(self, returns: dict[Function, tuple[Targets, ...]]) -> None:
-        self.returns = returns
+def _solve_unit(unit: "SlitherCompilationUnit") -> PreSSATargets:
+    return compute_pre_ssa_targets(_unit_functions(unit))
 
 
-def _unit_returns(unit: "SlitherCompilationUnit") -> dict[Function, tuple[Targets, ...]]:
-    """The return summaries of the unit, solved once for all of its functions."""
-    cached = unit.context.get(UNIT_KEY)
-    if isinstance(cached, _UnitReturns):
-        return cached.returns
-    if unit.is_solidity:
-        unit.compute_storage_layout()
-    returns = compute_pre_ssa_targets(_unit_functions(unit))
-    unit.context[UNIT_KEY] = _UnitReturns(returns)
-    return returns
+# Read by the SSA construction only (slither.pipeline releases the targets once it is built)
+PRE_SSA_TARGETS: Analysis[PreSSATargets] = Analysis("pre-ssa-storage-targets", _solve_unit)
 
 
 def release_pre_ssa_targets(unit: "SlitherCompilationUnit") -> None:
     """Free the targets of the unit's functions once their SSA is built (only the SSA builder
     reads them; a later build solves its function again against the kept return summaries)."""
-    for function in _unit_functions_unsorted(unit):
-        function.context.pop(KEY, None)
+    if unit.analyses.is_cached(PRE_SSA_TARGETS):
+        unit.analyses.get(PRE_SSA_TARGETS).functions.clear()
 
 
 def _unit_functions_unsorted(unit: "SlitherCompilationUnit") -> set[Function]:
@@ -300,14 +298,11 @@ def _unit_functions_unsorted(unit: "SlitherCompilationUnit") -> set[Function]:
 
 def pre_ssa_targets(function: Function) -> FunctionTargets:
     """The targets of function, solving its whole compilation unit on first use."""
-    analysis = function.context.get(KEY)
-    if isinstance(analysis, FunctionTargets):
-        return analysis
-    returns = _unit_returns(function.compilation_unit)
-    analysis = function.context.get(KEY)
-    if not isinstance(analysis, FunctionTargets):
+    solved = function.compilation_unit.analyses.get(PRE_SSA_TARGETS)
+    analysis = solved.functions.get(function)
+    if analysis is None:
         # A function created after the unit was solved: solve it alone against the summaries
-        analysis = FunctionTargets(function, returns)
+        analysis = FunctionTargets(function, solved.returns)
         analysis.solve()
-        function.context[KEY] = analysis
+        solved.functions[function] = analysis
     return analysis

@@ -1,4 +1,5 @@
 from slither.analyses.data_dependency.data_dependency import is_tainted
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
@@ -22,6 +23,7 @@ def controlled_delegatecall(function: FunctionContract) -> list[Node]:
 
 
 class ControlledDelegateCall(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "controlled-delegatecall"
     HELP = "Controlled delegatecall destination"
     IMPACT = DetectorClassification.HIGH

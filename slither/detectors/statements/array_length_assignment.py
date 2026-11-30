@@ -2,6 +2,7 @@
 Module detecting assignment of array length
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.variables import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -69,6 +70,8 @@ class ArrayLengthAssignment(AbstractDetector):
     """
     Array length assignment
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "controlled-array-length"
     HELP = "Tainted array length assignment"

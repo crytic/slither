@@ -12,6 +12,7 @@ TODO: dont report if the value is tainted by msg.value
 
 from typing import Any
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_tainted, is_dependent
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
@@ -105,6 +106,7 @@ def detect_arbitrary_send(
 
 
 class ArbitrarySendEth(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "arbitrary-send-eth"
     HELP = "Functions that send Ether to arbitrary destinations"
     IMPACT = DetectorClassification.HIGH

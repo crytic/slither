@@ -3,6 +3,7 @@ Module detecting dangerous use of block.timestamp
 
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import dependency_in_function
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract, FunctionContract
@@ -150,6 +151,7 @@ def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
 
 
 class Timestamp(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "timestamp"
     HELP = "Dangerous usage of `block.timestamp`"
     IMPACT = DetectorClassification.LOW

@@ -6,6 +6,7 @@ Module detecting dangerous strict equality
 from collections.abc import Sequence
 from typing import TypeGuard
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import (
     LocalDependency,
     dependency_in_function,
@@ -71,6 +72,7 @@ Comparison = tuple[Node, tuple[Node, ...]]
 
 
 class IncorrectStrictEquality(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "incorrect-equality"
     HELP = "Dangerous strict equalities"
     IMPACT = DetectorClassification.MEDIUM

@@ -2,6 +2,7 @@
 Module detecting bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
@@ -86,6 +87,8 @@ class BadPRNG(AbstractDetector):
     """
     Detect weak PRNG due to a modulo operation on block.timestamp, now or blockhash
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "weak-prng"
     HELP = "Weak PRNG"

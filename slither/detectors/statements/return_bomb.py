@@ -1,4 +1,5 @@
 from slither.core.cfg.node import Node
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.declarations import Contract
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import Type
@@ -15,6 +16,7 @@ from slither.utils.output import Output
 
 
 class ReturnBomb(AbstractDetector):
+    ANALYSES = (DATA_DEPENDENCY,)
     ARGUMENT = "return-bomb"
     HELP = "A low level callee may consume all callers gas unexpectedly."
     IMPACT = DetectorClassification.LOW
