@@ -766,6 +766,8 @@ class NodeTransfer:
         if isinstance(ir, Return):
             values = ir.values
             self.state.returned = self.value(values[0]) if len(values) == 1 else TOP
+            if len(values) == 1:
+                self.state.returned_refs = self.paths(values[0])
             return
         if not isinstance(ir, OperationWithLValue):
             return
@@ -859,6 +861,10 @@ class NodeTransfer:
         returned = self.state.append(summary, ir)
         if self.state.reachable and ir.lvalue is not None:
             self.define(ir.lvalue, returned if returned is not None else TOP)
+            returns = callee.returns
+            if len(returns) == 1 and _is_storage_pointer(returns[0]):
+                # A storage pointer returned: the result refers to what it refers to
+                self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
 
 
 _MAX_BRANCH_WALK = 6

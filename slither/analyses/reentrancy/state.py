@@ -382,6 +382,8 @@ class EffectState(Domain):
     env: dict[Variable, SymValue] = field(default_factory=dict)
     refs: dict[Variable, frozenset[AccessPath]] = field(default_factory=dict)
     returned: SymValue | None = None
+    # The storage locations of the storage pointer the function returns (may)
+    returned_refs: frozenset[AccessPath] = frozenset()
     # Slots checked unchanged since before each active call, on every path (must)
     verified: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
     # Slots read by the conditions evaluated so far (may)
@@ -460,6 +462,7 @@ class EffectState(Domain):
             env={v: x for v, x in self.env.items() if other.env.get(v) == x},
             refs=self._join_refs(other),
             returned=_join_values(self.returned, other.returned),
+            returned_refs=self.returned_refs | other.returned_refs,
             verified=self._join_verified(other),
             conditions=self.conditions | other.conditions,
         )

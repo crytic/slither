@@ -90,3 +90,34 @@ def test_a_remote_call_writing_nothing_records_no_write(
         state = EffectSummaries().entry_summary(g, {}, OUTER)
         assert state.calls
         assert not state.writes
+
+
+RETURNED_POINTER = """
+pragma solidity 0.8.19;
+struct Store { address dest; uint256 value; }
+library Lib {
+    function at(Store storage self, address t) internal returns (Store storage) {
+        self.dest = t;
+        return self;
+    }
+    function put(Store storage self, uint256 v) internal { self.value = v; }
+}
+contract C {
+    using Lib for Store;
+    Store store;
+    function f(address t) public { store.at(t).put(1); }
+}
+"""
+
+
+def test_a_returned_storage_pointer_keeps_its_location(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """forge-std's stdstore.target(..).sig(..) chains: writing through the pointer a library
+    call returns writes the variable it points to, not any storage."""
+    with slither_from_solidity_source(RETURNED_POINTER) as slither:
+        contract = slither.get_contract_from_name("C")[0]
+        f = contract.get_function_from_signature("f(address)")
+        assert f is not None
+        state = EffectSummaries().entry_summary(f, {}, OUTER)
+        assert {str(k.path) for k in state.writes.access_keys} == {"C.store.dest", "C.store.value"}
