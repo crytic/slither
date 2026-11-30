@@ -13,6 +13,8 @@ class Catch(OperationWithLValue):
     - any: the raw revert data (bytes), or nothing for `catch { }`
     """
 
+    __slots__ = ("_kind",)
+
     def __init__(
         self, lvalue: LocalVariable | LocalIRVariable | None, kind: TryCatchClauseKind
     ) -> None:

@@ -5,6 +5,8 @@ from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 
 
 class Unpack(OperationWithLValue):
+    __slots__ = ("_idx", "_tuple")
+
     def __init__(
         self,
         result: LVALUE,

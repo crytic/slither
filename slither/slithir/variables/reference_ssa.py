@@ -9,6 +9,8 @@ from slither.slithir.variables.tuple import TupleVariable
 
 
 class ReferenceVariableSSA(ReferenceVariable):
+    __slots__ = ("_non_ssa_version",)
+
     def __init__(self, reference: ReferenceVariable) -> None:
         super().__init__(reference.node, reference.index)
 

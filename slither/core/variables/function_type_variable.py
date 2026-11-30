@@ -10,4 +10,5 @@ from .variable import Variable
 
 
 class FunctionTypeVariable(Variable):
+    __slots__ = ()
     pass

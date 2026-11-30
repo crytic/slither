@@ -8,6 +8,8 @@ from slither.core.declarations.structure import Structure
 
 
 class NewStructure(Call, OperationWithLValue):
+    __slots__ = ("_structure",)
+
     def __init__(
         self,
         structure: Structure,

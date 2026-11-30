@@ -1014,7 +1014,7 @@ def own_targets(targets: Iterable[PointerTarget], function: Function) -> set[Poi
 
 def _replace_reads(ir: Operation, old: object, new: object) -> None:
     """Make the operands of ir read `new` where they read `old` (its lvalue is left)."""
-    for name, value in vars(ir).items():
+    for name, value in ir.attributes():
         if name == "_lvalue":
             continue
         if value is old:

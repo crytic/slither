@@ -3,6 +3,8 @@ from slither.slithir.variables.variable import SlithIRVariable
 
 
 class StateIRVariable(StateVariable, SlithIRVariable):
+    __slots__ = ("_index", "_non_ssa_version")
+
     def __init__(self, state_variable: StateVariable) -> None:
         assert isinstance(state_variable, StateVariable)
 

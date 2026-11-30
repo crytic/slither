@@ -12,6 +12,8 @@ MemberLeft = RVALUE | Contract | Enum | Function | Event | CustomError | Element
 
 
 class Member(OperationWithLValue):
+    __slots__ = ("_gas", "_value", "_variable_left", "_variable_right")
+
     def __init__(
         self,
         variable_left: MemberLeft,
