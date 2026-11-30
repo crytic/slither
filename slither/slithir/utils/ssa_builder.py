@@ -43,6 +43,7 @@ from collections.abc import Callable, Iterable
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
 from slither.core.dominators.utils import compute_dominance, reverse_postorder
+from slither.core.cfg.scope import Scope
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
@@ -112,6 +113,21 @@ def storage_key(variable: LocalVariable) -> LocalKey:
     """Family of the placeholder for the storage a storage parameter/return points to"""
     base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
     return (base, f"STORAGE_{base.name}")
+
+
+def declaration_resets(node: Node) -> bool:
+    """Whether a declaration without value resets its local to zero where it runs.
+
+    Before solc 0.5.0, the locals of a function are zeroed once at its start (function
+    scoping), so `uint x;` in a loop keeps the value of the previous iteration; a Yul `let`
+    always sets zero.
+    """
+    unit = node.function.compilation_unit
+    scope = node.scope
+    if not unit.is_solidity or (isinstance(scope, Scope) and scope.is_yul):
+        return True
+    major, minor = (int(part) for part in unit.solc_version.split(".")[:2])
+    return (major, minor) >= (0, 5)
 
 
 def is_store(ir: Operation) -> bool:
@@ -423,8 +439,12 @@ class SSABuilder:
     def _node_events(self, node: Node, aliases: AliasState) -> list[Event]:
         events: list[Event] = []
         declared = node.variable_declaration
-        if declared is not None and not any(
-            isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+        if (
+            declared is not None
+            and declaration_resets(node)
+            and not any(
+                isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+            )
         ):
             events.append(("decl", self._family(declared) or local_key(declared), -1))
         self._declaration_transfer(node, aliases)
