@@ -39,6 +39,7 @@ from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
 from slither.slithir.utils.ssa_reaching import (
     ForwardFlow,
     check_reaching_definitions,
+    is_zero_version,
     reachable_nodes,
     solve_forward,
 )
@@ -231,7 +232,7 @@ class _FunctionVerifier:
         """The argument a predecessor passes is the version reaching the end of the predecessor"""
         family = _family(arg)
         assert family is not None
-        if _version_key(arg) not in self._defs and not self._is_zero_value(arg):
+        if _version_key(arg) not in self._defs and not is_zero_version(arg, self._function):
             self._report("undefined-version", node, f"{father} passes {arg}, never defined")
             return
         reaching = (self._flow.edge(father, node) or {}).get(family, _INITIAL)
@@ -261,13 +262,6 @@ class _FunctionVerifier:
         for used in unroll(ir.read):
             self._check_use(node, position, used, state)
 
-    def _is_zero_value(self, variable: object) -> bool:
-        """Version 0 of a local that is not a parameter: its zero value, defined at entry and
-        by its declarations without value"""
-        if not isinstance(variable, LocalIRVariable) or variable.index != 0:
-            return False
-        return all(variable is not p for p in self._function.parameters_ssa)
-
     def _check_foreign_local(self, node: Node, variable: object) -> None:
         if isinstance(variable, LocalIRVariable) and variable.function is not self._function:
             self._report("foreign-local", node, f"{variable} belongs to {variable.function}")
@@ -286,7 +280,7 @@ class _FunctionVerifier:
         family, version = key
         is_variable = family[0] in ("local", "state")
         definition = self._defs.get(key)
-        if definition is None and not self._is_zero_value(used):
+        if definition is None and not is_zero_version(used, self._function):
             self._report("undefined-version", node, f"{used} is never defined")
             return
         if definition is not None and not self._dominates(definition, node, position):

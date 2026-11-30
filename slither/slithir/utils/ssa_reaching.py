@@ -248,7 +248,7 @@ class _ReachingDefinitions:
         self, father: Node, node: Node, argument: object
     ) -> frozenset[Definition]:
         """A zero value passed on an edge stands for the zero definitions reaching it"""
-        if isinstance(argument, LocalIRVariable) and self._is_zero(argument):
+        if isinstance(argument, LocalIRVariable) and is_zero_version(argument, self._function):
             family = _family(argument)
             assert family is not None
             reaching = (self._flow.edge(father, node) or {}).get(family, _ENTRY_ONLY)
@@ -292,7 +292,7 @@ class _ReachingDefinitions:
         family = _family(used)
         assert family is not None
         reaching = state.get(family, _ENTRY_ONLY)
-        if self._is_zero(used):
+        if is_zero_version(used, self._function):
             if not reaching <= self._zero_definitions(family):
                 self._report(node, used, "the zero value", reaching)
             return
@@ -301,11 +301,6 @@ class _ReachingDefinitions:
             self._violations.append(f"{node}: {used} has no definition")
         elif stands_for != reaching:
             self._report(node, used, str(sorted(stands_for)), reaching)
-
-    def _is_zero(self, version: LocalIRVariable | StateIRVariable) -> bool:
-        if not isinstance(version, LocalIRVariable) or version.index != 0:
-            return False
-        return all(version is not p for p in self._function.parameters_ssa)
 
     def _report(
         self, node: Node, used: object, stands_for: str, reaching: frozenset[Definition]
@@ -340,6 +335,14 @@ def _is_state_result_of(owner: SSAStep | None, operation: Operation) -> bool:
         and owner.kind is ResultKind.STATE
         and owner.operation is operation
     )
+
+
+def is_zero_version(variable: object, function: Function) -> bool:
+    """Version 0 of a local that is not a parameter: its zero value, defined at entry and by
+    its declarations without value"""
+    if not isinstance(variable, LocalIRVariable) or variable.index != 0:
+        return False
+    return all(variable is not p for p in function.parameters_ssa)
 
 
 def reachable_nodes(entry: Node) -> list[Node]:
