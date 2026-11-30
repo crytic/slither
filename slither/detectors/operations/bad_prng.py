@@ -29,12 +29,8 @@ def collect_return_values_of_bad_PRNG_functions(f: Function) -> list[Variable]:
     """
     values_returned: list[Variable] = []
     for n in f.nodes:
-        for ir in n.irs_ssa:
-            if (
-                isinstance(ir, SolidityCall)
-                and ir.function == SolidityFunction("blockhash(uint256)")
-                and ir.lvalue
-            ):
+        for ir in n.irs_ssa_of(SolidityCall):
+            if ir.function == SolidityFunction("blockhash(uint256)") and ir.lvalue:
                 values_returned.append(ir.lvalue)
     return values_returned
 
@@ -48,8 +44,8 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
     ret = set()
 
     for node in func.nodes:
-        for ir in node.irs_ssa:
-            if isinstance(ir, Binary) and ir.type == BinaryType.MODULO:
+        for ir in node.irs_ssa_of(Binary):
+            if ir.type == BinaryType.MODULO:
                 var_left = ir.variable_left
                 if not isinstance(var_left, (Variable, SolidityVariable)):
                     continue
