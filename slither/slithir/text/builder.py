@@ -545,6 +545,15 @@ class CompilationUnitBuilder:
 
     # endregion
 
+    def _set_fully_implemented(self) -> None:
+        """solc's fullyImplemented: the contract implements every function it has (an
+        interface never does)"""
+        for contract in self.compilation_unit.contracts:
+            functions = [f for f in contract.functions + contract.modifiers if not f.is_shadowed]
+            contract.is_fully_implemented = not contract.is_interface and all(
+                f.is_implemented for f in functions
+            )
+
     def build(self) -> SlitherCompilationUnit:
         self._declare_contracts()
         self._set_inheritance()
@@ -553,6 +562,7 @@ class CompilationUnitBuilder:
         self._declare_events_and_errors()
         self._declare_variables()
         self._declare_functions()
+        self._set_fully_implemented()
         self._build_bodies()
         self._analyze(self.syntax.ssa)
         self.core.add_compilation_unit(self.compilation_unit)
