@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.4.26;
 
 // solc < 0.5 stores events and contract creation functions in `var` locals. Such a value is
