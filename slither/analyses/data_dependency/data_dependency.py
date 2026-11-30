@@ -161,11 +161,18 @@ class LocalDependency:
 KEY_SSA_VERSIONS = "DATA_DEPENDENCY_SSA_VERSIONS"
 
 
-def _contract_table(function: Function) -> "ContractTable | None":
-    from slither.analyses.data_dependency.context_sensitive import ContractTable
+def _contract_table(function: Function, through_calls: bool = True) -> "ContractTable | None":
+    """The table resolving function's storage reads: without through_calls, the storage the
+    analyses with opaque external call results write."""
+    from slither.analyses.data_dependency.context_sensitive import (
+        ContractTable,
+        opaque_contract_table,
+    )
 
     if not isinstance(function, FunctionContract):
         return None
+    if not through_calls:
+        return opaque_contract_table(function.contract)
     table = function.contract.context.get(KEY_SSA)
     return table if isinstance(table, ContractTable) else None
 
@@ -180,7 +187,7 @@ def _function_sources(
 ) -> tuple[AbstractSet[object], frozenset[Formal]]:
     from slither.analyses.data_dependency.context_sensitive import local_dependencies
 
-    table = _contract_table(function)
+    table = _contract_table(function, through_calls)
     sources, formals = local_dependencies(function, variables, table, through_calls)
     return _with_non_ssa(sources), formals
 
@@ -208,7 +215,8 @@ def _argument_sources(
             deps.add(Formal(caller, root.index, path.steps))
         else:
             deps.add(StorageRead(path))
-    sources, formals = resolve_dependencies(caller, deps, _contract_table(caller))
+    table = _contract_table(caller, through_calls)
+    sources, formals = resolve_dependencies(caller, deps, table)
     return _with_non_ssa(sources), formals
 
 

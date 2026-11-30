@@ -894,9 +894,16 @@ pragma solidity 0.8.30;
 interface IToken {
     function transfer(address to, uint256 amount) external returns (bool);
     function nonce(uint256 key) external view returns (uint256);
+    function schedule(uint256 when) external returns (uint256);
 }
 contract R {
     IToken token;
+    uint256 scheduled;
+    // The stored result of a call sent the timestamp does not depend on it either
+    function plan() external { scheduled = token.schedule(block.timestamp + 1 days); }
+    function matches(uint256 id) external view returns (bool) {
+        return scheduled == token.nonce(id);
+    }
     function pay(address to) external {
         bool ok = token.transfer(to, block.timestamp);
         require(ok == true);

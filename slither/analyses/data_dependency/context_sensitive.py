@@ -513,6 +513,38 @@ def _opaque_replay(function: Function) -> Replay | None:
     return driver.analyze(function)
 
 
+KEY_OPAQUE_TABLE = "DATA_DEPENDENCY_OPAQUE_CALLS_TABLE"
+KEY_LIBRARY_WORLDS = "DATA_DEPENDENCY_LIBRARY_WORLDS"
+
+
+def opaque_contract_table(contract: Contract) -> ContractTable:
+    """contract's storage, written by the analyses in which external call results depend on
+    nothing: what the opaque queries' storage reads resolve against (a library's, against
+    the contracts calling it). Computed when first asked."""
+    cached = contract.context.get(KEY_OPAQUE_TABLE)
+    if isinstance(cached, ContractTable):
+        return cached
+    unit = contract.compilation_unit
+    if contract.is_library:
+        worlds = unit.context.get(KEY_LIBRARY_WORLDS)
+        if not isinstance(worlds, dict):
+            worlds = _library_worlds(unit)
+            unit.context[KEY_LIBRARY_WORLDS] = worlds
+        world = worlds.get(contract, frozenset({contract}))
+        members = [f for f in all_functions(unit) if _in_world(f, world)]
+    else:
+        members = contract.functions + list(contract.modifiers)
+    formals = _Formals()
+    instances: list[_Instance | None] = []
+    for function in members:
+        replay = _opaque_replay(function)
+        if replay is not None:
+            instances.append(_Instance(function, replay, {}, formals))
+    table = ContractTable(instances, formals)
+    contract.context[KEY_OPAQUE_TABLE] = table
+    return table
+
+
 def local_dependencies(
     function: Function,
     variables: Iterable[Variable],
