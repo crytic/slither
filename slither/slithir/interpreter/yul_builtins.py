@@ -177,9 +177,11 @@ def _log(interp: "Interpreter", frame: Frame, args: list[int]) -> None:
 
 
 def _finish_call(
-    interp: "Interpreter", frame: Frame, success: bool, output: bytes, out: int, out_size: int
+    interp: "Interpreter", frame: Frame, result: tuple[bool, bytes], out: tuple[int, int]
 ) -> int:
-    memory_of(interp).write(out, output[:out_size])
+    """Copy at most out[1] bytes of the returned data at out[0]."""
+    success, output = result
+    memory_of(interp).write(out[0], output[: out[1]])
     # The callee may have changed the storage (reentrancy, delegatecall)
     storage_written(interp, frame)
     return int(success)
@@ -192,7 +194,7 @@ def _call(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     data = memory_of(interp).read(start, size)
     message = Message(frame.instance.address, value, data, frame.message.origin)
     success, output = interp.message_call(message, address & ADDRESS_MASK)
-    return _finish_call(interp, frame, success, output, out, out_size)
+    return _finish_call(interp, frame, (success, output), (out, out_size))
 
 
 def _staticcall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
@@ -202,7 +204,7 @@ def _staticcall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     data = memory_of(interp).read(start, size)
     message = Message(frame.instance.address, 0, data, frame.message.origin)
     success, output = interp.message_call(message, address & ADDRESS_MASK, static=True)
-    return _finish_call(interp, frame, success, output, out, out_size)
+    return _finish_call(interp, frame, (success, output), (out, out_size))
 
 
 def _delegatecall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
@@ -211,7 +213,7 @@ def _delegatecall(interp: "Interpreter", frame: Frame, args: list[int]) -> int:
     data = memory_of(interp).read(start, size)
     message = Message(frame.message.sender, frame.message.value, data, frame.message.origin)
     success, output = interp.delegate_call(frame.instance, message, address & ADDRESS_MASK)
-    return _finish_call(interp, frame, success, output, out, out_size)
+    return _finish_call(interp, frame, (success, output), (out, out_size))
 
 
 def _create(interp: "Interpreter", frame: Frame, args: list[int]) -> int:

@@ -562,6 +562,7 @@ class Interpreter:
         instance: ContractInstance,
         message: Message,
         placeholder: Callable[[], None] | None = None,
+        *,
         calldata: dict[object, int] | None = None,
     ) -> list[Value]:
         """`calldata` gives the calldata offsets of the parameters of the function a message

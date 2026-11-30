@@ -150,6 +150,23 @@ def read_word(interp: "Interpreter", frame: Frame, var: object) -> int:
     """The word that `var` denotes in assembly."""
     if isinstance(var, Constant):
         return _constant_word(interp, var)
+    location = _location_word(interp, frame, var)
+    if location is not None:
+        return location
+    value = interp.read(frame, var)
+    if isinstance(value, StorageRef):
+        return value.slot
+    if is_memory_object(value):
+        assert isinstance(value, BytesValue | ArrayValue | StructValue)
+        return Address(memory_of(interp).address_of(value, _type(var)))
+    if isinstance(value, GasLeft | Address):
+        return value
+    return word_of(value)
+
+
+def _location_word(interp: "Interpreter", frame: Frame, var: object) -> int | None:
+    """The word of a variable that denotes where it is: the slot of a state variable, the
+    calldata offset of a calldata variable, a selector (right aligned)."""
     declared = _declared(var)
     if isinstance(declared, StateVariable) and not declared.is_constant:
         return interp.state_ref(frame.instance, declared).slot
@@ -157,22 +174,10 @@ def read_word(interp: "Interpreter", frame: Frame, var: object) -> int:
         if declared.location == "calldata":
             return _calldata_offset(frame, declared)
     if _is_selector(frame, var):
-        # In assembly, `f.selector` is a number (right aligned)
         selector = frame.location(var).load()
         assert isinstance(selector, bytes)
         return int.from_bytes(selector, "big")
-    value = interp.read(frame, var)
-    if isinstance(value, StorageRef):
-        return value.slot
-    if is_memory_object(value):
-        t = getattr(var, "type", None)
-        if not isinstance(t, Type):
-            raise Unsupported(f"memory value of unknown type in assembly: {var}")
-        assert isinstance(value, BytesValue | ArrayValue | StructValue)
-        return Address(memory_of(interp).address_of(value, t))
-    if isinstance(value, GasLeft | Address):
-        return value
-    return word_of(value)
+    return None
 
 
 def _is_selector(frame: Frame, var: object) -> bool:
