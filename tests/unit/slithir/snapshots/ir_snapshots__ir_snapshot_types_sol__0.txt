@@ -91,15 +91,15 @@ slithir.contract @TupleSwapReadsComponentsBeforeAssigning {
     %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
     %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m[%k] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
     %8 = slithir.assign %a : uint256
-    %a = slithir.assign %ref.12 {rtype = "tuple()"}
-    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
+    %a = slithir.assign %ref.12
+    %ref.13 = slithir.assign %8 {rtype = none, points_to = @TupleSwapReadsComponentsBeforeAssigning.m} : uint256
   ssa:
     %ref.12 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#1} : uint256
     %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
     %8 = slithir.assign %a#0 : uint256
-    %a#1 = slithir.assign %ref.12 {rtype = "tuple()"}
+    %a#1 = slithir.assign %ref.12
     @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.phi(@TupleSwapReadsComponentsBeforeAssigning.m#1) {nodes = [^bb1]}
-    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
+    %ref.13 = slithir.assign %8 {rtype = none, points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
     slithir.br ^bb2
   ^bb2 return:
     slithir.return %a

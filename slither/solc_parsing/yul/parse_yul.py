@@ -855,9 +855,10 @@ def _parse_yul_assignment_common(
         lhs.append(lhs_expression)
     rhs = _parse_yul_expression(root, node, ast["value"])
 
-    return AssignmentOperation(
-        vars_to_val(lhs), rhs, AssignmentOperationType.ASSIGN, vars_to_typestr(lhs)
-    )
+    # The value assigned is a word, or a tuple of words
+    word = ElementaryType("uint256")
+    value_type: Type | str = word if len(lhs) == 1 else types_to_typestr([word] * len(lhs))
+    return AssignmentOperation(vars_to_val(lhs), rhs, AssignmentOperationType.ASSIGN, value_type)
 
 
 def parse_yul_variable_declaration(

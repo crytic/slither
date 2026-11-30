@@ -80,12 +80,12 @@ slithir.contract @C {
   ^bb27 end_if:
     slithir.br ^bb5
   ^bb28 expression:
-    %ternary_5 = slithir.assign 1:uint8 {rtype = "tuple(uint8,uint8)"}
-    %ternary_6 = slithir.assign 2:uint8 {rtype = "tuple(uint8,uint8)"}
+    %ternary_5 = slithir.assign 1:uint8
+    %ternary_6 = slithir.assign 2:uint8
     slithir.br ^bb27
   ^bb29 expression:
-    %ternary_5 = slithir.assign 3:uint8 {rtype = "tuple(uint8,uint8)"}
-    %ternary_6 = slithir.assign 4:uint8 {rtype = "tuple(uint8,uint8)"}
+    %ternary_5 = slithir.assign 3:uint8
+    %ternary_6 = slithir.assign 4:uint8
     slithir.br ^bb27
   }
 }

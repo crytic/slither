@@ -237,8 +237,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     %ref.8 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%18] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
     %19 = slithir.call @AssignmentEvaluatesRightHandSideFirst.k()() : uint256
     %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.9 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
-    %ref.8 = slithir.assign %17 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.9 = slithir.assign 4:uint256 {points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
+    %ref.8 = slithir.assign %17 {rtype = none, points_to = @AssignmentEvaluatesRightHandSideFirst.arr} : uint256
   ssa:
     %17 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
     @AssignmentEvaluatesRightHandSideFirst.arr#2 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#1) {nodes = [^bb1], callee = 0, base = @AssignmentEvaluatesRightHandSideFirst.arr#1}
@@ -249,9 +249,9 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     @AssignmentEvaluatesRightHandSideFirst.arr#4 = slithir.phi_callback(@AssignmentEvaluatesRightHandSideFirst.arr#3) {nodes = [^bb1], callee = 5, base = @AssignmentEvaluatesRightHandSideFirst.arr#3}
     %ref.9 = slithir.index @AssignmentEvaluatesRightHandSideFirst.arr#4[%19] {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
     @AssignmentEvaluatesRightHandSideFirst.arr#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#4) {nodes = [^bb1]}
-    %ref.9 = slithir.assign 4:uint256 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
+    %ref.9 = slithir.assign 4:uint256 {points_to = @AssignmentEvaluatesRightHandSideFirst.arr#5} : uint256
     @AssignmentEvaluatesRightHandSideFirst.arr#6 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#5) {nodes = [^bb1]}
-    %ref.8 = slithir.assign %17 {rtype = "tuple()", points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
+    %ref.8 = slithir.assign %17 {rtype = none, points_to = @AssignmentEvaluatesRightHandSideFirst.arr#6} : uint256
     slithir.exit
   }
   slithir.func external @nested() {

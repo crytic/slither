@@ -20,12 +20,12 @@ slithir.contract @BuiltinTypes {
     %2 = slithir.call.builtin "number()"() : uint256
     %3 = slithir.sub %2, 1:uint256 : uint256
     %4 = slithir.call.builtin "blockhash(uint256)"(%3) {returns = (uint256)} : uint256
-    %w = slithir.assign %4 {rtype = "None"}
+    %w = slithir.assign %4
   ssa:
     %2 = slithir.call.builtin "number()"() : uint256
     %3 = slithir.sub %2, 1:uint256 : uint256
     %4 = slithir.call.builtin "blockhash(uint256)"(%3) {returns = (uint256)} : uint256
-    %w#1 = slithir.assign %4 {rtype = "None"}
+    %w#1 = slithir.assign %4
     slithir.br ^bb4
   ^bb4 end_assembly:
     slithir.br ^bb5

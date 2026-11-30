@@ -78,9 +78,9 @@ slithir.contract @LiteralTypes {
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
-    %w = slithir.assign 1:uint256 {rtype = "None"}
+    %w = slithir.assign 1:uint256 {rtype = uint256}
   ssa:
-    %w#1 = slithir.assign 1:uint256 {rtype = "None"}
+    %w#1 = slithir.assign 1:uint256 {rtype = uint256}
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4

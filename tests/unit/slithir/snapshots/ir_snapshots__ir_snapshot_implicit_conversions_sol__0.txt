@@ -357,10 +357,10 @@ slithir.contract @C {
     slithir.br ^bb2
   ^bb2 expression {unchecked, yul}:
     %48 = slithir.add %v, %w : uint256
-    %r = slithir.assign %48 {rtype = "None"}
+    %r = slithir.assign %48
   ssa:
     %48 = slithir.add %v#0, %w#0 : uint256
-    %r#1 = slithir.assign %48 {rtype = "None"}
+    %r#1 = slithir.assign %48
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.br ^bb4

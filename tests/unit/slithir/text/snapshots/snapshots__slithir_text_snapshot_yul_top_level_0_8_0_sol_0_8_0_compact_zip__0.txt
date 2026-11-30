@@ -17,7 +17,7 @@ slithir.func internal @top_level_yul(%c: int256) -> (%result: uint256) attribute
   slithir.br ^bb2
 ^bb2 expression {unchecked, yul}:
   %1 = slithir.call @top_level_yul.asm_0.internal_yul(uint256)(%c) : uint256
-  %result = slithir.assign %1 {rtype = "None"}
+  %result = slithir.assign %1
   slithir.br ^bb3
 ^bb3 end_assembly:
   slithir.br ^bb4

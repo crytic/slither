@@ -692,7 +692,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             return
         for target, value in zip(left, right, strict=True):
             if target is not None:
-                component_type = target.type if typed_by_target else return_type
+                # The type of the tuple, as `tuple()` for `(a, b) = (b, a)`, is not the type of
+                # a component. A reference target is only typed later, as its value
+                component_type = target.type if target.type is not None else value.type
                 operation = convert_assignment(target, value, expression.type, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
