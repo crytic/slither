@@ -1,0 +1,3 @@
+C.log(uint256,uint256) (tests/e2e/detectors/test_data/assembly/0.8.28/yul_functions.sol#3-13) uses assembly
+	- INLINE ASM (tests/e2e/detectors/test_data/assembly/0.8.28/yul_functions.sol#4-12)
+

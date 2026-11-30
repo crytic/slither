@@ -4,6 +4,7 @@ Module detecting usage of inline assembly
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.function import FunctionLanguage
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -26,7 +27,11 @@ class Assembly(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#assembly-usage"
 
     WIKI_TITLE = "Assembly usage"
-    WIKI_DESCRIPTION = "The use of assembly is error-prone and should be avoided."
+    WIKI_DESCRIPTION = (
+        "The use of assembly is error-prone and should be avoided. Each function holding "
+        "inline assembly is reported once; the Yul functions declared inside its blocks are "
+        "part of that finding."
+    )
     WIKI_RECOMMENDATION = "Do not use `evm` assembly."
 
     @staticmethod
@@ -42,6 +47,10 @@ class Assembly(AbstractDetector):
         ret = []
         for f in contract.functions:
             if f.contract_declarer != contract:
+                continue
+            # A function declared in an inline-assembly block is reported with the function
+            # holding that block
+            if f.function_language is FunctionLanguage.Yul:
                 continue
             nodes = f.nodes
             assembly_nodes = [n for n in nodes if self._contains_inline_assembly_use(n)]
