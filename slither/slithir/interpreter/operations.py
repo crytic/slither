@@ -533,7 +533,7 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
         elif isinstance(base, FunctionValue) and base.is_external and name in _FUNCTION_PARTS:
-            location = FunctionPartLocation(interp, frame, left, name)
+            location = FunctionPartLocation(interp, frame, left, name, ir.lvalue)
         else:
             raise Unsupported(f"member {name} of {base!r}")
     frame.locations[ir.lvalue] = location
@@ -545,11 +545,14 @@ _FUNCTION_PARTS = ("address", "selector")
 class FunctionPartLocation:
     """`f.address` or `f.selector` of an external function variable (assignable in assembly)."""
 
-    def __init__(self, interp: "Interpreter", frame: Frame, var: object, part: str) -> None:
+    def __init__(
+        self, interp: "Interpreter", frame: Frame, var: object, part: str, reference: object
+    ) -> None:
         self.interp = interp
         self.frame = frame
         self.var = var
         self.part = part
+        self.reference = reference
 
     def _pointer(self) -> FunctionValue:
         pointer = self.interp.read(self.frame, self.var)
@@ -570,7 +573,10 @@ class FunctionPartLocation:
             pointer = FunctionValue(None, pointer.address, value)
         else:
             raise Unsupported(f"{self.part} of a function assigned {value!r}")
-        self.interp.write(self.frame, self.var, pointer)
+        # In SSA form, the write defines the version the reference points to (its weak update
+        # copied the function value before the write)
+        target = getattr(self.reference, "points_to", None) if self.frame.ssa else None
+        self.interp.write(self.frame, target if target is not None else self.var, pointer)
 
     def delete(self) -> None:
         raise InterpreterError(f"cannot delete the {self.part} of a function")
