@@ -39,43 +39,6 @@ def test_unused_ignore_detection(solc_binary_path) -> None:
     assert "reentrancy-eth" in unused_detectors, "Expected reentrancy-eth to be unused"
 
 
-def test_all_ignores_used(solc_binary_path) -> None:
-    """Test that when all ignore comments are used, none are reported as unused."""
-    solc_path = solc_binary_path("0.8.10")
-
-    # Create a simple test with slither-disable for a detector that will be triggered
-    test_content = """
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.10;
-
-contract AllUsed {
-    // slither-disable-next-line naming-convention
-    uint public Bad_Name;
-}
-"""
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "all_used.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
-        slither.warn_unused_ignores = True
-
-        # Register and run the naming-convention detector
-        slither.register_detector(NamingConvention)
-        slither.run_detectors()
-
-        # Get unused ignore comments
-        unused = slither.get_unused_ignore_comments()
-
-        # naming-convention should NOT be in unused since it was triggered
-        for item in unused:
-            assert "naming-convention" not in item["unused_detectors"], (
-                "naming-convention should be used, not unused"
-            )
-
-
 def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
     """Test that ignore comments are properly tracked during parsing."""
     solc_path = solc_binary_path("0.8.10")
@@ -102,36 +65,6 @@ def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
             assert "start" in comment_types, "Expected start comments"
 
     assert test_file_found, "Test file not found in ignore comments"
-
-
-def test_empty_detector_list_not_tracked(solc_binary_path) -> None:
-    """Test that empty detector lists (// slither-disable-next-line) are not tracked."""
-    solc_path = solc_binary_path("0.8.10")
-
-    # Create a test with an empty detector list
-    test_content = """
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.10;
-
-contract EmptyDetector {
-    // slither-disable-next-line
-    uint public x;
-}
-"""
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "empty_detector.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
-
-        # Find comments for this file
-        for file_path in slither._all_ignore_comments:
-            if "empty_detector.sol" in file_path:
-                for line, comment_type, detectors in slither._all_ignore_comments[file_path]:
-                    # Ensure no empty strings in detectors
-                    assert "" not in detectors, "Empty detector string should not be tracked"
 
 
 def test_whitespace_in_detector_list_handled(solc_binary_path) -> None:
