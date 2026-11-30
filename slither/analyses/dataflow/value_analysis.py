@@ -273,19 +273,3 @@ def value_analysis(compilation_unit: "SlitherCompilationUnit") -> ValueDriver:
         driver = ValueDriver()
         compilation_unit.context[KEY_VALUE_ANALYSIS] = driver
     return driver
-
-def is_nonzero_before(driver: ValueDriver, node: Node, variable: Variable) -> bool:
-    """True if every read of `variable` (any SSA version) in `node` is proven non-zero."""
-    for ir in node.irs_ssa:
-        for read in ir.read:
-            if _version_of(read, variable):
-                value = driver.value_before(node, ir, read)
-                if value is not None and value.nullness is not Nullness.NONZERO:
-                    return False
-    return True
-
-
-def _version_of(read: object, variable: Variable) -> bool:
-    if read is variable:
-        return True
-    return getattr(read, "non_ssa_version", None) is variable
