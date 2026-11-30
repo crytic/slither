@@ -24,7 +24,7 @@ from slither.core.expressions.expression import Expression
 from slither.core.variables import Variable
 from slither.utils.integer_conversion import convert_string_to_fraction, convert_string_to_int
 from slither.visitors.expression.expression import ExpressionVisitor
-from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.elementary_type import Byte, ElementaryType, Int, Uint
 from slither.core.solidity_types.type import Type
 
 if TYPE_CHECKING:
@@ -201,6 +201,39 @@ def _type_min_max(type_call: CallExpression, member_name: str) -> int:
     return enum.max if member_name == "max" else enum.min
 
 
+def _fold_conversion(literal: Literal, target: "Type") -> Operand:
+    """The value of the explicit conversion of a constant to target: bytesN keep their first N
+    bytes, ints wrap to their bits."""
+    value = literal.value
+    if isinstance(target, ElementaryType) and target.name in ("bytes", "string"):
+        return value
+    if isinstance(target, ElementaryType) and target.name in Byte:
+        size = target.size // 8
+        if isinstance(value, bytes):
+            return value[:size].ljust(size, b"\0")
+        if isinstance(value, int):
+            return (value % (1 << target.size)).to_bytes(size, "big")
+        # A string literal, converted at its use
+        return value
+    number: int | Fraction = (
+        int.from_bytes(value, "big")
+        if isinstance(value, bytes)
+        else convert_string_to_fraction(literal.converted_value)
+    )
+    integral = isinstance(number, int) or number.denominator == 1
+    if isinstance(target, ElementaryType) and target.name in Int + Uint and integral:
+        return _wrap(int(number), target.name in Int, target.size)
+    return number
+
+
+def _wrap(value: int, signed: bool, bits: int) -> int:
+    """value in an int of bits bits"""
+    value %= 1 << bits
+    if signed and value >= 1 << (bits - 1):
+        value -= 1 << bits
+    return value
+
+
 class ConstantFolding(ExpressionVisitor):
     """
     Fold a constant expression into a Literal
@@ -223,7 +256,8 @@ class ConstantFolding(ExpressionVisitor):
         # float: power with a non-integer exponent
         if isinstance(value, (Fraction, float)):
             value = int(value)
-            # emulate 256-bit wrapping
+        # emulate 256-bit wrapping
+        if isinstance(value, int) and not isinstance(value, bool):
             if str(self._type).startswith("uint"):
                 value = value & (2**256 - 1)
         return Literal(value, self._type)
@@ -456,12 +490,4 @@ class ConstantFolding(ExpressionVisitor):
         cf = ConstantFolding(expr, self._type)
         expr = cf.result()
         assert isinstance(expr, Literal)
-        if str(expression.type).startswith("uint") and isinstance(expr.value, bytes):
-            value = int.from_bytes(expr.value, "big")
-        elif str(expression.type).startswith("byte") and isinstance(expr.value, int):
-            value = int.to_bytes(expr.value, 32, "big")
-        elif str(expression.type).startswith("byte") and isinstance(expr.value, str):
-            value = expr.value
-        else:
-            value = convert_string_to_fraction(expr.converted_value)
-        set_val(expression, value)
+        set_val(expression, _fold_conversion(expr, expression.type))
