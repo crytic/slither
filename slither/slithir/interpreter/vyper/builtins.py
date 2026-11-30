@@ -181,8 +181,8 @@ def _salt(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> bytes | None
 
 
 def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    """raw_create(initcode, *args, value=, salt=): the constructor arguments are ABI encoded
-    after the creation code (revert_on_failure=False is not modelled: the frontend drops it)."""
+    """raw_create(initcode, *args, value=, salt=, revert_on_failure=): the constructor
+    arguments are ABI encoded after the creation code."""
     from slither.slithir.interpreter.abi import abi_decode, abi_encode
     from slither.slithir.interpreter.machine import Message
     from slither.slithir.interpreter.operations import static_type
@@ -198,6 +198,8 @@ def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: lis
     message = Message(creator, _int(value), b"", frame.message.origin)
     success, output = interp.create(contract, abi_decode(encoded, params), message, address)
     if not success:
+        if not ir.revert_on_failure:
+            return 0
         raise Revert(output, "raw_create failed")
     return address
 

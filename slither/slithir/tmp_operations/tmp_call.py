@@ -66,6 +66,8 @@ class TmpCall(OperationWithLValue):
         # Options of Vyper's external calls (see HighLevelCall)
         self.call_default: Variable | None = None
         self.skip_contract_check = False
+        # Vyper's raw_create(..., revert_on_failure=False) (see SolidityCall)
+        self.revert_on_failure = True
 
     @property
     def names(self) -> list[str] | None:

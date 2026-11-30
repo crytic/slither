@@ -84,7 +84,7 @@ CALL_OPCODES = {
 }
 OPERAND_ATTRIBUTES = {"value", "gas", "salt", "default", "target", "base", "start", "end"}
 # Flags of operations, such as the options of Vyper's external calls
-OPERATION_FLAGS = {"skip_contract_check"}
+OPERATION_FLAGS = {"skip_contract_check", "no_revert_on_failure"}
 TYPE_ATTRIBUTES = {"rtype", "returns", "ftype"}
 TERMINATORS = {"br", "cond_br", "exit"}
 

@@ -852,6 +852,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if expression.default_return_value is not None:
                 message_call.call_default = get(expression.default_return_value)
             message_call.skip_contract_check = expression.skip_contract_check
+            message_call.revert_on_failure = expression.revert_on_failure
             self._result.append(message_call)
             set_val(expression, val)
 

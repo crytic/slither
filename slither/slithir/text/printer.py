@@ -562,6 +562,8 @@ def _format_solidity_call(op: SolidityCall) -> Formatted:
     if [str(t) for t in function.return_type] != [str(t) for t in default]:
         attributes.append(f"returns = {format_type(list(function.return_type))}")
     attributes += _attributes(op, ["names"])
+    if not op.revert_on_failure:
+        attributes.append("no_revert_on_failure")
     return callee + _format_arguments(op.arguments), attributes
 
 

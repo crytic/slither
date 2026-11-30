@@ -780,7 +780,9 @@ def _solidity_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | N
     else:
         raise _fail(op, "a type_call", type_call)
     result = None if lv is None else _lvalue(op, lv)
-    return SolidityCall(function, _nargs(op), result, solidity_type_call, op.names)
+    ir = SolidityCall(function, _nargs(op), result, solidity_type_call, op.names)
+    ir.revert_on_failure = "no_revert_on_failure" not in op.flags
+    return ir
 
 
 def _return_type_item(op: OperationSyntax, value: object) -> TypeInformation | ElementaryType:

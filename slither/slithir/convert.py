@@ -1520,6 +1520,7 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
         s.set_expression(ins.expression)
         s.call_value = ins.call_value
         s.call_salt = ins.call_salt
+        s.revert_on_failure = ins.revert_on_failure
         return s
 
     if isinstance(called, CustomError):

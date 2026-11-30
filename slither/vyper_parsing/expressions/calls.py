@@ -418,6 +418,7 @@ def _builtin_generic(node: Call, ctx: ExpressionContext, name: str) -> Expressio
         salt = node.keyword("salt")
         call.call_value = parse_expression(value, ctx) if value is not None else None
         call.call_salt = parse_expression(salt, ctx) if salt is not None else None
+        call.revert_on_failure = raw_call_reverts_on_failure(node)
     return call
 
 
