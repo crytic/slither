@@ -25,6 +25,7 @@ from slither.analyses.access_path import (
     Field,
     LocalRoot,
     ParamRoot,
+    PathMap,
     SlotRoot,
     StateRoot,
     state_path,
@@ -165,10 +166,12 @@ class Work:
 
     def __init__(self, state: DepState) -> None:
         self.variables: dict[Variable, Deps] = dict(state.variables.mapping)
-        self.paths: dict[AccessPath, Deps] = dict(state.paths.mapping)
+        # Indexed by root and first step: reads compare a path only with the paths that may
+        # alias it (comparing with every path was most of the analysis time on Aave)
+        self.paths: PathMap[Deps] = PathMap(state.paths.mapping)
 
     def freeze(self) -> DepState:
-        return DepState(SetMap(self.variables), SetMap(self.paths))
+        return DepState(SetMap(self.variables), SetMap(self.paths.as_dict()))
 
 
 class FunctionDependency:
@@ -264,9 +267,8 @@ class FunctionDependency:
     def read_paths(self, paths: Iterable[AccessPath], work: Work) -> Deps:
         result: set[Dep] = set()
         for path in paths:
-            for written, deps in work.paths.items():
-                if path.may_alias(written):
-                    result |= deps
+            for written in work.paths.aliasing(path):
+                result |= work.paths[written]
             result |= _origin(path)
         return frozenset(result)
 
@@ -331,7 +333,11 @@ class FunctionDependency:
         else:
             deps = self.operand(base, work)
         work.variables[lvalue] = deps
-        loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
+        loaded: list[AccessPath] = []
+        if self.replay is not None and self.driver.record_flow:
+            # The flow edges only: what the paths may load, in the order of work.paths
+            aliasing = [set(work.paths.aliasing(p)) for p in paths]
+            loaded = [w for w in work.paths for found in aliasing if w in found]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
 
     def _opaque_call(self, ir: Operation, work: Work) -> None:
