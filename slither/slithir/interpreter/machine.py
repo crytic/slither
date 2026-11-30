@@ -84,6 +84,8 @@ class Snapshot:
     balances: dict[int, int]
     nonces: dict[int, int]
     log_count: int
+    # The storage writes of the accounts so far
+    writes: int
     destroyed: set[int]
     locks: set[int]
 
@@ -143,6 +145,7 @@ class World:
             balances=dict(self.balances),
             nonces=dict(self.nonces),
             log_count=len(self.logs),
+            writes=self.storage_writes(),
             destroyed=set(self.destroyed),
             locks=set(self.locks),
         )
@@ -165,9 +168,15 @@ class World:
         self.locks = set(snapshot.locks)
         del self.logs[snapshot.log_count :]
 
+    def storage_writes(self) -> int:
+        return sum(instance.storage.writes for instance in self.instances.values())
+
     def changed_since(self, snapshot: Snapshot) -> bool:
-        """Whether the state changed since `snapshot` (what a static call may not do)."""
+        """Whether the state changed since `snapshot`, or storage was written (what a static
+        call may not do)."""
         if len(self.logs) != snapshot.log_count or self.balances != snapshot.balances:
+            return True
+        if self.storage_writes() != snapshot.writes:
             return True
         if set(self.instances) != set(snapshot.instances):
             return True

@@ -112,6 +112,9 @@ class Storage:
         member uses included (via-IR); the legacy code generator zeroes each member."""
         self.whole_struct_slots = whole_struct_slots
         self.words: dict[int, int] = {}
+        # The number of SSTORE and TSTORE, which a static call may not execute (even when they
+        # write the value already stored)
+        self.writes = 0
         # The transient storage (EIP-1153), cleared at the end of each transaction
         self.transient_words: dict[int, int] = {}
 
@@ -122,6 +125,7 @@ class Storage:
         return self.space(transient).get(slot & WORD_MASK, 0)
 
     def store(self, slot: int, word: int, transient: bool = False) -> None:
+        self.writes += 1
         self.space(transient)[slot & WORD_MASK] = word & WORD_MASK
 
     # Value types -------------------------------------------------------------------------

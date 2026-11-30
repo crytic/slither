@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0
 // Written for Slither in solc's semantic test format, after solc's semantic test
 // various/different_call_type_transient.sol: a static call (staticcall, a call of a view
-// function) fails when the callee changes the state, storage or transient storage
+// function) fails when the callee writes storage or transient storage, even the value already
+// there
 contract B {
     uint256 transient public t;
     uint256 public s;
@@ -23,7 +24,7 @@ contract C {
     B b = new B();
 
     function lowLevel() public view returns (bool, bool) {
-        (bool t, ) = address(b).staticcall(abi.encodeCall(B.setTransient, (1)));
+        (bool t, ) = address(b).staticcall(abi.encodeCall(B.setTransient, (0)));
         (bool s, ) = address(b).staticcall(abi.encodeCall(B.setStorage, (1)));
         return (t, s);
     }

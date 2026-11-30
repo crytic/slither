@@ -26,6 +26,7 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     error_string_data,
 )
+from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.operations import static_type
 from slither.slithir.interpreter.types import type_of
@@ -210,7 +211,10 @@ def _abi_encode_call(
             types = [p.type for p in declared.params if isinstance(p.type, Type)]
         else:
             raise Unsupported(f"abi.encodeCall of {pointer!r}")
+        values = [coerce(v, t) for v, t in zip(values, types, strict=True)]
         return BytesValue((pointer.selector or bytes(4)) + abi_encode(values, types))
+    # Arguments convert implicitly to the parameter types (a hex literal to bytes)
+    values = [coerce(v, t) for v, t in zip(values, types, strict=True)]
     return BytesValue(selector_of(name, types) + abi_encode(values, types))
 
 
