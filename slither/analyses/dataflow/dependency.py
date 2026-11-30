@@ -39,7 +39,6 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.variable import Variable
 from slither.core.solidity_types import FunctionType
 from slither.slithir.operations import InternalCall, InternalDynamicCall, LibraryCall, Return
-from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
 
 DEFAULT_CALL_STRING_DEPTH = 3

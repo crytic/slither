@@ -22,7 +22,7 @@ from slither.analyses.dataflow.value_transfer import (
     ValueState,
     state_constant,
 )
-from slither.analyses.dataflow.values import TOP, AbstractValue, Nullness
+from slither.analyses.dataflow.values import TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier

@@ -27,7 +27,6 @@ from slither.analyses.access_path import (
     Field,
     GhostRoot,
     Hashed,
-    RemoteRoot,
     Root,
     SlotRoot,
     StateRoot,

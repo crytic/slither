@@ -19,7 +19,6 @@ from slither.slithir.operations import (
     EventCall,
     HighLevelCall,
     InternalCall,
-    LibraryCall,
     Operation,
 )
 from slither.slithir.utils.try_catch import try_call

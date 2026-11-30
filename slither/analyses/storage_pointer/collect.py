@@ -36,7 +36,6 @@ from slither.analyses.storage_pointer.results import (
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Assignment,

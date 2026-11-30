@@ -87,7 +87,6 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     Length,
     Member,
-    Operation,
     OperationWithLValue,
     ResultKind,
     SSAResult,

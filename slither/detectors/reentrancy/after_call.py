@@ -9,7 +9,6 @@ from abc import abstractmethod
 
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.analyses.reentrancy.state import Access, CallSiteId, EventAccess
-from slither.core.cfg.node import node_order_key
 from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.abstract_detector import DETECTOR_INFO, AbstractDetector
 from slither.detectors.reentrancy.hazard_output import (
