@@ -71,10 +71,8 @@ _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
 # Programs that test `// slither-disable` comments, which the text does not keep
 _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
 
-# Findings that differ on rebuilt IR: what the text loses
-_DIVERGES: dict[str, str] = {
-    "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
-}
+# Findings that differ on rebuilt IR, with what the text loses (none at the moment)
+_DIVERGES: dict[str, str] = {}
 
 
 def _rebuilt_ir_cases() -> list[object]:

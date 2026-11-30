@@ -70,6 +70,19 @@ _CONSTRUCTOR_VARIABLES = {
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
 
 
+def _share_sources(copy: Function, original: Function) -> None:
+    """Give the copy of a function, its nodes and its variables the source of the original"""
+    copy.source_mapping = original.source_mapping
+    nodes = {node.node_id: node for node in original.nodes}
+    for node in copy.nodes:
+        if node.node_id in nodes:
+            node.source_mapping = nodes[node.node_id].source_mapping
+    variables = {variable.name: variable for variable in original.variables}
+    for variable in copy.variables:
+        if variable.name in variables:
+            variable.source_mapping = variables[variable.name].source_mapping
+
+
 class CompilationUnitBuilder:
     def __init__(self, syntax: FileSyntax, text: str, path: str, core: SlitherCore) -> None:
         if syntax.version != SUPPORTED_VERSION:
@@ -600,6 +613,20 @@ class CompilationUnitBuilder:
             return self.symbols.function(target)
         return UserDefinedType(self.symbols.contract(target[1], line))
 
+    def _share_inherited_sources(self) -> None:
+        """The copy of an inherited function is the declaration's code: it maps to the source of
+        the declaring contract's function, as when compiled (each copy is printed in the text
+        with the contract inheriting it)."""
+        for contract in self.compilation_unit.contracts:
+            for function in contract.functions + list(contract.modifiers):
+                declarer = function.contract_declarer
+                if declarer is contract:
+                    continue
+                declared = {f.full_name: f for f in declarer.functions_and_modifiers_declared}
+                original = declared.get(function.full_name)
+                if original is not None:
+                    _share_sources(function, original)
+
     def build(self) -> SlitherCompilationUnit:
         self._declare_contracts()
         self._set_inheritance()
@@ -612,6 +639,7 @@ class CompilationUnitBuilder:
         self._link_overrides()
         self._set_fully_implemented()
         self._build_bodies()
+        self._share_inherited_sources()
         self._analyze(self.syntax.ssa)
         self.core.add_compilation_unit(self.compilation_unit)
         return self.compilation_unit
