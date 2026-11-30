@@ -308,12 +308,33 @@ class FunctionDependency:
         name = ir.function.name
         path = YUL_ACCESSES[name](ir.arguments)
         if name in YUL_STORES:
-            self.write((path,), self.operand(ir.arguments[1], work), work)
+            deps = self.operand(ir.arguments[1], work)
+            self.write((path,), deps, work)
+            declared = self._declared_at(path)
+            if declared:
+                self.write(declared, deps, work, weak=True)
             return
         if ir.lvalue is not None:
             deps = self.read_all(ir.read, work) | self.read_paths((path,), work)
             work.variables[ir.lvalue] = deps
             self.record(ir, ir.lvalue, work, [*ir.read, path])
+
+    def _declared_at(self, path: AccessPath) -> tuple[AccessPath, ...]:
+        """The state variables a raw storage slot may hold (all of them for an unknown slot)."""
+        root = path.root
+        contract = getattr(self.function, "contract", None)
+        if not isinstance(root, SlotRoot) or root.transient or not isinstance(contract, Contract):
+            return ()
+        layout = self.function.compilation_unit.storage_layout_of
+        found: list[AccessPath] = []
+        for variable in contract.storage_variables_ordered:
+            try:
+                slot, _ = layout(contract, variable)
+            except KeyError:
+                continue
+            if not isinstance(root.slot, Const) or root.slot.value == slot:
+                found.append(state_path(variable))
+        return tuple(found)
 
     def _unpack(self, ir: Unpack, work: Work) -> None:
         lvalue = ir.lvalue

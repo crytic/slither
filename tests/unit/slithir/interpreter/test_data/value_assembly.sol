@@ -21,3 +21,19 @@ contract Assembly {
         r += uint16(packedB) + w % 7;
     }
 }
+
+// A raw sstore to the slot of a declared variable: SSA defines no version of x for it
+contract RawSlot {
+    uint256 public x;
+
+    function overwrite(uint256 v) external returns (uint256 r) {
+        x = 5;
+        assembly {
+            sstore(0, add(v, 1))
+        }
+        r = x;
+        if (r == 5) {
+            r = 0;
+        }
+    }
+}

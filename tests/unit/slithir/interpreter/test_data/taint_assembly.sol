@@ -51,3 +51,20 @@ contract AssemblyFlows {
         }
     }
 }
+
+// A raw sstore to the slot of a declared variable writes that variable
+contract RawSlotFlows {
+    uint256 public x;
+    uint256 public copied;
+
+    function overwrite(uint256 v) public {
+        assembly {
+            sstore(0, v)
+        }
+        copied = x;
+    }
+
+    function read() public view returns (uint256) {
+        return x + 1;
+    }
+}
