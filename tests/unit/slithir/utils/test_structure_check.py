@@ -132,6 +132,29 @@ contract C {
     }
 }
 """,
+    # solady MinHeapLib.smallest: the Yul functions of two overloads had one canonical name,
+    # and the contract kept only one of them
+    "yul-functions-of-overloads": """
+library L {
+    function f(uint256 x) internal pure returns (uint256 r) {
+        assembly {
+            function g(a) -> b { b := add(a, 1) }
+            r := g(x)
+        }
+    }
+    function f(uint256 x, uint256 y) internal pure returns (uint256 r) {
+        assembly {
+            function g(a) -> b { b := add(a, 2) }
+            r := g(add(x, y))
+        }
+    }
+}
+contract C {
+    function t(uint256 v) external pure returns (uint256) {
+        return L.f(v) + L.f(v, v);
+    }
+}
+""",
 }
 
 
