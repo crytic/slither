@@ -16,8 +16,8 @@ class LOR(AbstractMutator):
     def _mutate(self) -> MutationResult:
         result: MutationResult = {}
         for node in self._mutable_nodes():
-            for ir in node.irs:
-                if isinstance(ir, Binary) and ir.type in logical_operators:
+            for ir in node.irs_of(Binary):
+                if ir.type in logical_operators:
                     halves = source_of(node).content.split(ir.type.value)
                     for op in logical_operators:
                         if op != ir.type:

@@ -200,10 +200,8 @@ class Flattening:
         if self._remove_assert:
             for function in contract.functions_and_modifiers_declared:
                 for node in function.nodes:
-                    for ir in node.irs:
-                        if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
-                            "assert(bool)"
-                        ):
+                    for ir in node.irs_of(SolidityCall):
+                        if ir.function == SolidityFunction("assert(bool)"):
                             to_patch.append(Patch(source_of(node).start, "line_removal"))
                             logger.info(
                                 f"Code commented: {node.expression} ({node.source_mapping})"
