@@ -16,11 +16,13 @@ from crytic_compile import CryticCompile
 from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
-from slither.core.declarations import Contract, Function
+from slither.core.declarations import Contract, Enum, Function, Structure
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
+from slither.core.solidity_types import UserDefinedType
+from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
-from slither.slithir.operations import InternalCall, LibraryCall
+from slither.slithir.operations import InternalCall, LibraryCall, Member, NewStructure
 from slither.visitors.expression.expression import ExpressionVisitor
 from tests.unit.solc_parsing.resolution.solc_oracle import split_sources
 
@@ -197,3 +199,91 @@ def test_using_for_merges_bases_3082(solc_binary_path) -> None:
         calls = _calls(function, LibraryCall)
         assert [c.destination.name for c in calls] == [library]
         assert isinstance(calls[0].destination, Contract)
+
+
+def test_aliased_library_named_like_the_importer_1985(solc_binary_path) -> None:
+    """A library calls the same-named library it imports under an alias, not itself
+    (crytic/slither#1985: 'Impossible to generate IR', or a call resolved to itself)"""
+    paths = sorted((ISSUES / "i1985").rglob("*.sol"))
+    slither = _slither(paths, solc_binary_path("0.8.33"))
+    libraries = {
+        Path(c.source_mapping.filename.absolute).parent.name: c
+        for c in slither.get_contract_from_name("Checkpoints")
+    }
+    wrapper, base = libraries["wrapper"], libraries["base"]
+    assert sorted(f.name for f in wrapper.functions) == ["latest", "push"]
+    for function in wrapper.functions:
+        calls = _calls(function, LibraryCall)
+        assert [c.destination for c in calls] == [base], function.name
+        assert [c.function.contract for c in calls] == [base], function.name
+
+
+def _issue(name: str, solc_binary_path) -> Slither:
+    return _slither(sorted((ISSUES / name).rglob("*.sol")), solc_binary_path("0.8.33"))
+
+
+def _function(slither: Slither, contract: str, name: str) -> Function:
+    return next(f for f in slither.get_contract_from_name(contract)[0].functions if f.name == name)
+
+
+def _directory(declaration: SourceMapping) -> str:
+    assert declaration.source_mapping is not None
+    return Path(declaration.source_mapping.filename.absolute).parent.name
+
+
+def test_aliased_contract_named_like_the_importer_2954(solc_binary_path) -> None:
+    """The struct members are typed with the structs of their own files (crytic/slither#2954:
+    'Type not found struct Structs.UserSupplyData')"""
+    slither = _issue("i2954", solc_binary_path)
+    members = _calls(_function(slither, "FluidDexResolver", "shifts"), Member)
+    structures = [
+        m.lvalue.type.type
+        for m in members
+        if isinstance(m.lvalue.type, UserDefinedType) and isinstance(m.lvalue.type.type, Structure)
+    ]
+    assert [(s.name, _directory(s)) for s in structures] == [
+        ("ShiftChanges", "dex"),
+        ("UserSupplyData", "liquidity"),
+    ]
+
+
+def test_two_libraries_named_math_2650(solc_binary_path) -> None:
+    """crytic/slither#2650: 'Impossible to generate IR for Zaros.g'"""
+    slither = _issue("i2650", solc_binary_path)
+    calls = _calls(_function(slither, "Zaros", "g"), LibraryCall)
+    assert [(c.function.name, _directory(c.function)) for c in calls] == [("abs", "other")]
+    convert = _function(slither, "VaultBase", "_convert")
+    rounding = convert.parameters[1].type
+    assert isinstance(rounding, UserDefinedType) and isinstance(rounding.type, Enum)
+    assert _directory(rounding.type) == "oz"
+
+
+def test_interface_named_like_a_base_library_2562(solc_binary_path) -> None:
+    """crytic/slither#2562: the call of the base resolved in the interface named Checkpoints"""
+    slither = _issue("i2562", solc_binary_path)
+    calls = _calls(_function(slither, "VotesBase", "_len"), LibraryCall)
+    assert [(c.function.name, c.destination.contract_kind) for c in calls] == [
+        ("length", "library")
+    ]
+
+
+def test_struct_named_like_the_base_struct_2204(solc_binary_path) -> None:
+    """crytic/slither#2204: IndexError building the base's struct"""
+    slither = _issue("i2204", solc_binary_path)
+    derived = slither.get_contract_from_name("Derived")[0]
+    built = sorted(
+        (len(ir.arguments), Path(ir.structure.source_mapping.filename.absolute).name)
+        for function in derived.functions
+        for ir in _calls(function, NewStructure)
+    )
+    assert built == [(1, "Base.sol"), (3, "Derived.sol")]
+
+
+def test_named_arguments_of_same_named_structs_2217(solc_binary_path) -> None:
+    """crytic/slither#2217: AssertionError reordering the named arguments of an Order"""
+    slither = _issue("i2217", solc_binary_path)
+    built = [
+        (_directory(ir.structure), [str(a) for a in ir.arguments])
+        for ir in _calls(_function(slither, "Book", "take"), NewStructure)
+    ]
+    assert built == [("structs", ["a", "msg.sender", "True"]), ("base", ["msg.sender", "a"])]
