@@ -12,13 +12,13 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
-    BlockArgumentPhi,
     Index,
     Length,
     Member,
     OperationWithLValue,
     Phi,
 )
+from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
     Constant,
@@ -71,6 +71,12 @@ def ssa_basic_properties(function: Function) -> None:
                 else:
                     lvalue_assignments[name] = 1
 
+        for param in n.ssa_block_params:
+            assert param not in ssa_lvalues
+            # The function's parameters are the entry parameters at version 0
+            assert param.index > 0 or param in function.parameters_ssa
+            ssa_lvalues.add(param)
+
         for ssa in n.irs_ssa:
             if isinstance(ssa, OperationWithLValue) and ssa.lvalue and not _is_store(ssa):
                 # 1
@@ -122,11 +128,13 @@ def ssa_basic_properties(function: Function) -> None:
             ssa_var = ssa_vars[0]
             assert var.is_storage == ssa_var.is_storage
             if ssa_var.is_storage:
-                assert len(ssa_var.refers_to) == 1
-                # refers_to is a set for parameters/returns: take its only element
-                refers_to = next(iter(ssa_var.refers_to))
-                assert isinstance(refers_to, LocalIRVariable)
-                assert refers_to.location == "reference_to_storage"
+                # The placeholder of the storage it receives, and what the internal callers pass
+                placeholders = [
+                    r
+                    for r in ssa_var.refers_to
+                    if isinstance(r, LocalIRVariable) and r.location == "reference_to_storage"
+                ]
+                assert len(placeholders) == 1
 
     # 5
     check_property_5_and_6(function.parameters, function.parameters_ssa)
@@ -136,16 +144,11 @@ def ssa_basic_properties(function: Function) -> None:
 
 
 def ssa_phi_node_properties(f: Function) -> None:
-    """Every block parameter receives one argument per predecessor
-
-    This does not apply to the other phi-nodes (function entry, after calls,
-    writes through references), which merge values from other functions or
-    record updates within a node.
-    """
+    """Every block parameter receives one argument per predecessor"""
     for node in f.nodes:
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, BlockArgumentPhi):
-                assert len(set(node.fathers)) == len(ssa.read)
+        for param in block_parameters(node):
+            if not param.is_entry:
+                assert len(set(node.fathers)) == len(param.read)
 
 
 # TODO (hbrodin): This should probably go into another file, not specific to SSA
@@ -224,7 +227,7 @@ def phi_values_inserted(f: Function) -> None:
     def have_phi_for_var(
         node: Node, var: StateIRVariable | LocalIRVariable | TemporaryVariableSSA
     ) -> bool:
-        """Checks if a node has a phi-instruction for var
+        """Checks if a node has a block parameter for var
 
         The ssa version would ideally be checked, but then
         more data flow analysis would be needed, for cases
@@ -232,15 +235,7 @@ def phi_values_inserted(f: Function) -> None:
         DF
         """
         non_ssa = var.non_ssa_version
-        for ssa in node.irs_ssa:
-            if isinstance(ssa, Phi):
-                if non_ssa in (
-                    r.non_ssa_version
-                    for r in ssa.read
-                    if isinstance(r, (StateIRVariable, LocalIRVariable, TemporaryVariableSSA))
-                ):
-                    return True
-        return False
+        return any(param.non_ssa_version is non_ssa for param in node.ssa_block_params)
 
     for node in filter(lambda n: n.dominance_frontier, f.nodes):
         for df in node.dominance_frontier:

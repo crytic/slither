@@ -195,9 +195,7 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 block, the SSA operations after an `ssa:` line; functions list their SSA parameters with
 `slithir.ssa_signature`. The builder then keeps this SSA as written. Merges at control-flow
 joins are block parameters: `^bb3(%x#1, @C.s#2) end_if:` declares them and each predecessor
-passes their values (`slithir.br ^bb3(%x#0, @C.s#1)`). The phi view of the parameters
-(`BlockArgumentPhi`) is not printed: the builder recreates it at the start of the block's SSA
-operations. `--print slithir-ssa` writes the SSA operations alone.
+passes their values (`slithir.br ^bb3(%x#0, @C.s#1)`). `--print slithir-ssa` writes the SSA operations alone.
 
 Try/catch: the `try` block holds the call, its successors are the `catch_normal` block
 (`clause = success(...)`, one entry per returned value, `none` when unnamed) and the

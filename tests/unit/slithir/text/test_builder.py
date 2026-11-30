@@ -21,6 +21,7 @@ from slither.slithir.operations import HighLevelCall, OperationWithLValue, Phi
 from slither.slithir.text import build_compilation_unit, load_slithir_file, print_compilation_unit
 from slither.slithir.text.lexer import IRTextSyntaxError
 from slither.slithir.text.symbols import IRTextBuildError
+from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import StateIRVariable
 from tests.unit.slithir.text.corpus import TEST_DATA
@@ -77,9 +78,9 @@ def test_given_ssa_is_kept() -> None:
         ["count_1"],
         ["count_2"],
     ]
-    phi = join.irs_ssa[0]
-    assert isinstance(phi, Phi) and phi.lvalue is merged
-    assert sorted(str(v) for v in phi.rvalues) == ["count_1", "count_2"]
+    [param] = block_parameters(join)
+    assert param.lvalue is merged
+    assert sorted(str(v) for v in param.read) == ["count_1", "count_2"]
     assert verify_function_ssa(bump) == []
     result = _node(bump, 4).irs_ssa[0].read[0]
     assert isinstance(result, StateIRVariable) and result.index == 3
@@ -207,11 +208,11 @@ def test_pipeline_round_trips(via_ir: bool | None) -> None:
                 "@Counter.count#2 = slithir.phi_callback(@Counter.count#1)"
                 " {nodes = [], callee = 7, base = @Counter.count#1}",
             ),
-            "line 22: PHI_CALLBACK: callee 7 is not an SSA operation",
+            "line 21: PHI_CALLBACK: callee 7 is not an SSA operation",
         ),
         (
             COUNTER_SSA.replace("slithir.return @Counter.count#3", "slithir.return @Counter.count"),
-            "line 30: @Counter.count needs an SSA index in SSA code",
+            "line 29: @Counter.count needs an SSA index in SSA code",
         ),
     ],
 )

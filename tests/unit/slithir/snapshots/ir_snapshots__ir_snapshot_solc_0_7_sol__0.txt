@@ -4,18 +4,18 @@ slithir.contract @VariableArgumentsKeepTheirType {
   slithir.struct @S(%v: int16)
   slithir.func internal @g(%a: int16) -> (int16) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: int16) entry_point {entry_args = [[%1: int16]]}:
   ssa:
-    %a#1 = slithir.phi(%1: int16) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     slithir.return %a
   ssa:
-    slithir.return %a#1
+    slithir.return %a#0
   }
   slithir.func external @f(%x: uint8) -> (int16) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %1 = slithir.convert %x to int16 : int16
@@ -29,7 +29,8 @@ slithir.contract @VariableArgumentsKeepTheirType {
   slithir.func external @h(%y: uint8) -> (int16) attributes {view, pure} {
     slithir.var %s: VariableArgumentsKeepTheirType.S memory
     slithir.ssa_signature(%y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%y#0: uint8) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %s}:
     %3 = slithir.convert %y to int16 : int16
@@ -71,7 +72,8 @@ slithir.contract @Slices {
     slithir.var %whole: bytes memory
     slithir.var %items: uint256[] memory
     slithir.ssa_signature(%data#0, %end#0, %values#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%data#0: bytes, %end#0: uint256, %values#0: uint256[]) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %head}:
     %7 = slithir.index_range %data {end = %end} : bytes

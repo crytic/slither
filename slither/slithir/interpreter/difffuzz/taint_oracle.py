@@ -88,7 +88,6 @@ from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.operations import (
     Assignment,
     Binary,
-    BlockArgumentPhi,
     Condition,
     HighLevelCall,
     Index,
@@ -436,7 +435,7 @@ class TaintOracle(Interpreter):
             if isinstance(shadow, tuple) and ir.index < len(shadow):
                 return shadow[ir.index]
             return flat(shadow)
-        if isinstance(ir, Phi) and not isinstance(ir, BlockArgumentPhi):
+        if isinstance(ir, Phi):
             return self._phi_labels(frame, ir)
         if isinstance(ir, Return):
             return tuple(self._returned_labels(frame, ir))
@@ -446,8 +445,6 @@ class TaintOracle(Interpreter):
         lvalue = ir.lvalue
         if not isinstance(lvalue, LocalIRVariable):
             return EMPTY
-        if ir.node is frame.function.entry_point:
-            return self._argument_labels(frame, lvalue.non_ssa_version)
         return flat(self.labels(frame, ir.rvalues[0])) if ir.rvalues else EMPTY
 
     def _returned_labels(self, frame: Frame, ir: Return) -> list[Labels]:
@@ -490,7 +487,7 @@ class TaintOracle(Interpreter):
             return
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return
-        if isinstance(ir, (PhiCallback, BlockArgumentPhi, Index, Member, Length)):
+        if isinstance(ir, (PhiCallback, Index, Member, Length)):
             return
         if isinstance(ir.lvalue, StateIRVariable) and isinstance(ir, Phi):
             return

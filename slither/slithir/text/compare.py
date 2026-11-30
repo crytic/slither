@@ -205,7 +205,16 @@ def _describe_node(node: Node, ssa: bool) -> Description:
         "clause": _describe_clause(node),
         "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
         "jump_args": _describe_jump_args(node) if ssa else None,
+        "entry_args": _describe_entry_args(node) if ssa else None,
     }
+
+
+def _describe_entry_args(node: Node) -> Description:
+    """The values of each entry parameter come from sets: their order is not meaningful"""
+    entry_args = node.ssa_entry_args
+    if entry_args is None:
+        return None
+    return [sorted(str(_describe_value(v)) for v in values) for values in entry_args]
 
 
 def _describe_clause(node: Node) -> Description:

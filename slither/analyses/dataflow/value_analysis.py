@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from slither.analyses.dataflow.engine import Solution, Strategy, solve
 from slither.analyses.dataflow.interproc import GENERAL, CallContext, SummaryEngine
-from slither.analyses.dataflow.ssa import parameter_entry_versions
+from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.dataflow.value_transfer import (
     CallCheck,
     FunctionValues,
@@ -201,7 +201,7 @@ class ValueDriver:
 
 def _summary(analysis: FunctionValues, solution: Solution[ValueState]) -> ValueSummary:
     function = analysis.function
-    params = parameter_entry_versions(function)
+    params = parameter_versions(function)
     summary = ValueSummary()
     for node, state in _normal_exits(function, solution):
         values = state.values

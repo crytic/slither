@@ -3,7 +3,8 @@ slithir.module {version = 1, language = solidity, compiler = "0.8.24", via_ir = 
 slithir.library @Lib {
   slithir.func public @a(%q: uint256) {
     slithir.ssa_signature(%q#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%q#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
 }
@@ -11,15 +12,15 @@ slithir.library @Lib {
 slithir.func internal @c(%z: uint256) {
   slithir.local %"b(uint256)::y": uint256 memory
   slithir.ssa_signature(%z#0) -> ()
-^bb0 entry_point:
+^bb0(%z#0: uint256) entry_point {entry_args = [[%"b(uint256)::y"#0]]}:
 ssa:
-  %z#1 = slithir.phi(%"b(uint256)::y"#0) {nodes = []}
   slithir.exit
 }
 
 slithir.func internal @b(%y: uint256) {
   slithir.ssa_signature(%y#0) -> ()
-^bb0 entry_point:
+^bb0(%y#0: uint256) entry_point {entry_args = [[]]}:
+ssa:
   slithir.br ^bb1
 ^bb1 expression:
   slithir.call.library contract @Lib, "a"(4:uint256) {target = func @Lib.a(uint256)}

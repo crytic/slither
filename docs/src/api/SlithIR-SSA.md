@@ -34,9 +34,8 @@ Parameters are placed on the iterated dominance frontier of the definitions of e
 al.; `slither/slithir/utils/ssa_builder.py`). Writes through a reference (`x[i] = v`,
 `s.f = v`) are weak updates of the variable the reference points to.
 
-The `BlockArgumentPhi` operations at the start of `node.irs_ssa` restate the block parameters
-as phis, for analyses written against phi nodes. They are a read-only view: change
-`ssa_block_params` and `ssa_jump_args` instead. Analyses on the dataflow framework bind the
+`slither.slithir.utils.ssa_form.block_parameters(node)` pairs each parameter with the
+(predecessor, argument) pairs it receives. Analyses on the dataflow framework bind the
 arguments on each edge with `slither.analyses.dataflow.ssa.edge_bindings`, so a value refined on
 one branch reaches the join refined.
 

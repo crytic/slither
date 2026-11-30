@@ -9,7 +9,8 @@ slithir.contract @Derived {bases = [@Base]} {
 slithir.contract @Created {
   slithir.func public @constructor(%a: uint256) attributes {kind = constructor} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
 }
@@ -17,7 +18,8 @@ slithir.contract @Created {
 slithir.library @L {
   slithir.func internal @id(%a: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.return %a
@@ -38,18 +40,16 @@ slithir.contract @C {
   slithir.state @arr : uint256[] {visibility = internal}
   slithir.func public @g(%a: uint256, %b: int256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%a#0, %b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256, %b#0: int256) entry_point {entry_args = [[%21: uint256], [%22: int256]]}:
   ssa:
-    %a#1 = slithir.phi(%21: uint256, %a#0) {nodes = []}
-    %b#1 = slithir.phi(%22: int256, %b#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %0 = slithir.convert %b to uint256 : uint256
     %1 = slithir.add %a, %0 : uint256
     slithir.return %1
   ssa:
-    %0 = slithir.convert %b#1 to uint256 : uint256
-    %1 = slithir.add %a#1, %0 : uint256
+    %0 = slithir.convert %b#0 to uint256 : uint256
+    %1 = slithir.add %a#0, %0 : uint256
     slithir.return %1
   }
   slithir.func public @assignments(%x: uint8, %y: int8, %z: bytes4) -> (%a: uint256) {
@@ -57,7 +57,8 @@ slithir.contract @C {
     slithir.var %h: bytes32
     slithir.var %folded: uint8
     slithir.ssa_signature(%x#0, %y#0, %z#0) -> (%a#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8, %y#0: int8, %z#0: bytes4) entry_point {entry_args = [[], [], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %2 = slithir.convert %x to uint256 : uint256
@@ -124,7 +125,8 @@ slithir.contract @C {
   }
   slithir.func public @binaries(%x: uint8, %a: uint256) -> (%r: uint256, %c: bool, %p: uint8) attributes {view, pure} {
     slithir.ssa_signature(%x#0, %a#0) -> (%r#0, %c#0, %p#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8, %a#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %12 = slithir.convert %x to uint256 : uint256
@@ -172,7 +174,8 @@ slithir.contract @C {
   slithir.func public @calls(%x: uint8, %y: int8) -> (uint256) {
     slithir.var %st: C.S memory
     slithir.ssa_signature(%x#0, %y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8, %y#0: int8) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %21 = slithir.convert %x to uint256 : uint256
@@ -225,11 +228,8 @@ slithir.contract @C {
   }
   slithir.func public @storageAccess(%x: uint8, %k: bytes4) {
     slithir.ssa_signature(%x#0, %k#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8, %k#0: bytes4, @C.m#1: mapping<uint256, uint256>, @C.mb#1: mapping<bytes32, uint256>, @C.arr#1: uint256[]) entry_point {entry_args = [[], [], [@C.m#0, @C.m#2], [@C.mb#0, @C.mb#2], [@C.arr#0, @C.arr#4]]}:
   ssa:
-    @C.m#1 = slithir.phi(@C.m#0, @C.m#2) {nodes = []}
-    @C.mb#1 = slithir.phi(@C.mb#0, @C.mb#2) {nodes = []}
-    @C.arr#1 = slithir.phi(@C.arr#0, @C.arr#4) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %35 = slithir.convert %x to uint256 : uint256
@@ -285,7 +285,8 @@ slithir.contract @C {
   }
   slithir.func public @returns8(%x: uint8) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %43 = slithir.convert %x to uint256 : uint256
@@ -296,7 +297,8 @@ slithir.contract @C {
   }
   slithir.func public @returnsTuple(%x: uint8, %y: int8) -> (uint256, int256) attributes {view, pure} {
     slithir.ssa_signature(%x#0, %y#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint8, %y#0: int8) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %44 = slithir.convert %x to uint256 : uint256
@@ -310,7 +312,8 @@ slithir.contract @C {
   slithir.func public @upcast(%d: Derived) -> (Base) attributes {view, pure} {
     slithir.var %b: Base
     slithir.ssa_signature(%d#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%d#0: Derived) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %b}:
     %46 = slithir.convert %d to Base : Base
@@ -328,7 +331,8 @@ slithir.contract @C {
     slithir.var %u: C.U
     slithir.var %e: C.E
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint64) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %u}:
     %47 = slithir.convert %v to C.U : C.U
@@ -351,7 +355,8 @@ slithir.contract @C {
   }
   slithir.func public @inAssembly(%v: uint8, %w: uint256) -> (%r: uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0, %w#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint8, %w#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -375,9 +380,8 @@ slithir.contract @StringLiteralToFixedBytesKeepsItsBytes {
   slithir.state @m : mapping<bytes4, uint256> {visibility = internal}
   slithir.func external @f() -> (%digits: bytes4, %short: bytes4) {
     slithir.ssa_signature() -> (%digits#0, %short#0)
-  ^bb0 entry_point:
+  ^bb0(@StringLiteralToFixedBytesKeepsItsBytes.m#1: mapping<bytes4, uint256>) entry_point {entry_args = [[@StringLiteralToFixedBytesKeepsItsBytes.m#0, @StringLiteralToFixedBytesKeepsItsBytes.m#2]]}:
   ssa:
-    @StringLiteralToFixedBytesKeepsItsBytes.m#1 = slithir.phi(@StringLiteralToFixedBytesKeepsItsBytes.m#0, @StringLiteralToFixedBytesKeepsItsBytes.m#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %digits = slithir.assign "0x31323334":bytes4 orig("1234") {rtype = "bytes4"}

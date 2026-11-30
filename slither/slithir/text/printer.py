@@ -7,6 +7,7 @@ original (see slither.slithir.text.compare).
 """
 
 import json
+from typing import Any
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 
@@ -53,7 +54,6 @@ from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Binary,
-    BlockArgumentPhi,
     Catch,
     Condition,
     Delete,
@@ -590,6 +590,11 @@ def _phi_operand(value: object) -> str:
     return text
 
 
+def _value_list(values: list[Any]) -> str:
+    """[v, ...]: values from other functions, sorted (they come from sets)"""
+    return "[" + ", ".join(sorted(_phi_operand(v) for v in values)) + "]"
+
+
 def _format_phi(op: Phi) -> Formatted:
     values = ", ".join(sorted(_phi_operand(v) for v in op.rvalues))
     nodes = ", ".join(f"^bb{n}" for n in sorted(n.node_id for n in op.nodes))
@@ -781,8 +786,13 @@ def _clause(node: Node) -> list[str]:
 def _block_label(node: Node, ssa: bool) -> str:
     text = block_name(node)
     if ssa and node.ssa_block_params:
-        text += "(" + ", ".join(format_operand(p) for p in node.ssa_block_params) + ")"
+        params = [f"{format_operand(p)}: {format_type(p.type)}" for p in node.ssa_block_params]
+        text += "(" + ", ".join(params) + ")"
     attributes = _scope_attributes(node)
+    entry_args = node.ssa_entry_args if ssa else None
+    if entry_args is not None and len(entry_args) > 0:
+        values = ", ".join(_value_list(values) for values in entry_args)
+        attributes.append(f"entry_args = [{values}]")
     if node.variable_declaration is not None:
         attributes.append(f"decl = {format_operand(node.variable_declaration)}")
     if node.inline_asm is not None:
@@ -895,6 +905,10 @@ def _function_header(function: Function, unlisted: bool) -> str:
     return header
 
 
+def _has_ssa(node: Node) -> bool:
+    return bool(node.irs_ssa or node.ssa_block_params)
+
+
 class IRPrinter:
     """Print the IR of compilation units, contracts and functions.
 
@@ -911,10 +925,8 @@ class IRPrinter:
 
     def _sections(self, node: Node) -> list[list[Operation]]:
         sections: list[list[Operation]] = [list(node.irs)] if self.irs else []
-        if self.ssa and node.irs_ssa:
-            # The phis of the block parameters are restated by the block label
-            ssa = [op for op in node.irs_ssa if not isinstance(op, BlockArgumentPhi)]
-            sections.append(ssa)
+        if self.ssa and _has_ssa(node):
+            sections.append(list(node.irs_ssa))
         return sections
 
     def _block(self, node: Node, indent: str) -> list[str]:
@@ -923,7 +935,7 @@ class IRPrinter:
         last: list[Operation] = sections.pop() if sections else []
         for section in sections:
             lines += [indent + INDENT + format_operation(op) for op in section]
-        if self.irs and self.ssa and node.irs_ssa:
+        if self.irs and self.ssa and _has_ssa(node):
             lines.append(indent + "ssa:")
         lines += [indent + INDENT + line for line in terminator(node, last, self.ssa)]
         return lines
@@ -1026,7 +1038,7 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
     elif isinstance(value, ReferenceVariable) and not isinstance(
         value.points_to, ReferenceVariable
     ):
-        # A caller's reference among the operands of a phi names what it points to (only
+        # A caller's reference among the values it passes names what it points to (only
         # that: a reference it points to is printed by name)
         _locals_in(value.points_to, found)
 
@@ -1042,6 +1054,8 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
             _locals_in(list(vars(op).values()), found)
+        if ssa:
+            _locals_in(node.ssa_entry_args or [], found)
     listed = function.variables + function.parameters + function.returns
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]
