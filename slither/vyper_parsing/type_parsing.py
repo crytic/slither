@@ -152,13 +152,17 @@ def parse_annotation(annotation: ASTNode, module: ContractVyper) -> Type:
 def _tuple_type(elements: list[Type], module: ContractVyper) -> UserDefinedType:
     """
     Vyper variables can hold tuples (``x: (uint256, bool) = f()``). They are modeled as a
-    structure whose field ``_i`` is the i-th element: ``x[1]`` is lowered to ``x._1``.
+    structure whose field ``_i`` is the i-th element: ``x[1]`` is lowered to ``x._1``. The
+    module declares one such structure per list of element types.
     """
     contract = module.underlying_contract
+    declared = contract.structures_as_dict
+    for structure in declared.values():
+        if is_tuple_structure(structure) and _element_types(structure) == elements:
+            return UserDefinedType(structure)
     structure = StructureContract(contract.compilation_unit)
     structure.set_contract(contract)
     structure.set_offset("-1:-1:-1", contract.compilation_unit)
-    structure.name = "FAKE_TUPLE"
     for index, element_type in enumerate(elements):
         elem = StructureVariable()
         elem.name = f"_{index}"
@@ -167,9 +171,17 @@ def _tuple_type(elements: list[Type], module: ContractVyper) -> UserDefinedType:
         elem.set_offset("-1:-1:-1", contract.compilation_unit)
         structure.elems[f"_{index}"] = elem
         structure.add_elem_in_order(f"_{index}")
-        structure.name += f"_{index}"
+    name = "FAKE_TUPLE" + "".join(f"_{index}" for index in range(len(elements)))
+    # Tuples of as many elements of other types
+    others = sum(1 for other in declared if other == name or other.startswith(f"{name}$"))
+    structure.name = f"{name}${others}" if others else name
     structure.canonical_name = f"{contract.name}.{structure.name}"
+    declared[structure.name] = structure
     return UserDefinedType(structure)
+
+
+def _element_types(structure: Structure) -> list[object]:
+    return [elem.type for elem in structure.elems_ordered]
 
 
 def tuple_member_types(vy_type: VyType, module: ContractVyper) -> list[Type] | None:
