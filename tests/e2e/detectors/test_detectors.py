@@ -601,6 +601,16 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.ExternalFunction,
+        "external_function_abstract.sol",
+        "0.4.25",
+    ),
+    Test(
+        all_detectors.ExternalFunction,
+        "external_function_abstract.sol",
+        "0.6.8",
+    ),
+    Test(
+        all_detectors.ExternalFunction,
         "external_function.sol",
         "0.5.16",
     ),
