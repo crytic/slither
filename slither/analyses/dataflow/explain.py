@@ -180,6 +180,12 @@ class _Witness:
     entered_through_site: bool = False
     _contains: dict[tuple[Function, object], bool] = field(default_factory=dict)
     _walking: set[tuple[Function, object]] = field(default_factory=set)
+    # Each value walked: the path found (or None) and whether it entered through a reported
+    # call site. A value is walked once: failing again on every path reaching it is
+    # exponential in the number of merges and storage writers
+    _walked: dict[tuple[Function, object], tuple[tuple[list[FlowStep], object] | None, bool]] = (
+        field(default_factory=dict)
+    )
 
     # region dependencies
 
@@ -260,13 +266,23 @@ class _Witness:
         """The steps from a source to value (in flow order) and the source, if value depends
         on one."""
         key = (function, value)
+        if key in self._walked:
+            found, entered = self._walked[key]
+            self.entered_through_site = self.entered_through_site or entered
+            return found
         if depth > _MAX_DEPTH or key in self._walking or not self.contains(function, value):
             return None
         self._walking.add(key)
+        entered_before = self.entered_through_site
+        self.entered_through_site = False
         try:
-            return self._walk_definition(function, value, depth)
+            found = self._walk_definition(function, value, depth)
         finally:
             self._walking.discard(key)
+        entered = self.entered_through_site
+        self.entered_through_site = entered_before or entered
+        self._walked[key] = (found, entered)
+        return found
 
     def _walk_definition(
         self, function: Function, value: object, depth: int
