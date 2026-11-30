@@ -57,7 +57,7 @@ from slither.analyses.reentrancy.state import (
     Provenance,
     after_infos,
 )
-from slither.analyses.reentrancy.values import BALANCE
+from slither.analyses.reentrancy.values import BALANCE, TOKEN_BALANCES
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -558,7 +558,9 @@ class ContractReentrancy:
             if info.flags.limited_gas:
                 if reentrant:
                     hazards.limited_gas_writes = frozenset(
-                        w.plain for w in after.writes if not isinstance(w.path.root, RemoteRoot)
+                        w.plain
+                        for w in after.writes
+                        if not isinstance(w.path.root, RemoteRoot) and w.path.root != TOKEN_BALANCES
                     )
                     hazards.events = after.events
             else:
@@ -589,7 +591,8 @@ class ContractReentrancy:
             # A payment into the function: what the payer receives for it is ordered too
             received = state.consideration if function.payable else frozenset()
             for path in (info.depends | received) - locks:
-                if self._is_released_lock(path, info.facts_at):
+                if path.root == TOKEN_BALANCES or self._is_released_lock(path, info.facts_at):
+                    # A token's balances order the token's transfers, not this payment
                     continue
                 lowered = path in info.inverse
                 changed_by = {
@@ -638,14 +641,20 @@ class ContractReentrancy:
         depends = hazards.info.depends
         updates = _recurring_updates(hazards.info, after)
         observed = frozenset(r.path for r in after.reads)
-        # Slots the function itself wrote before the call: a reentry reads its update
-        updated = frozenset(k.path for k in hazards.info.writes_before.access_keys)
+        # Slots the function itself wrote before the call: a reentry reads its update. The
+        # callee's own writes may come after it calls back (ERC777 runs the sender's hook
+        # before moving the balances)
+        written = frozenset(k.path for k in hazards.info.writes_before.access_keys)
+        updated = written - hazards.info.written_during
         benign: list[Access] = []
         for path, writes in writes_after.groups.items():
             if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
                 self._pending_write(hazards, path, writes, reentries)
                 continue
             if path in held or self._is_released_lock(path, hazards.info.facts_at):
+                continue
+            if path.root == TOKEN_BALANCES:
+                # The token moves its balances: the function writes nothing of its own
                 continue
             for provenance, group in _by_provenance(writes).items():
                 if _infeasible_after(provenance, hazards.info, reentries, writes_after):

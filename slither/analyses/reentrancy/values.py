@@ -16,6 +16,7 @@ from slither.analyses.access_path import (
     Hashed,
     AccessPath,
     Const,
+    Element,
     GhostRoot,
     Key,
     Opaque,
@@ -116,6 +117,13 @@ _FIXED = "fixed:"
 # The ether balance of the analyzed contract, as a slot: payable entry points and calls
 # sending ether change it (before the callee can reenter), address(this).balance loads it
 BALANCE = AccessPath(GhostRoot("<balance>"))
+# The balances of tokens whose code is unknown, keyed by token then holder: balanceOf loads
+# them, and the calls moving tokens (transfer, transferFrom, mint, burn) write them
+TOKEN_BALANCES = GhostRoot("<token balances>")
+
+
+def token_balance(token: SymValue, holder: SymValue) -> AccessPath:
+    return AccessPath(TOKEN_BALANCES, (Element(key_of(token)), Element(key_of(holder))))
 
 
 def loads(value: SymValue | None) -> frozenset[Stored]:

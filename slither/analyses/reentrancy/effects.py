@@ -59,9 +59,11 @@ from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
     THIS,
     CallSuccess,
+    Derived,
     Stored,
     SymValue,
     PASSED,
+    CallSiteId,
     Unchanged,
     constant_value,
     fixed_address,
@@ -74,6 +76,7 @@ from slither.analyses.reentrancy.values import (
     passed,
     solidity_variable_value,
     storage_dependencies,
+    token_balance,
 )
 from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
@@ -733,10 +736,10 @@ class NodeTransfer:
                     return (loaded.path, constant, binary.type is BinaryType.EQUAL)
         return None
 
-    def _load_balance(self) -> Stored:
-        access = Access(BALANCE, (self.node,), AccessKind.READ, self.feeds_call)
+    def _load_ghost(self, path: AccessPath) -> Stored:
+        access = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
         self.state.add_accesses(frozenset({access}), frozenset())
-        return Stored(BALANCE, frozenset(self.state.active))
+        return Stored(path, frozenset(self.state.active))
 
     def _call_result(self, ir: Operation) -> SymValue:
         """What an argument-free call to an address no attacker sets returns is fixed by
@@ -844,7 +847,7 @@ class NodeTransfer:
             return constant_value(variable)
         if isinstance(variable, SolidityVariable):
             if variable.name == "self.balance":
-                return self._load_balance()
+                return self._load_ghost(BALANCE)
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             value = literal_value(variable) if variable.is_constant else TOP
@@ -1006,8 +1009,10 @@ class NodeTransfer:
 
     def simple(self, ir: Operation) -> None:
         flags = classify_call(ir)
+        during: frozenset[AccessPath] = frozenset()
+        result: SymValue = TOP
         if isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
-            self.remote_accesses(ir)
+            during, result = self.remote_accesses(ir)
         if flags is not None and self._trusted_view(ir):
             flags = None
         if (
@@ -1027,10 +1032,13 @@ class NodeTransfer:
             if any(self.value(a) == self.frame.principal for a in getattr(ir, "arguments", [])):
                 for variable in ir.read:
                     self._consider(self.value(variable))
-            self.state.add_call((ir,), flags, self._dependencies(ir), inverse)
+            self.state.add_call((ir,), flags, self._dependencies(ir), inverse, during)
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
-                self.define(ir.lvalue, CallSuccess(ir) if success else self._call_result(ir))
+                # What the call returns it read during the call (a balanceOf compiled as
+                # CALL before solc 0.5), after the calls back it made
+                returned = _read_now(result, frozenset(self.state.active))
+                self.define(ir.lvalue, CallSuccess(ir) if success else returned)
             return
         if isinstance(ir, Assignment):
             lvalue = ir.lvalue
@@ -1041,6 +1049,9 @@ class NodeTransfer:
             self.write(self.paths(ir.variable), TOP, AccessKind.WRITE)
             return
         self.reads(ir)
+        if isinstance(ir, HighLevelCall):
+            self.define(ir.lvalue, result)
+            return
         self.assign(ir)
 
     def assign(self, ir: Operation) -> None:
@@ -1051,9 +1062,6 @@ class NodeTransfer:
                 self.state.returned_refs = self.paths(values[0])
             return
         if not isinstance(ir, OperationWithLValue):
-            return
-        if isinstance(ir, HighLevelCall):
-            self.define(ir.lvalue, self._call_result(ir))
             return
         kind = self.summaries.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
         if isinstance(ir, Assignment):
@@ -1099,13 +1107,15 @@ class NodeTransfer:
         elif name.startswith("keccak256("):
             self.define(ir.lvalue, Hashed(ir))
         elif name == "balance(address)" and self.value(arguments[0]) == THIS:
-            self.define(ir.lvalue, self._load_balance())
+            self.define(ir.lvalue, self._load_ghost(BALANCE))
         else:
             self.define(ir.lvalue, TOP)
 
-    def remote_accesses(self, ir: HighLevelCall) -> None:
-        """Storage of another contract of the codebase read or written by the call, when the
-        destination runs that contract's code: a getter, or a function analyzed from scratch.
+    def remote_accesses(self, ir: HighLevelCall) -> tuple[frozenset[AccessPath], SymValue]:
+        """Storage of another contract read or written by the call, when the destination
+        runs that contract's code: a getter, or a function analyzed from scratch. Otherwise,
+        the balances of a token (see token_balance). Return the paths the call writes and
+        what it returns.
 
         Only the reads of getters and views are the caller's: they return the stored value."""
         instance = self.value(ir.destination)
@@ -1114,18 +1124,48 @@ class NodeTransfer:
             path = remote_path(state_path(variable), instance)
             getter = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
             self.state.add_accesses(frozenset({getter}), frozenset())
-            return
+            returned = (
+                self._loaded(frozenset({path})) if _is_balance_of(ir) else self._call_result(ir)
+            )
+            return frozenset(), returned
         target = ir.called_function
         if target is None or target.entry_point is None:
-            return
+            return self._token_accesses(ir, instance)
         summary = self.summaries.remote_summary(target)
         # A state-changing function's reads are checks of its own consistency; the caller
         # observes the storage it reads through views and getters
         observed = target.view or target.pure
         remote = self.state.add_remote(self.node, summary, observed, instance, self.feeds_call)
-        for key in remote:
-            if not key.kind.is_read:
-                self.state.facts = kill_facts(self.state.facts, key.path)
+        written = frozenset(k.path for k in remote if not k.kind.is_read)
+        for path in written:
+            self.state.facts = kill_facts(self.state.facts, path)
+        read = frozenset(k.path for k in remote if k.kind.is_read)
+        returned = self._loaded(read) if _is_balance_of(ir) and read else self._call_result(ir)
+        return written, returned
+
+    def _token_accesses(
+        self, ir: HighLevelCall, token: SymValue
+    ) -> tuple[frozenset[AccessPath], SymValue]:
+        """A call to code the codebase does not have, as an ERC20 token: balanceOf(holder)
+        loads the holder's balance, the calls moving tokens write the balances they move."""
+        if _is_balance_of(ir):
+            path = token_balance(token, self.value(ir.arguments[0]))
+            return frozenset(), self._load_ghost(path)
+        holders = _moved_holders(ir)
+        if holders is None:
+            return frozenset(), self._call_result(ir)
+        written = frozenset(
+            token_balance(token, THIS if h is None else self.value(h)) for h in holders
+        )
+        self.write(written, TOP, AccessKind.WRITE)
+        return written, self._call_result(ir)
+
+    def _loaded(self, paths: frozenset[AccessPath]) -> SymValue:
+        """The value of a call returning what it read at paths, read now."""
+        epoch = frozenset(self.state.active)
+        if len(paths) == 1:
+            return Stored(next(iter(paths)), epoch)
+        return Derived(frozenset(Stored(p, epoch) for p in paths))
 
     def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
         """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
@@ -1281,6 +1321,38 @@ def _restores(modifier: Modifier, variable: StateVariable) -> bool:
                 if placeholder and id(ir.rvalue) in saved:
                     return True
     return False
+
+
+def _read_now(value: SymValue, epoch: frozenset[CallSiteId]) -> SymValue:
+    if isinstance(value, Stored):
+        return Stored(value.path, epoch)
+    if isinstance(value, Derived):
+        return Derived(frozenset(Stored(s.path, epoch) for s in value.sources), value.inverse)
+    return value
+
+
+def _is_balance_of(ir: HighLevelCall) -> bool:
+    return ir.function_name == "balanceOf" and len(ir.arguments) == 1
+
+
+# The holders whose token balances a call moves, by argument position (None: the caller)
+_MOVES: dict[tuple[str, int], tuple[int | None, ...]] = {
+    ("transfer", 2): (None, 0),
+    ("transferFrom", 3): (0, 1),
+    ("mint", 1): (None,),
+    ("mint", 2): (0,),
+    ("burn", 1): (None,),
+    ("burn", 2): (0,),
+    ("burnFrom", 2): (0,),
+}
+
+
+def _moved_holders(ir: HighLevelCall) -> tuple[object, ...] | None:
+    """The arguments naming the holders the call moves tokens of (None for this contract)."""
+    positions = _MOVES.get((str(ir.function_name), len(ir.arguments)))
+    if positions is None:
+        return None
+    return tuple(None if p is None else ir.arguments[p] for p in positions)
 
 
 def _table_default(variable: StateVariable) -> Const | None:

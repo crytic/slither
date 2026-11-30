@@ -1,0 +1,9 @@
+Reentrancy in DeltaVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#37-41):
+	External calls:
+	- token.transferFrom(msg.sender,this,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#39)
+	- credit[msg.sender] += token.balanceOf(this) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#40)
+	State variables written after the call(s):
+	- credit[msg.sender] += token.balanceOf(this) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#40)
+	DeltaVault.credit (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#31) can be used in cross function reentrancies:
+	- DeltaVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.4.25/token_balance_call.sol#37-41)
+
