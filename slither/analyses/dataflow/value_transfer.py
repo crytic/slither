@@ -21,13 +21,15 @@ from slither.analyses.dataflow.ssa import (
     parameter_versions,
     result_incoming,
 )
-from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue
+from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue, Nullness
+from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
-from slither.core.declarations import SolidityVariable
+from slither.core.declarations import Contract, SolidityVariable
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, UserDefinedType
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Assignment,
@@ -35,6 +37,8 @@ from slither.slithir.operations import (
     BinaryType,
     Condition,
     InternalCall,
+    Length,
+    LibraryCall,
     NewContract,
     OperationWithLValue,
     ResultKind,
@@ -44,6 +48,7 @@ from slither.slithir.operations import (
     Unary,
     UnaryType,
 )
+from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.ssa_form import BlockParameter, block_parameters, ssa_sequence
 from slither.slithir.variables import Constant, StateIRVariable
@@ -142,6 +147,7 @@ class FunctionValues:
         self.driver = driver
         self.predicates: dict[Variable, Predicate] = {}
         self.aliases = _alias_classes(function)
+        self.code_owners = _code_owners(function)
         self.defined: frozenset[Variable] = frozenset(
             lvalue
             for node in function.nodes
@@ -222,7 +228,8 @@ class FunctionValues:
     ) -> dict[Variable, AbstractValue] | None:
         if isinstance(ir, SolidityCall):
             return self._solidity_call(ir, values)
-        if isinstance(ir, InternalCall) and _has_body(ir.function):
+        if isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
+            # a library function runs the same checks, inlined or through DELEGATECALL
             return self.driver.apply_call(self, ir, values)
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return values
@@ -329,6 +336,9 @@ class FunctionValues:
         if isinstance(var, SolidityVariable):
             return NONZERO if var.name in NONZERO_SOURCES else TOP
         if isinstance(var, Variable):
+            constant = self.driver.state_constant(getattr(var, "non_ssa_version", None) or var)
+            if constant is not None:
+                return constant
             known = values.get(var)
             if known is not None and not known.is_top:
                 return known
@@ -351,6 +361,13 @@ class FunctionValues:
             # A copy defined in a loop keeps the value of the previous iteration where its
             # definition does not dominate (a loop exit): there it is dead, not contradictory
             values[member] = TOP if refined is None else refined
+            owner = self.code_owners.get(member)
+            if refined is not None and refined.nullness is Nullness.NONZERO and owner is not None:
+                # an account with code is not the zero address
+                result = self.refine(values, owner, NONZERO)
+                if result is None:
+                    return None
+                values = result
         return values
 
     def assume(
@@ -522,6 +539,15 @@ def type_bounds(type_: object) -> tuple[int, int] | None:
     return 0, (1 << bits) - 1
 
 
+def state_constant(var: StateVariable) -> AbstractValue | None:
+    """The value of a `constant` state variable of integer or address type, if it folds."""
+    bounds = type_bounds(var.type)
+    value = folded_constant(var)
+    if bounds is None or value is None or not bounds[0] <= value <= bounds[1]:
+        return None
+    return AbstractValue.constant(value)
+
+
 def _constant(var: Constant) -> AbstractValue:
     value = var.value
     if isinstance(value, bool):
@@ -553,15 +579,21 @@ SAME_VALUE_TYPES = {"address", "uint160", "bytes20"}
 def _preserves_value(ir: TypeConversion) -> bool:
     """Conversions that keep the integer value (and so its nullness)."""
     source_type = ir.variable.type if isinstance(ir.variable, Variable) else None
-    target = str(ir.type)
-    source = str(source_type) if source_type is not None else ""
-    source = "address" if source == "address payable" else source
-    target = "address" if target == "address payable" else target
+    source = _value_type_name(source_type) if source_type is not None else ""
+    target = _value_type_name(ir.type)
     if source in SAME_VALUE_TYPES and target in SAME_VALUE_TYPES:
         return True
     return (
         source.startswith("uint") and target.startswith("uint") and _width(target) >= _width(source)
     )
+
+
+def _value_type_name(type_: object) -> str:
+    """The name of a type, with a contract type and `address payable` as `address`."""
+    if isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract):
+        return "address"
+    name = str(type_)
+    return "address" if name == "address payable" else name
 
 
 def _width(name: str) -> int:
@@ -605,6 +637,22 @@ def _copies(function: Function) -> Iterable[tuple[Variable, Variable]]:
                 yield lvalue, ir.rvalue
             elif isinstance(ir, TypeConversion) and _is_plain(ir.variable) and _preserves_value(ir):
                 yield lvalue, ir.variable
+
+
+def _code_owners(function: Function) -> dict[Variable, object]:
+    """Variables holding the code size of an address (`a.code.length`, `extcodesize(a)`)."""
+    code_of: dict[object, object] = {}
+    owners: dict[Variable, object] = {}
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            if isinstance(ir, SolidityCall) and ir.function.name == "code(address)":
+                if ir.lvalue is not None and ir.arguments:
+                    code_of[ir.lvalue] = ir.arguments[0]
+            elif isinstance(ir, Length) and ir.value in code_of and ir.lvalue is not None:
+                owners[ir.lvalue] = code_of[ir.value]
+            elif isinstance(ir, CodeSize) and ir.lvalue is not None:
+                owners[ir.lvalue] = ir.value
+    return owners
 
 
 def _in_yul(ir: Operation) -> bool:

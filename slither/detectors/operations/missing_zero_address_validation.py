@@ -1,28 +1,155 @@
 """
 Module detecting missing zero address validation
 
+An address that a caller controls reaches a sink where the zero address does harm: it is
+stored in an address (or contract) state variable, it receives ether, or it is the
+target of a low-level call (which succeeds on an account without code). The value-set
+analysis decides whether the value is proven non-zero at the sink; the proof may come
+from a require, an if-revert, an early return, a modifier, a helper function, or a
+comparison with a constant equal to zero.
 """
 
 from collections import defaultdict
 
-from slither.analyses.data_dependency.data_dependency import is_tainted
-from slither.analyses.dataflow.value_analysis import (
-    ValueDriver,
-    is_nonzero_before,
-    value_analysis,
-)
+from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_tainted
+from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
+from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
-from slither.core.declarations.contract import Contract
-from slither.core.declarations.function_contract import FunctionContract
-from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.declarations import Contract, Function
+from slither.core.solidity_types import ElementaryType, UserDefinedType
 from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
+    DETECTOR_INFO,
     AbstractDetector,
     DetectorClassification,
-    DETECTOR_INFO,
 )
-from slither.slithir.operations import Send, Transfer, LowLevelCall
+from slither.slithir.operations import (
+    Assignment,
+    HighLevelCall,
+    InternalCall,
+    LibraryCall,
+    LowLevelCall,
+    OperationWithLValue,
+    Send,
+    Transfer,
+)
+from slither.slithir.operations.operation import Operation
+from slither.slithir.variables import Constant, StateIRVariable
 from slither.utils.output import Output
+
+
+def _address_like(type_: object) -> bool:
+    if isinstance(type_, ElementaryType):
+        return type_.name == "address"
+    return isinstance(type_, UserDefinedType) and isinstance(type_.type, Contract)
+
+
+def _proven_nonzero(value: AbstractValue | None) -> bool:
+    """None means the point is unreachable, where nothing needs a check."""
+    return value is None or value.nullness is Nullness.NONZERO
+
+
+class _Sinks:
+    """Values that reach a sink without a proof that they are non-zero.
+
+    An internal call is a sink for the arguments whose parameters reach a sink of the
+    callee unchecked, so a check in the caller or in the callee both count.
+    """
+
+    def __init__(self, driver: ValueDriver) -> None:
+        self._driver = driver
+        self._parameters: dict[Function, frozenset[int]] = {}
+
+    def unchecked(self, function: Function) -> list[tuple[Node, Variable]]:
+        found: list[tuple[Node, Variable]] = []
+        for node in function.nodes:
+            for ir in node.irs_ssa:
+                for value, proof in self._values(node, ir):
+                    if isinstance(value, Constant) or not isinstance(value, Variable):
+                        continue
+                    if not _proven_nonzero(proof):
+                        found.append((node, value))
+        return found
+
+    def _values(self, node: Node, ir: Operation) -> list[tuple[object, AbstractValue | None]]:
+        driver = self._driver
+        if isinstance(ir, Assignment) and isinstance(ir.lvalue, StateIRVariable):
+            if not _address_like(ir.lvalue.type):
+                return []
+            return [(ir.lvalue, driver.value_after(node, ir, ir.lvalue))]
+        if isinstance(ir, (Send, Transfer, LowLevelCall)):
+            return [(ir.destination, driver.value_before(node, ir, ir.destination))]
+        if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
+            if ir.function.is_constructor:
+                # a base constructor is analyzed as an entry point of its own
+                return []
+            arguments = ir.arguments
+            return [
+                (arguments[index], driver.value_before(node, ir, arguments[index]))
+                for index in sorted(self.parameters(ir.function))
+                if index < len(arguments)
+            ]
+        return []
+
+    def parameters(self, function: Function) -> frozenset[int]:
+        """Indices of the parameters of `function` that reach one of its sinks unchecked."""
+        known = self._parameters.get(function)
+        if known is not None:
+            return known
+        self._parameters[function] = frozenset()
+        indices: set[int] = set()
+        for _, value in self.unchecked(function):
+            bases = _bases(function, value)
+            indices |= {i for i, p in enumerate(function.parameters) if p in bases}
+        self._parameters[function] = frozenset(indices)
+        return self._parameters[function]
+
+
+def _bases(function: Function, value: Variable) -> set[object]:
+    """Non-SSA variables `value` is computed from (itself included).
+
+    Data dependency follows copies, conversions and merges, but not mapping or array
+    keys: `owner = registry[addr]` does not depend on `addr`.
+    """
+    sources: set[object] = {value, *get_dependencies_ssa(value, function)}
+    bases = {getattr(source, "non_ssa_version", None) or source for source in sources}
+    return bases - _only_called(function, sources)
+
+
+def _only_called(function: Function, sources: set[object]) -> set[object]:
+    """Variables whose every read that feeds `sources` is as the target of a high-level call,
+    as `provider` in `pool = provider.getPool()`: a call on the zero address reverts, and the
+    stored value is the call's result, not the variable."""
+    called: set[object] = set()
+    used: set[object] = set()
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
+                continue
+            target = ir.destination if isinstance(ir, HighLevelCall) else None
+            if isinstance(ir, LibraryCall):
+                target = None
+            for read in ir.read:
+                base = getattr(read, "non_ssa_version", None) or read
+                (called if read is target else used).add(base)
+    return called - used
+
+
+def _reported_variables(function: Function, value: Variable) -> list[LocalVariable]:
+    """The address parameters the sink value comes from; else the caller-controlled
+    address locals it comes from (an address decoded from calldata, for example)."""
+    bases = _bases(function, value)
+    parameters = [p for p in function.parameters if p in bases and _address_like(p.type)]
+    if parameters:
+        return parameters
+    return [
+        local
+        for local in function.local_variables
+        if local in bases
+        and _address_like(local.type)
+        and is_tainted(local, function, ignore_generic_taint=True)
+    ]
 
 
 class MissingZeroAddressValidation(AbstractDetector):
@@ -37,7 +164,17 @@ class MissingZeroAddressValidation(AbstractDetector):
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#missing-zero-address-validation"
     WIKI_TITLE = "Missing zero address validation"
-    WIKI_DESCRIPTION = "Detect missing zero address validation."
+    WIKI_DESCRIPTION = (
+        "Detect an address parameter of a public or external function or of a constructor "
+        "(base constructors included), or an address computed from one, that is stored in an address or contract state variable, "
+        "receives ether, or is the target of a low-level call, directly or through an "
+        "internal function, without being proven non-zero on every path. A check counts if "
+        "it is a `require`/`assert`, an `if` that reverts or returns, a modifier, or a "
+        "helper function, and if it compares the address with zero (a literal or a "
+        "constant). A comparison with any other address, such as `msg.sender == owner`, "
+        "does not count. High-level calls are not sinks: calling an account without code "
+        "reverts."
+    )
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -60,75 +197,34 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
 
     WIKI_RECOMMENDATION = "Check that the address is not zero."
 
-    @staticmethod
-    def _unchecked_addresses(
-        values: ValueDriver, function: FunctionContract, node: Node
-    ) -> list[LocalVariable]:
-        """Tainted address variables read by the node that are not proven non-zero.
-
-        The value-set analysis proves a variable non-zero if every path to the node
-        checks it (directly, in a modifier, or in an internal helper), for example with
-        require(var != address(0)). Variables tainted only by msg.sender are ignored.
-        """
-        return [
-            var
-            for var in node.local_variables_read
-            if var.type == ElementaryType("address")
-            and is_tainted(var, function, ignore_generic_taint=True)
-            and not is_nonzero_before(values, node, var)
-        ]
-
-    def _detect_missing_zero_address_validation(
-        self, contract: Contract
-    ) -> list[tuple[FunctionContract, defaultdict[LocalVariable, list[Node]]]]:
-        """
-        Detects if addresses are zero address validated before use.
-        :param contract: The contract to check
-        :return: Functions with nodes where addresses used are not zero address validated earlier
-        """
-        results = []
-        values = value_analysis(self.compilation_unit)
-
-        for function in contract.functions_entry_points:
-            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
-
-            for node in function.nodes:
-                sv_addrs_written = [
-                    sv
-                    for sv in node.state_variables_written
-                    if sv.type == ElementaryType("address")
-                ]
-
-                addr_calls = False
-                for ir in node.irs:
-                    if isinstance(ir, (Send, Transfer, LowLevelCall)):
-                        addr_calls = True
-
-                # Continue if no address-typed state variables are written and if no send/transfer/call
-                if not sv_addrs_written and not addr_calls:
-                    continue
-
-                for var in self._unchecked_addresses(values, function, node):
-                    var_nodes[var].append(node)
-            if var_nodes:
-                results.append((function, var_nodes))
-        return results
-
     def _detect(self) -> list[Output]:
-        """Detect if addresses are zero address validated before use.
-        Returns:
-            list: {'(function, node)'}
-        """
-
-        # Check derived contracts for missing zero address validation
+        sinks = _Sinks(value_analysis(self.compilation_unit))
         results = []
-        for contract in self.compilation_unit.contracts_derived:
-            missing_zero_address_validation = self._detect_missing_zero_address_validation(contract)
-            for _, var_nodes in missing_zero_address_validation:
-                for var, nodes in var_nodes.items():
-                    info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
-                    for node in nodes:
-                        info += ["\t\t- ", node, "\n"]
-                    res = self.generate_result(info)
-                    results.append(res)
+        for function in self._entry_points():
+            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
+            for node, value in sinks.unchecked(function):
+                for var in _reported_variables(function, value):
+                    if node not in var_nodes[var]:
+                        var_nodes[var].append(node)
+            for var, nodes in var_nodes.items():
+                info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
+                for node in nodes:
+                    info += ["\t\t- ", node, "\n"]
+                results.append(self.generate_result(info))
         return results
+
+    def _entry_points(self) -> list[Function]:
+        """Public and external functions of the most derived contracts, and each constructor
+        of their inheritance chains once (crytic/slither#981): the deployer chooses the
+        arguments of a base constructor too."""
+        functions: list[Function] = []
+        constructors: set[str] = set()
+        for contract in self.compilation_unit.contracts_derived:
+            functions += contract.functions_entry_points
+            for constructor in contract.constructors:
+                if constructor.canonical_name in constructors:
+                    continue
+                constructors.add(constructor.canonical_name)
+                if constructor not in functions:
+                    functions.append(constructor)
+        return functions

@@ -1443,6 +1443,21 @@ ALL_TESTS = [
         "0.8.0",
     ),
     Test(
+        all_detectors.MissingZeroAddressValidation,
+        "base_constructor.sol",
+        "0.7.6",
+    ),
+    Test(
+        all_detectors.MissingZeroAddressValidation,
+        "zero_check_sinks.sol",
+        "0.4.25",
+    ),
+    Test(
+        all_detectors.MissingZeroAddressValidation,
+        "zero_check_sinks.sol",
+        "0.8.0",
+    ),
+    Test(
         all_detectors.PredeclarationUsageLocal,
         "predeclaration_usage_local.sol",
         "0.4.25",
@@ -1817,6 +1832,11 @@ ALL_TESTS = [
     Test(
         all_detectors.Ecrecover,
         "ecrecover.sol",
+        "0.8.0",
+    ),
+    Test(
+        all_detectors.Ecrecover,
+        "ecrecover_interprocedural.sol",
         "0.8.0",
     ),
     Test(

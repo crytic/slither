@@ -101,3 +101,39 @@ contract V {
         return i; //~ value: i >= 0
     }
 }
+
+// Checks in library functions refine the caller's arguments, whether the function is
+// inlined (internal) or reached through DELEGATECALL (public), and nested calls compose
+library Checks {
+    function nonZero(address a) internal pure {
+        require(a != address(0));
+    }
+
+    function nonZeroNested(address a) internal pure {
+        nonZero(a);
+    }
+
+    function positive(uint256 v) public pure returns (uint256) {
+        require(v > 0);
+        return v;
+    }
+}
+
+contract LibraryCaller {
+    using Checks for address;
+
+    function internalHelper(address a) external pure returns (address) {
+        Checks.nonZero(a);
+        return a; //~ value: a != 0
+    }
+
+    function boundHelper(address a) external pure returns (address) {
+        a.nonZeroNested();
+        return a; //~ value: a != 0
+    }
+
+    function publicHelper(uint256 v) external pure returns (uint256) {
+        Checks.positive(v);
+        return v; //~ value: v >= 1
+    }
+}
