@@ -260,10 +260,7 @@ def compute_pre_ssa_targets(functions: list[Function]) -> dict[Function, tuple[T
 def _unit_functions(unit: "SlitherCompilationUnit") -> list[Function]:
     """Every function SSA is built for: each contract's functions and modifiers (inherited
     copies included) and the top-level functions."""
-    functions: set[Function] = {*unit.functions_and_modifiers, *unit.functions_top_level}
-    for contract in unit.contracts:
-        functions.update(contract.functions)
-        functions.update(contract.modifiers)
+    functions = _unit_functions_unsorted(unit)
     return sorted(functions, key=lambda f: (f.canonical_name, str(f.source_mapping)))
 
 
@@ -284,6 +281,21 @@ def _unit_returns(unit: "SlitherCompilationUnit") -> dict[Function, tuple[Target
     returns = compute_pre_ssa_targets(_unit_functions(unit))
     unit.context[UNIT_KEY] = _UnitReturns(returns)
     return returns
+
+
+def release_pre_ssa_targets(unit: "SlitherCompilationUnit") -> None:
+    """Free the targets of the unit's functions once their SSA is built (only the SSA builder
+    reads them; a later build solves its function again against the kept return summaries)."""
+    for function in _unit_functions_unsorted(unit):
+        function.context.pop(KEY, None)
+
+
+def _unit_functions_unsorted(unit: "SlitherCompilationUnit") -> set[Function]:
+    functions: set[Function] = {*unit.functions_and_modifiers, *unit.functions_top_level}
+    for contract in unit.contracts:
+        functions.update(contract.functions)
+        functions.update(contract.modifiers)
+    return functions
 
 
 def pre_ssa_targets(function: Function) -> FunctionTargets:
