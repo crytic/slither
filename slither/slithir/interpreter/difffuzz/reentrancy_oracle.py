@@ -11,8 +11,10 @@ an entry point of the same contract chosen at random:
 When A and the reentrant R succeed and the reentrant schedule leaves the contract's storage,
 or the attacker's balance, different from both serial ones (a state inconsistency, as in
 SAILFISH), the analysis (`reentrancy_hazards`) must report at that call a stale write or a
-destructive read reentered by R, on each state variable whose slots differ (any hazard when the
-slots belong to no known variable, or only the balance differs).
+destructive read reentered by R, on each state variable whose slots differ and that A writes
+after the call. A variable only R writes diverged because R read state A had not updated yet,
+and any hazard reentered by R at the call covers it, as it covers slots of no known variable and
+a difference of the balance only.
 
 Out of scope: reentrancy through high-level calls to the attacker (calls to an account without
 code revert in the interpreter), read-only reentrancy (view functions change no state), events
@@ -63,6 +65,9 @@ class Plan:
     chain: tuple[Operation, ...] = ()
     reentered: bool = False
     succeeded: bool = False
+    # R returned, and the state variables A wrote after
+    returned: bool = False
+    written_after: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -158,6 +163,7 @@ class ReentrancyOracle(Interpreter):
         plan.chain = tuple(ir for _, ir in self._stack)
         reentry = Message(to, plan.value, plan.data, message.origin)
         plan.succeeded, _ = super().message_call(reentry, self._victim, static)
+        plan.returned = True
         return True, ATTACK_RETURN
 
     def execute(self, frame: Frame, ir: Operation) -> None:
@@ -168,6 +174,11 @@ class ReentrancyOracle(Interpreter):
             self._stack.pop()
         if isinstance(ir, (Index, Member, Length)) and isinstance(ir.lvalue, ReferenceVariable):
             self._record_slot(frame, ir.lvalue)
+        plan = self._plan
+        if plan is not None and plan.returned and frame.instance.address == self._victim:
+            written = _written_state(frame, ir)
+            if written is not None:
+                plan.written_after.add(written.canonical_name)
 
     def _record_slot(self, frame: Frame, ref: ReferenceVariable) -> None:
         location = frame.locations.get(ref)
@@ -195,7 +206,7 @@ class ReentrancyOracle(Interpreter):
         reentered = plan.function.name
         for variable in self._inconsistent(reentrant, serial) or {""}:
             self._found.add((entry, call, variable, plan.function))
-            if _covers(hazards, variable, reentered):
+            if _covers(hazards, variable, reentered, variable in plan.written_after):
                 continue
             where = f"`{call}` (node {call.node.node_id})"
             what = f"state variable {variable}" if variable else "the attacker's balance"
@@ -250,11 +261,30 @@ class ReentrancyOracle(Interpreter):
     # endregion
 
 
-def _covers(hazards: _Hazards, variable: str, reentered: str) -> bool:
-    """A hazard reentered by `reentered` on `variable` (on any, for an unknown one)."""
+def _covers(hazards: _Hazards, variable: str, reentered: str, written_after: bool) -> bool:
+    """A hazard reentered by `reentered` on `variable`. A variable A does not write after the
+    call (only R does, from the stale state it read), or an unknown one, is covered by any
+    hazard reentered by `reentered`: the hazards are A's accesses after the call."""
     if reentered in hazards.anywhere or (variable, reentered) in hazards.covered:
         return True
-    return not variable and any(r == reentered for _, r in hazards.covered)
+    if variable and written_after:
+        return False
+    return any(r == reentered for _, r in hazards.covered)
+
+
+def _written_state(frame: Frame, ir: Operation) -> StateVariable | None:
+    """The state variable `ir` writes (directly or through a storage reference)."""
+    lvalue = getattr(ir, "lvalue", None)
+    if isinstance(lvalue, StateVariable):
+        return lvalue
+    if not isinstance(lvalue, ReferenceVariable):
+        return None
+    if not isinstance(frame.locations.get(lvalue), StorageLocation):
+        return None
+    root: object = lvalue
+    while isinstance(root, ReferenceVariable):
+        root = root.points_to
+    return root if isinstance(root, StateVariable) else None
 
 
 def _collect(result: _Hazards, hazards: CallSiteHazards) -> None:
