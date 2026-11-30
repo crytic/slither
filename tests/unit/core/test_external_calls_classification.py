@@ -66,3 +66,35 @@ contract Test {
             external_names.add(called.value.name.split("(")[0])
 
         assert external_names == {"call", "callcode", "delegatecall", "staticcall"}
+
+
+def test_only_calls_to_other_contracts_are_external(slither_from_solidity_source):
+    """crytic/slither#2073: abi.encode, library calls and struct member reads were
+    listed as external calls"""
+    source = """
+pragma solidity ^0.8.0;
+library Address {
+    function sendValue(address payable a, uint256 v) internal {
+        (bool ok, ) = a.call{value: v}("");
+        require(ok);
+    }
+}
+library Ext { function ext(uint256 a) external pure returns (uint256) { return a; } }
+interface IT { function f() external; }
+contract C {
+    struct S { uint256 x; }
+    S s;
+    IT t;
+    function g(address payable a) external returns (bytes memory r) {
+        r = abi.encode(s.x);
+        Address.sendValue(a, 1);
+        uint256 y = s.x + Ext.ext(1);
+        t.f();
+    }
+}
+"""
+    with slither_from_solidity_source(source) as sl:
+        function = sl.get_contract_from_name("C")[0].get_function_from_signature("g(address)")
+        assert function is not None
+        external = sorted(str(call) for call in function.external_calls_as_expressions)
+        assert external == ["t.f()"]

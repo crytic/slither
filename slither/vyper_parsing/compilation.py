@@ -86,7 +86,7 @@ def unsupported_version_message(version: VyperVersion, vyper_bin: str) -> str:
         f"Vyper {version} ({vyper_bin}) is not supported: Slither requires Vyper >= {minimum}, "
         "whose typed AST and module system the Vyper frontend relies on. "
         "Install a newer compiler (pip install vyper) and put it first on PATH, "
-        "or pass its path as vyper= to the Slither Python API. "
+        "or pass its path with --vyper (vyper= in the Slither Python API). "
         "Slither 0.11.6 is the last release that analyzes Vyper 0.3.x."
     )
 

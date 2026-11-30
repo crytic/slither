@@ -2040,6 +2040,17 @@ ALL_TESTS = [
     # ),
     Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.4.25"),
     Test(all_detectors.EvaluationOrder, "evaluation_order.sol", "0.8.0"),
+    # Regressions of issues fixed by the overhaul, named in each program
+    Test(all_detectors.UnusedStateVars, "calldata_slice_bounds.sol", "0.8.28"),
+    Test(all_detectors.BadPRNG, "modulo_without_block_values.sol", "0.5.16"),
+    Test(all_detectors.UnusedReturnValues, "returned_tuple.sol", "0.8.15"),
+    Test(all_detectors.DivideBeforeMultiply, "exclusive_branches.sol", "0.8.20"),
+    Test(all_detectors.IncorrectStrictEquality, "enum_comparisons.sol", "0.7.6"),
+    Test(all_detectors.DeadCode, "library_function_pointers.sol", "0.8.0"),
+    Test(all_detectors.ReentrancyBenign, "modifier_call_placement.sol", "0.8.2"),
+    Test(all_detectors.ReentrancyEth, "non_reentrant_modifier.sol", "0.8.10"),
+    Test(all_detectors.MissingZeroAddressValidation, "checked_in_base_constructor.sol", "0.7.6"),
+    Test(all_detectors.UninitializedLocalVars, "tuple_declarations_in_branches.sol", "0.8.0"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

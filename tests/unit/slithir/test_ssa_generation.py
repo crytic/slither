@@ -17,6 +17,7 @@ from slither.slithir.operations import (
     Member,
     OperationWithLValue,
 )
+from slither.slithir.utils.ssa_builder import declaration_resets
 from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.variables import (
@@ -183,13 +184,25 @@ def dominance_properties(f: Function) -> None:
             assert find_path(node.immediate_dominator, node)
 
 
+def _resets(node: Node, variable: LocalVariable) -> bool:
+    """node declares variable without value, which resets it to zero"""
+    declared = node.variable_declaration
+    return (
+        declared is not None
+        and declared.name == variable.name
+        and declaration_resets(node)
+        and declared not in node.local_variables_written
+    )
+
+
 def _is_used_later(
     initial_node: Node,
     variable: StateIRVariable | LocalVariable | TemporaryVariableSSA,
 ) -> bool:
     """True if variable may be read from initial_node on, before being written
 
-    Reads and writes in the same node count as a read.
+    Reads and writes in the same node count as a read. A declaration without value writes
+    the zero value (declaration_resets), as the SSA builder and verifier assume.
     """
     to_explore = {initial_node}
     explored = set()
@@ -201,6 +214,8 @@ def _is_used_later(
             if any(v.name == variable.name for v in node.local_variables_read):
                 return True
             if any(v.name == variable.name for v in node.local_variables_written):
+                return False
+            if _resets(node, variable):
                 return False
         if isinstance(variable, StateVariable):
             if any(
@@ -269,3 +284,26 @@ def verify_properties_hold(slither: Slither) -> None:
 def test_ssa_properties(path: Path, solc_binary_path) -> None:
     """The SSA of every snapshot program (test_ir_snapshots.py) has the properties of SSA"""
     verify_properties_hold(compile_program(path, solc_binary_path))
+
+
+REDECLARED_IN_LOOP = """
+contract C {
+    function f(uint256 n) external pure returns (uint256 total) {
+        do {
+            uint256 i;
+            i += n;
+            total += i;
+            n--;
+        } while (n > 0);
+    }
+}
+"""
+
+
+def test_declaration_without_value_in_a_loop(slither_from_solidity_source) -> None:
+    """`uint256 i;` writes no IR but resets i to zero on each iteration: no merge of i at the
+    loop head, which the placement heuristic and the verifier agree on"""
+    with slither_from_solidity_source(REDECLARED_IN_LOOP, "0.8.19") as slither:
+        [function] = slither.get_contract_from_name("C")[0].functions_declared
+        phi_values_inserted(function)
+        assert verify_function_ssa(function) == []

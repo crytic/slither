@@ -87,3 +87,23 @@ contract ReassignedParameter {
         //~| depends(contract): out <- a
     }
 }
+
+// crytic/slither#1502: a named and an unnamed return give the caller the same dependencies
+contract ReturnShapes {
+    uint256 varAmount;
+
+    function direct(uint256 amount) internal view returns (uint256) {
+        uint256 _amount = varAmount + amount;
+        return _amount;
+    }
+
+    function named(uint256 amount) internal view returns (uint256 _amount) {
+        _amount = varAmount + amount;
+    }
+
+    function test(uint256 x) external view returns (uint256) {
+        uint256 a = direct(x); //~ depends: a <- x, varAmount
+        uint256 b = named(x); //~ depends: b <- x, varAmount
+        return a + b;
+    }
+}

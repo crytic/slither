@@ -54,3 +54,20 @@ def _test_storage_layout(solc_binary_path, solc_version, test_file):
                         print(f"not found {e} ")
         process.communicate()
         assert process.returncode == 0
+
+
+def test_storage_layout_after_initialized_fixed_array_0_4(slither_from_solidity_source):
+    """crytic/slither#2215: the layout of a contract with an initialized fixed array, solc 0.4"""
+    source = """
+pragma solidity 0.4.23;
+contract C {
+    uint256[12] private c = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48];
+    uint256 private d;
+    function get() public view returns (uint256) { return c[3] + d; }
+}
+"""
+    with slither_from_solidity_source(source, "0.4.23") as sl:
+        contract = sl.get_contract_from_name("C")[0]
+        unit = contract.compilation_unit
+        slots = {v.name: unit.storage_layout_of(contract, v) for v in contract.state_variables}
+        assert slots == {"c": (0, 0), "d": (12, 0)}
