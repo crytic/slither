@@ -11,8 +11,12 @@ comparison with a constant equal to zero.
 
 from collections import defaultdict
 
-from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_tainted
-from slither.analyses.dataflow.explain import FlowRules, explain
+from slither.analyses.data_dependency.data_dependency import (
+    get_dependencies_ssa,
+    is_tainted,
+    taint_sources,
+)
+from slither.analyses.dataflow.explain import Flow, FlowRules, chain, explain
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
@@ -187,6 +191,22 @@ def _reported_variables(function: Function, value: Variable) -> list[LocalVariab
     ]
 
 
+def _attribution_flow(
+    function: Function, var: LocalVariable, value: Variable, node: Node
+) -> Flow | None:
+    """How value, used at node, comes from var in the function's own table (storage reads
+    depend on the variable read); for a local, prefixed with how var came to depend on
+    caller input, as _reported_variables decided."""
+    rules = FlowRules(resolve_storage=False)
+    attribution = explain(value, [var], function, rules, at=node)
+    if attribution is None or var in function.parameters:
+        return attribution
+    sources = taint_sources(function.compilation_unit, ignore_generic_taint=True)
+    taint_rules = FlowRules(expand_parameters=True, resolve_storage=False)
+    taint = explain(var, sources, function, taint_rules)
+    return attribution if taint is None else chain(taint, attribution)
+
+
 class MissingZeroAddressValidation(AbstractDetector):
     """
     Missing zero address validation
@@ -252,10 +272,7 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
                     info += ["\t\t- ", node, "\n"]
                     for sink in inner:
                         info += ["\t\t\t- ", sink, "\n"]
-                    # The attribution reads the function's own table: parameters are where
-                    # the flow starts, storage reads depend on the variable read
-                    rules = FlowRules(resolve_storage=False)
-                    flow = explain(sink_values[(var, node)], [var], function, rules, at=node)
+                    flow = _attribution_flow(function, var, sink_values[(var, node)], node)
                     if flow is not None:
                         info += [flow_description(flow, "\t\t\t")]
                         flows.append(flow_element(flow, node))

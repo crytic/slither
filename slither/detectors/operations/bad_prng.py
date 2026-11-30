@@ -72,7 +72,7 @@ def _modulo_flow(node: Node, sources: list[object]) -> Flow | None:
     for ir in node.irs_ssa:
         if isinstance(ir, Binary) and ir.type == BinaryType.MODULO:
             dividend = ir.variable_left
-            if isinstance(dividend, Variable):
+            if isinstance(dividend, (Variable, SolidityVariable)):
                 flow = explain(dividend, sources, node.function, rules)
                 if flow is not None:
                     return flow

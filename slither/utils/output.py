@@ -424,7 +424,8 @@ def flow_source_name(source: object) -> str:
 def flow_description(flow: "Flow", indent: str = "\t\t") -> str:
     """The lines a finding prints under the value a flow reaches: the source, then each
     step's source text and location (a call or return names the call site)."""
-    lines = [f"{indent}flow from {flow_source_name(flow.source)}:\n"]
+    colon = ":" if flow.steps else ""
+    lines = [f"{indent}flow from {flow_source_name(flow.source)}{colon}\n"]
     for step in flow.steps:
         location = _format_with_location(step.node.source_text, step.node.source_mapping)
         lines.append(f"{indent}\t{_FLOW_LABELS.get(step.kind, '')}{location}\n")

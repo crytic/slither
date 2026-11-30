@@ -36,6 +36,7 @@ from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
+from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
@@ -101,7 +102,7 @@ class Flow:
 
 
 def explain(
-    sink: Variable,
+    sink: Variable | SolidityVariable,
     sources: Collection[object],
     function: Function,
     rules: FlowRules,
@@ -115,6 +116,10 @@ def explain(
     one of them, and parameters are followed up to it. With at, a non-SSA sink is the
     version node at reads.
     """
+    if sink in sources:
+        return Flow(sink, ())
+    if not isinstance(sink, Variable):
+        return None
     witness = _Witness(frozenset(sources), rules, frozenset(call_sites))
     versions = _versions(function, sink)
     if at is not None:
@@ -132,6 +137,12 @@ def explain(
                 return None
             return Flow(_non_ssa(source), tuple(_collapse(path)))
     return None
+
+
+def chain(first: Flow, second: Flow) -> Flow:
+    """The flow from first's source through first's sink, which second starts from, to
+    second's sink."""
+    return Flow(first.source, tuple(_collapse([*first.steps, *second.steps])))
 
 
 def explain_tainted(
