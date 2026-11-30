@@ -698,6 +698,8 @@ def _analyze_unit(compilation_unit: SlitherCompilationUnit) -> tuple[_Cache, _Or
                     dependencies[dependence.call_id].merge(dependence)
                 else:
                     dependencies[dependence.call_id] = dependence
+    # Both queries are answered: the summaries are not needed anymore
+    compilation_unit.context.pop(_SUMMARIES_CONTEXT_KEY, None)
     caches = (_Cache(hazards), _OrderCache(orders))
     compilation_unit.context[_CONTEXT_KEY], compilation_unit.context[_ORDER_CONTEXT_KEY] = caches
     return caches

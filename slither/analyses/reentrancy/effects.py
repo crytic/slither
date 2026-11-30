@@ -230,7 +230,7 @@ class EffectSummaries:
         entry = context.entry
         if not isinstance(entry, EffectEntry):
             raise ValueError(f"{function.canonical_name}: effect summaries need an EffectEntry")
-        return self._compute(function, entry)
+        return self._compute(function, entry).as_summary()
 
     # endregion
     # region Summaries

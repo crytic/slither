@@ -409,6 +409,13 @@ class EffectState(Domain):
             calls[call_id] = calls[call_id].join(info) if call_id in calls else info
         return calls
 
+    def as_summary(self) -> "Self":
+        """The state as a summary: what its callers use, without the function's locals (the
+        values and storage locations of its variables, and the values it stored)."""
+        if self.env or self.refs or self.stores:
+            return replace(self, env={}, refs={}, stores={})
+        return self
+
     def occurrences(self) -> Occurrences:
         """Every access and event with its chain and the calls it may happen after."""
         memo: dict[int, Occurrences] = {}
@@ -548,7 +555,8 @@ class EffectState(Domain):
         appended = CallInfo(
             info.flags,
             self.reads.add(_via(call, info.reads_before, frozenset())),
-            dict(info.facts_at),
+            # The callee summary's facts are not modified: share them
+            info.facts_at,
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
         )
