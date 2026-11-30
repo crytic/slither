@@ -60,6 +60,8 @@ class GeneratorOptions:
     reentrancy: bool = False
     # Locks in transient storage (solc >= 0.8.24)
     transient_locks: bool = False
+    # Inline assembly snippets (solc >= 0.7.0) and transient state variables (solc >= 0.8.28)
+    assembly: bool = True
 
 
 @dataclass
@@ -734,11 +736,19 @@ class ProgramGenerator:
             (self.external_call, 1),
             *self.ssa_statements(),
             *self.pointer_statements(),
+            *self.assembly_statements(),
         ]
         generators = [g for g, _ in kinds]
         weights = [w for _, w in kinds]
         generator = self.rng.choices(generators, weights)[0]
         return generator(scope, min(depth, MAX_DEPTH))
+
+    def assembly_statements(self) -> list[tuple[Callable[[Scope, int], list[str]], int]]:
+        if not self.options.assembly:
+            return []
+        from slither.slithir.interpreter.difffuzz.assembly_generator import assembly_statement
+
+        return [(lambda scope, depth: assembly_statement(self, scope, depth), 2)]
 
     # Declarations -------------------------------------------------------------------------
 
@@ -762,6 +772,11 @@ class ProgramGenerator:
         self.slots.append(Slot("fixedArr[{index} % 3]", fixed, "uint256"))
         lines += self.declare_struct()
         lines += ["bytes public bs;", "string public str;", "Kind public ev;"]
+        if self.options.assembly and self.version >= (0, 8, 28):
+            for index in range(self.rng.randint(0, 2)):
+                t = self.value_type()
+                lines.append(f"{t} transient tr{index};")
+                self.state_vars.append((f"tr{index}", t))
         return lines
 
     def declare_struct(self) -> list[str]:

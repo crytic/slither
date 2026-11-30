@@ -141,7 +141,7 @@ class ReentrancyOracle(Interpreter):
         storage = frozenset((slot, word) for slot, word in words.items() if word)
         return storage, tuple(self.world.balances.get(a, 0) for a in SENDERS)
 
-    def message_call(self, message: Message, to: int) -> tuple[bool, bytes]:
+    def message_call(self, message: Message, to: int, static: bool = False) -> tuple[bool, bytes]:
         plan = self._plan
         last = self._stack[-1][1] if self._stack else None
         if (
@@ -151,13 +151,13 @@ class ReentrancyOracle(Interpreter):
             or message.sender != self._victim
             or isinstance(last, (Send, Transfer))
         ):
-            return super().message_call(message, to)
+            return super().message_call(message, to, static)
         if not self.world.transfer(message.sender, to, message.value):
             return False, b""
         plan.reentered = True
         plan.chain = tuple(ir for _, ir in self._stack)
         reentry = Message(to, plan.value, plan.data, message.origin)
-        plan.succeeded, _ = super().message_call(reentry, self._victim)
+        plan.succeeded, _ = super().message_call(reentry, self._victim, static)
         return True, ATTACK_RETURN
 
     def execute(self, frame: Frame, ir: Operation) -> None:

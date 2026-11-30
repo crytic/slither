@@ -201,6 +201,9 @@ class ValueLocation:
 def _byte_of(value: Value) -> int:
     if isinstance(value, bytes) and len(value) == 1:
         return value[0]
+    if isinstance(value, BytesValue) and len(value.data) == 1:
+        # A one-character string literal
+        return value.data[0]
     if isinstance(value, int):
         return value & 0xFF
     raise Unsupported(f"cannot store {value!r} as a byte")
@@ -239,6 +242,8 @@ class Frame:
         self.vyper = function.compilation_unit.is_vyper
         self.versions: dict[tuple[object, str, int], Value] = {}
         self.arguments: dict[object, Value] = {}
+        # The offsets in the calldata of the calldata parameters (for assembly)
+        self.calldata: dict[object, int] = {}
 
     @property
     def storage(self) -> Storage:

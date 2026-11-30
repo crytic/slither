@@ -400,10 +400,25 @@ def _is_true(node: ASTNode | None) -> bool:
     return isinstance(node, NameConstant) and node.value
 
 
+# The builtins that create a contract, which take value= and salt=
+_CREATION_BUILTINS = {
+    "raw_create",
+    "create_copy_of",
+    "create_minimal_proxy_to",
+    "create_from_blueprint",
+}
+
+
 def _builtin_generic(node: Call, ctx: ExpressionContext, name: str) -> Expression:
     returned = _call_types(node, ctx)
     arguments = [parse_expression(a, ctx) for a in node.args]
-    return CallExpression(builtin(name, returned), arguments, type_string(returned))
+    call = CallExpression(builtin(name, returned), arguments, type_string(returned))
+    if name.removesuffix("()") in _CREATION_BUILTINS:
+        value = node.keyword("value")
+        salt = node.keyword("salt")
+        call.call_value = parse_expression(value, ctx) if value is not None else None
+        call.call_salt = parse_expression(salt, ctx) if salt is not None else None
+    return call
 
 
 _BUILTINS: dict[str, Callable[[Call, ExpressionContext], Expression]] = {

@@ -154,7 +154,7 @@ class ShadowStorage(Storage):
     the value they describe.
     """
 
-    labels: dict[int, dict[int, Labels]]
+    labels: dict[tuple[bool, int], dict[int, Labels]]
     # The labels of the scalar being written (set by the oracle around each operation)
     writing: Labels
 
@@ -167,20 +167,20 @@ class ShadowStorage(Storage):
         self._words = words
         self.labels = {}
 
-    def store(self, slot: int, word: int) -> None:
-        super().store(slot, word)
-        self.labels.pop(slot, None)
+    def store(self, slot: int, word: int, transient: bool = False) -> None:
+        super().store(slot, word, transient)
+        self.labels.pop((transient, slot), None)
 
     def write_value(self, ref: StorageRef, value: Value) -> None:
         super().write_value(ref, value)
         if self.writing:
             stored = frozenset(replace(flow, stored=True) for flow in self.writing)
-            self.labels.setdefault(ref.slot, {})[ref.offset] = stored
+            self.labels.setdefault((ref.transient, ref.slot), {})[ref.offset] = stored
 
     def labels_of(self, ref: StorageRef) -> Labels:
         if not is_value_type(ref.type):
             return EMPTY
-        return self.labels.get(ref.slot, {}).get(ref.offset, EMPTY)
+        return self.labels.get((ref.transient, ref.slot), {}).get(ref.offset, EMPTY)
 
 
 class ShadowVyperStorage(ShadowStorage, VyperStorage):

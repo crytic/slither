@@ -32,21 +32,25 @@ from slither.slithir.interpreter.types import (
 class BytesValue:
     """`bytes` or `string` in memory."""
 
-    __slots__ = ("data", "is_string")
+    __slots__ = ("data", "is_string", "zero_slot")
 
     def __init__(self, data: bytes | bytearray, is_string: bool = False) -> None:
         self.data = bytearray(data)
         self.is_string = is_string
+        # A zero value, which solc points to the zero slot of memory (0x60) instead of allocating
+        self.zero_slot = False
 
 
 class ArrayValue:
     """Fixed or dynamic array in memory."""
 
-    __slots__ = ("elem_type", "items")
+    __slots__ = ("elem_type", "items", "zero_slot")
 
     def __init__(self, elem_type: Type, items: list["Value"]) -> None:
         self.elem_type = elem_type
         self.items = items
+        # A zero dynamic array, which solc points to the zero slot of memory (0x60)
+        self.zero_slot = False
 
 
 class StructValue:
@@ -67,6 +71,12 @@ class StorageRef:
     type: Type
     slot: int
     offset: int = 0
+    # In the transient storage (EIP-1153) instead of the storage
+    transient: bool = False
+
+    def at(self, t: Type, slot: int, offset: int = 0) -> "StorageRef":
+        """A location in the same storage space."""
+        return StorageRef(t, slot, offset, self.transient)
 
 
 @final
@@ -107,11 +117,15 @@ def default_value(t: Type) -> Value:
     if scalar is not None:
         return scalar
     if is_dynamic_bytes(t):
-        return BytesValue(b"", is_string(t))
+        zero = BytesValue(b"", is_string(t))
+        zero.zero_slot = True
+        return zero
     if isinstance(t, ArrayType):
         length = fixed_length(t)
         items = [default_value(t.type) for _ in range(length or 0)]
-        return ArrayValue(t.type, items)
+        array = ArrayValue(t.type, items)
+        array.zero_slot = length is None
+        return array
     struct = struct_of(t)
     if struct is None:
         raise Unsupported(f"no default value for type {t}")
@@ -148,3 +162,12 @@ def copy_memory(value: Value) -> Value:
     if isinstance(value, tuple):
         return tuple(copy_memory(item) for item in value)
     return value
+
+
+def bytes_of(value: Value) -> bytes:
+    """The bytes of a `bytes`, `string` or `bytesN` value."""
+    if isinstance(value, BytesValue):
+        return bytes(value.data)
+    if isinstance(value, bytes):
+        return value
+    raise Unsupported(f"expected bytes, got {value!r}")

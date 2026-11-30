@@ -232,11 +232,14 @@ def test_calls_modifiers_and_constructors(slither_from_solidity_source) -> None:
         )
 
 
-def test_inline_assembly_is_unsupported(slither_from_solidity_source) -> None:
+def test_inline_assembly(slither_from_solidity_source) -> None:
     source = (
         "contract Asm { function f() external pure returns (uint256 r) { assembly { r := 1 } } }"
     )
     with slither_from_solidity_source(source, "0.8.19") as slither:
+        assert Deployed(slither, "Asm").returns("f()", [], [], ["uint256"]) == (1,)
+    # Before solc 0.6, the AST has the assembly as text, which Slither does not parse
+    with slither_from_solidity_source(source, "0.5.17") as slither:
         c = Deployed(slither, "Asm")
         with pytest.raises(Unsupported):
             c.call("f()")
@@ -581,3 +584,53 @@ def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source)
         log = Deployed(slither, "Tryer").call("emitSigned()").logs[0]
         assert log.topics == (keccak(text="Ev(int256)"),)
         assert log.data == encode(["int256"], [-1])
+
+
+RECURSION = """
+contract Rec {
+    function rec(uint256 n) internal pure returns (uint256) {
+        if (n == 0) return 0;
+        return rec(n - 1) + 1;
+    }
+    function f(uint256 n) external pure returns (uint256) { return rec(n); }
+}
+"""
+
+
+def test_recursion_depth_follows_the_evm_stack(slither_from_solidity_source) -> None:
+    """Between the depth that surely fits the 1024 words of the EVM stack and the depth that
+    surely overflows it, the outcome is unknown: never a success the EVM may not have."""
+    with slither_from_solidity_source(RECURSION, "0.8.19") as slither:
+        c = Deployed(slither, "Rec")
+        assert c.returns("f(uint256)", ["uint256"], [50], ["uint256"]) == (50,)
+        with pytest.raises(Unsupported):
+            c.call("f(uint256)", ["uint256"], [400])
+        assert not c.call("f(uint256)", ["uint256"], [600]).success
+
+
+UNMODELLED_ASSEMBLY = """
+contract Asm {
+    function freePointer() external pure returns (uint256 p) {
+        assembly { p := mload(0x40) }
+    }
+    function dirty() external pure returns (uint8 r) {
+        assembly { r := 0x1234 }
+    }
+    function pointerInMemory() external pure returns (uint256) {
+        uint256[] memory a = new uint256[](2);
+        assembly { mstore(add(a, 0x20), 7) }
+        return a[0];
+    }
+}
+"""
+
+
+def test_assembly_reports_what_it_does_not_model(slither_from_solidity_source) -> None:
+    """Solidity allocations do not move the interpreter's free memory pointer like solc's, and
+    solc handles dirty bits depending on their use: neither may leave assembly as a value."""
+    with slither_from_solidity_source(UNMODELLED_ASSEMBLY, "0.8.19") as slither:
+        c = Deployed(slither, "Asm")
+        for signature in ("freePointer()", "dirty()"):
+            with pytest.raises(Unsupported):
+                c.call(signature)
+        assert c.returns("pointerInMemory()", [], [], ["uint256"]) == (7,)

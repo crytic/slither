@@ -13,10 +13,10 @@ slithir.contract @Test {
   ^bb2 variable {unchecked, yul, decl = %read_value_read_asm_0}:
     slithir.br ^bb3
   ^bb3 expression {unchecked, yul}:
-    %0 = slithir.assign @Test.variable : uint256
+    %0 = slithir.call.builtin "sload(uint256)"(@Test.variable) : uint256
     %read_value_read_asm_0 = slithir.assign %0 {rtype = "uint256"}
   ssa:
-    %0 = slithir.assign @Test.variable#1 : uint256
+    %0 = slithir.call.builtin "sload(uint256)"(@Test.variable#1) : uint256
     %read_value_read_asm_0#1 = slithir.assign %0 {rtype = "uint256"}
     slithir.br ^bb4
   ^bb4 end_assembly:

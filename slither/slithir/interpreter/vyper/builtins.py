@@ -9,7 +9,13 @@ from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.integers import in_range, wrap
 from slither.slithir.interpreter.types import DECIMAL_SCALE, int_info, is_string
-from slither.slithir.interpreter.values import ArrayValue, BytesValue, Value, default_value
+from slither.slithir.interpreter.values import (
+    bytes_of,
+    ArrayValue,
+    BytesValue,
+    Value,
+    default_value,
+)
 from slither.slithir.operations import SolidityCall
 
 if TYPE_CHECKING:
@@ -22,14 +28,6 @@ def _int(value: Value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise Unsupported(f"expected an integer, got {value!r}")
     return value
-
-
-def _bytes(value: Value) -> bytes:
-    if isinstance(value, BytesValue):
-        return bytes(value.data)
-    if isinstance(value, bytes):
-        return value
-    raise Unsupported(f"expected bytes, got {value!r}")
 
 
 def _result_type(ir: SolidityCall) -> Type:
@@ -103,11 +101,11 @@ def _contains(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[
 
 
 def _raw_revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
-    raise Revert(_bytes(args[0]), "raw_revert")
+    raise Revert(bytes_of(args[0]), "raw_revert")
 
 
 def _slice(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = _bytes(args[0])
+    data = bytes_of(args[0])
     start, length = _int(args[1]), _int(args[2])
     if start + length > len(data):
         raise Revert(b"", "slice out of bounds")
@@ -115,7 +113,7 @@ def _slice(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Val
 
 
 def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = b"".join(_bytes(arg) for arg in args)
+    data = b"".join(bytes_of(arg) for arg in args)
     return BytesValue(data, is_string(_result_type(ir)))
 
 
@@ -140,7 +138,104 @@ def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     return interp.block.block_hash(number)
 
 
+def _raw_log(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
+    """raw_log(topics, data): a log with these topics (bytes32 each) and data."""
+    from slither.slithir.interpreter.machine import Log
+
+    topics = args[0]
+    if not isinstance(topics, ArrayValue):
+        raise Unsupported(f"raw_log topics {topics!r}")
+    words = tuple(
+        topic.to_bytes(32, "big") if isinstance(topic, int) else bytes_of(topic).rjust(32, b"\0")
+        for topic in topics.items
+    )
+    interp.world.logs.append(Log(frame.instance.address, words, bytes_of(args[1])))
+
+
+def _bound(use_max: bool) -> Builtin:
+    """max_value(T) and min_value(T) of the types the frontend does not fold (decimal)."""
+
+    def builtin(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+        info = int_info(_result_type(ir))
+        if info is None:
+            raise Unsupported(f"{ir.function.name} of {_result_type(ir)}")
+        bits, signed = info
+        if use_max:
+            return (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        return -(1 << (bits - 1)) if signed else 0
+
+    return builtin
+
+
+def _option(interp: "Interpreter", frame: Frame, option: object) -> Value | None:
+    return None if option is None else interp.read(frame, option)
+
+
+def _salt(interp: "Interpreter", frame: Frame, ir: SolidityCall) -> bytes | None:
+    salt = _option(interp, frame, ir.call_salt)
+    if salt is None:
+        return None
+    if isinstance(salt, int) and not isinstance(salt, bool):
+        return salt.to_bytes(32, "big")
+    return bytes_of(salt)
+
+
+def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """raw_create(initcode, *args, value=, salt=): the constructor arguments are ABI encoded
+    after the creation code (revert_on_failure=False is not modelled: the frontend drops it)."""
+    from slither.slithir.interpreter.abi import abi_decode, abi_encode
+    from slither.slithir.interpreter.machine import Message
+    from slither.slithir.interpreter.operations import static_type
+
+    types = [static_type(var, v) for var, v in zip(ir.arguments[1:], args[1:], strict=True)]
+    init_code = bytes_of(args[0]) + abi_encode(args[1:], types)
+    contract, encoded = interp.contract_of_init_code(init_code)
+    own = contract.constructor
+    params = [p.type for p in own.parameters if isinstance(p.type, Type)] if own else []
+    value = _option(interp, frame, ir.call_value) or 0
+    creator = frame.instance.address
+    address = interp.new_address(creator, _salt(interp, frame, ir), init_code)
+    message = Message(creator, _int(value), b"", frame.message.origin)
+    success, output = interp.create(contract, abi_decode(encoded, params), message, address)
+    if not success:
+        raise Revert(output, "raw_create failed")
+    return address
+
+
+def _create_copy_of(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> Value:
+    """create_copy_of(target, value=): a new account with the code of target (its immutables
+    included), whose constructor does not run."""
+    from slither.slithir.interpreter.machine import ContractInstance
+    from slither.slithir.interpreter.vyper.storage import VyperStorage
+
+    if ir.call_salt is not None:
+        raise Unsupported("create_copy_of with a salt (its init code is Vyper's own)")
+    source = interp.world.code_at(_int(args[0]))
+    if source is None:
+        raise Revert(b"", "create_copy_of an account without code")
+    creator = frame.instance.address
+    address = interp.new_address(creator, None, b"")
+    value = _int(_option(interp, frame, ir.call_value) or 0)
+    if interp.world.code_at(address) is not None or not interp.world.transfer(
+        creator, address, value
+    ):
+        raise Revert(b"", "create_copy_of failed")
+    copy = ContractInstance(source.contract, address, VyperStorage(), dict(source.immutables))
+    interp.world.instances[address] = copy
+    interp.world.nonces[address] = 1
+    interp.world.created.add(address)
+    interp.returned(b"")
+    return address
+
+
 VYPER_BUILTINS: dict[str, Builtin] = {
+    "raw_create()": _raw_create,
+    "create_copy_of()": _create_copy_of,
+    "raw_log()": _raw_log,
+    "max_value()": _bound(True),
+    "min_value()": _bound(False),
     "blockhash(uint256)": _blockhash,
     "unsafe_add()": _unsafe(lambda a, b: a + b),
     "unsafe_sub()": _unsafe(lambda a, b: a - b),

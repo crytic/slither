@@ -6,6 +6,7 @@ from eth_utils.crypto import keccak
 
 from slither.core.declarations.contract import Contract
 from slither.core.variables.state_variable import StateVariable
+from slither.slithir.interpreter.memory import Memory
 from slither.slithir.interpreter.storage import Storage
 from slither.slithir.interpreter.values import Value
 
@@ -54,6 +55,19 @@ class ContractInstance:
     deployed: bool = True
 
 
+@dataclass
+class CallContext:
+    """What a message call has of its own: its memory and the data its last call returned."""
+
+    memory: Memory = field(default_factory=Memory)
+    returndata: bytes = b""
+    # Bounds on the words of the EVM stack that its running internal calls use (see
+    # Interpreter.stack_frame), and the activations of each function
+    stack_low: int = 0
+    stack_high: int = 0
+    active: dict[object, int] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class TxResult:
     success: bool
@@ -64,11 +78,14 @@ class TxResult:
 @dataclass
 class Snapshot:
     storages: dict[int, dict[int, int]]
+    transient_storages: dict[int, dict[int, int]]
     immutables: dict[int, dict[StateVariable, Value]]
     instances: dict[int, ContractInstance]
     balances: dict[int, int]
     nonces: dict[int, int]
     log_count: int
+    # The storage writes of the accounts so far
+    writes: int
     destroyed: set[int]
     locks: set[int]
 
@@ -85,6 +102,16 @@ def create_address(sender: int, nonce: int) -> int:
     payload = _rlp_bytes(sender.to_bytes(20, "big")) + _rlp_bytes(nonce_bytes)
     encoded = bytes([0xC0 + len(payload)]) + payload
     return int.from_bytes(keccak(encoded)[12:], "big")
+
+
+def create2_address(sender: int, salt: bytes, init_code: bytes) -> int:
+    """Address of a contract created with CREATE2 by `sender`."""
+    data = b"\xff" + sender.to_bytes(20, "big") + salt + keccak(init_code)
+    return int.from_bytes(keccak(data)[12:], "big")
+
+
+def _nonzero(words: dict[int, int]) -> dict[int, int]:
+    return {slot: word for slot, word in words.items() if word}
 
 
 class World:
@@ -110,11 +137,15 @@ class World:
     def snapshot(self) -> Snapshot:
         return Snapshot(
             storages={a: dict(i.storage.words) for a, i in self.instances.items()},
+            transient_storages={
+                a: dict(i.storage.transient_words) for a, i in self.instances.items()
+            },
             immutables={a: dict(i.immutables) for a, i in self.instances.items()},
             instances=dict(self.instances),
             balances=dict(self.balances),
             nonces=dict(self.nonces),
             log_count=len(self.logs),
+            writes=self.storage_writes(),
             destroyed=set(self.destroyed),
             locks=set(self.locks),
         )
@@ -128,6 +159,7 @@ class World:
         self.instances = dict(snapshot.instances)
         for address, instance in self.instances.items():
             instance.storage.words = dict(snapshot.storages[address])
+            instance.storage.transient_words = dict(snapshot.transient_storages[address])
             instance.immutables.clear()
             instance.immutables.update(snapshot.immutables[address])
         self.balances = dict(snapshot.balances)
@@ -136,7 +168,30 @@ class World:
         self.locks = set(snapshot.locks)
         del self.logs[snapshot.log_count :]
 
+    def storage_writes(self) -> int:
+        return sum(instance.storage.writes for instance in self.instances.values())
+
+    def changed_since(self, snapshot: Snapshot) -> bool:
+        """Whether the state changed since `snapshot`, or storage was written (what a static
+        call may not do)."""
+        if len(self.logs) != snapshot.log_count or self.balances != snapshot.balances:
+            return True
+        if self.storage_writes() != snapshot.writes:
+            return True
+        if set(self.instances) != set(snapshot.instances):
+            return True
+        for address, instance in self.instances.items():
+            storage = instance.storage
+            if _nonzero(storage.words) != _nonzero(snapshot.storages[address]):
+                return True
+            if _nonzero(storage.transient_words) != _nonzero(snapshot.transient_storages[address]):
+                return True
+        return self.destroyed != snapshot.destroyed
+
     def end_transaction(self) -> None:
+        for instance in self.instances.values():
+            # EIP-1153: the transient storage is cleared at the end of the transaction
+            instance.storage.transient_words.clear()
         for address in self.destroyed:
             self.instances.pop(address, None)
             self.balances.pop(address, None)

@@ -153,9 +153,13 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return frame.location(var).load()
     if isinstance(var, StateVariable | TopLevelVariable | SolidityVariable):
         return _read_global(interp, frame, var)
-    if isinstance(var, list) and var:
-        # An array literal passed to a call (Vyper's ``x in [a, b]``)
+    if isinstance(var, list):
+        # An array literal passed to a call (Vyper's ``x in [a, b]``, raw_log topics)
         items = [read_variable(interp, frame, item) for item in var]
+        if not items:
+            from slither.core.solidity_types.elementary_type import ElementaryType
+
+            return ArrayValue(ElementaryType("bytes32"), [])
         return ArrayValue(static_type(var[0], items[0]), items)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
 
@@ -208,6 +212,9 @@ def declare_uninitialized(interp: "Interpreter", frame: Frame, node: Node) -> No
     var = node.variable_declaration
     if node.type is not NodeType.VARIABLE or var is None or node.expression is not None:
         return
+    if var in frame.function.parameters:
+        # The parameters of a Yul function are declared by the nodes of its entry
+        return
     if frame.ssa:
         from slither.slithir.interpreter.ssa import reset_declared
 
@@ -241,8 +248,10 @@ def _execute_node(interp: "Interpreter", frame: Frame, node: Node) -> None:
 
 def step_node(interp: "Interpreter", frame: Frame, node: Node) -> Node | None:
     """Execute one node and return its successor."""
-    if node.type is NodeType.ASSEMBLY or (isinstance(node.scope, Scope) and node.scope.is_yul):
-        raise Unsupported(f"inline assembly in {frame.function.canonical_name}")
+    if node.type in (NodeType.ASSEMBLY, NodeType.ENDASSEMBLY):
+        from slither.slithir.interpreter.yul import entered_node
+
+        entered_node(interp, frame, node)
     if node.type is NodeType.TRY:
         from slither.slithir.interpreter.calls import run_try
 
@@ -497,10 +506,14 @@ def _contract_member(
     for var in contract.state_variables:
         if var.name == name and var.is_constant:
             return ValueLocation(interp.constant_of(frame.instance, frame.message, var))
+    functions = [f for f in contract.functions if f.name == name]
+    if len(functions) == 1:
+        # `C.f`, as abi.encodeCall takes it
+        return ValueLocation(FunctionValue(functions[0]))
     raise Unsupported(f"member {name} of contract {contract.name}")
 
 
-def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Member)
     left = ir.variable_left
     name = str(ir.variable_right)
@@ -519,9 +532,54 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             location = MemoryLocation(frame.storage, base, name, frame.vyper)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
+        elif isinstance(base, FunctionValue) and base.is_external and name in _FUNCTION_PARTS:
+            location = FunctionPartLocation(interp, frame, left, name, ir.lvalue)
         else:
             raise Unsupported(f"member {name} of {base!r}")
     frame.locations[ir.lvalue] = location
+
+
+_FUNCTION_PARTS = ("address", "selector")
+
+
+class FunctionPartLocation:
+    """`f.address` or `f.selector` of an external function variable (assignable in assembly)."""
+
+    def __init__(
+        self, interp: "Interpreter", frame: Frame, var: object, part: str, reference: object
+    ) -> None:
+        self.interp = interp
+        self.frame = frame
+        self.var = var
+        self.part = part
+        self.reference = reference
+
+    def _pointer(self) -> FunctionValue:
+        pointer = self.interp.read(self.frame, self.var)
+        assert isinstance(pointer, FunctionValue)
+        return pointer
+
+    def load(self) -> Value:
+        pointer = self._pointer()
+        if self.part == "address":
+            return pointer.address or 0
+        return pointer.selector or bytes(4)
+
+    def store(self, value: Value) -> None:
+        pointer = self._pointer()
+        if self.part == "address" and isinstance(value, int):
+            pointer = FunctionValue(None, value, pointer.selector)
+        elif self.part == "selector" and isinstance(value, bytes):
+            pointer = FunctionValue(None, pointer.address, value)
+        else:
+            raise Unsupported(f"{self.part} of a function assigned {value!r}")
+        # In SSA form, the write defines the version the reference points to (its weak update
+        # copied the function value before the write)
+        target = getattr(self.reference, "points_to", None) if self.frame.ssa else None
+        self.interp.write(self.frame, target if target is not None else self.var, pointer)
+
+    def delete(self) -> None:
+        raise InterpreterError(f"cannot delete the {self.part} of a function")
 
 
 def external_pointer(address: int, function: Function) -> FunctionValue:
@@ -666,7 +724,7 @@ HANDLERS: dict[type, Handler] = {
     Nop: _nop,
     Index: _index,
     IndexRange: _index_range,
-    Member: _member,
+    Member: member,
     Length: _length,
     Delete: _delete,
     NewArray: _new_array,
@@ -680,6 +738,14 @@ HANDLERS: dict[type, Handler] = {
 def execute_operation(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     from slither.slithir.interpreter.calls import CALL_HANDLERS
 
+    scope = ir.node.scope
+    if isinstance(scope, Scope) and scope.is_yul:
+        from slither.slithir.interpreter.yul import YUL_HANDLERS
+
+        yul_handler = YUL_HANDLERS.get(type(ir))
+        if yul_handler is not None:
+            yul_handler(interp, frame, ir)
+            return
     for cls in type(ir).__mro__:
         handler = HANDLERS.get(cls) or CALL_HANDLERS.get(cls)
         if handler is not None:

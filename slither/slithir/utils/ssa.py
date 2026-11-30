@@ -357,6 +357,8 @@ def _copy_solidity_call(ir: SolidityCall, instances: SSAInstances) -> Operation:
     lvalue = get(ir.lvalue, instances)
     new_ir = SolidityCall(ir.function, ir.nbr_arguments, lvalue, ir.type_call)
     new_ir.arguments = _get_traversal(ir.arguments, instances)
+    new_ir.call_value = get(ir.call_value, instances)
+    new_ir.call_salt = get(ir.call_salt, instances)
     return new_ir
 
 

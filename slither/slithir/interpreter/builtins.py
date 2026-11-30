@@ -10,6 +10,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
 )
+from slither.core.declarations.function import Function
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import (
     abi_decode,
@@ -25,10 +26,17 @@ from slither.slithir.interpreter.errors import (
     Unsupported,
     error_string_data,
 )
+from slither.slithir.interpreter.conversions import coerce
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.operations import static_type
 from slither.slithir.interpreter.types import type_of
-from slither.slithir.interpreter.values import BytesValue, Value
+from slither.slithir.interpreter.values import (
+    ArrayValue,
+    BytesValue,
+    FunctionValue,
+    Value,
+    bytes_of,
+)
 from slither.slithir.operations import SolidityCall
 from slither.slithir.variables.tuple import TupleVariable
 
@@ -36,14 +44,6 @@ if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
 
 Builtin = Callable[["Interpreter", Frame, SolidityCall, list[Value]], Value | None]
-
-
-def _bytes(value: Value) -> bytes:
-    if isinstance(value, BytesValue):
-        return bytes(value.data)
-    if isinstance(value, bytes):
-        return value
-    raise Unsupported(f"expected bytes, got {value!r}")
 
 
 def _int(value: Value) -> int:
@@ -61,7 +61,7 @@ def _require(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[V
         return
     if len(args) == 1:
         raise Revert(b"", "require")
-    raise Revert(error_string_data(_bytes(args[1])), "require")
+    raise Revert(error_string_data(bytes_of(args[1])), "require")
 
 
 def _assert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
@@ -72,7 +72,7 @@ def _assert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
 def _revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
     if not args:
         raise Revert(b"", "revert")
-    raise Revert(error_string_data(_bytes(args[0])), "revert")
+    raise Revert(error_string_data(bytes_of(args[0])), "revert")
 
 
 def _custom_error_data(
@@ -95,7 +95,7 @@ def _require_error(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> None:
     if not args[0]:
-        raise Revert(_bytes(args[1]), "require")
+        raise Revert(bytes_of(args[1]), "require")
 
 
 def _hash_input(ir: SolidityCall, args: list[Value]) -> bytes:
@@ -118,9 +118,6 @@ def _ripemd160(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
     return RIPEMD160.new(_hash_input(ir, args)).digest()
 
 
-SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-
-
 def _word(value: Value) -> int:
     if isinstance(value, bytes):
         return int.from_bytes(value, "big")
@@ -129,21 +126,13 @@ def _word(value: Value) -> int:
 
 def _ecrecover(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     """The ecrecover precompile: the signer address, or 0 for an invalid signature."""
-    from eth_keys import KeyAPI
-    from eth_keys.exceptions import BadSignature
+    from slither.slithir.interpreter.precompiles import ecrecover
 
     digest = args[0]
     if not isinstance(digest, bytes):
         raise Unsupported(f"ecrecover digest {digest!r}")
-    v_int, r_int, s_int = (_word(x) for x in args[1:])
-    if v_int not in (27, 28) or not 0 < r_int < SECP256K1_ORDER or not 0 < s_int < SECP256K1_ORDER:
-        return 0
-    try:
-        signature = KeyAPI.Signature(vrs=(v_int - 27, r_int, s_int))
-        public_key = signature.recover_public_key_from_msg_hash(digest)
-    except BadSignature:  # the precompile returns nothing for unrecoverable signatures
-        return 0
-    return int.from_bytes(public_key.to_canonical_address(), "big")
+    v, r, s = (_word(x) for x in args[1:])
+    return ecrecover(digest, v, r, s) or 0
 
 
 def _type_information(
@@ -187,9 +176,46 @@ def _abi_encode_with_selector(
 def _abi_encode_with_signature(
     interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
 ) -> Value:
-    selector = keccak(_bytes(args[0]))[:4]
+    selector = keccak(bytes_of(args[0]))[:4]
     rest = args[1:]
     return BytesValue(selector + abi_encode(rest, _arg_types(ir, args)[1:]))
+
+
+def _abi_encode_call(
+    interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]
+) -> Value:
+    """`abi.encodeCall(f, (a, b))`: the selector of f, then its arguments."""
+    from slither.core.solidity_types.function_type import FunctionType
+
+    pointer = args[0]
+    if not isinstance(pointer, FunctionValue):
+        raise Unsupported(f"abi.encodeCall of {pointer!r}")
+    values: list[Value] = []
+    for var, arg in zip(ir.arguments[1:], args[1:], strict=True):
+        if isinstance(arg, tuple):
+            values += arg
+        elif isinstance(var, list) and isinstance(arg, ArrayValue):
+            # The arguments written as a tuple, `()` included
+            values += arg.items
+        else:
+            values.append(arg)
+    if pointer.function is not None:
+        name = pointer.function.name
+        types = [type_of(p) for p in pointer.function.parameters]
+    else:
+        declared = getattr(ir.arguments[0], "type", None)
+        if isinstance(declared, Function):
+            # `this.f` or `c.f`
+            types = [type_of(p) for p in declared.parameters]
+        elif isinstance(declared, FunctionType):
+            types = [p.type for p in declared.params if isinstance(p.type, Type)]
+        else:
+            raise Unsupported(f"abi.encodeCall of {pointer!r}")
+        values = [coerce(v, t) for v, t in zip(values, types, strict=True)]
+        return BytesValue((pointer.selector or bytes(4)) + abi_encode(values, types))
+    # Arguments convert implicitly to the parameter types (a hex literal to bytes)
+    values = [coerce(v, t) for v, t in zip(values, types, strict=True)]
+    return BytesValue(selector_of(name, types) + abi_encode(values, types))
 
 
 def _abi_decode(
@@ -200,12 +226,12 @@ def _abi_decode(
         return None
     raw = lvalue.type
     types = [t for t in raw if isinstance(t, Type)] if isinstance(raw, list) else [type_of(lvalue)]
-    values = abi_decode(_bytes(args[0]), types, interp.coder_v1(frame.instance.contract))
+    values = abi_decode(bytes_of(args[0]), types, interp.coder_v1(frame.instance.contract))
     return tuple(values) if isinstance(lvalue, TupleVariable) else values[0]
 
 
 def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    data = b"".join(_bytes(v) for v in args)
+    data = b"".join(bytes_of(v) for v in args)
     return BytesValue(data, ir.function.name.startswith("string"))
 
 
@@ -219,21 +245,18 @@ def _code(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Valu
 
 
 def _code_hash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    """keccak of the code; keccak("") for existing accounts without code, 0 for empty ones."""
-    address = _int(args[0])
-    code = interp.runtime_code(address)
-    world = interp.world
-    exists = world.balances.get(address, 0) > 0 or world.nonces.get(address, 0) > 0
-    if not code and not exists:
-        return bytes(32)
-    return keccak(code)
+    return interp.code_hash(_int(args[0]))
 
 
 def _selfdestruct(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
+    self_destruct(interp, frame, _int(args[0]))
+    raise SelfDestructed()
+
+
+def self_destruct(interp: "Interpreter", frame: Frame, beneficiary: int) -> None:
     """EIP-6780: send the balance; delete the contract only if created in this transaction."""
     world = interp.world
     address = frame.instance.address
-    beneficiary = _int(args[0])
     created_now = address in world.created
     if beneficiary != address or created_now:
         balance = world.balances.pop(address, 0)
@@ -241,7 +264,6 @@ def _selfdestruct(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: l
             world.balances[beneficiary] = world.balances.get(beneficiary, 0) + balance
     if created_now:
         world.destroyed.add(address)
-    raise SelfDestructed()
 
 
 def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
@@ -271,6 +293,7 @@ BUILTINS: dict[str, Builtin] = {
     "abi.encodePacked()": _abi_encode_packed,
     "abi.encodeWithSelector()": _abi_encode_with_selector,
     "abi.encodeWithSignature()": _abi_encode_with_signature,
+    "abi.encodeCall()": _abi_encode_call,
     "abi.decode()": _abi_decode,
     "bytes.concat()": _concat,
     "string.concat()": _concat,

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0
-// xfail: interpreter: inline assembly is not interpreted
 // Before the EVM version that introduces a builtin (basefee in london), its name is an ordinary
 // Yul identifier, which Slither took for the builtin
 // Written for Slither in solc's semantic test format, after solc's semantic test

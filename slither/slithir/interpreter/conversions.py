@@ -44,7 +44,7 @@ def _to_fixed_bytes(value: Value, size: int) -> bytes:
 
 def _to_dynamic_bytes(value: Value, target: Type) -> Value:
     if isinstance(value, StorageRef):
-        return StorageRef(target, value.slot, value.offset)
+        return value.at(target, value.slot, value.offset)
     if isinstance(value, BytesValue):
         return value
     if isinstance(value, bytes):
