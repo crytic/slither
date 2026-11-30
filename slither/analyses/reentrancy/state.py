@@ -213,7 +213,13 @@ class Log:
                     keys |= atom.log.keys
                 else:
                     keys |= _remote_keys(atom)
-            self._keys = frozenset(keys)
+            accesses = frozenset(k for k in keys if isinstance(k, AccessKey))
+            if len(accesses) == len(keys):
+                # A log of accesses: one set for both
+                self._access_keys = accesses
+                self._keys = accesses
+            else:
+                self._keys = frozenset(keys)
         return self._keys
 
     @property

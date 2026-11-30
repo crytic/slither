@@ -114,6 +114,8 @@ _GAS_STIPEND = 2300
 _MAX_SUMMARY_DEPTH = 32
 
 Placeholder = Callable[[EffectState], None]
+# The cut set of a function outside any recursive cycle
+_NO_CUT: frozenset[Function] = frozenset()
 
 
 def _is_gas_capped(ir: Call) -> bool:
@@ -298,18 +300,22 @@ class EffectSummaries:
 
     def _active_in_cycle(self, function: Function) -> frozenset[Function]:
         """The functions of function's recursive cycle whose summaries are being computed."""
-        component = self._component(function)
-        if len(component) < 2 and function not in targets(function):
-            return frozenset()
-        return frozenset(f for f in self.engine.active_functions() if f in component)
+        cycle = self._cycle(function)
+        if not cycle:
+            return _NO_CUT
+        return frozenset(f for f in self.engine.active_functions() if f in cycle)
 
-    def _component(self, function: Function) -> frozenset[Function]:
+    def _cycle(self, function: Function) -> frozenset[Function]:
         unit = function.compilation_unit
         components = self._components.get(unit)
         if components is None:
             components = call_graph_components(unit)
             self._components[unit] = components
-        return components.get(function, frozenset({function}))
+        cycle = components.get(function)
+        if cycle is None:
+            # Not a function of the unit's call graph: recursive only if it calls itself
+            return frozenset({function}) if function in targets(function) else _NO_CUT
+        return cycle
 
     # endregion
 

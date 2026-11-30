@@ -47,16 +47,21 @@ def representatives(compilation_unit: SlitherCompilationUnit) -> dict[Function, 
 def call_graph_components(
     compilation_unit: SlitherCompilationUnit,
 ) -> dict[Function, frozenset[Function]]:
-    """The strongly connected component of each function in the graph of what the effect
-    analysis looks into (calls and modifiers)."""
+    """The recursive cycle of each function in the graph of what the effect analysis looks
+    into (calls and modifiers): its strongly connected component if the function can call
+    itself, else the empty set (shared)."""
     functions = _unit_functions(compilation_unit)
     callees = {f: targets(f) for f in functions}
     result: dict[Function, frozenset[Function]] = {}
     for component in strongly_connected_components(functions, callees):
-        members = frozenset(component)
+        recursive = len(component) > 1 or component[0] in callees[component[0]]
+        members = frozenset(component) if recursive else _NOT_RECURSIVE
         for function in component:
             result[function] = members
     return result
+
+
+_NOT_RECURSIVE: frozenset[Function] = frozenset()
 
 
 def _unit_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:
