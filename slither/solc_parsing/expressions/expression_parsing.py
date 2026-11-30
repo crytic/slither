@@ -243,6 +243,15 @@ def _declared_names(
     if not expression.names:
         return None
     declaration = _callee_declaration(expression.expression, caller_context)
+    callee = _unparenthesized(expression.expression)
+    if isinstance(callee, n.FunctionCallOptions):
+        callee = callee.expression
+    if isinstance(callee, n.NewExpression) and isinstance(callee.type_name, n.UserDefinedTypeName):
+        # `new C({...})` names the parameters of C's constructor
+        created = caller_context.slither_parser.declarations.get(
+            callee.type_name.referenced_declaration
+        )
+        declaration = created.constructor if isinstance(created, Contract) else None
     parameters: list[object] = []
     if isinstance(declaration, (Function, CustomError)):
         parameters = list(declaration.parameters)

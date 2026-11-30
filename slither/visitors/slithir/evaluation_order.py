@@ -146,6 +146,11 @@ def _source_start(expression: Expression) -> int:
 
 def _legacy_arguments(expression: CallExpression) -> list[Expression]:
     arguments = list(expression.arguments)
+    names, declared = expression.names, expression.declared_names
+    if names is not None and declared is not None:
+        # Named arguments take the order of the parameters before any other rule applies
+        by_name = dict(zip(names, arguments, strict=True))
+        arguments = [by_name[name] for name in declared]
     called = expression.called
     value = called.value if isinstance(called, Identifier) else None
     if isinstance(value, SolidityFunction) and value.name in _REVERSED_IN_LEGACY:
@@ -154,10 +159,6 @@ def _legacy_arguments(expression: CallExpression) -> list[Expression]:
         indexed = [a for a, elem in zip(arguments, value.elems, strict=True) if elem.indexed]
         others = [a for a, elem in zip(arguments, value.elems, strict=True) if not elem.indexed]
         return indexed[::-1] + others
-    names, declared = expression.names, expression.declared_names
-    if names is not None and declared is not None:
-        by_name = dict(zip(names, arguments, strict=True))
-        return [by_name[name] for name in declared]
     return arguments
 
 
