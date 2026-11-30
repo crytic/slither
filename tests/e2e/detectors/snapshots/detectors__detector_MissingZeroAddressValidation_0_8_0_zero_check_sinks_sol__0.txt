@@ -35,8 +35,7 @@ ZeroCheckSinks.bad_public_setter(address).a (tests/e2e/detectors/test_data/missi
 
 ZeroCheckSinks.bad_ternary(address,bool).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#126) lacks a zero-check on :
 		- owner = if c then a else msg.sender (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#127)
-			flow from a (parameter of ZeroCheckSinks.bad_ternary(address,bool)):
-				owner = if c then a else msg.sender (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#127)
+			flow from a (parameter of ZeroCheckSinks.bad_ternary(address,bool))
 
 ZeroCheckSinks.bad_token(IToken).t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#141) lacks a zero-check on :
 		- token = t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#142)

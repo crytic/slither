@@ -144,7 +144,7 @@ def explain(
 def _flow(source: object, steps: list[FlowStep], at: Node | None) -> Flow:
     """The flow, without the steps at the end that are the node a finding reports."""
     origin = steps[0].node if steps and steps[0].kind == "source" else None
-    while steps and steps[-1].node is at:
+    while steps and at is not None and _same_statement(steps[-1].node, at):
         steps = steps[:-1]
     return Flow(source, tuple(steps), origin)
 
@@ -466,6 +466,19 @@ def _location(node: Node) -> tuple[str, int, int]:
     return (source.filename.relative, source.start, node.node_id)
 
 
+def _same_statement(left: Node, right: Node) -> bool:
+    """The same node, or nodes of one statement (a return of an expression has an
+    expression node and a return node with the same source)."""
+    if left is right:
+        return True
+    a, b = left.source_mapping, right.source_mapping
+    return (
+        a is not None
+        and b is not None
+        and (a.filename.absolute, a.start, a.length) == (b.filename.absolute, b.start, b.length)
+    )
+
+
 def _function_location(function: Function) -> tuple[str, int, str]:
     source = function.source_mapping
     if source is None:
@@ -478,7 +491,7 @@ def _collapse(path: list[FlowStep]) -> list[FlowStep]:
     entering or leaving a function, and repeated nodes, are kept once."""
     collapsed: list[FlowStep] = []
     for step in path:
-        if collapsed and collapsed[-1].node is step.node:
+        if collapsed and _same_statement(collapsed[-1].node, step.node):
             if step.kind != "flow":
                 collapsed[-1] = step
             continue
