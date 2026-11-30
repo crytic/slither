@@ -186,7 +186,8 @@ class Log:
         return hash(self.atoms)
 
     def __bool__(self) -> bool:
-        return bool(self.atoms)
+        """Whether the log has any access or event (an atom may stand for none)."""
+        return bool(self.keys)
 
     def union(self, other: "Log") -> "Log":
         if not other.atoms or other.atoms is self.atoms:
@@ -469,12 +470,15 @@ class EffectState(Domain):
         """Record the storage accesses of a function of another contract called at node (its
         reads only if observed) as accesses of the instance's storage; return them."""
         written = _Remote(node, callee.writes, instance, feeds, self.active)
-        self.writes = self.writes.add((written,))
         remote = _remote_keys(written)
+        if remote:
+            self.writes = self.writes.add((written,))
         if observed:
             read = _Remote(node, callee.reads, instance, feeds, self.active)
-            self.reads = self.reads.add((read,))
-            remote |= _remote_keys(read)
+            read_keys = _remote_keys(read)
+            if read_keys:
+                self.reads = self.reads.add((read,))
+                remote |= read_keys
         return remote
 
     def kill_store(self, written: AccessPath) -> None:
