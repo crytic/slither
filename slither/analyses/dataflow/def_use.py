@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from slither.core.declarations import Function
 
 
-
 @dataclass
 class DefUse:
     """The definition of each SSA value of a function and the steps using it, in execution

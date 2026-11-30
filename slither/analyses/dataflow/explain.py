@@ -418,10 +418,9 @@ def _versions(function: Function, variable: Variable) -> list[Variable]:
 def _returned(function: Function) -> Iterator[tuple[object, Node]]:
     """The values function returns, with their return nodes, in source order."""
     for node in sorted(function.nodes, key=_location):
-        for ir in node.irs_ssa:
-            if isinstance(ir, Return):
-                for value in ir.values:
-                    yield value, node
+        for ir in node.irs_ssa_of(Return):
+            for value in ir.values:
+                yield value, node
 
 
 def _read_paths(function: Function, value: object, sload: SolidityCall | None) -> list[AccessPath]:

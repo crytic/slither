@@ -290,8 +290,7 @@ class DependencyDriver:
             cached: list[Variable] = [
                 value
                 for node in function.nodes
-                for ir in node.irs_ssa
-                if isinstance(ir, Return)
+                for ir in node.irs_ssa_of(Return)
                 for value in ir.values
                 if isinstance(value, Variable) and not isinstance(value, Constant)
             ]
