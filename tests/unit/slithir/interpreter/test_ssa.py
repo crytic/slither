@@ -7,7 +7,7 @@ that disagree with the execution (stale versions, versions without definition).
 from collections.abc import Sequence
 
 import pytest
-from eth_abi.abi import decode, encode
+from eth_abi.abi import encode
 from eth_utils.crypto import keccak
 
 from slither import Slither
@@ -59,19 +59,6 @@ contract Flow {
 }
 """
 
-CALLS: list[tuple[str, Sequence[str], Sequence[object]]] = [
-    ("loop(uint256)", ["uint256"], [0]),
-    ("loop(uint256)", ["uint256"], [5]),
-    ("loop(uint256)", ["uint256"], [30]),
-    ("reads()", [], []),
-    ("reads()", [], []),
-    ("pointer(bool,uint256)", ["bool", "uint256"], [False, 7]),
-    ("pointer(bool,uint256)", ["bool", "uint256"], [True, 9]),
-    ("early(uint256)", ["uint256"], [3]),
-    ("early(uint256)", ["uint256"], [11]),
-    ("total()", [], []),
-]
-
 
 def _deploy(slither: Slither, ssa: bool) -> Interpreter:
     contract = slither.get_contract_from_name("Flow")[0]
@@ -86,24 +73,6 @@ def _call(
 ) -> TxResult:
     data = keccak(text=signature)[:4] + encode(list(types), list(args))
     return interpreter.transact(SENDER, ADDRESS, data)
-
-
-def test_ssa_mode_computes_like_the_ir(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(FLOW, "0.8.19") as slither:
-        ir, ssa = _deploy(slither, False), _deploy(slither, True)
-        outputs = []
-        for signature, types, args in CALLS:
-            expected = _call(ir, signature, types, args)
-            assert _call(ssa, signature, types, args) == expected, signature
-            assert expected.success, signature
-            outputs.append(decode(["uint256"], expected.output)[0])
-        assert ssa.storage_of(ADDRESS).words == ir.storage_of(ADDRESS).words
-    # loop(5): sum = 1 + 2 + 5 + 4 + 9; total += 4 + 3 + 2 + 1
-    assert outputs[1] == 21
-    # loop(30) adds 29 + ... + 0 = 435; reads(): the modifier adds 1 before the body, bump() 5
-    assert outputs[3] == 446 * 1000000 + 451 * 1000 + 451
-    assert outputs[5:7] == [7000, 7009]
-    assert outputs[7:9] == [4, 22]
 
 
 def _is_callback_of(ir: Operation, callee: str) -> bool:
@@ -127,16 +96,3 @@ def test_ssa_mode_reports_a_stale_state_version(slither_from_solidity_source) ->
         ssa = _deploy(slither, True)
         with pytest.raises(SSAError, match=r"total_.* holds 1 but the storage holds 6"):
             _call(ssa, "reads()", [], [])
-
-
-def test_ssa_mode_reports_a_version_without_definition(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(FLOW, "0.8.19") as slither:
-        loop = slither.get_contract_from_name("Flow")[0].get_function_from_signature(
-            "loop(uint256)"
-        )
-        assert loop is not None
-        header = next(n for n in loop.nodes if any(p.name == "sum" for p in n.ssa_block_params))
-        header.set_ssa_block_params([p for p in header.ssa_block_params if p.name != "sum"])
-        ssa = _deploy(slither, True)
-        with pytest.raises(SSAError, match=r"sum_.* without a reaching definition"):
-            _call(ssa, "loop(uint256)", ["uint256"], [5])

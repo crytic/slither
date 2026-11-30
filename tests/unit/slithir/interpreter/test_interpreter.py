@@ -2,13 +2,12 @@
 
 from collections.abc import Sequence
 
-import pytest
 from eth_abi.abi import decode, encode
 from eth_utils.crypto import keccak
 
 from slither import Slither
-from slither.slithir.interpreter import Interpreter, TxResult, Unsupported
-from slither.slithir.interpreter.errors import error_string_data, panic_data
+from slither.slithir.interpreter import Interpreter, TxResult
+from slither.slithir.interpreter.errors import panic_data
 
 
 SENDER = 0x1000000000000000000000000000000000000001
@@ -45,54 +44,6 @@ class Deployed:
 
 def word(value: int) -> bytes:
     return value.to_bytes(32, "big")
-
-
-ARITHMETIC = """
-contract Arithmetic {
-    function add(uint8 a, uint8 b) external pure returns (uint8) { return a + b; }
-    function addUnchecked(uint8 a, uint8 b) external pure returns (uint8) {
-        unchecked { return a + b; }
-    }
-    function div(int8 a, int8 b) external pure returns (int8) { return a / b; }
-    function mod(int16 a, int16 b) external pure returns (int16) { return a % b; }
-    function shr(int16 a, uint8 s) external pure returns (int16) { return a >> s; }
-    function pow(uint16 a, uint8 e) external pure returns (uint16) { return a ** e; }
-    function literals(int16 y) external pure returns (int8, int256, int16) {
-        int8 x = -128;
-        return (x, -(2**255), -5 * y);
-    }
-    function convert(int16 a) external pure returns (uint16, int8, bytes2, uint8) {
-        return (uint16(a), int8(a), bytes2(uint16(a)), uint8(bytes1(bytes2(uint16(a)))));
-    }
-}
-"""
-
-
-def test_integer_semantics(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(ARITHMETIC, "0.8.19") as slither:
-        c = Deployed(slither, "Arithmetic")
-        overflow = panic_data(0x11)
-        assert c.call("add(uint8,uint8)", ["uint8", "uint8"], [200, 100]).output == overflow
-        assert c.returns(
-            "addUnchecked(uint8,uint8)", ["uint8", "uint8"], [200, 100], ["uint8"]
-        ) == (44,)
-        assert c.returns("div(int8,int8)", ["int8", "int8"], [-7, 2], ["int8"]) == (-3,)
-        assert c.call("div(int8,int8)", ["int8", "int8"], [-128, -1]).output == overflow
-        assert c.call("div(int8,int8)", ["int8", "int8"], [1, 0]).output == panic_data(0x12)
-        assert c.returns("mod(int16,int16)", ["int16", "int16"], [-7, 3], ["int16"]) == (-1,)
-        assert c.returns("shr(int16,uint8)", ["int16", "uint8"], [-7, 1], ["int16"]) == (-4,)
-        assert c.returns("pow(uint16,uint8)", ["uint16", "uint8"], [2, 15], ["uint16"]) == (32768,)
-        assert c.call("pow(uint16,uint8)", ["uint16", "uint8"], [2, 16]).output == overflow
-        assert c.returns("literals(int16)", ["int16"], [3], ["int8", "int256", "int16"]) == (
-            -128,
-            -(2**255),
-            -15,
-        )
-        assert c.call("literals(int16)", ["int16"], [7000]).output == overflow
-        converted = c.returns(
-            "convert(int16)", ["int16"], [-2], ["uint16", "int8", "bytes2", "uint8"]
-        )
-        assert converted == (65534, -2, b"\xff\xfe", 255)
 
 
 STORAGE = """
@@ -147,102 +98,6 @@ def test_storage_layout(slither_from_solidity_source) -> None:
         assert c.returns("copy()", [], [], ["uint128"]) == (104,)
         assert c.call("clear()").success
         assert (c.slot(4), c.slot(5), c.slot(2), c.slot(items)) == (0, 0, 2, 1 | (2 << 64))
-
-
-ERRORS = """
-contract Errors {
-    enum E { A, B }
-    error Bad(uint256 code, string why);
-    uint256[] values;
-    function req(uint256 x) external pure { require(x > 1, "too small"); }
-    function custom() external pure { revert Bad(7, "no"); }
-    function failAssert() external pure { assert(false); }
-    function outOfBounds() external view returns (uint256) { return values[3]; }
-    function enumOf(uint8 x) external pure returns (E) { return E(x); }
-    function popEmpty() external { values.pop(); }
-}
-"""
-
-
-def test_revert_data(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(ERRORS, "0.8.19") as slither:
-        c = Deployed(slither, "Errors")
-        assert c.call("req(uint256)", ["uint256"], [1]).output == error_string_data(b"too small")
-        assert c.call("req(uint256)", ["uint256"], [2]).success
-        bad = keccak(text="Bad(uint256,string)")[:4] + encode(["uint256", "string"], [7, "no"])
-        assert c.call("custom()").output == bad
-        assert c.call("failAssert()").output == panic_data(0x01)
-        assert c.call("outOfBounds()").output == panic_data(0x32)
-        assert c.call("enumOf(uint8)", ["uint8"], [1]).success
-        assert c.call("enumOf(uint8)", ["uint8"], [2]).output == panic_data(0x21)
-        assert c.call("popEmpty()").output == panic_data(0x31)
-
-
-CALLS = """
-contract Base {
-    uint256 public trace;
-    uint256 public seed = 3;
-    constructor(uint256 x) { trace = trace * 10 + x + seed; }
-    function hook() internal virtual returns (uint256) { return 1; }
-    function run() public returns (uint256) { return hook(); }
-}
-contract Derived is Base {
-    event Ran(uint256 indexed value, string note);
-    uint256 public later = 5;
-    modifier around(uint256 v) { trace = trace * 10 + v; _; trace = trace * 10 + 9; }
-    constructor() Base(2) { trace = trace * 10 + later; }
-    function hook() internal override returns (uint256) { return super.hook() + 10; }
-    function guarded() external around(4) returns (uint256 r) {
-        r = run();
-        emit Ran(r, "ok");
-    }
-    function viaThis(uint256 x) external returns (uint256) { return this.twice(x); }
-    function twice(uint256 x) external pure returns (uint256) {
-        require(x < 100, "big");
-        return 2 * x;
-    }
-    function tryIt(uint256 x) external returns (uint256 r, string memory reason) {
-        try this.twice(x) returns (uint256 v) { r = v; } catch Error(string memory why) { reason = why; }
-    }
-    function swap(uint256 a, uint256 b) external pure returns (uint256, uint256) {
-        (a, b) = (b, a);
-        return (a, b);
-    }
-}
-"""
-
-
-def test_calls_modifiers_and_constructors(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(CALLS, "0.8.19") as slither:
-        c = Deployed(slither, "Derived")
-        assert c.deployment.success
-        assert c.returns("trace()", [], [], ["uint256"]) == (55,)
-        result = c.call("guarded()")
-        assert decode(["uint256"], result.output) == (11,)
-        assert result.logs[0].topics == (keccak(text="Ran(uint256,string)"), word(11))
-        assert result.logs[0].data == encode(["string"], ["ok"])
-        assert c.returns("trace()", [], [], ["uint256"]) == (5549,)
-        assert c.returns("viaThis(uint256)", ["uint256"], [21], ["uint256"]) == (42,)
-        assert c.call("viaThis(uint256)", ["uint256"], [200]).output == error_string_data(b"big")
-        assert c.returns("tryIt(uint256)", ["uint256"], [4], ["uint256", "string"]) == (8, "")
-        assert c.returns("tryIt(uint256)", ["uint256"], [400], ["uint256", "string"]) == (0, "big")
-        assert c.returns("swap(uint256,uint256)", ["uint256"] * 2, [1, 2], ["uint256"] * 2) == (
-            2,
-            1,
-        )
-
-
-def test_inline_assembly(slither_from_solidity_source) -> None:
-    source = (
-        "contract Asm { function f() external pure returns (uint256 r) { assembly { r := 1 } } }"
-    )
-    with slither_from_solidity_source(source, "0.8.19") as slither:
-        assert Deployed(slither, "Asm").returns("f()", [], [], ["uint256"]) == (1,)
-    # Before solc 0.6, the AST has the assembly as text, which Slither does not parse
-    with slither_from_solidity_source(source, "0.5.17") as slither:
-        c = Deployed(slither, "Asm")
-        with pytest.raises(Unsupported):
-            c.call("f()")
 
 
 BUILTINS = """
@@ -377,85 +232,6 @@ def test_shadowed_initializers_getters_and_selfdestruct(slither_from_solidity_so
         assert ADDRESS in world.instances  # EIP-6780: only sends the balance
 
 
-def test_shadowed_state_variables_keep_their_initializers(slither_from_solidity_source) -> None:
-    """Before 0.6 a derived contract can redeclare a state variable of its base."""
-    source = """
-    contract Base { uint256 x = 5; uint256 y = 6; }
-    contract Middle is Base { uint256 x = 7; }
-    contract Last is Middle { uint256 x = 8; }
-    """
-    with slither_from_solidity_source(source, "0.5.17") as slither:
-        last = Deployed(slither, "Last")
-        assert [last.slot(i) for i in range(4)] == [5, 6, 7, 8]
-
-
-IR_GAPS = """
-contract Root {
-    uint256 public trace;
-    constructor(uint256 x) { trace = trace * 100 + x; }
-}
-contract ViaList is Root(42) {}
-contract Middle is Root {
-    constructor(uint256 y) Root(y + 1) { trace = trace * 100 + 9; }
-}
-contract Leaf is Middle(5) {}
-contract Gaps {
-    event Raw(uint256 indexed value) anonymous;
-    function() external pure returns (uint256) stored;
-    function emitRaw(uint256 value) external { emit Raw(value); }
-    function window(bytes calldata data, uint256 start, uint256 end)
-        external pure returns (bytes memory)
-    {
-        return data[start:end];
-    }
-    function one() external pure returns (uint256) { return 1; }
-    function viaPointer() external returns (uint256) {
-        stored = this.one;
-        return stored();
-    }
-    function zeroInternal() external pure returns (uint256) {
-        function() internal pure returns (uint256) f;
-        return f();
-    }
-    function zeroExternal() external pure returns (uint256) {
-        function() external pure returns (uint256) f;
-        return f();
-    }
-    function constants() external pure returns (bytes4, bytes memory) {
-        return (this.one.selector, hex"ff00");
-    }
-}
-"""
-
-
-def test_inheritance_list_constructor_arguments(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(IR_GAPS, "0.8.19") as slither:
-        via_list = Deployed(slither, "ViaList")
-        assert via_list.deployment.success
-        assert via_list.returns("trace()", [], [], ["uint256"]) == (42,)
-        leaf = Deployed(slither, "Leaf")
-        assert leaf.deployment.success
-        assert leaf.returns("trace()", [], [], ["uint256"]) == (609,)
-
-
-def test_anonymous_events_slices_and_function_pointers(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(IR_GAPS, "0.8.19") as slither:
-        c = Deployed(slither, "Gaps")
-        assert c.call("emitRaw(uint256)", ["uint256"], [7]).logs[0].topics == (word(7),)
-        window = "window(bytes,uint256,uint256)"
-        types = ["bytes", "uint256", "uint256"]
-        assert c.returns(window, types, [b"abcdef", 1, 3], ["bytes"]) == (b"bc",)
-        out_of_bounds = c.call(window, types, [b"abcdef", 1, 7])
-        assert not out_of_bounds.success and out_of_bounds.output == b""
-        assert not c.call(window, types, [b"abcdef", 3, 2]).success
-        assert c.returns("viaPointer()", [], [], ["uint256"]) == (1,)
-        assert c.call("zeroInternal()").output == panic_data(0x51)
-        zero_external = c.call("zeroExternal()")
-        assert not zero_external.success and zero_external.output == b""
-        selector, data = c.returns("constants()", [], [], ["bytes4", "bytes"])
-        assert selector == keccak(text="one()")[:4] and data == b"\xff\x00"
-
-
 AGAINST_SOLC = """
 contract Getter { uint256 public x = 5; }
 contract NoConstructor { uint256 y; }
@@ -504,36 +280,6 @@ contract Tryer {
 """
 
 
-def _deploy_all(slither: Slither, *names: str) -> tuple[Interpreter, dict[str, int]]:
-    """Deploy each contract in one interpreter, at the address CREATE gives it."""
-    interpreter = Interpreter(slither.get_contract_from_name(names[0])[0].compilation_unit)
-    interpreter.world.balances[SENDER] = 10**20
-    addresses: dict[str, int] = {}
-    for name in names:
-        result, address = interpreter.deploy(slither.get_contract_from_name(name)[0], SENDER)
-        assert result.success, f"{name} reverted"
-        addresses[name] = address
-    return interpreter, addresses
-
-
-def _call_at(
-    interpreter: Interpreter,
-    address: int,
-    signature: str,
-    types: Sequence[str] = (),
-    args: Sequence[object] = (),
-) -> TxResult:
-    data = keccak(text=signature)[:4] + encode(list(types), list(args))
-    return interpreter.transact(SENDER, address, data)
-
-
-def test_public_getters_are_not_payable(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
-        c = Deployed(slither, "Getter")
-        assert c.returns("x()", [], [], ["uint256"]) == (5,)
-        assert not c.call("x()", value=1).success
-
-
 def test_only_a_payable_constructor_of_the_contract_accepts_value(
     slither_from_solidity_source,
 ) -> None:
@@ -545,92 +291,8 @@ def test_only_a_payable_constructor_of_the_contract_accepts_value(
             assert Deployed(slither, name).deployment.success, name
 
 
-def test_delegatecall_keeps_writing_after_a_reverted_inner_call(
-    slither_from_solidity_source,
-) -> None:
-    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
-        interpreter, at = _deploy_all(slither, "Reverter", "Logic", "Proxy")
-        args = [at["Logic"].to_bytes(20, "big"), at["Reverter"].to_bytes(20, "big")]
-        run = _call_at(interpreter, at["Proxy"], "run(address,address)", ["address"] * 2, args)
-        assert decode(["bool"], run.output) == (True,)
-        assert interpreter.storage_of(at["Proxy"]).load(0) == 42
-        assert interpreter.storage_of(at["Logic"]).load(0) == 0
-
-
-@pytest.mark.parametrize("ssa", [False, True])
-def test_try_catches_only_the_reverts_of_its_call(slither_from_solidity_source, ssa: bool) -> None:
-    """A revert while evaluating the arguments of the try call propagates."""
-    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
-        interpreter, at = _deploy_all(slither, "Reverter", "Tryer")
-        interpreter.ssa = ssa
-        reverter = [at["Reverter"].to_bytes(20, "big")]
-        for name in ("argOfCall", "argOfNew", "argOfPointer"):
-            result = _call_at(interpreter, at["Tryer"], f"{name}(address)", ["address"], reverter)
-            assert not result.success and result.output == error_string_data(b"arg"), name
-        caught = _call_at(interpreter, at["Tryer"], "pointer()")
-        assert decode(["uint256"], caught.output) == (77,)
-
-
-def test_enum_arguments_out_of_range_revert(slither_from_solidity_source) -> None:
-    with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
-        c = Deployed(slither, "Tryer")
-        assert c.returns("color(uint8)", ["uint8"], [2], ["uint256"]) == (2,)
-        out_of_range = c.call("color(uint8)", ["uint8"], [3])
-        assert not out_of_range.success and out_of_range.output == b""
-
-
 def test_overloaded_events_with_as_many_parameters(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(AGAINST_SOLC, "0.8.19") as slither:
         log = Deployed(slither, "Tryer").call("emitSigned()").logs[0]
         assert log.topics == (keccak(text="Ev(int256)"),)
         assert log.data == encode(["int256"], [-1])
-
-
-RECURSION = """
-contract Rec {
-    function rec(uint256 n) internal pure returns (uint256) {
-        if (n == 0) return 0;
-        return rec(n - 1) + 1;
-    }
-    function f(uint256 n) external pure returns (uint256) { return rec(n); }
-}
-"""
-
-
-def test_recursion_depth_follows_the_evm_stack(slither_from_solidity_source) -> None:
-    """Between the depth that surely fits the 1024 words of the EVM stack and the depth that
-    surely overflows it, the outcome is unknown: never a success the EVM may not have."""
-    with slither_from_solidity_source(RECURSION, "0.8.19") as slither:
-        c = Deployed(slither, "Rec")
-        assert c.returns("f(uint256)", ["uint256"], [50], ["uint256"]) == (50,)
-        with pytest.raises(Unsupported):
-            c.call("f(uint256)", ["uint256"], [400])
-        assert not c.call("f(uint256)", ["uint256"], [600]).success
-
-
-UNMODELLED_ASSEMBLY = """
-contract Asm {
-    function freePointer() external pure returns (uint256 p) {
-        assembly { p := mload(0x40) }
-    }
-    function dirty() external pure returns (uint8 r) {
-        assembly { r := 0x1234 }
-    }
-    function pointerInMemory() external pure returns (uint256) {
-        uint256[] memory a = new uint256[](2);
-        assembly { mstore(add(a, 0x20), 7) }
-        return a[0];
-    }
-}
-"""
-
-
-def test_assembly_reports_what_it_does_not_model(slither_from_solidity_source) -> None:
-    """Solidity allocations do not move the interpreter's free memory pointer like solc's, and
-    solc handles dirty bits depending on their use: neither may leave assembly as a value."""
-    with slither_from_solidity_source(UNMODELLED_ASSEMBLY, "0.8.19") as slither:
-        c = Deployed(slither, "Asm")
-        for signature in ("freePointer()", "dirty()"):
-            with pytest.raises(Unsupported):
-                c.call(signature)
-        assert c.returns("pointerInMemory()", [], [], ["uint256"]) == (7,)

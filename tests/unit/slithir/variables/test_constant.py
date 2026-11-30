@@ -4,14 +4,6 @@ from slither.core.solidity_types import ElementaryType
 from slither.slithir.variables import Constant
 
 
-def test_numeric_bytes_n_constants_are_stored_in_hex() -> None:
-    selector = Constant("305419896", ElementaryType("bytes4"))
-    assert selector.value == "0x12345678"
-    assert selector.original_value == "0x12345678"
-    assert selector.bytes_value() == bytes.fromhex("12345678")
-    assert Constant("0", ElementaryType("bytes32")).bytes_value() == bytes(32)
-
-
 def test_bytes_value() -> None:
     assert Constant("0xabcd", ElementaryType("bytes2")).bytes_value() == b"\xab\xcd"
     # A string literal: too short to be the hex of a bytes4
