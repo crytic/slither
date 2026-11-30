@@ -428,6 +428,7 @@ class ContractReentrancy:
         state = self.entry_state(function)
         follows = state.occurrences()
         afters = after_infos(follows)
+        eth_calls = frozenset(c for c, info in state.calls.items() if info.flags.sends_eth)
         results = []
         for call_id, info in state.calls.items():
             if not info.flags.callback and not info.flags.limited_gas:
@@ -436,7 +437,7 @@ class ContractReentrancy:
             verified = state.verified.get(call_id, frozenset())
             held, reentries = self.closure(self._facts_at(state, info), verified)
             hazards = CallSiteHazards(function, call_id, info)
-            hazards.eth_calls = _eth_calls_before(state, follows, after)
+            hazards.eth_calls = _eth_calls_before(eth_calls, follows, after)
             reentrant = reentries.changes_state
             if info.flags.limited_gas:
                 if reentrant:
@@ -503,14 +504,14 @@ class ContractReentrancy:
                 if not isinstance(path.root, RemoteRoot):
                     hazards.benign_writes.update(writes)
                 continue
-            post = writes_after.kinds(path)
             # Some state-changing reentry accessing the path does not commute with the
             # write (see _pre_post_commute), and the write does not revalidate the check
-            exploited = (
-                bool(reentries.relevant(path))
-                and not _revalidates(pre, post)
-                and (not _pre_post_commute(pre, post) or reentries.noncommuting(path))
-            )
+            exploited = False
+            if reentries.relevant(path):
+                post = writes_after.kinds(path)
+                exploited = not _revalidates(pre, post) and (
+                    not _pre_post_commute(pre, post) or reentries.noncommuting(path)
+                )
             if exploited:
                 targets = self._with_getter(path, reentries.targets(path))
                 for write in writes:
@@ -583,12 +584,17 @@ def _observes(reentry: Reentry) -> bool:
 
 
 def _eth_calls_before(
-    state: EffectState, follows: Occurrences, after: AfterInfo
+    eth_calls: frozenset[CallSiteId], follows: Occurrences, after: AfterInfo
 ) -> dict[Access | EventAccess, set[CallSiteId]]:
+    """The calls sending ether that each write or event after a call follows (only for those
+    following one: a missing item has none)."""
     result: dict[Access | EventAccess, set[CallSiteId]] = {}
-    eth_calls = frozenset(c for c, info in state.calls.items() if info.flags.sends_eth)
+    if not eth_calls:
+        return result
     for item in (*after.writes, *after.events):
-        result[item] = set(follows.get(item, frozenset()) & eth_calls)
+        before = follows.get(item, frozenset()) & eth_calls
+        if before:
+            result[item] = set(before)
     return result
 
 
