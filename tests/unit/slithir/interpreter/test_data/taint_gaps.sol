@@ -1,8 +1,8 @@
-// Flows the data-dependency oracle (test_taint_oracle.py) observes and data dependency does
+// Flows the data-dependency oracle (test_taint_oracle.py) observes and data dependency did
 // not report.
 
-// A call through an internal function pointer binds no callee: in the contract's context,
-// the variables of double do not depend on the arguments of its callers.
+// A call through an internal function pointer bound no callee: in the contract's context,
+// the variables of double did not depend on the arguments of its callers.
 contract FunctionPointer {
     uint256 public out;
 

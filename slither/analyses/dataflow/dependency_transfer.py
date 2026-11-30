@@ -52,6 +52,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     Index,
     InternalCall,
+    InternalDynamicCall,
     LibraryCall,
     Member,
     OperationWithLValue,
@@ -201,6 +202,8 @@ class FunctionDependency:
             self._access(ir, work)
         elif isinstance(ir, (InternalCall, LibraryCall)) and _has_body(ir.function):
             self.driver.apply_call(self, ir, work)
+        elif isinstance(ir, InternalDynamicCall) and self.driver.apply_dynamic_call(self, ir, work):
+            pass
         elif isinstance(ir, Unpack):
             self._unpack(ir, work)
         elif isinstance(ir, Return):

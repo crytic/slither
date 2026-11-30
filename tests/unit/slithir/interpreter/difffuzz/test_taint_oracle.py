@@ -48,20 +48,26 @@ def test_flows_are_covered(solc_binary_path) -> None:
 
 
 GAPS = {
-    "FunctionPointer": "slither/analyses/dataflow/dependency.py: calls through internal "
-    "function pointers (InternalDynamicCall) bind no callee, so its variables miss its "
-    "callers' arguments",
     "Operators": "slither/analyses/data_dependency: the library and free functions of a "
     "user-defined value type (operators, attached functions) miss their callers' arguments "
     "in the library's context, and the operator's nodes are attributed to another function",
 }
 
 
+# The contracts of taint_gaps.sol whose flows data dependency once missed
+FIXED = ["FunctionPointer"]
+
+
 @pytest.mark.parametrize(
     "contract",
     [
-        pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=r))
-        for name, r in GAPS.items()
+        *FIXED,
+        *(
+            pytest.param(
+                name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=r)
+            )
+            for name, r in GAPS.items()
+        ),
     ],
 )
 def test_known_gaps(contract: str, solc_binary_path) -> None:
