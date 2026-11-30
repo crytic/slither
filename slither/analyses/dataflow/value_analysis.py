@@ -157,6 +157,19 @@ class ValueDriver:
         state = solution.state_in(node)
         return None if state is None else analysis.value(var, state.values)
 
+    def value_at_exit(self, function: Function, var: object) -> AbstractValue | None:
+        """Value of `var` where `function` returns normally, on the paths through its
+        definition; None if no such path returns. A revert rolls back what the path did,
+        so a check before every normal exit covers an earlier use."""
+        analysis, solution = self.analyze(function)
+        result: AbstractValue | None = None
+        for _, state in _normal_exits(function, solution):
+            if var in analysis.defined and var not in state.values:
+                continue
+            value = analysis.value(var, state.values)
+            result = value if result is None else result.join(value)
+        return result
+
     def value_after(self, node: Node, ir: Operation, var: object) -> AbstractValue | None:
         """Value of `var` just after `ir` ran; None if the point is unreachable."""
         irs = node.irs_ssa

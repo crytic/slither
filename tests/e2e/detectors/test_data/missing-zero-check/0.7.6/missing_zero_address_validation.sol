@@ -20,9 +20,9 @@ contract C {
     addr.transfer(msg.value); // No check before transfer
   }
 
-  function bad3_transfer(address payable addr) payable public{
+  function good8_late_check(address payable addr) payable public{
     addr.transfer(msg.value); 
-    require(addr != address(0)); // check after transfer just to verify detector heuristic implementation.	
+    require(addr != address(0)); // a later check reverts the transfer: every path to the exit checks addr	
   }
 
   function bad4_call(address payable addr) payable public{

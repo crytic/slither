@@ -1,6 +1,11 @@
 pragma solidity ^0.8.0;
 
+interface IModule {
+    function onInstall() external;
+}
+
 contract MissingZeroCheckDataflow {
+    IModule hook;
     address owner;
     address admin;
     address payable receiver;
@@ -53,10 +58,38 @@ contract MissingZeroCheckDataflow {
         owner = newOwner;
     }
 
-    // the check happens after the write
-    function bad_late_check(address newOwner) public {
+    // the check after the write is on every path to the exit, and its revert undoes the write
+    function good_late_check(address newOwner) public {
         owner = newOwner;
         require(newOwner != address(0));
+    }
+
+    // the late check is on one branch only
+    function bad_late_check_one_branch(address newOwner, bool flag) public {
+        owner = newOwner;
+        if (flag) {
+            require(newOwner != address(0));
+        }
+    }
+
+    // a later high-level call on the stored address reverts if it has no code
+    function good_late_call(IModule module) public {
+        hook = module;
+        module.onInstall();
+    }
+
+    // the call is on one branch only
+    function bad_late_call_one_branch(IModule module, bool flag) public {
+        hook = module;
+        if (flag) {
+            module.onInstall();
+        }
+    }
+
+    // a failed call in try is caught, so it checks nothing
+    function bad_late_try(IModule module) public {
+        hook = module;
+        try module.onInstall() {} catch {}
     }
 
     function bad_modifier_on_other_arg(address a, address b) public nonZero(a) {

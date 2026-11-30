@@ -36,6 +36,7 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     Condition,
+    HighLevelCall,
     InternalCall,
     Length,
     LibraryCall,
@@ -231,6 +232,12 @@ class FunctionValues:
         if isinstance(ir, (InternalCall, LibraryCall)) and has_body(ir.function):
             # a library function runs the same checks, inlined or through DELEGATECALL
             return self.driver.apply_call(self, ir, values)
+        if _requires_code(node, ir) and isinstance(ir, HighLevelCall):
+            # the call reverts on an account without code, so past it the target is non-zero
+            refined = self.refine(values, ir.destination, NONZERO)
+            if refined is None:
+                return None
+            values = refined
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
             return values
         result = self._evaluate(node, ir, values)
@@ -633,6 +640,15 @@ def _copies(function: Function) -> Iterable[tuple[Variable, Variable]]:
                 yield lvalue, ir.rvalue
             elif isinstance(ir, TypeConversion) and _is_plain(ir.variable) and _preserves_value(ir):
                 yield lvalue, ir.variable
+
+
+def _requires_code(node: Node, ir: Operation) -> bool:
+    """A Solidity high-level call outside `try`: it reverts if its target has no code (the
+    extcodesize check, or decoding empty return data). A library call targets the library,
+    a `try` catches the failure, and a Vyper `extcall` may skip the check."""
+    if not isinstance(ir, HighLevelCall) or isinstance(ir, LibraryCall):
+        return False
+    return node.type is not NodeType.TRY and node.compilation_unit.is_solidity
 
 
 def _code_owners(function: Function) -> dict[Variable, object]:

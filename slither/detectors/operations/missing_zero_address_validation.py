@@ -50,60 +50,83 @@ def _proven_nonzero(value: AbstractValue | None) -> bool:
     return value is None or value.nullness is Nullness.NONZERO
 
 
+Sink = tuple[Node, Variable, tuple[Node, ...]]
+
+
 class _Sinks:
     """Values that reach a sink without a proof that they are non-zero.
 
     An internal call is a sink for the arguments whose parameters reach a sink of the
-    callee unchecked, so a check in the caller or in the callee both count.
+    callee unchecked, so a check in the caller or in the callee both count; such a sink
+    carries the callee's sink nodes. A call to a function reported on its own (a public or
+    external function, a base constructor) is not a sink: it is reported once, there.
     """
 
     def __init__(self, driver: ValueDriver) -> None:
         self._driver = driver
-        self._parameters: dict[Function, frozenset[int]] = {}
+        self._parameters: dict[Function, dict[int, tuple[Node, ...]]] = {}
 
-    def unchecked(self, function: Function) -> list[tuple[Node, Variable]]:
-        found: list[tuple[Node, Variable]] = []
+    def unchecked(self, function: Function) -> list[Sink]:
+        """(node, value, sink nodes of the callee, if the node calls a helper) of each sink
+        of `function` whose value is not proven non-zero."""
+        found: list[Sink] = []
         for node in function.nodes:
             for ir in node.irs_ssa:
-                for value, proof in self._values(node, ir):
+                for value, proof, inner in self._values(node, ir):
                     if isinstance(value, Constant) or not isinstance(value, Variable):
                         continue
-                    if not _proven_nonzero(proof):
-                        found.append((node, value))
+                    if _proven_nonzero(proof):
+                        continue
+                    # a check after the sink on every path to a normal exit reverts the sink
+                    if _proven_nonzero(self._driver.value_at_exit(function, value)):
+                        continue
+                    found.append((node, value, inner))
         return found
 
-    def _values(self, node: Node, ir: Operation) -> list[tuple[object, AbstractValue | None]]:
+    def _values(
+        self, node: Node, ir: Operation
+    ) -> list[tuple[object, AbstractValue | None, tuple[Node, ...]]]:
         driver = self._driver
         if isinstance(ir, Assignment) and isinstance(ir.lvalue, StateIRVariable):
             if not _address_like(ir.lvalue.type):
                 return []
-            return [(ir.lvalue, driver.value_after(node, ir, ir.lvalue))]
+            return [(ir.lvalue, driver.value_after(node, ir, ir.lvalue), ())]
         if isinstance(ir, (Send, Transfer, LowLevelCall)):
-            return [(ir.destination, driver.value_before(node, ir, ir.destination))]
+            return [(ir.destination, driver.value_before(node, ir, ir.destination), ())]
         if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-            if ir.function.is_constructor:
-                # a base constructor is analyzed as an entry point of its own
+            if _reported_on_its_own(ir.function):
                 return []
             arguments = ir.arguments
             return [
-                (arguments[index], driver.value_before(node, ir, arguments[index]))
-                for index in sorted(self.parameters(ir.function))
+                (arguments[index], driver.value_before(node, ir, arguments[index]), inner)
+                for index, inner in sorted(self.parameters(ir.function).items())
                 if index < len(arguments)
             ]
         return []
 
-    def parameters(self, function: Function) -> frozenset[int]:
-        """Indices of the parameters of `function` that reach one of its sinks unchecked."""
+    def parameters(self, function: Function) -> dict[int, tuple[Node, ...]]:
+        """For each parameter of `function` that reaches one of its sinks unchecked, the
+        nodes of those sinks (inside the helpers it calls, for a sink that is a call)."""
         known = self._parameters.get(function)
         if known is not None:
             return known
-        self._parameters[function] = frozenset()
-        indices: set[int] = set()
-        for _, value in self.unchecked(function):
+        self._parameters[function] = {}
+        sinks: dict[int, tuple[Node, ...]] = {}
+        for node, value, inner in self.unchecked(function):
             bases = _bases(function, value)
-            indices |= {i for i, p in enumerate(function.parameters) if p in bases}
-        self._parameters[function] = frozenset(indices)
-        return self._parameters[function]
+            for index, parameter in enumerate(function.parameters):
+                if parameter in bases:
+                    reached = sinks.get(index, ())
+                    sinks[index] = reached + tuple(n for n in inner or (node,) if n not in reached)
+        self._parameters[function] = sinks
+        return sinks
+
+
+def _reported_on_its_own(function: Function) -> bool:
+    if function.is_constructor:
+        # a base constructor is analyzed as an entry point of its own
+        return True
+    return function.visibility in ("public", "external") and not function.is_shadowed
 
 
 def _bases(function: Function, value: Variable) -> set[object]:
@@ -113,16 +136,19 @@ def _bases(function: Function, value: Variable) -> set[object]:
     keys: `owner = registry[addr]` does not depend on `addr`.
     """
     sources: set[object] = {value, *get_dependencies_ssa(value, function)}
-    bases = {getattr(source, "non_ssa_version", None) or source for source in sources}
-    return bases - _only_called(function, sources)
+    bases = {_base(source) for source in sources}
+    return bases - _only_called(function, sources, _base(value))
 
 
-def _only_called(function: Function, sources: set[object]) -> set[object]:
-    """Variables whose every read that feeds `sources` is as the target of a high-level call,
-    as `provider` in `pool = provider.getPool()`: a call on the zero address reverts, and the
-    stored value is the call's result, not the variable."""
-    called: set[object] = set()
-    used: set[object] = set()
+def _base(variable: object) -> object:
+    return getattr(variable, "non_ssa_version", None) or variable
+
+
+def _only_called(function: Function, sources: set[object], sink: object) -> set[object]:
+    """Variables that feed `sources` only as the target of a high-level call, directly or
+    through copies, as `provider` in `p = provider; pool = p.getPool()`: a call on the zero
+    address reverts, and the stored value is the call's result, not the variable."""
+    reads: dict[object, list[tuple[object, bool]]] = {}
     for node in function.nodes:
         for ir in node.irs_ssa:
             if not isinstance(ir, OperationWithLValue) or ir.lvalue not in sources:
@@ -131,9 +157,17 @@ def _only_called(function: Function, sources: set[object]) -> set[object]:
             if isinstance(ir, LibraryCall):
                 target = None
             for read in ir.read:
-                base = getattr(read, "non_ssa_version", None) or read
-                (called if read is target else used).add(base)
-    return called - used
+                reads.setdefault(_base(read), []).append((_base(ir.lvalue), read is target))
+    # the greatest set closed under: every read is a call target or a copy into the set
+    called = set(reads) - {sink}
+    changed = True
+    while changed:
+        changed = False
+        for variable in list(called):
+            if any(not is_target and into not in called for into, is_target in reads[variable]):
+                called.discard(variable)
+                changed = True
+    return called
 
 
 def _reported_variables(function: Function, value: Variable) -> list[LocalVariable]:
@@ -171,9 +205,11 @@ class MissingZeroAddressValidation(AbstractDetector):
         "internal function, without being proven non-zero on every path. A check counts if "
         "it is a `require`/`assert`, an `if` that reverts or returns, a modifier, or a "
         "helper function, and if it compares the address with zero (a literal or a "
-        "constant). A comparison with any other address, such as `msg.sender == owner`, "
-        "does not count. High-level calls are not sinks: calling an account without code "
-        "reverts."
+        "constant) or requires code at the address (`code.length`, `extcodesize`, or a "
+        "high-level call, which reverts on an account without code). A check after the "
+        "sink counts when it is on every path to a normal exit, since its revert undoes "
+        "the sink. A comparison with any other address, such as `msg.sender == owner`, "
+        "does not count. High-level calls are not sinks."
     )
 
     # region wiki_exploit_scenario
@@ -201,15 +237,17 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
         sinks = _Sinks(value_analysis(self.compilation_unit))
         results = []
         for function in self._entry_points():
-            var_nodes: defaultdict[LocalVariable, list[Node]] = defaultdict(list)
-            for node, value in sinks.unchecked(function):
+            var_sinks: defaultdict[LocalVariable, dict[Node, tuple[Node, ...]]] = defaultdict(dict)
+            for node, value, inner in sinks.unchecked(function):
                 for var in _reported_variables(function, value):
-                    if node not in var_nodes[var]:
-                        var_nodes[var].append(node)
-            for var, nodes in var_nodes.items():
+                    reached = var_sinks[var].get(node, ())
+                    var_sinks[var][node] = reached + tuple(n for n in inner if n not in reached)
+            for var, nodes in var_sinks.items():
                 info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
-                for node in nodes:
+                for node, inner in nodes.items():
                     info += ["\t\t- ", node, "\n"]
+                    for sink in inner:
+                        info += ["\t\t\t- ", sink, "\n"]
                 results.append(self.generate_result(info))
         return results
 
