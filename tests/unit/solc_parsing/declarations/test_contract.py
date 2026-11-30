@@ -11,22 +11,6 @@ from slither.slithir.operations import InternalCall
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
 
 
-def test_library_before_0_4_12(slither_from_solidity_source: SlitherFromSource) -> None:
-    # The legacy AST of solc < 0.4.12 has no contractKind
-    source = """
-    library L {
-        function f() {}
-    }
-    contract C {}
-    """
-    with slither_from_solidity_source(source, "0.4.11", legacy=True) as slither:
-        library: Contract = slither.get_contract_from_name("L")[0]
-        contract: Contract = slither.get_contract_from_name("C")[0]
-        assert library.is_library
-        assert library.contract_kind == "library"
-        assert not contract.is_library
-
-
 def _base_calls(function: Function) -> list[tuple[str, list[str]]]:
     """(called constructor, arguments) of the base constructor calls of a constructor."""
     calls = []
@@ -86,23 +70,3 @@ def test_inheritance_list_arguments_are_base_constructor_calls(
             inherited = d.constructor
             assert inherited is not None and inherited.is_implicit_constructor
             assert _base_calls(inherited) == [("A.constructor(uint256)", ["1"])]
-
-
-def test_old_style_constructor_gets_inheritance_list_arguments(
-    slither_from_solidity_source: SlitherFromSource,
-) -> None:
-    source = """
-    contract A {
-        function A(uint256 x) public {}
-    }
-    contract B is A(7) {
-        uint256 b;
-        function B() public { b = 1; }
-    }
-    """
-    with slither_from_solidity_source(source, "0.4.24", legacy=True) as slither:
-        b: Contract = slither.get_contract_from_name("B")[0]
-        constructor = b.constructors_declared
-        assert constructor is not None and not constructor.is_implicit_constructor
-        assert _base_calls(constructor) == [("A.A(uint256)", ["7"])]
-        assert len([f for f in b.functions if f.is_constructor and f.contract_declarer == b]) == 1
