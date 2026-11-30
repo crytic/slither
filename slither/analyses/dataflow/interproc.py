@@ -80,7 +80,6 @@ class _Frame:
 @dataclass
 class EngineStats:
     summaries: int = 0
-    recursive_rounds: int = 0
     general_fallbacks: int = 0
 
 
@@ -183,7 +182,6 @@ class SummaryEngine(Generic[S]):
             if result == used or self.analysis.join_summaries(used, result, False) == used:
                 break
             rounds += 1
-            self.stats.recursive_rounds += 1
             self._drop_provisional(depth)
             widen = rounds >= self.widening_delay
             self._approx[key] = self.analysis.join_summaries(used, result, widen)

@@ -49,8 +49,6 @@ class Analysis(Protocol[D]):
 
 @dataclass
 class SolverStats:
-    transfers: int = 0
-    edge_transfers: int = 0
     widenings: int = 0
 
 
@@ -79,18 +77,15 @@ class _Solver(Generic[D]):
 
     def incoming(self, node: Node) -> D | None:
         acc: D | None = self.analysis.boundary(node) if node in self.roots else None
-        stats = self.solution.stats
         for pred in self.graph.predecessors.get(node, ()):
             out = self.solution.states_out.get(pred)
             if out is None:
                 continue
-            stats.edge_transfers += 1
             acc = join_optional(acc, self.analysis.transfer_edge(pred, node, out))
         return acc
 
     def apply(self, node: Node, state: D | None) -> None:
         self.solution.states_in[node] = state
-        self.solution.stats.transfers += 1
         out = None if state is None else self.analysis.transfer_node(node, state)
         self.solution.states_out[node] = out
 
