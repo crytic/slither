@@ -56,10 +56,16 @@ class DependencyDriver:
     """Interprocedural driver: computes summaries on demand and applies them at calls."""
 
     def __init__(
-        self, strategy: Strategy = Strategy.WTO, k: int = DEFAULT_CALL_STRING_DEPTH
+        self,
+        strategy: Strategy = Strategy.WTO,
+        k: int = DEFAULT_CALL_STRING_DEPTH,
+        record_flow: bool = False,
     ) -> None:
+        """record_flow: record the flow edges and definitions of each function, for the data
+        flow graph (they are not needed for the dependency tables)."""
         self.strategy = strategy
         self.k = k
+        self.record_flow = record_flow
         self.engine: SummaryEngine[DepSummary] = SummaryEngine(self, k=0)
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
@@ -195,6 +201,8 @@ class DependencyDriver:
             return
         binding = {formal: instance.subst(frozenset({formal})) for formal in self.formals(callee)}
         replay.call_sites.append(CallSite(caller.function, ir, callee, binding))
+        if not self.record_flow:
+            return
         entries = parameter_entry_versions(callee)
         for arg, param in zip(args, entries, strict=False):
             if isinstance(arg, Variable) and not isinstance(arg, Constant) and param is not None:

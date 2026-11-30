@@ -44,7 +44,7 @@ def compute_context_sensitive(
     key_ssa, key_unprotected = keys
     driver = DependencyDriver()
     compilation_unit.context[KEY_DRIVER] = driver
-    functions = _all_functions(compilation_unit)
+    functions = all_functions(compilation_unit)
     protected = {f: f.is_protected() for f in functions}
     formals = _Formals()
     instances, unprotected_instances = _function_instances(driver, functions, protected, formals)
@@ -69,7 +69,7 @@ def compute_context_sensitive(
     driver.release_summaries()
 
 
-def _all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
+def all_functions(compilation_unit: "SlitherCompilationUnit") -> list[Function]:
     seen: dict[Function, None] = {}
     for contract in compilation_unit.contracts:
         for function in contract.functions + list(contract.modifiers):
