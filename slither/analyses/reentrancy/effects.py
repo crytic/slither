@@ -34,6 +34,7 @@ from slither.analyses.access_path import (
     Step,
     Sym,
     CALLER,
+    OTHER_CALLER,
     state_path,
 )
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
@@ -62,6 +63,7 @@ from slither.analyses.reentrancy.values import (
     Unchanged,
     constant_value,
     fold_binary,
+    inverse_dependencies,
     key_of,
     literal_value,
     loads,
@@ -166,6 +168,8 @@ class Frame:
 
 
 OUTER = Frame(CALLER)
+# Any account but a privileged one
+_ANYONE = Frame(OTHER_CALLER, "anyone:")
 # The code of another contract called by this one: msg.sender is this contract
 REMOTE = Frame(THIS, "remote:")
 
@@ -217,6 +221,7 @@ class EffectSummaries:
         self._relative: dict[Node, RelativeUpdates] = {}
         self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
         self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
+        self._trusted: dict[StateVariable, bool] = {}
 
     # region InterproceduralAnalysis
 
@@ -327,6 +332,35 @@ class EffectSummaries:
         if node not in self._relative:
             self._relative[node] = relative_updates(node)
         return self._relative[node]
+
+    def is_trusted(self, variable: StateVariable) -> bool:
+        """An address no attacker can set: immutable, written only by constructors, or by
+        entry points that only a privileged account (msg.sender == owner) completes."""
+        trusted = self._trusted.get(variable)
+        if trusted is None:
+            trusted = (
+                variable.is_immutable or variable.is_constant or not self._set_by_anyone(variable)
+            )
+            self._trusted[variable] = trusted
+        return trusted
+
+    def _set_by_anyone(self, variable: StateVariable) -> bool:
+        path = state_path(variable)
+        for contract in variable.contract.compilation_unit.contracts:
+            if variable not in contract.state_variables:
+                continue
+            for function in contract.functions_entry_points:
+                if (
+                    function.is_constructor
+                    or variable not in function.all_state_variables_written()
+                ):
+                    continue
+                state = self.entry_summary(function, {}, _ANYONE)
+                if state.reachable and any(
+                    k.path.may_alias(path) for k in state.writes.access_keys
+                ):
+                    return True
+        return False
 
     def is_storage_backed(self, variable: StateVariable) -> bool:
         """Constants are not storage, unless inline assembly stores to them (slot names)."""
@@ -603,6 +637,21 @@ class NodeTransfer:
             dependencies |= self.paths(variable) - self.state.stores.keys()
         return dependencies
 
+    def _trusted_view(self, ir: Operation) -> bool:
+        """A view function (constant before solc 0.5, compiled as a CALL) of an address no
+        attacker sets: it does not call back (SAILFISH's owner-set targets)."""
+        if not isinstance(ir, HighLevelCall) or ir.call_value is not None:
+            return False
+        target = ir.function
+        getter = isinstance(target, StateVariable)
+        if not getter and not (isinstance(target, Function) and (target.view or target.pure)):
+            return False
+        variable = _destination_variable(self.node, ir.destination)
+        return variable is not None and self.summaries.is_trusted(variable)
+
+    def _delegates_to_this(self, ir: LowLevelCall) -> bool:
+        return ir.function_name == "delegatecall" and self.value(ir.destination) == THIS
+
     def _feeding_loads(self, ir: Operation) -> None:
         """The loads made after earlier calls that the call's target, value or arguments
         are computed from are reads feeding the call, after those calls only, wherever the
@@ -766,10 +815,15 @@ class NodeTransfer:
         flags = classify_call(ir)
         if isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
             self.remote_accesses(ir)
+        if flags is not None and self._trusted_view(ir):
+            flags = None
         if flags is not None:
+            if isinstance(ir, LowLevelCall) and self._delegates_to_this(ir):
+                flags = replace(flags, self_delegate=True)
             self.reads(ir)
             self._feeding_loads(ir)
-            self.state.add_call((ir,), flags, self._dependencies(ir))
+            inverse = frozenset().union(*(inverse_dependencies(self.value(v)) for v in ir.read))
+            self.state.add_call((ir,), flags, self._dependencies(ir), inverse)
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
                 self.define(ir.lvalue, CallSuccess(ir) if success else TOP)
@@ -927,6 +981,17 @@ def _after_catch(node: Node, post: EffectState) -> EffectState:
     failed = post.copy()
     failed.active = frozenset(c for c in post.active if not any(c[-1] is ir for ir in tried))
     return failed
+
+
+def _destination_variable(node: Node, destination: object) -> StateVariable | None:
+    """The state variable a call's destination is, or is converted from in the node."""
+    if isinstance(destination, StateVariable):
+        return destination
+    for ir in node.irs:
+        if isinstance(ir, TypeConversion) and ir.lvalue is destination:
+            variable = ir.variable
+            return variable if isinstance(variable, StateVariable) else None
+    return None
 
 
 def _compound_kind(ir: Binary) -> AccessKind:

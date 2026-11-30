@@ -1,7 +1,14 @@
+Reentrancy in TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332):
+	External calls:
+	- msg.sender.call.value(weiGiven[msg.sender])() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#325)
+	State variables written after the call(s):
+	- weiGiven[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#329)
+	TokenCreationInterface.weiGiven (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#251) can be used in cross function reentrancies:
+	- TokenCreation.createTokenProxy(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#299-316)
+	- TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332)
+
 Reentrancy in DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#853-937):
 	External calls:
-	- ! isRecipientAllowed(p.recipient) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#881)
-		- totalRewardToken > extraBalance.accumulatedInput() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1159-1163)
 	- ! p.recipient.call.value(p.amount)(_transactionData) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#915)
 	External calls sending eth:
 	- ! p.creator.send(p.proposalDeposit) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#904)
@@ -41,7 +48,6 @@ Reentrancy in DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reent
 		- daoCreator.createDAO(_newCurator,0,0,now + splitExecutionPeriod) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1196)
 	- p.splitData[0].newDAO.createTokenProxy.value(fundsToBeMoved)(msg.sender) == false (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#991)
 	- withdrawRewardFor(msg.sender) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1015)
-		- reward = (balanceOf(_account) * rewardAccount.accumulatedInput()) / totalSupply - paidOut[_account] (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1068-1069)
 		- ! rewardAccount.payOut(_account,reward) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1070)
 	External calls sending eth:
 	- p.splitData[0].newDAO.createTokenProxy.value(fundsToBeMoved)(msg.sender) == false (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#991)
@@ -106,13 +112,4 @@ Reentrancy in DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reent
 	- DAO.transferFrom(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1098-1109)
 	- DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1112-1121)
 	- DAO.transferWithoutReward(address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1091-1095)
-
-Reentrancy in TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332):
-	External calls:
-	- msg.sender.call.value(weiGiven[msg.sender])() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#325)
-	State variables written after the call(s):
-	- weiGiven[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#329)
-	TokenCreationInterface.weiGiven (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#251) can be used in cross function reentrancies:
-	- TokenCreation.createTokenProxy(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#299-316)
-	- TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332)
 

@@ -395,6 +395,8 @@ class CallFlags:
     # Can reenter only if the gas stipend becomes larger (send, transfer, gas: 2300)
     limited_gas: bool
     sends_eth: bool
+    # A delegatecall of this contract: it runs any of its functions, with the caller's data
+    self_delegate: bool = False
 
 
 @dataclass
@@ -405,6 +407,8 @@ class CallInfo:
     active_before: frozenset[CallSiteId]
     # Slots the call's target, value or arguments, or the conditions leading to it, depend on
     depends: frozenset[AccessPath] = frozenset()
+    # Among them, the slots in a divisor or a subtrahend of the value or the arguments
+    inverse: frozenset[AccessPath] = frozenset()
 
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
@@ -413,6 +417,7 @@ class CallInfo:
             meet_facts(self.facts_at, other.facts_at),
             self.active_before | other.active_before,
             self.depends | other.depends,
+            self.inverse | other.inverse,
         )
 
 
@@ -438,7 +443,8 @@ def _rebased(
     if isinstance(value, Stored):
         return _rebased_load(value, rename, active)
     if isinstance(value, Derived):
-        return Derived(frozenset(_rebased_load(s, rename, active) for s in value.sources))
+        sources = frozenset(_rebased_load(s, rename, active) for s in value.sources)
+        return Derived(sources, value.inverse)
     if isinstance(value, Unchanged):
         return Unchanged(value.path, frozenset(rename(c) for c in value.calls if c != PASSED))
     return value
@@ -669,10 +675,14 @@ class EffectState(Domain):
         }
 
     def add_call(
-        self, call_id: CallSiteId, flags: CallFlags, depends: frozenset[AccessPath]
+        self,
+        call_id: CallSiteId,
+        flags: CallFlags,
+        depends: frozenset[AccessPath],
+        inverse: frozenset[AccessPath] = frozenset(),
     ) -> None:
         depends = depends | self.conditions
-        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends)
+        info = CallInfo(flags, self.reads, dict(self.facts), self.active, depends, inverse)
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
@@ -746,6 +756,7 @@ class EffectState(Domain):
             info.facts_at,
             self.active | frozenset(call_id(c) for c in info.active_before),
             self.conditions | info.depends,
+            info.inverse,
         )
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)

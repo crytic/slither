@@ -84,6 +84,8 @@ class Derived:
     which of its loads happened before the call."""
 
     sources: frozenset[Stored]
+    # The slots in a divisor or a subtrahend: raising them lowers the value
+    inverse: frozenset[AccessPath] = frozenset()
 
     @property
     def paths(self) -> frozenset[AccessPath]:
@@ -138,13 +140,19 @@ def passed(value: SymValue) -> SymValue:
     if isinstance(value, Stored):
         return Stored(value.path, value.epoch | {PASSED})
     if isinstance(value, Derived):
-        return Derived(frozenset(Stored(s.path, s.epoch | {PASSED}) for s in value.sources))
+        marked = frozenset(Stored(s.path, s.epoch | {PASSED}) for s in value.sources)
+        return Derived(marked, value.inverse)
     return value
 
 
-def derived(sources: frozenset[Stored]) -> SymValue:
+def derived(sources: frozenset[Stored], inverse: frozenset[AccessPath] = frozenset()) -> SymValue:
     """An unknown value computed from sources: TOP if it depends on no load."""
-    return Derived(sources) if sources else TOP
+    return Derived(sources, inverse) if sources else TOP
+
+
+def inverse_dependencies(value: SymValue | None) -> frozenset[AccessPath]:
+    """The slots raising which lowers the value (see Derived.inverse)."""
+    return value.inverse if isinstance(value, Derived) else frozenset()
 
 
 def join_values(left: SymValue, right: SymValue) -> SymValue:
@@ -153,7 +161,9 @@ def join_values(left: SymValue, right: SymValue) -> SymValue:
     whose height is bounded by the loads of the function (see DerivedKey)."""
     if left == right:
         return left
-    return derived(loads(left) | loads(right))
+    return derived(
+        loads(left) | loads(right), inverse_dependencies(left) | inverse_dependencies(right)
+    )
 
 
 def key_of(value: SymValue) -> Key:
@@ -268,7 +278,10 @@ def fold_binary(op: BinaryType, left: SymValue, right: SymValue, attacker: bool)
     value = _fold_binary(op, left, right, attacker)
     if not isinstance(value, Top):
         return value
-    return derived(loads(left) | loads(right))
+    inverse = inverse_dependencies(left) | inverse_dependencies(right)
+    if op in (BinaryType.DIVISION, BinaryType.SUBTRACTION):
+        inverse |= storage_dependencies(right)
+    return derived(loads(left) | loads(right), inverse)
 
 
 def _fold_binary(op: BinaryType, left: SymValue, right: SymValue, attacker: bool) -> SymValue:

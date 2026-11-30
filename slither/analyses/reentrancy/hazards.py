@@ -225,12 +225,20 @@ class _PathIndex(Generic[_A]):
         self._kinds: dict[AccessPath, frozenset[AccessKind]] = {}
 
     def kinds(
-        self, path: AccessPath, excluded: frozenset[AccessPath] = frozenset()
+        self,
+        path: AccessPath,
+        excluded: frozenset[AccessPath] = frozenset(),
+        updates: frozenset[AccessPath] = frozenset(),
     ) -> frozenset[AccessKind]:
         """The kinds of the accesses that may alias path (empty: no such access), but those
-        of the paths excluded."""
-        if excluded:
-            return frozenset(a.kind for a in self.aliasing(path) if a.path not in excluded)
+        of the paths excluded, and the relative-update reads of the paths updates."""
+        if excluded or updates:
+            return frozenset(
+                a.kind
+                for a in self.aliasing(path)
+                if a.path not in excluded
+                and not (a.kind is AccessKind.READ_UPDATE and a.path in updates)
+            )
         kinds = self._kinds.get(path)
         if kinds is None:
             kinds = frozenset(a.kind for a in self.aliasing(path))
@@ -347,8 +355,14 @@ def _pre_post_commute(pre: frozenset[AccessKind], post: frozenset[AccessKind]) -
 def _revalidates(pre: frozenset[AccessKind], post: frozenset[AccessKind]) -> bool:
     """x is only checked to be large enough before the call, and after it A does x -= a
     with checked arithmetic: whatever a reentrant call did, A reverts unless x >= a still
-    holds, so the outcome is the one of running the reentrant call first."""
-    return pre <= frozenset(_COMMUTING_PRE) and post <= {AccessKind.WRITE_DECREMENT_CHECKED}
+    holds, so the outcome is the one of running the reentrant call first. Without the
+    check, x was only updated before the call (x += a): a reentrant call observes it."""
+    checked = AccessKind.READ_LOWER_BOUND in pre
+    return (
+        checked
+        and pre <= frozenset(_COMMUTING_PRE)
+        and post <= {AccessKind.WRITE_DECREMENT_CHECKED}
+    )
 
 
 @dataclass
@@ -526,7 +540,8 @@ class ContractReentrancy:
             dependence = OrderDependence(function, call_id)
             locks = _locks(info, afters.get(call_id, AfterInfo()))
             for path in info.depends - locks:
-                changed_by = {w.function for w in self._front_runners if _changes(w, path)}
+                lowered = path in info.inverse
+                changed_by = {w.function for w in self._front_runners if _changes(w, path, lowered)}
                 if changed_by:
                     dependence.paths[path] = changed_by
             if dependence.paths:
@@ -551,7 +566,11 @@ class ContractReentrancy:
     ) -> None:
         """held: the facts holding during the call, whatever the reentrant calls do. A slot
         among them holds the value A stored before the call, which reentrant calls read as A
-        intends (a lock released after the call): writing it after the call is not stale.
+        intends (a lock released after the call, a flag enabling the callbacks of a
+        protocol): writing it after the call is not stale. A delegatecall of this contract
+        with the caller's data runs functions A does not intend: a slot holding A's value at
+        the call, written after it, is stale if a state-changing reentry accesses it
+        (SAILFISH Fig. 14).
 
         A write is classified by its path and its provenance (see Provenance): it is stale
         when its value was computed from a slot loaded before the call that a reentry
@@ -562,15 +581,19 @@ class ContractReentrancy:
         writes_after = self._writes_index(after.writes)
         reads_before = self._keys_index(hazards.info.reads_before.access_keys)
         depends = hazards.info.depends
+        updates = _recurring_updates(hazards.info, after)
         benign: list[Access] = []
         for path, writes in writes_after.groups.items():
+            if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
+                self._pending_write(hazards, path, writes, reentries)
+                continue
             if path in held:
                 continue
             for provenance, group in _by_provenance(writes).items():
                 plain = [w.plain for w in group]
                 rechecked = _revalidated(provenance.rechecked, depends)
                 kind = self._write_hazard(
-                    path, provenance, rechecked, (writes_after, reads_before), reentries
+                    path, provenance, (rechecked, updates), (writes_after, reads_before), reentries
                 )
                 if kind is _WriteHazard.STALE:
                     targets = frozenset(self._stale_targets(path, provenance, reentries))
@@ -582,6 +605,11 @@ class ContractReentrancy:
                     viewers = frozenset(self._with_getter(path, reentries.observers(path)))
                     for write in plain if viewers else []:
                         hazards.read_only[write] = viewers
+        if not reentries.changes_state:
+            # No reentrant call changes state (a lock held): a write after the call is no
+            # reentrancy, even a benign one
+            hazards.benign_writes = frozenset()
+            return
         # All the writes are benign in the common case: share the set of writes after the call
         shared = len(benign) == len(after.writes) and all(
             w.provenance == NO_PROVENANCE for w in after.writes
@@ -592,14 +620,15 @@ class ContractReentrancy:
         self,
         path: AccessPath,
         provenance: Provenance,
-        rechecked: frozenset[AccessPath],
+        discounted: tuple[frozenset[AccessPath], frozenset[AccessPath]],
         indexes: tuple["_PathIndex[Access]", "_PathIndex[AccessKey]"],
         reentries: ReentrySet,
     ) -> "_WriteHazard":
+        """discounted: the slots rechecked after the call, and those updated in a loop."""
         writes_after, reads_before = indexes
         if reentries.stale_source(path, provenance.stale):
             return _WriteHazard.STALE
-        pre = reads_before.kinds(path, rechecked) - {AccessKind.READ_UPDATE}
+        pre = reads_before.kinds(path, *discounted)
         if not pre:
             # Another contract's write the analyzed code never read is that contract's own
             if isinstance(path.root, RemoteRoot):
@@ -614,6 +643,21 @@ class ContractReentrancy:
             ):
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
+
+    def _pending_write(
+        self,
+        hazards: CallSiteHazards,
+        path: AccessPath,
+        writes: list[Access],
+        reentries: ReentrySet,
+    ) -> None:
+        """A write after the call of a slot holding A's value during the call."""
+        targets = reentries.relevant(path)
+        if not targets:
+            return
+        functions = frozenset(self._with_getter(path, frozenset(r.function for r in targets)))
+        for write in writes:
+            hazards.stale_writes[write.plain] = functions
 
     def _stale_targets(
         self, path: AccessPath, provenance: Provenance, reentries: ReentrySet
@@ -665,6 +709,17 @@ class _WriteHazard(Enum):
     NONE = "none"
 
 
+def _recurring_updates(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:
+    """Slots read by the same relative update (x += a) before and after the call: a loop.
+    The update before the call was complete before it, and the value it read fed only
+    itself."""
+    updates = [r for r in after.reads if r.kind is AccessKind.READ_UPDATE]
+    if not updates:
+        return frozenset()
+    before = info.reads_before.occurrences()
+    return frozenset(r.path for r in updates if r in before)
+
+
 def _revalidated(
     rechecked: frozenset[AccessPath], depends: frozenset[AccessPath]
 ) -> frozenset[AccessPath]:
@@ -696,10 +751,11 @@ def _locks(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:
     )
 
 
-def _changes(writer: Reentry, path: AccessPath) -> bool:
-    """The writer may change the slot in a way that lowers or redirects a payment."""
+def _changes(writer: Reentry, path: AccessPath, lowered: bool) -> bool:
+    """The writer may change the slot in a way that lowers or redirects a payment: lowered,
+    the payment is lower when the slot is higher (a divisor), and an increment lowers it."""
     writes = [a for a in writer.state.writes.access_keys if a.path.may_alias(path)]
-    return any(a.kind is not AccessKind.WRITE_INCREMENT for a in writes)
+    return any(lowered or a.kind is not AccessKind.WRITE_INCREMENT for a in writes)
 
 
 def _is_view(function: Function) -> bool:

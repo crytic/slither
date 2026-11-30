@@ -1,0 +1,8 @@
+Reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/guard_unguarded_function.sol#42-47):
+	External calls:
+	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/guard_unguarded_function.sol#45)
+	State variables written after the call(s):
+	- pending -= amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/guard_unguarded_function.sol#46)
+	Vault.pending (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/guard_unguarded_function.sol#35) can be used in cross function reentrancies:
+	- Vault.sweep() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/guard_unguarded_function.sol#53-55)
+
