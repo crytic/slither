@@ -13,3 +13,15 @@ contract FieldChain {
         //~| !depends(function): v <- p
     }
 }
+
+// Copying through a storage pointer reads the state variable it points to
+contract PointerCopy {
+    struct S { uint256 a; uint16[] b; }
+    S s;
+    mapping(uint256 => S) m;
+
+    function copy() public {
+        S storage p = s;
+        m[1] = p; //~ depends(function): m <- s
+    }
+}

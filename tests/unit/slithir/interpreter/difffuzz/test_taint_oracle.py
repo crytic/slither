@@ -17,7 +17,8 @@ from slither.slithir.interpreter.difffuzz.taint_oracle import TaintOracle
 
 SEEDS = int(os.environ.get("SLITHIR_FUZZ_SEEDS", "3"))
 OPTIONS = GeneratorOptions(ssa_stress=True)
-FLOWS = Path(__file__).resolve().parent.parent / "test_data" / "taint_flows.sol"
+DATA = Path(__file__).resolve().parent.parent / "test_data"
+FLOWS = DATA / "taint_flows.sol"
 
 
 def _violations(reports: list[OracleReport]) -> str:
@@ -44,6 +45,17 @@ def test_flows_are_covered(solc_binary_path) -> None:
     flows = next(report for report in reports if report.contract == "Flows")
     assert flows.checked > 100
     assert flows.metrics["reported"] >= flows.metrics["unobserved"] > 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="slither/analyses/dataflow/dependency.py: calls through internal function pointers "
+    "(InternalDynamicCall) bind no callee, so its variables miss its callers' arguments",
+)
+def test_function_pointer_arguments(solc_binary_path) -> None:
+    solc_binary_path("0.8.28")
+    reports = check_file(TaintOracle, DATA / "taint_gaps.sol", "0.8.28", seed=1, transactions=20)
+    assert not _violations(reports)
 
 
 def test_oracle_reports_dropped_operands(solc_binary_path, monkeypatch) -> None:

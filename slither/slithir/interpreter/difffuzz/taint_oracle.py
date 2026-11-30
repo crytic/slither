@@ -30,6 +30,10 @@ through a storage reference reaches) in the SSA form:
 - `is_tainted` and `is_tainted_ssa` hold, in the same contexts, when a label is a parameter of a
   public or external function or a generic taint source (msg.sender, msg.value, ...).
 
+A parameter's label is checked while its call runs (in the call and its callees) and once
+stored: after the call returns, the value it labels is the caller's argument, whose own labels
+the value also carries.
+
 Out of scope (labels are dropped, so the oracle under-approximates the flows that happened):
 implicit flows through branch conditions, which data dependency does not model (counted as the
 `implicit` and `implicit-reported` metrics), address flows (the index of `a[i]`), flows into an
@@ -221,6 +225,8 @@ class TaintOracle(Interpreter):
         self._frames: dict[Frame, dict[object, Shadow]] = {}
         self._activations: dict[Frame, int] = {}
         self._next_activation = itertools.count(1)
+        # Activations running (on the call stack)
+        self._active: set[int] = set()
         self._arguments: dict[Frame, list[Labels]] = {}
         self._control: dict[Frame, Labels] = {}
         self._returned: dict[Frame, list[Labels]] = {}
@@ -250,6 +256,7 @@ class TaintOracle(Interpreter):
         pending, self._pending = self._pending, None
         activation = next(self._next_activation)
         self._activations[frame] = activation
+        self._active.add(activation)
         own: list[Labels] = [
             frozenset({Flow(param, activation)}) for param in frame.function.parameters
         ]
@@ -484,6 +491,7 @@ class TaintOracle(Interpreter):
             values[var] = shadow
 
     def _forget(self, frame: Frame) -> None:
+        self._active.discard(self._activations.get(frame, -1))
         tables = (self._frames, self._arguments, self._control, self._returned, self._activations)
         for table in tables:
             table.pop(frame, None)
@@ -499,6 +507,10 @@ class TaintOracle(Interpreter):
 
     def _contexts(self, frame: Frame, flow: Flow, function: Function) -> list[Function | Contract]:
         contexts: list[Function | Contract] = []
+        if _is_parameter(flow.source) and not flow.stored and flow.activation not in self._active:
+            # The parameter of a call that returned: its value is the caller's argument,
+            # whose own flows the value carries too
+            return contexts
         if self._own(frame, flow) and _owner(flow.source) in (None, function):
             contexts.append(function)
         contract = _contract_of(function)
@@ -511,6 +523,11 @@ class TaintOracle(Interpreter):
         target = convert_variable_to_non_ssa(lvalue)
         if not isinstance(target, Variable) or getattr(lvalue, "is_storage", False):
             # A storage pointer holds a location, not a value
+            return
+        try:
+            if isinstance(self.read(frame, lvalue), StorageRef):
+                return
+        except InterpreterError:
             return
         observed = self._observed.setdefault((function, target), set())
         for flow in labels:
@@ -599,6 +616,10 @@ def _ssa_depends(ssa: Variable, label: Source, context: Function | Contract) -> 
     return any(
         convert_variable_to_non_ssa(dep) == label for dep in get_dependencies_ssa(ssa, context)
     )
+
+
+def _is_parameter(source: Source) -> bool:
+    return isinstance(source, LocalVariable) and source in source.function.parameters
 
 
 def _is_source(source: object, function: Function) -> bool:

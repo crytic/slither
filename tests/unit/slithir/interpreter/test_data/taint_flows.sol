@@ -69,6 +69,16 @@ contract Flows is Base {
         recs[k].m2 = v;
     }
 
+    // A public function also called internally reads its parameter's entry merge
+    function idem(uint256 b) public pure returns (uint256 x) {
+        x = b;
+    }
+
+    function callsIdem() public pure returns (uint256 x) {
+        uint8 a = 0x78;
+        x = idem(a);
+    }
+
     function swap() public {
         (recs[202].m2, recs[0].m2) = (recs[0].m2, recs[202].m2);
     }
