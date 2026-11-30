@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 Builtin = Callable[["Interpreter", Frame, SolidityCall, list[Value]], Value | None]
 
 
-def _int(value: Value) -> int:
+def int_argument(value: Value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise Unsupported(f"expected an integer, got {value!r}")
     return value
@@ -121,7 +121,7 @@ def _ripemd160(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list
 def _word(value: Value) -> int:
     if isinstance(value, bytes):
         return int.from_bytes(value, "big")
-    return _int(value)
+    return int_argument(value)
 
 
 def _ecrecover(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
@@ -143,7 +143,7 @@ def _type_information(
 
 
 def _modular(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    a, b, modulus = (_int(v) for v in args)
+    a, b, modulus = (int_argument(v) for v in args)
     if modulus == 0:
         raise Panic(PanicCodes.DIVISION_BY_ZERO)
     if ir.function.name.startswith("addmod"):
@@ -236,20 +236,20 @@ def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
 
 
 def _balance(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    address = _int(args[0]) if args else frame.instance.address
+    address = int_argument(args[0]) if args else frame.instance.address
     return interp.world.balances.get(address, 0)
 
 
 def _code(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return BytesValue(interp.runtime_code(_int(args[0])))
+    return BytesValue(interp.runtime_code(int_argument(args[0])))
 
 
 def _code_hash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return interp.code_hash(_int(args[0]))
+    return interp.code_hash(int_argument(args[0]))
 
 
 def _selfdestruct(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> None:
-    self_destruct(interp, frame, _int(args[0]))
+    self_destruct(interp, frame, int_argument(args[0]))
     raise SelfDestructed()
 
 
@@ -267,7 +267,7 @@ def self_destruct(interp: "Interpreter", frame: Frame, beneficiary: int) -> None
 
 
 def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return interp.block.block_hash(_int(args[0]))
+    return interp.block.block_hash(int_argument(args[0]))
 
 
 BUILTINS: dict[str, Builtin] = {

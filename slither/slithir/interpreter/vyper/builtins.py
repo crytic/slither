@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.frame import Frame
-from slither.slithir.interpreter.integers import in_range, wrap
+from slither.slithir.interpreter.builtins import Builtin, int_argument
+from slither.slithir.interpreter.integers import in_range, trunc_div, wrap
 from slither.slithir.interpreter.types import DECIMAL_SCALE, int_info, is_string
 from slither.slithir.interpreter.values import (
     bytes_of,
@@ -20,14 +21,6 @@ from slither.slithir.operations import SolidityCall
 
 if TYPE_CHECKING:
     from slither.slithir.interpreter.interpreter import Interpreter
-
-Builtin = Callable[["Interpreter", Frame, SolidityCall, list[Value]], Value | None]
-
-
-def _int(value: Value) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise Unsupported(f"expected an integer, got {value!r}")
-    return value
 
 
 def _result_type(ir: SolidityCall) -> Type:
@@ -42,17 +35,12 @@ def _kind(ir: SolidityCall) -> tuple[int, bool]:
     return int_info(_result_type(ir)) or (256, False)
 
 
-def _trunc_div(a: int, b: int) -> int:
-    quotient = abs(a) // abs(b)
-    return quotient if (a < 0) == (b < 0) else -quotient
-
-
 def _unsafe(op: Callable[[int, int], int]) -> Builtin:
     """unsafe_add, unsafe_sub, unsafe_mul: the result wraps around."""
 
     def apply(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
         bits, signed = _kind(ir)
-        return wrap(op(_int(args[0]), _int(args[1])), bits, signed)
+        return wrap(op(int_argument(args[0]), int_argument(args[1])), bits, signed)
 
     return apply
 
@@ -60,29 +48,29 @@ def _unsafe(op: Callable[[int, int], int]) -> Builtin:
 def _unsafe_div(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     """Division by zero gives zero, like the EVM."""
     bits, signed = _kind(ir)
-    a, b = _int(args[0]), _int(args[1])
-    return 0 if b == 0 else wrap(_trunc_div(a, b), bits, signed)
+    a, b = int_argument(args[0]), int_argument(args[1])
+    return 0 if b == 0 else wrap(trunc_div(a, b), bits, signed)
 
 
 def _min(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return min(_int(args[0]), _int(args[1]))
+    return min(int_argument(args[0]), int_argument(args[1]))
 
 
 def _max(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return max(_int(args[0]), _int(args[1]))
+    return max(int_argument(args[0]), int_argument(args[1]))
 
 
 def _pow_mod256(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return pow(_int(args[0]), _int(args[1]), 1 << 256)
+    return pow(int_argument(args[0]), int_argument(args[1]), 1 << 256)
 
 
 def _isqrt(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return math.isqrt(_int(args[0]))
+    return math.isqrt(int_argument(args[0]))
 
 
 def _abs(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     bits, signed = _kind(ir)
-    result = abs(_int(args[0]))
+    result = abs(int_argument(args[0]))
     if not in_range(result, bits, signed):
         raise Revert(b"", "abs overflows")
     return result
@@ -106,7 +94,7 @@ def _raw_revert(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: lis
 
 def _slice(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     data = bytes_of(args[0])
-    start, length = _int(args[1]), _int(args[2])
+    start, length = int_argument(args[1]), int_argument(args[2])
     if start + length > len(data):
         raise Revert(b"", "slice out of bounds")
     return BytesValue(data[start : start + length], is_string(_result_type(ir)))
@@ -118,20 +106,20 @@ def _concat(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
 
 
 def _floor(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return _int(args[0]) // DECIMAL_SCALE
+    return int_argument(args[0]) // DECIMAL_SCALE
 
 
 def _ceil(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return -(-_int(args[0]) // DECIMAL_SCALE)
+    return -(-int_argument(args[0]) // DECIMAL_SCALE)
 
 
 def _uint2str(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
-    return BytesValue(str(_int(args[0])).encode(), True)
+    return BytesValue(str(int_argument(args[0])).encode(), True)
 
 
 def _blockhash(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     """Unlike Solidity's, Vyper's blockhash reverts outside the 256 blocks before this one."""
-    number = _int(args[0])
+    number = int_argument(args[0])
     current = interp.block.number
     if not current - 256 <= number < current:
         raise Revert(b"", "blockhash of a block out of range")
@@ -195,7 +183,7 @@ def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: lis
     value = _option(interp, frame, ir.call_value) or 0
     creator = frame.instance.address
     address = interp.new_address(creator, _salt(interp, frame, ir), init_code)
-    message = Message(creator, _int(value), b"", frame.message.origin)
+    message = Message(creator, int_argument(value), b"", frame.message.origin)
     success, output = interp.create(contract, abi_decode(encoded, params), message, address)
     if not success:
         if not ir.revert_on_failure:
@@ -214,12 +202,12 @@ def _create_copy_of(
 
     if ir.call_salt is not None:
         raise Unsupported("create_copy_of with a salt (its init code is Vyper's own)")
-    source = interp.world.code_at(_int(args[0]))
+    source = interp.world.code_at(int_argument(args[0]))
     if source is None:
         raise Revert(b"", "create_copy_of an account without code")
     creator = frame.instance.address
     address = interp.new_address(creator, None, b"")
-    value = _int(_option(interp, frame, ir.call_value) or 0)
+    value = int_argument(_option(interp, frame, ir.call_value) or 0)
     if interp.world.code_at(address) is not None or not interp.world.transfer(
         creator, address, value
     ):
@@ -247,14 +235,14 @@ def _create_minimal_proxy_to(
     from slither.slithir.interpreter.machine import ContractInstance
     from slither.slithir.interpreter.vyper.storage import VyperStorage
 
-    target = _int(args[0])
+    target = int_argument(args[0])
     source = interp.world.code_at(target)
     if source is None:
         raise Unsupported("create_minimal_proxy_to an account without code")
     runtime = _PROXY_PREFIX + target.to_bytes(20, "big") + _PROXY_SUFFIX
     creator = frame.instance.address
     address = interp.new_address(creator, _salt(interp, frame, ir), _PROXY_LOADER + runtime)
-    value = _int(_option(interp, frame, ir.call_value) or 0)
+    value = int_argument(_option(interp, frame, ir.call_value) or 0)
     if interp.world.code_at(address) is not None or not interp.world.transfer(
         creator, address, value
     ):

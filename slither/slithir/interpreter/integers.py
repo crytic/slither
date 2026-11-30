@@ -23,7 +23,7 @@ def _finish(value: int, bits: int, signed: bool, checked: bool) -> int:
     return wrap(value, bits, signed)
 
 
-def _trunc_div(a: int, b: int) -> int:
+def trunc_div(a: int, b: int) -> int:
     quotient = abs(a) // abs(b)
     return quotient if (a < 0) == (b < 0) else -quotient
 
@@ -53,7 +53,7 @@ def _shift_right(value: int, amount: int, bits: int, legacy_signed_shift: bool) 
     if amount >= bits:
         return -1 if value < 0 and not legacy_signed_shift else 0
     if value < 0 and legacy_signed_shift:
-        return _trunc_div(value, 1 << amount)
+        return trunc_div(value, 1 << amount)
     return value >> amount
 
 
@@ -71,7 +71,7 @@ def arithmetic(op: str, a: int, b: int, kind: tuple[int, bool], checked: bool) -
             raise Panic(PanicCodes.DIVISION_BY_ZERO)
         if op == "%":
             return _trunc_mod(a, b)
-        return _finish(_trunc_div(a, b), bits, signed, checked)
+        return _finish(trunc_div(a, b), bits, signed, checked)
     if op == "**":
         return _power(a, b, bits, signed, checked)
     raise ValueError(f"unknown arithmetic operator {op}")
@@ -81,10 +81,10 @@ def decimal_arithmetic(op: str, a: int, b: int, kind: tuple[int, bool]) -> int:
     """Vyper's decimal "*" and "/" on values scaled by 10**10, truncated toward zero."""
     bits, signed = kind
     if op == "*":
-        return _finish(_trunc_div(a * b, DECIMAL_SCALE), bits, signed, True)
+        return _finish(trunc_div(a * b, DECIMAL_SCALE), bits, signed, True)
     if b == 0:
         raise Panic(PanicCodes.DIVISION_BY_ZERO)
-    return _finish(_trunc_div(a * DECIMAL_SCALE, b), bits, signed, True)
+    return _finish(trunc_div(a * DECIMAL_SCALE, b), bits, signed, True)
 
 
 def bitwise(op: str, a: int, b: int, kind: tuple[int, bool], legacy_signed_shift: bool) -> int:
