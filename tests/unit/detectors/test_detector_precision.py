@@ -729,18 +729,19 @@ contract C {
 
 def test_timestamp_reports_the_call_site_passing_it(slither_from_solidity_source) -> None:
     """crytic/slither#2425: a comparison of a parameter is judged in its function, whatever
-    its callers pass; a caller passing the timestamp is reported at the call."""
+    its callers pass; it is reported there with the call sites passing the timestamp."""
     from slither.detectors.operations.block_timestamp import Timestamp
     from slither.detectors.statements.incorrect_strict_equality import IncorrectStrictEquality
 
     with slither_from_solidity_source(TIMESTAMP_CALL_SITES, "0.8.30") as slither:
         timestamp = _descriptions(slither, Timestamp)
         equality = _descriptions(slither, IncorrectStrictEquality)
-    assert sorted(d.split("(")[0] for d in timestamp) == ["C._expired", "C.withNow"]
-    assert [d.split("(")[0] for d in equality] == ["C.withNow"]
-    (with_now,) = [d for d in timestamp if d.startswith("C.withNow")]
-    assert "Calls passing a timestamp-dependent argument" in with_now
-    assert "_isZero(block.timestamp)" in with_now
+    assert sorted(d.split("(")[0] for d in timestamp) == ["C._expired", "C._isZero"]
+    assert [d.split("(")[0] for d in equality] == ["C._isZero"]
+    (is_zero,) = [d for d in timestamp if d.startswith("C._isZero")]
+    assert "timestamp-dependent argument passed at _isZero(block.timestamp)" in is_zero
+    assert "_isZero(x)" not in is_zero
+    assert "tainted argument passed at _isZero(block.timestamp)" in equality[0]
 
 
 TIMESTAMP_OVERRIDE = """
@@ -761,12 +762,12 @@ contract OtherTimestampClock is Base {
 
 def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> None:
     """A call site sees the timestamp only in the copies of push whose clock() returns it:
-    it is reported once, under the declared function."""
+    the comparison is reported once, with that call site listed once."""
     from slither.detectors.operations.block_timestamp import Timestamp
 
     with slither_from_solidity_source(TIMESTAMP_OVERRIDE, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
-    assert [d.split("(")[0] for d in descriptions] == ["Base.push"]
+    assert [d.split("(")[0] for d in descriptions] == ["Base._isLatest"]
     assert descriptions[0].count("_isLatest(clock())") == 1
 
 
@@ -799,13 +800,50 @@ contract TimestampVotes is Votes {
 
 def test_timestamp_call_site_through_library_calls(slither_from_solidity_source) -> None:
     """The key compared in a library's private function comes from a library call's argument:
-    the call site passing clock() is reported, through the library's own internal call."""
+    the comparison lists the call site passing clock(), through the library's internal call."""
     from slither.detectors.operations.block_timestamp import Timestamp
 
     with slither_from_solidity_source(TIMESTAMP_LIBRARY_CHAIN, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
-    assert [d.split("(")[0] for d in descriptions] == ["Votes._push"]
-    assert "store.push(clock())" in descriptions[0]
+    assert [d.split("(")[0] for d in descriptions] == ["Checkpoints._insert"]
+    assert "passed at store.push(clock())" in descriptions[0]
+
+
+TIMESTAMP_RANGE_CHECKS = """
+pragma solidity 0.8.30;
+library SafeCast {
+    function toUint48(uint256 value) internal pure returns (uint48) {
+        if (value > type(uint48).max) { revert(); }
+        return uint48(value);
+    }
+    function toInt64(int256 value) internal pure returns (int64 d) {
+        d = int64(value);
+        if (d != value) { revert(); }
+    }
+}
+contract C {
+    uint48 deadline;
+    function f() external view returns (bool) {
+        uint48 t = SafeCast.toUint48(block.timestamp);
+        return t > deadline || block.timestamp < 2**32 - 1;
+    }
+    function g() external view returns (int64) {
+        return SafeCast.toInt64(int256(block.timestamp));
+    }
+}
+"""
+
+
+def test_timestamp_skips_range_checks(slither_from_solidity_source) -> None:
+    """Whether a timestamp fits a type (a type's bound, or the value's own conversion) is not a
+    decision on the time: only `t > deadline` is reported."""
+    from slither.detectors.operations.block_timestamp import Timestamp
+
+    with slither_from_solidity_source(TIMESTAMP_RANGE_CHECKS, "0.8.30") as slither:
+        descriptions = _descriptions(slither, Timestamp)
+    assert [d.split("(")[0] for d in descriptions] == ["C.f"]
+    assert "t > deadline" in descriptions[0]
+    assert "4294967295" not in descriptions[0] and "2 ** 32" not in descriptions[0]
 
 
 CREATE_WITH_VALUE = """

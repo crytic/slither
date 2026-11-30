@@ -63,6 +63,11 @@ def _reads_balance(ir: Operation) -> bool:
     return isinstance(ir, HighLevelCall) and _is_balance_of(ir.function)
 
 
+# A tainted comparison and the call sites passing its tainted arguments (none when the
+# function reads the taint itself)
+Comparison = tuple[Node, tuple[Node, ...]]
+
+
 class IncorrectStrictEquality(AbstractDetector):
     ARGUMENT = "incorrect-equality"
     HELP = "Dangerous strict equalities"
@@ -159,8 +164,10 @@ contract Crowdsale{
         self,
         funcs: list[Function],
         taints: list[Variable | SolidityVariable],
-    ) -> dict[FunctionContract, list[Node]]:
-        results: dict[FunctionContract, list[Node]] = {}
+    ) -> dict[FunctionContract, list[Comparison]]:
+        """The tainted comparisons of each function, with the call sites passing the tainted
+        arguments when the function does not read a taint itself."""
+        results: dict[FunctionContract, list[Comparison]] = {}
         taints += self.sources_taint
 
         for func in funcs:
@@ -178,18 +185,19 @@ contract Crowdsale{
                     ):
                         continue
                     tainted = self.tainted_operands(ir.used, taints, func)
+                    found = results.setdefault(func, [])
                     if tainted.direct:
-                        results.setdefault(func, []).append(node)
-                    for site in tainted.call_sites:
-                        caller = site.function
-                        if isinstance(caller, FunctionContract) and site not in results.get(
-                            caller, []
-                        ):
-                            results.setdefault(caller, []).append(site)
+                        found.append((node, ()))
+                    elif tainted.call_sites and all(n is not node for n, _ in found):
+                        found.append((node, tainted.call_sites))
+                    if not found:
+                        del results[func]
 
         return results
 
-    def detect_strict_equality(self, contract: Contract) -> dict[FunctionContract, list[Node]]:
+    def detect_strict_equality(
+        self, contract: Contract
+    ) -> dict[FunctionContract, list[Comparison]]:
         funcs: list[Function] = [*contract.all_functions_called, *contract.modifiers]
 
         # Taint all BALANCE accesses
@@ -211,11 +219,13 @@ contract Crowdsale{
                 func_info: DETECTOR_INFO = [f, " uses a dangerous strict equality:\n"]
 
                 # sort the nodes to get deterministic results
-                nodes.sort(key=lambda x: x.node_id)
+                nodes.sort(key=lambda x: x[0].node_id)
 
                 # Output each node with the function info header as a separate result.
-                for node in nodes:
+                for node, sites in nodes:
                     node_info = func_info + ["\t- ", node, "\n"]
+                    for site in sorted(set(sites), key=lambda x: x.node_id):
+                        node_info += ["\t\t- tainted argument passed at ", site, "\n"]
 
                     res = self.generate_result(node_info)
                     results.append(res)
