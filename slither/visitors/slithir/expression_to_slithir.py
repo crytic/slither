@@ -367,8 +367,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._effects: dict[int, bool] = {}
         # Tuples of assignment targets, whose components are locations, not values
         self._target_tuples: set[int] = set()
-        # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
-        self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
+        # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals,
+        # and Yul computes on 256-bit words (exp(256, 0x8000) is 0)
+        scope = node.scope
+        in_yul = isinstance(scope, Scope) and scope.is_yul
+        self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity and not in_yul
         self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
