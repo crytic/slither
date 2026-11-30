@@ -153,3 +153,33 @@ def test_projects_are_well_formed(target: str) -> None:
     report = check_slither(Slither(target, ignore_compile=True))
     assert report.functions > 0
     assert report.problems == {}
+
+
+SHARED_NAMES = {
+    "a.sol": """
+struct S { uint256 a; }
+enum E { A, B }
+uint256 constant K = 1;
+function fa(S memory s) pure returns (uint256) { return s.a + K + uint256(E.B); }
+""",
+    "b.sol": """
+import {fa} from "./a.sol";
+struct S { uint256 b; uint256 c; }
+enum E { X }
+uint256 constant K = 2;
+contract C {
+    function f() external pure returns (uint256) {
+        S memory s = S(1, 2);
+        return s.b + K + uint256(E.X);
+    }
+}
+""",
+}
+
+
+def test_shared_top_level_names_round_trip(tmp_path: Path, solc_binary_path) -> None:
+    """Top level declarations of different files with one name (Aave's TestVars structs)"""
+    for name, source in SHARED_NAMES.items():
+        (tmp_path / name).write_text(source)
+    slither = Slither(str(tmp_path / "b.sol"), solc=solc_binary_path("0.8.28"))
+    assert check_slither(slither, ("round-trip",)).problems == {}

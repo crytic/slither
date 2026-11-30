@@ -758,10 +758,24 @@ class Parser:
     # region Declarations and contracts
     ###############################################################################
 
+    def _real_name(self, what: str) -> str | None:
+        """The optional {name = "..."} of a declaration the text names otherwise"""
+        found: list[str] = []
+
+        def attribute(key: str) -> None:
+            if key != "name":
+                raise self._unknown(key, what)
+            found.append(self._expect_string(f"the {what}'s name"))
+
+        self._attributes(attribute)
+        return found[-1] if found else None
+
     def _enum(self, line: int) -> EnumSyntax:
         name = self._symbol()
         self._expect("(")
-        return EnumSyntax(name, self._comma_list(")", self._name), line)
+        enum = EnumSyntax(name, self._comma_list(")", self._name), line)
+        enum.real_name = self._real_name("enum")
+        return enum
 
     def _event(self, line: int) -> EventSyntax:
         event = EventSyntax(self._symbol(), self._declarations(), line)
@@ -777,7 +791,9 @@ class Parser:
     def _alias(self, line: int) -> AliasSyntax:
         name = self._symbol()
         self._expect("=")
-        return AliasSyntax(name, self.parse_type(), line)
+        alias = AliasSyntax(name, self.parse_type(), line)
+        alias.real_name = self._real_name("alias")
+        return alias
 
     def _common_declaration(self, declarations: Declarations) -> bool:
         """Parse a type, struct, enum, event, error, function or modifier, if one starts here."""
@@ -791,8 +807,9 @@ class Parser:
         if word == "alias":
             declarations.aliases.append(self._alias(line))
         elif word == "struct":
-            name = self._symbol()
-            declarations.structs.append(StructSyntax(name, self._declarations(), line))
+            struct = StructSyntax(self._symbol(), self._declarations(), line)
+            struct.real_name = self._real_name("struct")
+            declarations.structs.append(struct)
         elif word == "enum":
             declarations.enums.append(self._enum(line))
         elif word == "event":
@@ -905,6 +922,7 @@ class Parser:
         name = self._symbol()
         self._expect(":")
         declaration = VariableDeclaration(name, self.parse_type(), None, line)
+        declaration.real_name = self._real_name("constant")
         self._end_of_line()
         return declaration
 

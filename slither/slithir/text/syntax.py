@@ -234,6 +234,8 @@ class VariableDeclaration:
     indexed: bool = False
     from_tuple: bool = False
     tuple_index: int | None = None
+    # A top level constant's name, when the text names it otherwise (name = "...")
+    real_name: str | None = None
 
 
 @dataclass
@@ -296,6 +298,8 @@ class StructSyntax:
     name: str
     fields: list[VariableDeclaration]
     line: int
+    # The declaration's name, when the text names it otherwise (name = "...")
+    real_name: str | None = None
 
 
 @dataclass
@@ -303,6 +307,8 @@ class EnumSyntax:
     name: str
     values: list[str]
     line: int
+    # The declaration's name, when the text names it otherwise (name = "...")
+    real_name: str | None = None
 
 
 @dataclass
@@ -325,6 +331,8 @@ class AliasSyntax:
     name: str
     underlying: TypeSyntax
     line: int
+    # The declaration's name, when the text names it otherwise (name = "...")
+    real_name: str | None = None
 
 
 @dataclass

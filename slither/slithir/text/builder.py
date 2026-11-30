@@ -147,11 +147,12 @@ class CompilationUnitBuilder:
         """Structures, enums and aliases: the names types can refer to."""
         for alias in self.syntax.declarations.aliases:
             underlying = self._elementary(alias)
-            top_alias = TypeAliasTopLevel(underlying, alias.name, self.file_scope)
+            name = alias.real_name or alias.name
+            top_alias = TypeAliasTopLevel(underlying, name, self.file_scope)
             self._locate(top_alias, alias.line)
             self.symbols.declare(self.symbols.aliases, alias.name, top_alias, alias.line)
-            self.compilation_unit.type_aliases[alias.name] = top_alias
-            self.file_scope.type_aliases[alias.name] = top_alias
+            self.compilation_unit.type_aliases[name] = top_alias
+            self.file_scope.type_aliases[name] = top_alias
         self._declare_top_level_structs_and_enums(self.syntax.declarations)
         for contract in self._contracts_bases_first():
             self._declare_contract_types(contract, self._contract_syntax[contract].declarations)
@@ -166,17 +167,19 @@ class CompilationUnitBuilder:
         for struct in declarations.structs:
             structure = StructureTopLevel(self.compilation_unit, self.file_scope)
             self._init_structure(structure, struct, struct.name)
+            structure.canonical_name = structure.name
             self.compilation_unit.structures_top_level.append(structure)
-            self.file_scope.structures[struct.name] = structure
+            self.file_scope.structures[structure.name] = structure
         for enum in declarations.enums:
-            top_enum = EnumTopLevel(enum.name, enum.name, enum.values, self.file_scope)
+            name = enum.real_name or enum.name
+            top_enum = EnumTopLevel(name, name, enum.values, self.file_scope)
             self._locate(top_enum, enum.line)
             self.symbols.declare(self.symbols.enums, enum.name, top_enum, enum.line)
             self.compilation_unit.enums_top_level.append(top_enum)
-            self.file_scope.enums[enum.name] = top_enum
+            self.file_scope.enums[name] = top_enum
 
     def _init_structure(self, structure: Structure, syntax: StructSyntax, key: str) -> None:
-        structure.name = syntax.name
+        structure.name = syntax.real_name or syntax.name
         structure.canonical_name = key
         self._locate(structure, syntax.line)
         self.symbols.declare(self.symbols.structures, key, structure, syntax.line)
@@ -310,7 +313,8 @@ class CompilationUnitBuilder:
     def _declare_variables(self) -> None:
         for constant in self.syntax.constants:
             variable = TopLevelVariable(self.file_scope)
-            variable.name = constant.name
+            name = constant.real_name or constant.name
+            variable.name = name
             variable.set_type(self.symbols.solidity_type(constant.type))
             variable.is_constant = True
             self._locate(variable, constant.line)
@@ -318,7 +322,7 @@ class CompilationUnitBuilder:
                 self.symbols.top_level_variables, constant.name, variable, constant.line
             )
             self.compilation_unit.variables_top_level.append(variable)
-            self.file_scope.variables[constant.name] = variable
+            self.file_scope.variables[name] = variable
         for contract in self._contracts_bases_first():
             self._declare_state_variables(contract, self._contract_syntax[contract])
 

@@ -105,33 +105,57 @@ class IRTextPrintError(SlithIRError):
     pass
 
 
-# Contracts of one compilation unit can share a name (in different files). While printing a
-# compilation unit, each contract gets a unique name in the text; the header keeps the real one.
-_CONTRACT_NAMES: ContextVar[dict[Contract, str] | None] = ContextVar(
-    "slithir_contract_names", default=None
-)
+# Contracts and top level declarations of one compilation unit can share a name (in different
+# files). While printing a compilation unit, each gets a unique name in the text; its
+# declaration keeps the real one.
+_TEXT_NAMES: ContextVar[dict[object, str] | None] = ContextVar("slithir_text_names", default=None)
+
+TopLevelDeclaration = Contract | Structure | Enum | TypeAlias | TopLevelVariable
+
+
+def text_name(declaration: TopLevelDeclaration) -> str:
+    real = declaration.name or ""
+    names = _TEXT_NAMES.get()
+    return real if names is None else names.get(declaration, real)
 
 
 def contract_text_name(contract: Contract) -> str:
-    names = _CONTRACT_NAMES.get()
-    return contract.name if names is None else names.get(contract, contract.name)
+    return text_name(contract)
 
 
-def _unique_contract_names(contracts: Sequence[Contract]) -> dict[Contract, str]:
-    names: dict[Contract, str] = {}
-    used = {c.name for c in contracts}
+def _unique_names(declarations: Sequence[TopLevelDeclaration]) -> dict[object, str]:
+    names: dict[object, str] = {}
+    used = {d.name or "" for d in declarations}
     seen: set[str] = set()
-    for contract in contracts:
-        name = contract.name
+    for declaration in declarations:
+        real = declaration.name or ""
+        name = real
         if name in seen:
             suffix = 1
-            while contract.name + "$" + str(suffix) in used:
+            while real + "$" + str(suffix) in used:
                 suffix += 1
-            name = contract.name + "$" + str(suffix)
+            name = real + "$" + str(suffix)
             used.add(name)
         seen.add(name)
-        names[contract] = name
+        names[declaration] = name
     return names
+
+
+def _top_level_named(compilation_unit: SlitherCompilationUnit) -> list[TopLevelDeclaration]:
+    """The declarations named @name in the text, contracts first"""
+    return [
+        *compilation_unit.contracts,
+        *compilation_unit.structures_top_level,
+        *compilation_unit.enums_top_level,
+        *compilation_unit.type_aliases.values(),
+        *compilation_unit.variables_top_level,
+    ]
+
+
+def _real_name(declaration: TopLevelDeclaration) -> list[str]:
+    """The name attribute of a declaration printed under another name"""
+    real = declaration.name or ""
+    return [] if text_name(declaration) == real else [f"name = {json.dumps(real)}"]
 
 
 def attribute_dict(items: Sequence[str]) -> str:
@@ -154,14 +178,14 @@ def _user_defined_name(declaration: object) -> str:
     if isinstance(declaration, (StructureContract, EnumContract)):
         return f"{contract_text_name(declaration.contract)}.{declaration.name}"
     if isinstance(declaration, (Structure, Enum)):
-        return declaration.name
+        return text_name(declaration)
     raise IRTextPrintError(f"Unsupported user defined type {declaration!r}")
 
 
 def _alias_name(alias: TypeAlias) -> str:
     if isinstance(alias, TypeAliasContract):
         return f"{contract_text_name(alias.contract)}.{alias.name}"
-    return alias.name
+    return text_name(alias)
 
 
 def format_type(t: object) -> str:
@@ -382,7 +406,7 @@ def _format_named_variable(value: object) -> str | None:
     if isinstance(value, StateVariable):
         return _format_state(value)
     if isinstance(value, TopLevelVariable):
-        return "@" + quote_name(value.name or "")
+        return "@" + quote_name(text_name(value))
     return None
 
 
@@ -923,11 +947,11 @@ class IRPrinter:
         return lines
 
     def compilation_unit(self, compilation_unit: SlitherCompilationUnit) -> str:
-        token = _CONTRACT_NAMES.set(_unique_contract_names(compilation_unit.contracts))
+        token = _TEXT_NAMES.set(_unique_names(_top_level_named(compilation_unit)))
         try:
             return self._compilation_unit(compilation_unit)
         finally:
-            _CONTRACT_NAMES.reset(token)
+            _TEXT_NAMES.reset(token)
 
     def _compilation_unit(self, compilation_unit: SlitherCompilationUnit) -> str:
         attributes = [
@@ -1003,8 +1027,7 @@ def _contract_header(contract: Contract) -> str:
     kind = contract.contract_kind or ("interface" if contract.is_interface else "contract")
     name = contract_text_name(contract)
     attributes = ["abstract"] if contract.is_abstract else []
-    if name != contract.name:
-        attributes.append(f"name = {json.dumps(contract.name)}")
+    attributes += _real_name(contract)
     bases = [contract_text_name(c) for c in contract.immediate_inheritance]
     linearized = [contract_text_name(c) for c in contract.inheritance]
     if bases:
@@ -1026,12 +1049,19 @@ def _struct(structure: Structure) -> str:
         f"%{quote_name(field.name or '')}: {format_type(field.type)}"
         for field in structure.elems_ordered
     )
-    return f"{DIALECT}struct @{quote_name(structure.name)}({fields})"
+    name = quote_name(text_name(structure))
+    return f"{DIALECT}struct @{name}({fields})" + attribute_dict(_real_name(structure))
 
 
 def _enum(enum: Enum) -> str:
     values = ", ".join(quote_name(v) for v in enum.values)
-    return f"{DIALECT}enum @{quote_name(enum.name)}({values})"
+    name = quote_name(text_name(enum))
+    return f"{DIALECT}enum @{name}({values})" + attribute_dict(_real_name(enum))
+
+
+def _alias(alias: TypeAlias) -> str:
+    text = f"{DIALECT}alias @{quote_name(text_name(alias))} = {format_type(alias.underlying_type)}"
+    return text + attribute_dict(_real_name(alias))
 
 
 def _event(event: Event) -> str:
@@ -1065,9 +1095,7 @@ def _common_declarations(
     events: Sequence[Event],
     errors: Sequence[CustomError],
 ) -> list[str]:
-    lines = [
-        f"{DIALECT}alias @{quote_name(a.name)} = {format_type(a.underlying_type)}" for a in aliases
-    ]
+    lines = [_alias(a) for a in aliases]
     lines += [_struct(s) for s in structures]
     lines += [_enum(e) for e in enums]
     lines += [_event(e) for e in events]
@@ -1096,8 +1124,8 @@ def _top_level_declarations(compilation_unit: SlitherCompilationUnit) -> list[st
         compilation_unit.custom_errors,
     )
     for variable in compilation_unit.variables_top_level:
-        text = f"{DIALECT}const @{quote_name(variable.name or '')} : {format_type(variable.type)}"
-        lines.append(text)
+        text = f"{DIALECT}const @{quote_name(text_name(variable))} : {format_type(variable.type)}"
+        lines.append(text + attribute_dict(_real_name(variable)))
     return lines
 
 
