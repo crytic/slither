@@ -5,4 +5,6 @@ Test.direct() (tests/e2e/detectors/test_data/arbitrary-send-eth/0.5.16/arbitrary
 Test.indirect() (tests/e2e/detectors/test_data/arbitrary-send-eth/0.5.16/arbitrary_send_eth.sol#19-21) sends eth to arbitrary user
 	Dangerous calls:
 	- destination.send(address(this).balance) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.5.16/arbitrary_send_eth.sol#20)
+		flow from msg.sender:
+			store: destination = msg.sender (tests/e2e/detectors/test_data/arbitrary-send-eth/0.5.16/arbitrary_send_eth.sol#16)
 

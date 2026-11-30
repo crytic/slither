@@ -1,6 +1,8 @@
 Timestamp.bad1() (tests/e2e/detectors/test_data/timestamp/0.5.16/timestamp.sol#8-11) uses timestamp for comparisons
 	Dangerous comparisons:
 	- require(bool)(time == 0) (tests/e2e/detectors/test_data/timestamp/0.5.16/timestamp.sol#10)
+		flow from block.timestamp:
+			time = block.timestamp (tests/e2e/detectors/test_data/timestamp/0.5.16/timestamp.sol#9)
 
 Timestamp.bad0() (tests/e2e/detectors/test_data/timestamp/0.5.16/timestamp.sol#4-6) uses timestamp for comparisons
 	Dangerous comparisons:

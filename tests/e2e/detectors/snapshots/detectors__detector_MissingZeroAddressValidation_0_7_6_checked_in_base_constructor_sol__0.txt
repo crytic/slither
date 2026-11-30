@@ -1,3 +1,4 @@
 Derived.constructor(address,address).second (tests/e2e/detectors/test_data/missing-zero-check/0.7.6/checked_in_base_constructor.sol#17) lacks a zero-check on :
 		- owner2 = second (tests/e2e/detectors/test_data/missing-zero-check/0.7.6/checked_in_base_constructor.sol#18)
+			flow from second (parameter of Derived.constructor(address,address))
 

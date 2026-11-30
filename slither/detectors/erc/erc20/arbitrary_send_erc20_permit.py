@@ -3,8 +3,8 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils.output import Output
-from .arbitrary_send_erc20 import ArbitrarySendErc20
+from slither.utils.output import Output, flow_description, flow_element
+from slither.detectors.erc.erc20.arbitrary_send_erc20 import ArbitrarySendErc20, origin_of_from
 
 
 class ArbitrarySendErc20Permit(AbstractDetector):
@@ -50,7 +50,12 @@ Ensure that the underlying ERC20 token correctly implements a permit function.
                 node,
                 "\n",
             ]
-            res = self.generate_result(info)
+            origin = origin_of_from(node)
+            additional_fields = None
+            if origin is not None:
+                info += [flow_description(origin, "\t", "origin of `from`: ")]
+                additional_fields = {"origin": [flow_element(origin, node)]}
+            res = self.generate_result(info, additional_fields)
             results.append(res)
 
         return results
