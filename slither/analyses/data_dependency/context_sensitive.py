@@ -52,16 +52,31 @@ def compute_context_sensitive(
         if raw_unprotected[function] is not raw[function]:
             table = _finish(raw_unprotected[function], None)
         function.context[key_unprotected] = table
+    # A library's internal functions run on the storage of the contracts calling them, which
+    # every function of the unit may write
+    library_writes: dict[bool, Storage] = {}
+
+    def writes(writers: Sequence[Function], library: bool, with_protected: bool) -> Storage:
+        if not library:
+            return _storage_writes(driver, writers, formals)
+        if with_protected not in library_writes:
+            everyone = [f for f in functions if with_protected or not f.is_protected()]
+            library_writes[with_protected] = _storage_writes(driver, everyone, formals)
+        return library_writes[with_protected]
+
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
         unprotected = [f for f in members if not f.is_protected()]
-        table = _contract_table(driver, raw, members, formals)
+        library = contract.is_library
+        storage = writes(members, library, True)
+        table = _contract_table(raw, members, storage)
         contract.context[key_ssa] = table
         same = len(unprotected) == len(members) and all(
             raw_unprotected[f] is raw[f] for f in members
         )
-        if not same:
-            table = _contract_table(driver, raw_unprotected, unprotected, formals)
+        if not same or library:
+            storage = writes(unprotected, library, False)
+            table = _contract_table(raw_unprotected, unprotected, storage)
         contract.context[key_unprotected] = table
     driver.release_summaries()
 
@@ -163,25 +178,25 @@ def _finish(
     return result
 
 
+Storage = dict[AccessPath, set[Dep]]
+
+
 def _contract_table(
-    driver: DependencyDriver,
-    raw: dict[Function, Table],
-    members: Sequence[Function],
-    formals: _Formals,
+    raw: dict[Function, Table], members: Sequence[Function], storage: Storage
 ) -> dict[Variable, set[Source]]:
+    """The table of the members, whose storage reads see the writes in storage"""
     merged: Table = {}
     for function in members:
         for var, deps in raw.get(function, {}).items():
             merged.setdefault(var, set()).update(deps)
-    storage = _storage_writes(driver, members, formals)
     markers = {d for deps in merged.values() for d in deps if isinstance(d, StorageRead)}
     return _finish(merged, resolve_storage(markers, storage))
 
 
 def _storage_writes(
     driver: DependencyDriver, members: Sequence[Function], formals: _Formals
-) -> dict[AccessPath, set[Dep]]:
-    writes: dict[AccessPath, set[Dep]] = {}
+) -> Storage:
+    writes: Storage = {}
     for function in members:
         for path, deps in driver.analyze(function).exit_paths.items():
             if isinstance(path.root, StateRoot):

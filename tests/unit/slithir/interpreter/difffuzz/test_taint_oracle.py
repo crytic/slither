@@ -47,30 +47,12 @@ def test_flows_are_covered(solc_binary_path) -> None:
     assert flows.metrics["reported"] >= flows.metrics["unobserved"] > 0
 
 
-GAPS = {
-    "Operators": "slither/analyses/data_dependency: the library and free functions of a "
-    "user-defined value type (operators, attached functions) miss their callers' arguments "
-    "in the library's context, and the operator's nodes are attributed to another function",
-}
+# The contracts of taint_gaps.sol, whose flows data dependency once missed
+GAPS = ["FunctionPointer", "Operators"]
 
 
-# The contracts of taint_gaps.sol whose flows data dependency once missed
-FIXED = ["FunctionPointer"]
-
-
-@pytest.mark.parametrize(
-    "contract",
-    [
-        *FIXED,
-        *(
-            pytest.param(
-                name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=r)
-            )
-            for name, r in GAPS.items()
-        ),
-    ],
-)
-def test_known_gaps(contract: str, solc_binary_path) -> None:
+@pytest.mark.parametrize("contract", GAPS)
+def test_former_gaps(contract: str, solc_binary_path) -> None:
     solc_binary_path("0.8.28")
     reports = check_file(TaintOracle, DATA / "taint_gaps.sol", "0.8.28", seed=1, transactions=30)
     chosen = [report for report in reports if report.contract == contract]

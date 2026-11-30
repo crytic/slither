@@ -23,9 +23,9 @@ contract FunctionPointer {
     }
 }
 
-// User-defined value types: an operator and an attached library function. In their contexts,
-// sub's and less's variables miss the arguments of the contract's call (solc semanticTests
-// userDefinedValueType/erc20)
+// User-defined value types: an operator and an attached library function. In the library's
+// context, less's variables missed what the contract's functions stored in the storage they
+// read (solc semanticTests userDefinedValueType/erc20)
 type U is uint256;
 
 function sub(U a, U b) pure returns (U) {
