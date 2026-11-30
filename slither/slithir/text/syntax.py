@@ -343,6 +343,8 @@ class StateVariableSyntax:
     flags: set[str]
     location: str | None
     line: int
+    # The integer value of a constant
+    value: int | None = None
 
 
 @dataclass

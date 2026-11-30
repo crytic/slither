@@ -27,7 +27,7 @@ slithir.contract @StorageAliases {
   slithir.state @first : StorageAliases.S {visibility = internal}
   slithir.state @second : StorageAliases.S {visibility = internal}
   slithir.state @owner : address {visibility = internal}
-  slithir.state @OWNER_SLOT : bytes32 {visibility = internal, constant}
+  slithir.state @OWNER_SLOT : bytes32 {visibility = internal, constant, value = 2}
   slithir.func internal @pair() -> (StorageAliases.S storage, StorageAliases.S storage) attributes {view} {
   ^bb0 entry_point:
   ssa:

@@ -218,6 +218,39 @@ contract C {
     }
 }
 """,
+    # Aave (OZ Initializable): the slot of a storage pointer set in assembly from a constant
+    # was unknown once rebuilt, as the text did not keep the constant's value
+    "constant-slot": """
+contract C {
+    struct S { uint64 v; bool b; }
+    bytes32 private constant SLOT = 0xf0c57e16840df040f15088dc2f81fe391c3923bec73e23a9662efc9c229c6a00;
+    function get() private pure returns (S storage $) {
+        assembly { $.slot := SLOT }
+    }
+    function f() external {
+        get().b = true;
+    }
+}
+""",
+    # solc semanticTests constants/assign_type_info.sol and userDefinedValueType/constant.sol:
+    # folding a constant of type(A) data or of T.unwrap raised a KeyError while printing
+    "unwrapped-constant": """
+type T is int224;
+contract C {
+    T constant public s = T.wrap(int224(1655213567109174565172617424555));
+    T constant public t = s;
+    int224 constant public u = T.unwrap(t);
+}
+""",
+    "type-info-constant": """
+contract A {}
+contract B {
+    bytes constant creationCode = type(A).creationCode;
+    function f() public pure returns (bool) {
+        return creationCode.length > 0;
+    }
+}
+""",
 }
 
 

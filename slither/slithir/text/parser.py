@@ -832,6 +832,8 @@ class Parser:
                 variable.flags.add(key.removeprefix("flag:"))
             elif key == "location":
                 variable.location = self._expect_word(LOCATIONS, "a location")
+            elif key == "value":
+                variable.value = self._expect_int()
             else:
                 raise self._unknown(key, "state variable")
 

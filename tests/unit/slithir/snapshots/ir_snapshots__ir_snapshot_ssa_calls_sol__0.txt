@@ -405,7 +405,7 @@ slithir.contract @ImmutableBase {
 }
 
 slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
-  slithir.state @K : uint256 {visibility = internal, constant}
+  slithir.state @K : uint256 {visibility = internal, constant, value = 3}
   slithir.state @j : uint256 {visibility = internal, immutable}
   slithir.state @s : uint256 {visibility = internal}
   slithir.func public @constructor(%v: uint256) attributes {kind = constructor, from = @ImmutableBase} {

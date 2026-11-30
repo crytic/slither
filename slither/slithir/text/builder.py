@@ -31,6 +31,7 @@ from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
+from slither.core.expressions.literal import Literal
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
@@ -350,6 +351,8 @@ class CompilationUnitBuilder:
             variable.set_type(self.symbols.solidity_type(declaration.type))
             variable.visibility = declaration.visibility
             variable.is_constant = "constant" in declaration.flags
+            if declaration.value is not None:
+                variable.expression = Literal(str(declaration.value), ElementaryType("uint256"))
             variable.is_immutable = "immutable" in declaration.flags
             # Vyper state variables have no location unless they are transient
             default_location = "default" if self.compilation_unit.is_solidity else None
