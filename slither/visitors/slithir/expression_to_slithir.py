@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from slither.core import expressions
@@ -9,6 +10,7 @@ from slither.core.declarations import (
     SolidityFunction,
     Contract,
     Enum,
+    Event,
     Structure,
 )
 from slither.core.declarations.function_contract import FunctionContract
@@ -36,6 +38,7 @@ from slither.core.expressions.unary_operation import UnaryOperation
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
+    FunctionType,
     TypeAlias,
     UserDefinedType,
 )
@@ -346,6 +349,50 @@ def _children(expression: Expression) -> list[Expression | None]:
     return []
 
 
+@dataclass(frozen=True)
+class _Creation:
+    """The creation function of a contract (`new C`), and whether `.value(v)` bound wei to it"""
+
+    contract_type: UserDefinedType
+    value_bound: bool
+
+
+def _callable_value(expression: Expression | None) -> Event | _Creation | None:
+    """What an event or a contract creation function given as a value calls (`E`, `new C`,
+    `(new C).value(v)`, or a local holding one).
+
+    solc < 0.5 stores such values in `var` locals. solc takes their callee from the type, which
+    `var` infers from the initializer: after `var x = E; x = F;`, `x(1)` emits E. At runtime,
+    the value is nothing but the wei bound by `.value(v)`."""
+    if isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
+        return _callable_value(expression.expressions[0])
+    if isinstance(expression, Identifier):
+        if isinstance(expression.value, Event):
+            return expression.value
+        return _callable_local(expression.value)
+    if isinstance(expression, NewContract):
+        return _Creation(expression.contract_type, value_bound=False)
+    if isinstance(expression, CallExpression):
+        called = expression.called
+        if isinstance(called, MemberAccess) and called.member_name == "value":
+            inner = _callable_value(called.expression)
+            if isinstance(inner, _Creation):
+                return _Creation(inner.contract_type, value_bound=True)
+    return None
+
+
+def _callable_local(value: object) -> Event | _Creation | None:
+    """What a local holding an event or a creation function calls (see _callable_value)"""
+    if not isinstance(value, LocalVariable) or not isinstance(value.type, FunctionType):
+        return None
+    return _callable_value(value.expression)
+
+
+def _assigned_callable(expression: AssignmentOperation) -> Event | _Creation | None:
+    left = expression.expression_left
+    return _callable_local(left.value) if isinstance(left, Identifier) else None
+
+
 class ExpressionToSlithIR(ExpressionVisitor):
     def __init__(self, expression: Expression, node: "Node") -> None:
         from slither.core.cfg.node import NodeType
@@ -422,6 +469,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(operand, copy)
 
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
+        assigned = _assigned_callable(expression)
+        if assigned is not None:
+            self._assign_callable(expression, assigned)
+            return
         # solc (legacy and via-IR) evaluates the right-hand side before the left-hand side:
         # in `a[i()] = v()`, `v()` runs before `i()`
         right, left = expression.expression_right, expression.expression_left
@@ -432,6 +483,35 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._snapshot_value(right, assigns_variables(left))
         self._mark_target_tuples(left)
         self._visit_expression(left)
+
+    def _assign_callable(
+        self, expression: AssignmentOperation, assigned: Event | _Creation
+    ) -> None:
+        """Assign an event or a creation function to a local: only the wei that `.value(v)`
+        binds is stored (see _callable_value)"""
+        local = expression.expression_left
+        assert isinstance(local, Identifier) and isinstance(local.value, LocalVariable)
+        set_val(expression, local.value)
+        if isinstance(assigned, Event) or not assigned.value_bound:
+            return
+        wei = self._bound_wei(expression.expression_right)
+        operation = Assignment(local.value, wei, ElementaryType("uint256"))
+        operation.set_expression(expression)
+        self._result.append(operation)
+
+    def _bound_wei(self, expression: Expression | None) -> RVALUE:
+        """The wei bound to a creation function: `v` of `(new C).value(v)`, or what a local
+        holding a value-bound creation function stores"""
+        if isinstance(expression, TupleExpression):
+            return self._bound_wei(expression.expressions[0])
+        if isinstance(expression, Identifier):
+            assert isinstance(expression.value, LocalVariable), expression
+            return expression.value
+        assert isinstance(expression, CallExpression), expression
+        self._visit_expression(expression.arguments[0])
+        wei = get(expression.arguments[0])
+        assert isinstance(wei, RVALUE), wei
+        return wei
 
     def _mark_target_tuples(self, target: Expression) -> None:
         if isinstance(target, TupleExpression):
@@ -601,6 +681,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 self._result.append(operation)
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
+        if _assigned_callable(expression) is not None:
+            return
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         operation: Operation
@@ -869,7 +951,22 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, expression.type)
 
     def _post_identifier(self, expression: Identifier) -> None:
-        set_val(expression, expression.value)
+        value = expression.value
+        called = _callable_local(value)
+        if isinstance(called, Event):
+            set_val(expression, called)
+        elif isinstance(called, _Creation):
+            # A local, see _callable_local
+            assert isinstance(value, LocalVariable)
+            val = TemporaryVariable(self._node)
+            operation = TmpNewContract(called.contract_type, val)
+            operation.set_expression(expression)
+            if called.value_bound:
+                operation.call_value = value
+            self._result.append(operation)
+            set_val(expression, val)
+        else:
+            set_val(expression, value)
 
     def _post_index_access(self, expression: IndexAccess) -> None:
         left = get(expression.expression_left)

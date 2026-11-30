@@ -180,6 +180,17 @@ def test_divergence_matches_evm(
         assert report.status == "ok", report
 
 
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_solc_0_4_callable_values_match_evm(ssa: bool, solc_binary_path) -> None:
+    """Events and contract creation functions stored in `var` locals, then called."""
+    solc_binary_path("0.4.26")
+    path = TEST_DATA / "solc_0_4" / "callable_values.sol"
+    reports = run_file(path, "0.4.26", seed=3, transactions=30, via_ir=False, ssa=ssa)
+    assert {r.contract for r in reports} == {"Child", "CallableValues"}
+    for report in reports:
+        assert report.status == "ok", report
+
+
 EVALUATION_ORDER = TEST_DATA / "evaluation_order"
 _LEGACY_ONLY = [("0.8.28", False), ("0.6.12", False), ("0.4.26", False)]
 # Probes of what solc's pipelines do differently (see slither/visitors/slithir/evaluation_order.py

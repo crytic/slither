@@ -1545,8 +1545,10 @@ def _extract_creation(
         new_contract = NewContract(ori.contract_type, lvalue)
         new_contract.set_expression(ins.expression)
         new_contract.call_id = ins.call_id
-        if ins.call_value:
-            new_contract.call_value = ins.call_value
+        # The wei bound to a creation function held by a local (see _callable_value)
+        call_value = ins.call_value or ori.call_value
+        if call_value:
+            new_contract.call_value = call_value
         if ins.call_salt:
             new_contract.call_salt = ins.call_salt
         return new_contract
