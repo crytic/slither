@@ -190,7 +190,12 @@ contract Crowdsale{
                     found = results.setdefault(func, [])
                     if tainted.direct:
                         found.append((node, ()))
-                    elif tainted.call_sites and all(n is not node for n, _ in found):
+                    # A pure function's comparisons guard arithmetic on its inputs
+                    elif (
+                        tainted.call_sites
+                        and not func.pure
+                        and all(n is not node for n, _ in found)
+                    ):
                         found.append((node, tainted.call_sites))
                     if not found:
                         del results[func]

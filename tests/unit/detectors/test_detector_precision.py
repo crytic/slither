@@ -716,12 +716,16 @@ def test_timestamp_not_in_lengths_nor_other_fields(slither_from_solidity_source)
 TIMESTAMP_CALL_SITES = """
 pragma solidity 0.8.30;
 contract C {
-    function _isZero(uint256 v) internal pure returns (bool) { return v == 0; }
+    bool enabled;
+    function _isZero(uint256 v) internal view returns (bool) { return enabled && v == 0; }
+    // Pure: an arithmetic helper, whose callers decide with its result
+    function _isOne(uint256 v) internal pure returns (bool) { return v == 1; }
+    function one() external view returns (bool) { return _isOne(block.timestamp); }
     function _expired(uint256 deadline) internal view returns (bool) {
         return deadline < block.timestamp;
     }
     function withNow() external view returns (bool) { return _isZero(block.timestamp); }
-    function withInput(uint256 x) external pure returns (bool) { return _isZero(x); }
+    function withInput(uint256 x) external view returns (bool) { return _isZero(x); }
     function check(uint256 d) external view returns (bool) { return _expired(d); }
 }
 """
@@ -748,7 +752,8 @@ TIMESTAMP_OVERRIDE = """
 pragma solidity 0.8.30;
 contract Base {
     function clock() internal view virtual returns (uint256) { return block.number; }
-    function _isLatest(uint256 key) internal pure returns (bool) { return key == 7; }
+    uint256 latest;
+    function _isLatest(uint256 key) internal view returns (bool) { return key == latest; }
     function push() external view returns (bool) { return _isLatest(clock()); }
 }
 contract TimestampClock is Base {

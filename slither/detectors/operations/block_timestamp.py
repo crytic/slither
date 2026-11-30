@@ -141,7 +141,9 @@ def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
                 dependency = dependency_in_function(value, _TIMESTAMP, function)
                 if dependency.direct and declared:
                     uses.add(function, node, ())
-                elif dependency.call_sites:
+                elif dependency.call_sites and not function.pure:
+                    # A pure function's comparisons guard arithmetic on its inputs: what
+                    # its callers decide with the result is reported in the callers
                     uses.add(function, node, dependency.call_sites)
 
 
@@ -157,7 +159,8 @@ class Timestamp(AbstractDetector):
     WIKI_DESCRIPTION = (
         "Dangerous usage of `block.timestamp`. `block.timestamp` can be manipulated by miners. "
         "A comparison of a parameter is reported in its function, with the call sites passing "
-        "a timestamp-dependent argument. Range checks (a value compared with an integer type's "
+        "a timestamp-dependent argument, unless the function is pure (an arithmetic helper). "
+        "Range checks (a value compared with an integer type's "
         "bound or with its own conversion, as SafeCast does) are not reported."
     )
     WIKI_EXPLOIT_SCENARIO = """"Bob's contract relies on `block.timestamp` for its randomness. Eve is a miner and manipulates `block.timestamp` to exploit Bob's contract."""
