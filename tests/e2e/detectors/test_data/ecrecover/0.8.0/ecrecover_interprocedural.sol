@@ -117,3 +117,60 @@ contract Signatures {
         admin = address(uint160(x));
     }
 }
+
+// ERC-3009: a signed nonce is checked and marked used by helpers
+contract Authorizations {
+    mapping(address => mapping(bytes32 => bool)) usedNonces;
+    mapping(address => mapping(address => uint256)) allowance;
+
+    function _consume(address authorizer, bytes32 nonce) internal {
+        require(!usedNonces[authorizer][nonce]);
+        usedNonces[authorizer][nonce] = true;
+    }
+
+    function _apply(address from, address to, uint256 x, bytes32 nonce) internal {
+        _consume(from, nonce);
+        allowance[from][to] = x;
+    }
+
+    function good_usedNonce(address from, address to, uint256 x, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)
+        external
+    {
+        bytes32 hash = keccak256(abi.encode(from, to, x, nonce));
+        address rec = ecrecover(hash, v, r, s);
+        require(rec != address(0) && rec == from);
+        _apply(from, to, x, nonce);
+    }
+
+    // the flag is keyed by a nonce that is not signed
+    function bad_unsignedNonce(address from, address to, uint256 x, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)
+        external
+    {
+        bytes32 hash = keccak256(abi.encode(from, to, x));
+        address rec = ecrecover(hash, v, r, s);
+        require(rec != address(0) && rec == from);
+        _apply(from, to, x, nonce);
+    }
+}
+
+// the nonce helper is virtual: replay protection is decided in the child that implements it
+abstract contract Delegation {
+    address delegatee;
+
+    function _incrementNonce(address user) internal virtual returns (uint256);
+
+    function good_virtualNonce(address user, address to, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 digest = keccak256(abi.encode(user, to, _incrementNonce(user)));
+        address rec = ecrecover(digest, v, r, s);
+        require(rec != address(0) && rec == user);
+        delegatee = to;
+    }
+}
+
+contract DelegationToken is Delegation {
+    mapping(address => uint256) nonces;
+
+    function _incrementNonce(address user) internal override returns (uint256) {
+        return nonces[user]++;
+    }
+}

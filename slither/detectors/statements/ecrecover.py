@@ -195,31 +195,66 @@ def _records_signature(function: Function, contract: Contract, signature: list[o
     return any(
         key is part or _dependent(key, part, contract)
         for node in function.all_nodes()
-        for key in _written_state_keys(node)
+        for _, _, keys in _state_writes(node)
+        for key in keys
         for part in signature
     )
 
 
-def _written_state_keys(node: Node) -> list[object]:
-    """Keys of the state entries the node writes: `m[a][b].f = x` gives b and a."""
-    paths: dict[object, list[object]] = {
-        ir.lvalue: []
+def _marks_used(function: Function, contract: Contract, digests: list[object]) -> bool:
+    """True if the function checks and sets a used flag whose keys the digest is all computed
+    from: `require(!used[from][nonce]); used[from][nonce] = true;` with from and nonce signed.
+
+    The entry must be set to a constant and its mapping read, so that storing a signed amount
+    under the signer (`allowance[owner][spender] = value`) is not taken for replay protection.
+    """
+    sources: set[object] = set()
+    for digest in digests:
+        sources |= _sources(digest, contract)
+    read = set(function.all_state_variables_read())
+    for node in function.all_nodes():
+        for ir, base, keys in _state_writes(node):
+            if not isinstance(ir, Assignment) or not isinstance(ir.rvalue, Constant):
+                continue
+            if base.non_ssa_version not in read:
+                continue
+            if keys and all(_sources(key, contract) & sources for key in keys):
+                return True
+    return False
+
+
+def _sources(value: object, contract: Contract) -> set[object]:
+    if not isinstance(value, Variable) or isinstance(value, Constant):
+        return set()
+    found = {value, *get_dependencies_ssa(value, contract)}
+    return {v for v in found if not isinstance(v, Constant)}
+
+
+def _state_writes(node: Node) -> list[tuple[Operation, StateIRVariable, list[object]]]:
+    """(write, state variable, keys) of the state entries the node writes: `m[a][b].f = x`
+    gives m with keys b and a."""
+    writes: dict[object, Operation] = {
+        ir.lvalue: ir
         for ir in node.irs_ssa
         if isinstance(ir, OperationWithLValue)
         and not isinstance(ir, (Index, Member))
         and isinstance(ir.lvalue, ReferenceVariable)
     }
-    keys: list[object] = []
+    paths: dict[object, tuple[Operation, list[object]]] = {
+        lvalue: (ir, []) for lvalue, ir in writes.items()
+    }
+    found: list[tuple[Operation, StateIRVariable, list[object]]] = []
     for ir in reversed(node.irs_ssa):
         if not isinstance(ir, (Index, Member)) or ir.lvalue not in paths:
             continue
-        path = paths[ir.lvalue] + ([ir.variable_right] if isinstance(ir, Index) else [])
+        write, path = paths[ir.lvalue]
+        path = path + ([ir.variable_right] if isinstance(ir, Index) else [])
         base = ir.variable_left
         if isinstance(base, ReferenceVariable):
-            paths[base] = path
+            paths[base] = (write, path)
         elif isinstance(base, StateIRVariable):
-            keys += path
-    return keys
+            found.append((write, base, path))
+    return found
 
 
 def _dependent(var: object, source: object, contract: Contract) -> bool:
@@ -310,6 +345,8 @@ def _protected(
 ) -> bool:
     if any(_depends_on_written_state(function, digest) for digest in digests):
         return True
+    if _marks_used(function, contract, digests):
+        return True
     return _records_signature(function, contract, signature)
 
 
@@ -371,8 +408,11 @@ vault, because the digest contains no nonce."""
         driver = value_analysis(self.compilation_unit)
         recovered = _Recovered()
         replay = _Replay()
-        for contract in self.compilation_unit.contracts:
-            for function in contract.functions_and_modifiers_declared:
+        reported: set[tuple[str, str]] = set()
+        # Functions are analyzed in the most derived contracts, where virtual calls (a nonce
+        # helper implemented by a child) resolve; an inherited function is reported once
+        for contract in self.compilation_unit.contracts_derived:
+            for function in contract.functions_and_modifiers:
                 if not function.is_implemented:
                     continue
                 for nodes, message in (
@@ -385,9 +425,12 @@ vault, because the digest contains no nonce."""
                         " verifies a signature without replay protection:\n",
                     ),
                 ):
-                    if nodes:
-                        info: DETECTOR_INFO = [function, message]
-                        for node in nodes:
-                            info += ["\t- ", node, "\n"]
-                        results.append(self.generate_result(info))
+                    key = (function.canonical_name, message)
+                    if not nodes or key in reported:
+                        continue
+                    reported.add(key)
+                    info: DETECTOR_INFO = [function, message]
+                    for node in nodes:
+                        info += ["\t- ", node, "\n"]
+                    results.append(self.generate_result(info))
         return results

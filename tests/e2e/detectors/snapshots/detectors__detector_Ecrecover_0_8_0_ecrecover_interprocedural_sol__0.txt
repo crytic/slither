@@ -10,3 +10,6 @@ Signatures.bad_settableAdmin(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors
 Signatures.bad_nonceNotBumped(uint256,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#113-118) verifies a signature without replay protection:
 	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(d,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#115)
 
+Authorizations.bad_unsignedNonce(address,address,uint256,bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#146-153) verifies a signature without replay protection:
+	- rec = ecrecover(bytes32,uint8,bytes32,bytes32)(hash,v,r,s) (tests/e2e/detectors/test_data/ecrecover/0.8.0/ecrecover_interprocedural.sol#150)
+
