@@ -955,9 +955,10 @@ class IRPrinter:
         prefix = INDENT * indent
         header = prefix + _function_header(function, unlisted)
         locals_ = _unlisted_locals(function, self.ssa)
-        names = _foreign_names(function, locals_)
-        own = [v for v in locals_ if v not in names]
-        self._unlisted = own + sorted(names, key=lambda v: names[v])
+        names = _local_text_names(function, locals_)
+        own = [v for v in locals_ if v.function is function]
+        foreign = [v for v in locals_ if v.function is not function]
+        self._unlisted = own + sorted(foreign, key=lambda v: names[v])
         token = _LOCAL_NAMES.set(names)
         try:
             body = [prefix + INDENT + line for line in self._declaration_lines(function)]
@@ -1020,8 +1021,11 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
                 found.setdefault(id(target.non_ssa_version), target.non_ssa_version)
     elif isinstance(value, LocalVariable):
         found.setdefault(id(value), value)
-    elif isinstance(value, ReferenceVariable):
-        # A caller's reference among the operands of a phi names what it points to
+    elif isinstance(value, ReferenceVariable) and not isinstance(
+        value.points_to, ReferenceVariable
+    ):
+        # A caller's reference among the operands of a phi names what it points to (only
+        # that: a reference it points to is printed by name)
         _locals_in(value.points_to, found)
 
 
@@ -1029,7 +1033,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     """Local variables the printed IR uses that the function does not list (e.g. Yul locals).
 
     The SSA of a function's entry also reads its callers' arguments: these locals of other
-    functions follow the function's own, ordered by their text name (_foreign_names).
+    functions follow the function's own, ordered by their text name (_local_text_names).
     """
     found: dict[int, LocalVariable] = {}
     for node in function.nodes:
@@ -1043,11 +1047,24 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     return own + [v for v in unlisted if v.function is not function]
 
 
-def _foreign_names(function: Function, unlisted: list[LocalVariable]) -> dict[LocalVariable, str]:
-    """Text names of the locals of other functions: qualified by their function, as in
-    %"C.g(uint256)::x" (a further ::n tells apart locals of one function sharing a name)."""
+def _local_text_names(
+    function: Function, unlisted: list[LocalVariable]
+) -> dict[LocalVariable, str]:
+    """Text names of the unlisted locals whose name does not identify them:
+
+    - the locals of other functions, qualified by their function: %"C.g(uint256)::x";
+    - a local sharing its name with another of the function (Yul variables of two blocks),
+      numbered: %"i_f_asm_0::2".
+
+    A further ::n tells apart locals of one function sharing a name.
+    """
     names: dict[LocalVariable, str] = {}
-    taken: set[str] = set()
+    taken = {v.name or "" for v in function.variables + function.parameters + function.returns}
+    for variable in [v for v in unlisted if v.function is function]:
+        name = variable.name or ""
+        if name in taken:
+            names[variable] = name = _numbered(name, taken)
+        taken.add(name)
     qualified_names = {
         v: function_ref(v.function)[1:] + FOREIGN_SEPARATOR + (v.name or "")
         for v in unlisted
@@ -1056,13 +1073,17 @@ def _foreign_names(function: Function, unlisted: list[LocalVariable]) -> dict[Lo
     order = sorted(qualified_names, key=lambda v: (qualified_names[v], str(v.source_mapping)))
     for variable in order:
         qualified = qualified_names[variable]
-        name, count = qualified, 1
-        while name in taken:
-            count += 1
-            name = f"{qualified}{FOREIGN_SEPARATOR}{count}"
+        name = qualified if qualified not in taken else _numbered(qualified, taken)
         taken.add(name)
         names[variable] = name
     return names
+
+
+def _numbered(name: str, taken: set[str]) -> str:
+    count = 2
+    while f"{name}{FOREIGN_SEPARATOR}{count}" in taken:
+        count += 1
+    return f"{name}{FOREIGN_SEPARATOR}{count}"
 
 
 def _top_level_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:

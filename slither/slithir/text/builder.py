@@ -462,12 +462,15 @@ class CompilationUnitBuilder:
         for declaration in builder.syntax.unlisted_variables:
             variable = self._local_variable(declaration, "local", self._language(builder.syntax))
             variable.set_function(builder.function)
-            # A local of another function, named after it in the text: %"C.g(uint256)::x"
+            # A local of another function, named after it in the text: %"C.g(uint256)::x";
+            # a local sharing its name with another: %"i::2" (printer._local_text_names)
             owner, separator, rest = declaration.name.rpartition(")" + FOREIGN_SEPARATOR)
             if separator:
                 variable.name = rest.split(FOREIGN_SEPARATOR)[0]
                 ref = parse_function_ref(owner + ")", declaration.line)
                 variable.set_function(self.symbols.function(ref))
+            else:
+                variable.name = declaration.name.split(FOREIGN_SEPARATOR)[0]
             builder.locals[declaration.name] = variable
         builder.create_nodes()
         builder.build_modifier_statements()

@@ -187,6 +187,18 @@ contract C {
     }
 }
 """,
+    # solady LibBit and OZ Base64: Yul variables of two blocks of one assembly block share a
+    # name, and were rebuilt as one
+    "yul-locals-sharing-a-name": """
+contract C {
+    function f(uint256 n) external pure returns (uint256 r) {
+        assembly {
+            for { let i := 0 } lt(i, n) { i := add(i, 1) } { r := add(r, i) }
+            for { let i := 0 } lt(i, n) { i := add(i, 2) } { r := add(r, i) }
+        }
+    }
+}
+""",
 }
 
 
