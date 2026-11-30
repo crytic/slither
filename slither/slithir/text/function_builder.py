@@ -80,7 +80,7 @@ from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
 from slither.slithir.variables.variable import SlithIRVariable
 from slither.slithir.utils.ssa_builder import may_modify_state
-from slither.slithir.utils.utils import LVALUE, RVALUE
+from slither.slithir.utils.utils import LVALUE, RVALUE, CallArgument
 from slither.slithir.text.syntax import (
     BuiltinVariable,
     ConstantSyntax,
@@ -156,7 +156,7 @@ class FunctionBodyBuilder:
         if not ref.name.startswith(STORAGE_PREFIX) or base is None:
             raise IRTextBuildError(f"unknown local variable %{ref.name}", ref.line)
         placeholder = LocalIRVariable(base)
-        placeholder.name = ref.name
+        placeholder.name = STORAGE_PREFIX + (base.name or "")
         placeholder.set_location("reference_to_storage")
         return placeholder
 
@@ -714,7 +714,7 @@ def _return(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) ->
 
 
 def _event(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
-    return EventCall(_text(op, op.name, "an event name"))
+    return EventCall(_text(op, op.name, "an event name"), op.names)
 
 
 def _internal_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
@@ -780,7 +780,9 @@ def _solidity_call(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | N
     else:
         raise _fail(op, "a type_call", type_call)
     result = None if lv is None else _lvalue(op, lv)
-    return SolidityCall(function, _nargs(op), result, solidity_type_call)
+    ir = SolidityCall(function, _nargs(op), result, solidity_type_call, op.names)
+    ir.revert_on_failure = "no_revert_on_failure" not in op.flags
+    return ir
 
 
 def _return_type_item(op: OperationSyntax, value: object) -> TypeInformation | ElementaryType:
@@ -944,7 +946,16 @@ def _init_array(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None
     values = _single_operand(b, op)
     if not isinstance(values, list):
         raise _fail(op, "a list of values", values)
-    return InitArray([_rvalue(op, v) for v in values], _lvalue(op, lv))
+    return InitArray([_init_value(op, v) for v in values], _lvalue(op, lv))
+
+
+def _init_value(op: OperationSyntax, value: object) -> CallArgument:
+    """An element of an array literal: a value, an internal function or a nested literal"""
+    if isinstance(value, list):
+        return [_init_value(op, v) for v in value]
+    if isinstance(value, Function):
+        return value
+    return _rvalue(op, value)
 
 
 def _nop(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:

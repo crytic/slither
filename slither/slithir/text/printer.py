@@ -105,33 +105,57 @@ class IRTextPrintError(SlithIRError):
     pass
 
 
-# Contracts of one compilation unit can share a name (in different files). While printing a
-# compilation unit, each contract gets a unique name in the text; the header keeps the real one.
-_CONTRACT_NAMES: ContextVar[dict[Contract, str] | None] = ContextVar(
-    "slithir_contract_names", default=None
-)
+# Contracts and top level declarations of one compilation unit can share a name (in different
+# files). While printing a compilation unit, each gets a unique name in the text; its
+# declaration keeps the real one.
+_TEXT_NAMES: ContextVar[dict[object, str] | None] = ContextVar("slithir_text_names", default=None)
+
+TopLevelDeclaration = Contract | Structure | Enum | TypeAlias | TopLevelVariable
+
+
+def text_name(declaration: TopLevelDeclaration) -> str:
+    real = declaration.name or ""
+    names = _TEXT_NAMES.get()
+    return real if names is None else names.get(declaration, real)
 
 
 def contract_text_name(contract: Contract) -> str:
-    names = _CONTRACT_NAMES.get()
-    return contract.name if names is None else names.get(contract, contract.name)
+    return text_name(contract)
 
 
-def _unique_contract_names(contracts: Sequence[Contract]) -> dict[Contract, str]:
-    names: dict[Contract, str] = {}
-    used = {c.name for c in contracts}
+def _unique_names(declarations: Sequence[TopLevelDeclaration]) -> dict[object, str]:
+    names: dict[object, str] = {}
+    used = {d.name or "" for d in declarations}
     seen: set[str] = set()
-    for contract in contracts:
-        name = contract.name
+    for declaration in declarations:
+        real = declaration.name or ""
+        name = real
         if name in seen:
             suffix = 1
-            while contract.name + "$" + str(suffix) in used:
+            while real + "$" + str(suffix) in used:
                 suffix += 1
-            name = contract.name + "$" + str(suffix)
+            name = real + "$" + str(suffix)
             used.add(name)
         seen.add(name)
-        names[contract] = name
+        names[declaration] = name
     return names
+
+
+def _top_level_named(compilation_unit: SlitherCompilationUnit) -> list[TopLevelDeclaration]:
+    """The declarations named @name in the text, contracts first"""
+    return [
+        *compilation_unit.contracts,
+        *compilation_unit.structures_top_level,
+        *compilation_unit.enums_top_level,
+        *compilation_unit.type_aliases.values(),
+        *compilation_unit.variables_top_level,
+    ]
+
+
+def _real_name(declaration: TopLevelDeclaration) -> list[str]:
+    """The name attribute of a declaration printed under another name"""
+    real = declaration.name or ""
+    return [] if text_name(declaration) == real else [f"name = {json.dumps(real)}"]
 
 
 def attribute_dict(items: Sequence[str]) -> str:
@@ -154,14 +178,14 @@ def _user_defined_name(declaration: object) -> str:
     if isinstance(declaration, (StructureContract, EnumContract)):
         return f"{contract_text_name(declaration.contract)}.{declaration.name}"
     if isinstance(declaration, (Structure, Enum)):
-        return declaration.name
+        return text_name(declaration)
     raise IRTextPrintError(f"Unsupported user defined type {declaration!r}")
 
 
 def _alias_name(alias: TypeAlias) -> str:
     if isinstance(alias, TypeAliasContract):
         return f"{contract_text_name(alias.contract)}.{alias.name}"
-    return alias.name
+    return text_name(alias)
 
 
 def format_type(t: object) -> str:
@@ -311,8 +335,24 @@ def _canonical_literal(value: bool | int | str) -> str:
     return str(value)
 
 
+# The text names of the locals of other functions the printed function reads (its callers'
+# arguments, at its entry), when their names are taken
+_LOCAL_NAMES: ContextVar[dict[LocalVariable, str] | None] = ContextVar(
+    "slithir_local_names", default=None
+)
+# Separates the function of a local from its name: %"C.g(uint256)::x", the function being
+# written as its reference (function_ref) without the @
+FOREIGN_SEPARATOR = "::"
+
+
 def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
-    name = "%" + quote_name(variable.name or "")
+    base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
+    names = _LOCAL_NAMES.get()
+    text = None if names is None else names.get(base)
+    if text is not None and variable.name != base.name:
+        # The placeholder of what a storage parameter points to (STORAGE_x)
+        text = (variable.name or "").removesuffix(base.name or "") + text
+    name = "%" + quote_name(text if text is not None else variable.name or "")
     if ssa_index is None:
         return name
     name += f"#{ssa_index}"
@@ -382,7 +422,7 @@ def _format_named_variable(value: object) -> str | None:
     if isinstance(value, StateVariable):
         return _format_state(value)
     if isinstance(value, TopLevelVariable):
-        return "@" + quote_name(value.name or "")
+        return "@" + quote_name(text_name(value))
     return None
 
 
@@ -521,6 +561,9 @@ def _format_solidity_call(op: SolidityCall) -> Formatted:
     attributes = _nargs(op.nbr_arguments, op.arguments)
     if [str(t) for t in function.return_type] != [str(t) for t in default]:
         attributes.append(f"returns = {format_type(list(function.return_type))}")
+    attributes += _attributes(op, ["names"])
+    if not op.revert_on_failure:
+        attributes.append("no_revert_on_failure")
     return callee + _format_arguments(op.arguments), attributes
 
 
@@ -561,7 +604,7 @@ def _format_phi(op: Phi) -> Formatted:
 
 def _format_event_call(op: EventCall) -> Formatted:
     name = op.name.value if isinstance(op.name, Constant) else op.name
-    return f"emit {json.dumps(name)}{_format_arguments(op.arguments)}", []
+    return f"emit {json.dumps(name)}{_format_arguments(op.arguments)}", _attributes(op, ["names"])
 
 
 def _format_member(op: Member) -> Formatted:
@@ -775,8 +818,13 @@ def _language(function: Function) -> str:
 def format_variable_declaration(variable: Variable, role: str = "", language: str = "") -> str:
     """[%name: ]type [location] [{attributes}]; the location is left out when implied."""
     text = ""
-    if variable.name is not None and variable.name != "":
-        text = "%" + quote_name(variable.name) + ": "
+    names = _LOCAL_NAMES.get()
+    name = (
+        names.get(variable) if names is not None and isinstance(variable, LocalVariable) else None
+    )
+    name = name if name is not None else variable.name
+    if name is not None and name != "":
+        text = "%" + quote_name(name) + ": "
     text += format_type(variable.type)
     location = getattr(variable, "location", None)
     if location != implied_location(variable.type, role, language):
@@ -858,6 +906,8 @@ class IRPrinter:
             raise IRTextPrintError("Nothing to print: enable irs or ssa")
         self.irs = irs
         self.ssa = ssa
+        # The locals the function being printed uses and does not list
+        self._unlisted: list[LocalVariable] = []
 
     def _sections(self, node: Node) -> list[list[Operation]]:
         sections: list[list[Operation]] = [list(node.irs)] if self.irs else []
@@ -889,7 +939,7 @@ class IRPrinter:
         ]
         lines += [
             f"{DIALECT}local " + format_variable_declaration(v, "local", language)
-            for v in _unlisted_locals(function, self.ssa)
+            for v in self._unlisted
         ]
         lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
@@ -906,9 +956,18 @@ class IRPrinter:
         """unlisted: a top level function the compilation unit does not list (nested Yul)."""
         prefix = INDENT * indent
         header = prefix + _function_header(function, unlisted)
-        body = [prefix + INDENT + line for line in self._declaration_lines(function)]
-        for node in function.nodes:
-            body += self._block(node, prefix)
+        locals_ = _unlisted_locals(function, self.ssa)
+        names = _local_text_names(function, locals_)
+        own = [v for v in locals_ if v.function is function]
+        foreign = [v for v in locals_ if v.function is not function]
+        self._unlisted = own + sorted(foreign, key=lambda v: names[v])
+        token = _LOCAL_NAMES.set(names)
+        try:
+            body = [prefix + INDENT + line for line in self._declaration_lines(function)]
+            for node in function.nodes:
+                body += self._block(node, prefix)
+        finally:
+            _LOCAL_NAMES.reset(token)
         if not body:
             return [header]
         return [header + " {", *body, prefix + "}"]
@@ -922,11 +981,11 @@ class IRPrinter:
         return lines
 
     def compilation_unit(self, compilation_unit: SlitherCompilationUnit) -> str:
-        token = _CONTRACT_NAMES.set(_unique_contract_names(compilation_unit.contracts))
+        token = _TEXT_NAMES.set(_unique_names(_top_level_named(compilation_unit)))
         try:
             return self._compilation_unit(compilation_unit)
         finally:
-            _CONTRACT_NAMES.reset(token)
+            _TEXT_NAMES.reset(token)
 
     def _compilation_unit(self, compilation_unit: SlitherCompilationUnit) -> str:
         attributes = [
@@ -958,10 +1017,17 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
             _locals_in(item, found)
     elif isinstance(value, LocalIRVariable):
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
+        # The placeholders a storage pointer refers to name the parameter they stand for
+        for target in value.refers_to:
+            if isinstance(target, LocalIRVariable):
+                found.setdefault(id(target.non_ssa_version), target.non_ssa_version)
     elif isinstance(value, LocalVariable):
         found.setdefault(id(value), value)
-    elif isinstance(value, ReferenceVariable):
-        # A caller's reference among the operands of a phi names what it points to
+    elif isinstance(value, ReferenceVariable) and not isinstance(
+        value.points_to, ReferenceVariable
+    ):
+        # A caller's reference among the operands of a phi names what it points to (only
+        # that: a reference it points to is printed by name)
         _locals_in(value.points_to, found)
 
 
@@ -969,7 +1035,7 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     """Local variables the printed IR uses that the function does not list (e.g. Yul locals).
 
     The SSA of a function's entry also reads its callers' arguments: these locals of other
-    functions are declared once per name, unless the function has a local of that name.
+    functions follow the function's own, ordered by their text name (_local_text_names).
     """
     found: dict[int, LocalVariable] = {}
     for node in function.nodes:
@@ -980,12 +1046,46 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]
     own = [v for v in unlisted if v.function is function]
-    names = {v.name for v in listed + own}
-    foreign: dict[str | None, LocalVariable] = {}
-    for variable in unlisted:
-        if variable.function is not function and variable.name not in names:
-            foreign.setdefault(variable.name, variable)
-    return own + list(foreign.values())
+    return own + [v for v in unlisted if v.function is not function]
+
+
+def _local_text_names(
+    function: Function, unlisted: list[LocalVariable]
+) -> dict[LocalVariable, str]:
+    """Text names of the unlisted locals whose name does not identify them:
+
+    - the locals of other functions, qualified by their function: %"C.g(uint256)::x";
+    - a local sharing its name with another of the function (Yul variables of two blocks),
+      numbered: %"i_f_asm_0::2".
+
+    A further ::n tells apart locals of one function sharing a name.
+    """
+    names: dict[LocalVariable, str] = {}
+    taken = {v.name or "" for v in function.variables + function.parameters + function.returns}
+    for variable in [v for v in unlisted if v.function is function]:
+        name = variable.name or ""
+        if name in taken:
+            names[variable] = name = _numbered(name, taken)
+        taken.add(name)
+    qualified_names = {
+        v: function_ref(v.function)[1:] + FOREIGN_SEPARATOR + (v.name or "")
+        for v in unlisted
+        if v.function is not function
+    }
+    order = sorted(qualified_names, key=lambda v: (qualified_names[v], str(v.source_mapping)))
+    for variable in order:
+        qualified = qualified_names[variable]
+        name = qualified if qualified not in taken else _numbered(qualified, taken)
+        taken.add(name)
+        names[variable] = name
+    return names
+
+
+def _numbered(name: str, taken: set[str]) -> str:
+    count = 2
+    while f"{name}{FOREIGN_SEPARATOR}{count}" in taken:
+        count += 1
+    return f"{name}{FOREIGN_SEPARATOR}{count}"
 
 
 def _top_level_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:
@@ -1002,8 +1102,7 @@ def _contract_header(contract: Contract) -> str:
     kind = contract.contract_kind or ("interface" if contract.is_interface else "contract")
     name = contract_text_name(contract)
     attributes = ["abstract"] if contract.is_abstract else []
-    if name != contract.name:
-        attributes.append(f"name = {json.dumps(contract.name)}")
+    attributes += _real_name(contract)
     bases = [contract_text_name(c) for c in contract.immediate_inheritance]
     linearized = [contract_text_name(c) for c in contract.inheritance]
     if bases:
@@ -1025,12 +1124,19 @@ def _struct(structure: Structure) -> str:
         f"%{quote_name(field.name or '')}: {format_type(field.type)}"
         for field in structure.elems_ordered
     )
-    return f"{DIALECT}struct @{quote_name(structure.name)}({fields})"
+    name = quote_name(text_name(structure))
+    return f"{DIALECT}struct @{name}({fields})" + attribute_dict(_real_name(structure))
 
 
 def _enum(enum: Enum) -> str:
     values = ", ".join(quote_name(v) for v in enum.values)
-    return f"{DIALECT}enum @{quote_name(enum.name)}({values})"
+    name = quote_name(text_name(enum))
+    return f"{DIALECT}enum @{name}({values})" + attribute_dict(_real_name(enum))
+
+
+def _alias(alias: TypeAlias) -> str:
+    text = f"{DIALECT}alias @{quote_name(text_name(alias))} = {format_type(alias.underlying_type)}"
+    return text + attribute_dict(_real_name(alias))
 
 
 def _event(event: Event) -> str:
@@ -1049,6 +1155,12 @@ def _state_variable(variable: StateVariable) -> str:
     attributes = [f"visibility = {variable.visibility}"]
     if variable.is_constant:
         attributes.append("constant")
+        from slither.analyses.storage_pointer.propagation import folded_constant
+
+        # The value of an integer constant, which analyses fold (storage slots of assembly)
+        value = folded_constant(variable)
+        if value is not None and value >= 0:
+            attributes.append(f"value = {value}")
     if variable.is_immutable:
         attributes.append("immutable")
     if variable.location not in (None, "default"):
@@ -1064,9 +1176,7 @@ def _common_declarations(
     events: Sequence[Event],
     errors: Sequence[CustomError],
 ) -> list[str]:
-    lines = [
-        f"{DIALECT}alias @{quote_name(a.name)} = {format_type(a.underlying_type)}" for a in aliases
-    ]
+    lines = [_alias(a) for a in aliases]
     lines += [_struct(s) for s in structures]
     lines += [_enum(e) for e in enums]
     lines += [_event(e) for e in events]
@@ -1095,8 +1205,8 @@ def _top_level_declarations(compilation_unit: SlitherCompilationUnit) -> list[st
         compilation_unit.custom_errors,
     )
     for variable in compilation_unit.variables_top_level:
-        text = f"{DIALECT}const @{quote_name(variable.name or '')} : {format_type(variable.type)}"
-        lines.append(text)
+        text = f"{DIALECT}const @{quote_name(text_name(variable))} : {format_type(variable.type)}"
+        lines.append(text + attribute_dict(_real_name(variable)))
     return lines
 
 

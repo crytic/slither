@@ -9,11 +9,11 @@ slithir.library @Lib {
 }
 
 slithir.func internal @c(%z: uint256) {
-  slithir.local %y: uint256 memory
+  slithir.local %"b(uint256)::y": uint256 memory
   slithir.ssa_signature(%z#0) -> ()
 ^bb0 entry_point:
 ssa:
-  %z#1 = slithir.phi(%y#0) {nodes = []}
+  %z#1 = slithir.phi(%"b(uint256)::y"#0) {nodes = []}
   slithir.exit
 }
 

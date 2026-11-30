@@ -169,10 +169,11 @@ slithir.contract @HighLevelCallAttributesPreservedTest {
 
 slithir.contract @InternalCallFunctionPreserved {
   slithir.func internal @helper(%x: uint256) -> (uint256) attributes {view, pure} {
+    slithir.local %"InternalCallFunctionPreserved.main(uint256)::x": uint256 memory
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%17: uint256, %x#0) {nodes = []}
+    %x#1 = slithir.phi(%"InternalCallFunctionPreserved.main(uint256)::x"#0, %17: uint256) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %16 = slithir.mul %x, 2:uint256 : uint256
@@ -550,11 +551,11 @@ slithir.contract @IRCoverage {
     slithir.return %44
   }
   slithir.func internal @_helper(%x: uint256) -> (uint256) attributes {view, pure} {
-    slithir.local %a: uint256 memory
+    slithir.local %"IRCoverage.testInternalCall(uint256)::a": uint256 memory
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%a#0) {nodes = []}
+    %x#1 = slithir.phi(%"IRCoverage.testInternalCall(uint256)::a"#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %45 = slithir.mul %x, 2:uint256 : uint256

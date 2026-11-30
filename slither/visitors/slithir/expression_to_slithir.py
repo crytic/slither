@@ -11,6 +11,7 @@ from slither.core.declarations import (
     Enum,
     Structure,
 )
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions import (
     AssignmentOperation,
     AssignmentOperationType,
@@ -366,8 +367,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._effects: dict[int, bool] = {}
         # Tuples of assignment targets, whose components are locations, not values
         self._target_tuples: set[int] = set()
-        # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals
-        self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity
+        # Solidity evaluates literal-only arithmetic on rationals; Vyper has no such literals,
+        # and Yul computes on 256-bit words (exp(256, 0x8000) is 0)
+        scope = node.scope
+        in_yul = isinstance(scope, Scope) and scope.is_yul
+        self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity and not in_yul
         self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
@@ -851,6 +855,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if expression.default_return_value is not None:
                 message_call.call_default = get(expression.default_return_value)
             message_call.skip_contract_check = expression.skip_contract_check
+            message_call.revert_on_failure = expression.revert_on_failure
             self._result.append(message_call)
             set_val(expression, val)
 
@@ -1041,12 +1046,27 @@ class ExpressionToSlithIR(ExpressionVisitor):
             if str(expression) in expr.enums_as_dict:
                 set_val(expression, expr.enums_as_dict[str(expression)])
                 return
+            # C.x, with x a state variable of the contract or of a base: the variable itself
+            variable = self._own_state_variable(expr, expression.member_name)
+            if variable is not None:
+                set_val(expression, variable)
+                return
 
         val_ref = ReferenceVariable(self._node)
         member = Member(expr, Constant(expression.member_name), val_ref)
         member.set_expression(expression)
         self._result.append(member)
         set_val(expression, val_ref)
+
+    def _own_state_variable(self, contract: Contract, name: str) -> StateVariable | None:
+        """The state variable `name` of contract, if the node's contract has it"""
+        function = self._node.function
+        if not isinstance(function, FunctionContract):
+            return None
+        variable = contract.get_state_variable_from_name(name)
+        if variable is None or variable not in function.contract.state_variables:
+            return None
+        return variable
 
     def _post_new_array(self, expression: NewArray) -> None:
         val = TemporaryVariable(self._node)

@@ -31,6 +31,7 @@ from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
+from slither.core.expressions.literal import Literal
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
@@ -42,7 +43,8 @@ from slither.core.variables.structure_variable import StructureVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.text.function_builder import FunctionBodyBuilder, StateSSATable
 from slither.slithir.text.parser import NO_LOCATION, parse_text
-from slither.slithir.text.printer import implied_location
+from slither.slithir.text.parser import parse_function_ref
+from slither.slithir.text.printer import FOREIGN_SEPARATOR, implied_location
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable
 from slither.slithir.text.syntax import (
     AliasSyntax,
@@ -147,11 +149,12 @@ class CompilationUnitBuilder:
         """Structures, enums and aliases: the names types can refer to."""
         for alias in self.syntax.declarations.aliases:
             underlying = self._elementary(alias)
-            top_alias = TypeAliasTopLevel(underlying, alias.name, self.file_scope)
+            name = alias.real_name or alias.name
+            top_alias = TypeAliasTopLevel(underlying, name, self.file_scope)
             self._locate(top_alias, alias.line)
             self.symbols.declare(self.symbols.aliases, alias.name, top_alias, alias.line)
-            self.compilation_unit.type_aliases[alias.name] = top_alias
-            self.file_scope.type_aliases[alias.name] = top_alias
+            self.compilation_unit.type_aliases[name] = top_alias
+            self.file_scope.type_aliases[name] = top_alias
         self._declare_top_level_structs_and_enums(self.syntax.declarations)
         for contract in self._contracts_bases_first():
             self._declare_contract_types(contract, self._contract_syntax[contract].declarations)
@@ -166,17 +169,19 @@ class CompilationUnitBuilder:
         for struct in declarations.structs:
             structure = StructureTopLevel(self.compilation_unit, self.file_scope)
             self._init_structure(structure, struct, struct.name)
+            structure.canonical_name = structure.name
             self.compilation_unit.structures_top_level.append(structure)
-            self.file_scope.structures[struct.name] = structure
+            self.file_scope.structures[structure.name] = structure
         for enum in declarations.enums:
-            top_enum = EnumTopLevel(enum.name, enum.name, enum.values, self.file_scope)
+            name = enum.real_name or enum.name
+            top_enum = EnumTopLevel(name, name, enum.values, self.file_scope)
             self._locate(top_enum, enum.line)
             self.symbols.declare(self.symbols.enums, enum.name, top_enum, enum.line)
             self.compilation_unit.enums_top_level.append(top_enum)
-            self.file_scope.enums[enum.name] = top_enum
+            self.file_scope.enums[name] = top_enum
 
     def _init_structure(self, structure: Structure, syntax: StructSyntax, key: str) -> None:
-        structure.name = syntax.name
+        structure.name = syntax.real_name or syntax.name
         structure.canonical_name = key
         self._locate(structure, syntax.line)
         self.symbols.declare(self.symbols.structures, key, structure, syntax.line)
@@ -310,7 +315,8 @@ class CompilationUnitBuilder:
     def _declare_variables(self) -> None:
         for constant in self.syntax.constants:
             variable = TopLevelVariable(self.file_scope)
-            variable.name = constant.name
+            name = constant.real_name or constant.name
+            variable.name = name
             variable.set_type(self.symbols.solidity_type(constant.type))
             variable.is_constant = True
             self._locate(variable, constant.line)
@@ -318,7 +324,7 @@ class CompilationUnitBuilder:
                 self.symbols.top_level_variables, constant.name, variable, constant.line
             )
             self.compilation_unit.variables_top_level.append(variable)
-            self.file_scope.variables[constant.name] = variable
+            self.file_scope.variables[name] = variable
         for contract in self._contracts_bases_first():
             self._declare_state_variables(contract, self._contract_syntax[contract])
 
@@ -345,6 +351,8 @@ class CompilationUnitBuilder:
             variable.set_type(self.symbols.solidity_type(declaration.type))
             variable.visibility = declaration.visibility
             variable.is_constant = "constant" in declaration.flags
+            if declaration.value is not None:
+                variable.expression = Literal(str(declaration.value), ElementaryType("uint256"))
             variable.is_immutable = "immutable" in declaration.flags
             # Vyper state variables have no location unless they are transient
             default_location = "default" if self.compilation_unit.is_solidity else None
@@ -393,6 +401,9 @@ class CompilationUnitBuilder:
                 if function.function_language is FunctionLanguage.Vyper:
                     # The Vyper frontend does not list return values (they have no name)
                     continue
+            if function.function_language is FunctionLanguage.Yul and role != "local":
+                # The Yul frontend lists no variable of a Yul function
+                continue
             # Like the solc frontend, unnamed variables share the "" key
             function.variables_as_dict[variable.name or ""] = variable
 
@@ -447,9 +458,22 @@ class CompilationUnitBuilder:
         """Declare the locals of a function and create its nodes and modifier calls."""
         for name, variable in builder.function.variables_as_dict.items():
             builder.locals[name] = variable
+        # Yul functions do not list their parameters and return variables
+        for variable in [*builder.function.parameters, *builder.function.returns]:
+            if variable.name is not None:
+                builder.locals.setdefault(variable.name, variable)
         for declaration in builder.syntax.unlisted_variables:
             variable = self._local_variable(declaration, "local", self._language(builder.syntax))
             variable.set_function(builder.function)
+            # A local of another function, named after it in the text: %"C.g(uint256)::x";
+            # a local sharing its name with another: %"i::2" (printer._local_text_names)
+            owner, separator, rest = declaration.name.rpartition(")" + FOREIGN_SEPARATOR)
+            if separator:
+                variable.name = rest.split(FOREIGN_SEPARATOR)[0]
+                ref = parse_function_ref(owner + ")", declaration.line)
+                variable.set_function(self.symbols.function(ref))
+            else:
+                variable.name = declaration.name.split(FOREIGN_SEPARATOR)[0]
             builder.locals[declaration.name] = variable
         builder.create_nodes()
         builder.build_modifier_statements()

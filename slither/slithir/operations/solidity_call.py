@@ -25,6 +25,8 @@ class SolidityCall(Call, OperationWithLValue):
         # The options of Vyper's contract creation builtins (raw_create, create_copy_of...)
         self.call_value: CallArgumentValue | None = None
         self.call_salt: CallArgumentValue | None = None
+        # raw_create(..., revert_on_failure=False) returns empty(address) on failure
+        self.revert_on_failure = True
 
     @property
     def read(self) -> list[CallArgumentValue]:

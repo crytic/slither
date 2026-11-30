@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 import logging
 import os
 import re
@@ -99,6 +99,15 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         self._all_functions_and_modifier_parser: list[FunctionSolc] = []
 
         self._top_level_contracts_counter = 0
+        # Assembly blocks parsed so far, per contract (None: top level) and function name
+        self._assembly_blocks: Counter[tuple[Contract | None, str]] = Counter()
+
+    def next_assembly_index(self, contract: Contract | None, function_name: str) -> int:
+        """The number of the next assembly block of the functions named function_name"""
+        key = (contract, function_name)
+        index = self._assembly_blocks[key]
+        self._assembly_blocks[key] += 1
+        return index
 
     @property
     def compilation_unit(self) -> SlitherCompilationUnit:

@@ -27,11 +27,17 @@ slithir.contract @control_flow_contexts {
     slithir.exit
   }
   slithir.func internal @hit(%x: uint256) -> (bool) attributes {language = vyper} {
-    slithir.local %i: uint256
+    slithir.local %"control_flow_contexts.assignment(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.if_condition(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.in_arguments(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.in_index(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.loop(uint256)::i": uint256
+    slithir.local %"control_flow_contexts.nested(bool, bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.return_value(bool, uint256)::x": uint256
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%24: uint256, %39: uint256, %i#2, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0) {nodes = []}
+    %x#1 = slithir.phi(%"control_flow_contexts.assignment(bool, uint256)::x"#0, %"control_flow_contexts.if_condition(bool, uint256)::x"#0, %"control_flow_contexts.in_arguments(bool, uint256)::x"#0, %"control_flow_contexts.in_index(bool, uint256)::x"#0, %"control_flow_contexts.loop(uint256)::i"#2, %"control_flow_contexts.nested(bool, bool, uint256)::x"#0, %"control_flow_contexts.return_value(bool, uint256)::x"#0, %24: uint256, %39: uint256) {nodes = []}
     @control_flow_contexts.n#1 = slithir.phi(@control_flow_contexts.n#0, @control_flow_contexts.n#10, @control_flow_contexts.n#14, @control_flow_contexts.n#18, @control_flow_contexts.n#2, @control_flow_contexts.n#4, @control_flow_contexts.n#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
@@ -49,10 +55,13 @@ slithir.contract @control_flow_contexts {
     slithir.return %4
   }
   slithir.func internal @count(%x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.local %"control_flow_contexts.in_arguments(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.operands_before(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.ternary(bool, uint256)::x": uint256
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%x#0, %x#0, %x#0) {nodes = []}
+    %x#1 = slithir.phi(%"control_flow_contexts.in_arguments(bool, uint256)::x"#0, %"control_flow_contexts.operands_before(bool, uint256)::x"#0, %"control_flow_contexts.ternary(bool, uint256)::x"#0) {nodes = []}
     @control_flow_contexts.n#3 = slithir.phi(@control_flow_contexts.n#0, @control_flow_contexts.n#10, @control_flow_contexts.n#14, @control_flow_contexts.n#18, @control_flow_contexts.n#2, @control_flow_contexts.n#4, @control_flow_contexts.n#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:

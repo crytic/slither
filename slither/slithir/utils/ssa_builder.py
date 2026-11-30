@@ -43,6 +43,7 @@ from collections.abc import Callable, Iterable
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
 from slither.core.dominators.utils import compute_dominance, reverse_postorder
+from slither.core.cfg.scope import Scope
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
@@ -112,6 +113,21 @@ def storage_key(variable: LocalVariable) -> LocalKey:
     """Family of the placeholder for the storage a storage parameter/return points to"""
     base = variable.non_ssa_version if isinstance(variable, LocalIRVariable) else variable
     return (base, f"STORAGE_{base.name}")
+
+
+def declaration_resets(node: Node) -> bool:
+    """Whether a declaration without value resets its local to zero where it runs.
+
+    Before solc 0.5.0, the locals of a function are zeroed once at its start (function
+    scoping), so `uint x;` in a loop keeps the value of the previous iteration; a Yul `let`
+    always sets zero.
+    """
+    unit = node.function.compilation_unit
+    scope = node.scope
+    if not unit.is_solidity or (isinstance(scope, Scope) and scope.is_yul):
+        return True
+    major, minor = (int(part) for part in unit.solc_version.split(".")[:2])
+    return (major, minor) >= (0, 5)
 
 
 def is_store(ir: Operation) -> bool:
@@ -423,8 +439,12 @@ class SSABuilder:
     def _node_events(self, node: Node, aliases: AliasState) -> list[Event]:
         events: list[Event] = []
         declared = node.variable_declaration
-        if declared is not None and not any(
-            isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+        if (
+            declared is not None
+            and declaration_resets(node)
+            and not any(
+                isinstance(ir, OperationWithLValue) and ir.lvalue is declared for ir in node.irs
+            )
         ):
             events.append(("decl", self._family(declared) or local_key(declared), -1))
         self._declaration_transfer(node, aliases)
@@ -739,7 +759,7 @@ class SSABuilder:
         lvalue = new_ir.lvalue
         if is_store(new_ir):
             assert isinstance(lvalue, ReferenceVariable)
-            return self._define_through_reference(node, position, lvalue, locals_, states)
+            return self._define_through_reference(node, position, new_ir, locals_, states)
         if isinstance(new_ir, Length) or not isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
             return [], []
         family = self._family(lvalue)
@@ -758,10 +778,12 @@ class SSABuilder:
         self,
         node: Node,
         position: int,
-        reference: ReferenceVariable,
+        store: OperationWithLValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
     ) -> tuple[list[Operation], list[Operation]]:
+        reference = store.lvalue
+        assert isinstance(reference, ReferenceVariable)
         last = reference
         while isinstance(last.points_to, ReferenceVariable):
             last = last.points_to
@@ -778,6 +800,9 @@ class SSABuilder:
         version = self._new_version(family, locals_, states)
         last.points_to = version
         before: list[Operation] = [_phi(version, node, [previous])]
+        # The store reads the variable it writes through (root.children[0] = root) after the
+        # phi, which copies the value
+        _replace_reads(store, previous, version)
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
             return before, self._alias_phis(node, position, version, locals_, states)
         return before, []
@@ -823,6 +848,10 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
         # Constants, top level and Solidity variables are not storage locations; what a
         # temporary refers to is set where the pointer is defined (SSABuilder._def_targets)
         return set()
+    if not is_reference_type(value.type):
+        # A slot number (`p.slot := v` in assembly is `p = v`), not a storage location: the
+        # pointer's targets are those of the slot (SSABuilder._def_targets)
+        return set()
     return {value}
 
 
@@ -850,6 +879,27 @@ def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariabl
     return definitions
 
 
+def own_targets(targets: Iterable[PointerTarget], function: Function) -> set[PointerTarget]:
+    """The targets a storage pointer of function can refer to: the locals of another function
+    are left out.
+
+    A caller passes its storage parameter, which refers to the caller's placeholder; that
+    placeholder stands for storage the caller received, as the callee's own placeholder does.
+    """
+    return {t for t in targets if not isinstance(t, LocalIRVariable) or t.function is function}
+
+
+def _replace_reads(ir: Operation, old: object, new: object) -> None:
+    """Make the operands of ir read `new` where they read `old` (its lvalue is left)."""
+    for name, value in vars(ir).items():
+        if name == "_lvalue":
+            continue
+        if value is old:
+            setattr(ir, name, new)
+        elif isinstance(value, list) and any(item is old for item in value):
+            setattr(ir, name, [new if item is old else item for item in value])
+
+
 def propagate_storage_references(nodes: list[Node]) -> None:
     """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
     definitions = _storage_pointer_definitions(nodes)
@@ -862,7 +912,7 @@ def propagate_storage_references(nodes: list[Node]) -> None:
                     continue
                 pointed: set[PointerTarget] = set(lvalue.refers_to)
                 for source in sources:
-                    pointed |= _pointed_variables(source, fallback)
+                    pointed |= own_targets(_pointed_variables(source, fallback), lvalue.function)
                 if pointed != set(lvalue.refers_to):
                     lvalue.refers_to = pointed
                     changed = True

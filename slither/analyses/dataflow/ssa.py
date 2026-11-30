@@ -41,10 +41,16 @@ def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]
 
 
 def phi_incoming(ir: Phi | PhiCallback) -> list[Variable | SolidityVariableComposed]:
-    """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi."""
+    """Operands of a merge: the arguments of a block parameter, or the rvalues of a phi.
+
+    The internal functions a parameter receives are values, not variables.
+    """
+    variables: list[Variable | SolidityVariableComposed] = [
+        v for v in ir.rvalues if isinstance(v, (Variable, SolidityVariableComposed))
+    ]
     if isinstance(ir, BlockArgumentPhi):
-        return [*ir.rvalues]
-    return [v for v in ir.rvalues if not isinstance(v, Constant)]
+        return variables
+    return [v for v in variables if not isinstance(v, Constant)]
 
 
 def entry_parameter_index(function: Function, node: Node, ir: Operation) -> int | None:

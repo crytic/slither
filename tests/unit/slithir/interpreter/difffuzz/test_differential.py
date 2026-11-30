@@ -198,6 +198,7 @@ _EVALUATION_ORDER_CASES = [
         for via_ir in (True, False)
     ],
     ("allocation.sol", "0.8.28", True),
+    *[("declarations.sol", version, False) for version in ("0.4.26", "0.5.17", "0.8.28")],
     # solc 0.8.37 fixed `delete` of a bytes element in legacy code
     ("deletes.sol", "0.8.39", False),
 ]

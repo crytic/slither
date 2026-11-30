@@ -40,6 +40,8 @@ from slither.core.solidity_types.elementary_type import (
 )
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAlias
+from slither.core.variables.function_type_variable import FunctionTypeVariable
+from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
@@ -858,7 +860,7 @@ def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
     Return False if ir is not such an operation
     """
     if isinstance(ir, Assignment):
-        lvalue.set_type(ir.rvalue.type)
+        lvalue.set_type(_assigned_type(ir))
     elif isinstance(ir, Binary):
         if BinaryType.return_bool(ir.type):
             lvalue.set_type(ElementaryType("bool"))
@@ -879,6 +881,34 @@ def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
     else:
         return False
     return True
+
+
+def _assigned_type(ir: Assignment) -> Type | list[Type] | Function | None:
+    """The type of the value an assignment copies.
+
+    A function, or a reference to one (this.f), is typed with its function type: the type of
+    a Function is its list of return types. solc's type string tells whether it is external.
+    """
+    value = ir.rvalue
+    function = value.type if isinstance(value, ReferenceVariable) else value
+    if not isinstance(function, Function):
+        return value.type
+    type_string = ir.variable_return_type
+    is_external = isinstance(type_string, str) and "external" in type_string.split()
+
+    def variables(declared: list[LocalVariable]) -> list[FunctionTypeVariable]:
+        result = []
+        for variable in declared:
+            typed = FunctionTypeVariable()
+            typed.set_type(variable.type)
+            result.append(typed)
+        return result
+
+    return FunctionType(
+        variables(function.parameters),
+        variables(function.returns),
+        "external" if is_external else "internal",
+    )
 
 
 def _propagate_typed_operation_types(
@@ -1044,8 +1074,16 @@ def _propagate_types_member(ir: Member, lvalue: ReferenceVariable) -> Operation 
             return selector
     if isinstance(left, TemporaryVariable) and isinstance(left_type, TypeInformation):
         return _convert_type_contract(ir)
+    member_type = _FUNCTION_VALUE_MEMBERS.get(str(ir.variable_right))
+    if isinstance(left_type, FunctionType) and left_type.is_external and member_type is not None:
+        # The selector and address of a function value known only at run time
+        lvalue.set_type(ElementaryType(member_type))
+        return None
     _type_member(ir, lvalue)
     return None
+
+
+_FUNCTION_VALUE_MEMBERS = {"selector": "bytes4", "address": "address"}
 
 
 def _is_yul_offset(ir: Member) -> bool:
@@ -1482,6 +1520,7 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
         s.set_expression(ins.expression)
         s.call_value = ins.call_value
         s.call_salt = ins.call_salt
+        s.revert_on_failure = ins.revert_on_failure
         return s
 
     if isinstance(called, CustomError):
@@ -2543,8 +2582,13 @@ def convert_delete(irs: list[Operation]) -> None:
     """
     for ir in irs:
         if isinstance(ir, Delete):
-            if isinstance(ir.lvalue, ReferenceVariable):
-                ir.lvalue = ir.lvalue.points_to
+            lvalue = ir.lvalue
+            # A temporary is defined once: `delete bytes(s)[i]` writes through the reference,
+            # like `bytes(s)[i] = 0`
+            if isinstance(lvalue, ReferenceVariable) and not isinstance(
+                lvalue.points_to, TemporaryVariable
+            ):
+                ir.lvalue = lvalue.points_to
 
 
 # endregion

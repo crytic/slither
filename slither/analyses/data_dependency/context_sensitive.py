@@ -57,16 +57,31 @@ def compute_context_sensitive(
         if unprotected is not instances.get(function):
             table = _function_table(unprotected)
         function.context[key_unprotected] = table
+    # A library's internal functions run on the storage of the contracts calling them, which
+    # every function of the unit may write: its storage reads resolve against all their writes
+    library_storage: dict[bool, _StorageResolver] = {}
+
+    def library_resolver(with_protected: bool) -> _StorageResolver:
+        if with_protected not in library_storage:
+            source = instances if with_protected else unprotected_instances
+            writers = [i for f, i in source.items() if with_protected or not protected[f]]
+            library_storage[with_protected] = _StorageResolver(writers, formals)
+        return library_storage[with_protected]
+
     for contract in compilation_unit.contracts:
         members = contract.functions + list(contract.modifiers)
+        library = contract.is_library
         everyone = [instances.get(f) for f in members]
-        table = ContractTable(everyone, formals)
+        table = ContractTable(everyone, formals, library_resolver(True) if library else None)
         contract.context[key_ssa] = table
         unprotected = [unprotected_instances.get(f) for f in members if not protected[f]]
-        if len(unprotected) != len(everyone) or any(
-            mine is not theirs for mine, theirs in zip(unprotected, everyone, strict=True)
+        if (
+            library
+            or len(unprotected) != len(everyone)
+            or any(mine is not theirs for mine, theirs in zip(unprotected, everyone, strict=True))
         ):
-            table = ContractTable(unprotected, formals)
+            storage = library_resolver(False) if library else None
+            table = ContractTable(unprotected, formals, storage)
         contract.context[key_unprotected] = table
     driver.release_summaries()
 
@@ -204,11 +219,17 @@ class ContractTable(LazyTable[Variable, set[Source]]):
 
     __slots__ = ("_holders", "_members", "_storage")
 
-    def __init__(self, members: list[_Instance | None], formals: "_Formals") -> None:
+    def __init__(
+        self,
+        members: list[_Instance | None],
+        formals: "_Formals",
+        storage: "_StorageResolver | None" = None,
+    ) -> None:
+        """storage resolves the members' storage reads, by default against their own writes."""
         super().__init__()
         self._members = [instance for instance in members if instance is not None]
         self._holders: dict[Variable, list[_Instance]] | None = None
-        self._storage = _StorageResolver(self._members, formals)
+        self._storage = storage or _StorageResolver(self._members, formals)
 
     def _keyed(self) -> Mapping[Variable, list[_Instance]]:
         holders = self._holders

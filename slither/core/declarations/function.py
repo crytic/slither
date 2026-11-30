@@ -145,9 +145,12 @@ def _ordered_merge(values: list[_T]) -> list[_T]:
     return sorted(unique.values(), key=str)
 
 
-def _storage_targets(rvalues: list[Any]) -> set["SlithIRVariable | TemporaryVariable"]:
-    """What a storage pointer merging rvalues refers to: the state variables, and the targets
-    of the storage pointers"""
+def _storage_targets(
+    rvalues: list[Any], function: "Function"
+) -> set["SlithIRVariable | TemporaryVariable"]:
+    """What a storage pointer of function merging rvalues refers to: the state variables, and
+    the targets of the storage pointers (ssa_builder.own_targets)"""
+    from slither.slithir.utils.ssa_builder import own_targets
     from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
     targets: set[SlithIRVariable | TemporaryVariable] = set()
@@ -155,7 +158,7 @@ def _storage_targets(rvalues: list[Any]) -> set["SlithIRVariable | TemporaryVari
         if isinstance(rvalue, StateIRVariable):
             targets.add(rvalue)
         elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
-            targets |= set(rvalue.refers_to)
+            targets |= own_targets(rvalue.refers_to, function)
     return targets
 
 
@@ -188,6 +191,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._parameters_src: SourceMapping = SourceMapping()
         # This is used for vyper calls with default arguments: the parsed default values
         self._default_args_as_expressions: list[Expression] = []
+        self._default_argument_nodes: list[Node] | None = None
         # Vyper's @raw_return: the function returns its Bytes value as the return data, without
         # ABI encoding
         self.returns_raw = False
@@ -709,6 +713,24 @@ class Function(SourceMapping, metaclass=ABCMeta):
         list(LocalVariable): List of the parameters
         """
         return list(self._parameters)
+
+    @property
+    def default_argument_nodes(self) -> list["Node"]:
+        """The default values of the trailing parameters (Vyper), lowered into IR: one RETURN
+        node each, outside the CFG. An internal call evaluates the defaults it lacks at the
+        call site; the dispatcher of an external call runs these nodes, left to right."""
+        from slither.core.cfg.node import Node, NodeType
+
+        if self._default_argument_nodes is None:
+            nodes = []
+            for expression in self._default_args_as_expressions:
+                node = Node(NodeType.RETURN, -1, self, self.file_scope)
+                node.set_function(self)
+                node.add_expression(expression)
+                node.slithir_generation()
+                nodes.append(node)
+            self._default_argument_nodes = nodes
+        return self._default_argument_nodes
 
     def add_parameters(self, p: "LocalVariable") -> None:
         self._parameters.append(p)
@@ -1904,7 +1926,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if lvalue.is_storage:
             # The storage pointer refers to its own placeholder and to the state
             # variables (or storage pointers' targets) passed by the callers
-            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues)
+            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues, self)
 
     def _parameter_ssa_position(self, parameter: LocalVariable) -> int:
         """The index in parameters_ssa of the initial SSA version of parameter"""
@@ -1954,7 +1976,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     and ir.lvalue.is_storage
                     and not ir.lvalue.refers_to
                 ):
-                    ir.lvalue.refers_to = _storage_targets(ir.rvalues)
+                    ir.lvalue.refers_to = _storage_targets(ir.rvalues, self)
 
             node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
 

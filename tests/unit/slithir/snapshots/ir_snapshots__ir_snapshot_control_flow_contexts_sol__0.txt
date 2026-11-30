@@ -91,11 +91,25 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     slithir.br ^bb4(%ternary_0#3)
   }
   slithir.func internal @hit(%x: uint256) -> (bool) {
-    slithir.local %i: uint256
+    slithir.local %"ShortCircuits.assignment(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.declarations(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.doWhile(uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.emitArgument(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.expressionStatement(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.forLoop(uint256)::i": uint256
+    slithir.local %"ShortCircuits.forLoop(uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.ifCondition(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.inArguments(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.inIndex(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.mixed(bool, bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.modifierArgument(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.requireArgument(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.returnValue(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.revertArgument(bool, uint256)::x": uint256 memory
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%34: uint256, %42: uint256, %76: uint256, %i#2, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0) {nodes = []}
+    %x#1 = slithir.phi(%"ShortCircuits.assignment(bool, uint256)::x"#0, %"ShortCircuits.declarations(bool, uint256)::x"#0, %"ShortCircuits.doWhile(uint256)::x"#0, %"ShortCircuits.emitArgument(bool, uint256)::x"#0, %"ShortCircuits.expressionStatement(bool, uint256)::x"#0, %"ShortCircuits.forLoop(uint256)::i"#2, %"ShortCircuits.forLoop(uint256)::x"#0, %"ShortCircuits.ifCondition(bool, uint256)::x"#0, %"ShortCircuits.inArguments(bool, uint256)::x"#0, %"ShortCircuits.inIndex(bool, uint256)::x"#0, %"ShortCircuits.mixed(bool, bool, uint256)::x"#0, %"ShortCircuits.modifierArgument(bool, uint256)::x"#0, %"ShortCircuits.requireArgument(bool, uint256)::x"#0, %"ShortCircuits.returnValue(bool, uint256)::x"#0, %"ShortCircuits.revertArgument(bool, uint256)::x"#0, %34: uint256, %42: uint256, %76: uint256) {nodes = []}
     @ShortCircuits.n#1 = slithir.phi(@ShortCircuits.n#0, @ShortCircuits.n#12, @ShortCircuits.n#15, @ShortCircuits.n#18, @ShortCircuits.n#2, @ShortCircuits.n#23, @ShortCircuits.n#29, @ShortCircuits.n#33, @ShortCircuits.n#38, @ShortCircuits.n#4, @ShortCircuits.n#6, @ShortCircuits.n#9) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
@@ -121,10 +135,16 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     slithir.return true:bool
   }
   slithir.func internal @count(%x: uint256) -> (uint256) {
+    slithir.local %"ShortCircuits.declarations(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.emitArgument(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.inArguments(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.inIndex(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.operandsBefore(bool, uint256)::x": uint256 memory
+    slithir.local %"ShortCircuits.tryExpression(bool, uint256)::x": uint256 memory
     slithir.ssa_signature(%x#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %x#1 = slithir.phi(%89: uint256, %x#0, %x#0, %x#0, %x#0, %x#0, %x#0) {nodes = []}
+    %x#1 = slithir.phi(%"ShortCircuits.declarations(bool, uint256)::x"#0, %"ShortCircuits.emitArgument(bool, uint256)::x"#0, %"ShortCircuits.inArguments(bool, uint256)::x"#0, %"ShortCircuits.inIndex(bool, uint256)::x"#0, %"ShortCircuits.operandsBefore(bool, uint256)::x"#0, %"ShortCircuits.tryExpression(bool, uint256)::x"#0, %89: uint256) {nodes = []}
     @ShortCircuits.n#3 = slithir.phi(@ShortCircuits.n#0, @ShortCircuits.n#12, @ShortCircuits.n#15, @ShortCircuits.n#18, @ShortCircuits.n#2, @ShortCircuits.n#23, @ShortCircuits.n#29, @ShortCircuits.n#33, @ShortCircuits.n#38, @ShortCircuits.n#4, @ShortCircuits.n#6, @ShortCircuits.n#9) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
@@ -1404,11 +1424,11 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     slithir.br ^bb7(%ternary_0#3)
   }
   slithir.modifier internal @guarded(%ok: bool) {
-    slithir.local %short_circuit_0: bool
+    slithir.local %"ShortCircuits.modifierArgument(bool, uint256)::short_circuit_0": bool
     slithir.ssa_signature(%ok#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %ok#1 = slithir.phi(%short_circuit_0#2) {nodes = []}
+    %ok#1 = slithir.phi(%"ShortCircuits.modifierArgument(bool, uint256)::short_circuit_0"#2) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %105 = slithir.call.builtin "require(bool,string)"(%ok, "guard":string) : none

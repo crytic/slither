@@ -153,11 +153,11 @@ slithir.contract @CallsSsaCalls {
     slithir.return %14
   }
   slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
-    slithir.local %x: uint256 memory
+    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256 memory
     slithir.ssa_signature(%val#0) -> ()
   ^bb0 entry_point:
   ssa:
-    %val#1 = slithir.phi(%11: uint256, %x#0) {nodes = []}
+    %val#1 = slithir.phi(%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256) {nodes = []}
     slithir.br ^bb1
   ^bb1 return:
     %15 = slithir.mul %val, 3:uint256 : uint256

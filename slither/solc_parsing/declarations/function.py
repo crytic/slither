@@ -341,10 +341,13 @@ class FunctionSolc(CallerContextExpression):
         contract = None
         if isinstance(self._function, FunctionContract):
             contract = self._function.contract
+        # Numbered across the overloads of the function: the names of the Yul functions and
+        # locals of each block are unique in the contract
+        index = self._slither_parser.next_assembly_index(contract, self._function.name)
         yul_object = YulBlock(
             contract,
             node,
-            [self._function.name, f"asm_{len(self._node_to_yulobject)}"],
+            [self._function.name, f"asm_{index}"],
             scope,
             (external_references, self._bind_external_reference),
         )

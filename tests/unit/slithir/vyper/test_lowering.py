@@ -209,3 +209,21 @@ def f(x: uint256):
     (revert,) = [ir for ir in _irs(function) if isinstance(ir, SolidityCall)]
     assert revert.function.name == "revert Insufficient(uint256,uint256)"
     assert not revert.node.sons
+
+
+def test_raw_create_without_revert(slither_from_vyper_source: VyperSource) -> None:
+    """raw_create(..., revert_on_failure=False) returns empty(address) instead of reverting"""
+    source = """
+@external
+def make(code: Bytes[64]) -> (address, address):
+    return raw_create(code, revert_on_failure=False), raw_create(code)
+"""
+    with slither_from_vyper_source(source) as sl:
+        function = _function(sl, "make(bytes)")
+        creates = [ir for ir in _irs(function) if isinstance(ir, SolidityCall)]
+        assert [ir.revert_on_failure for ir in creates] == [False, True]
+        ssa = [ir for node in function.nodes for ir in node.irs_ssa]
+        assert [ir.revert_on_failure for ir in ssa if isinstance(ir, SolidityCall)] == [
+            False,
+            True,
+        ]

@@ -53,6 +53,8 @@ class ContractInstance:
     immutables: dict[StateVariable, Value] = field(default_factory=dict)
     # False while the constructor runs: the account has no code yet
     deployed: bool = True
+    # The deployed code, when it is not the contract's (a minimal proxy running its target)
+    code: bytes | None = None
 
 
 @dataclass
