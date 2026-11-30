@@ -1,6 +1,9 @@
 """The command line entry point."""
 
 import argparse
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -31,3 +34,21 @@ def test_needs_bytecode(printers: list, json_types: set[str], expected: bool) ->
     """Foundry projects compile AST-only unless a printer or the JSON output reads bytecode."""
     args = argparse.Namespace(json_types=json_types)
     assert needs_bytecode(args, printers) is expected
+
+
+def test_compilation_error_is_reported_once(tmp_path: Path, solc_binary_path) -> None:
+    """crytic/slither#2011: a solc error printed two chained tracebacks and the solc
+    diagnostics twice"""
+    source = tmp_path / "bad.sol"
+    source.write_text(
+        "pragma solidity ^0.8.0;\ncontract D { function f() public { uint x = 1 } }\n"
+    )
+    command = [sys.executable, "-m", "slither", source.name, "--solc", solc_binary_path("0.8.19")]
+    command += ["--compile-force-framework", "solc"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Traceback" not in output
+    assert output.count("Expected ';' but got '}'") == 1
+    assert "Compilation failed: solc reported the errors above" in output

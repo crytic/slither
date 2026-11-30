@@ -14,7 +14,7 @@ from importlib import metadata
 from typing import Any, NoReturn, TypeVar
 from collections.abc import Iterable, Sequence
 
-from crytic_compile import cryticparser, CryticCompile, is_supported
+from crytic_compile import cryticparser, CryticCompile, InvalidCompilation, is_supported
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
 from crytic_compile.platform.standard import generate_standard_export
 
@@ -854,6 +854,17 @@ class FormatterCryticCompile(logging.Formatter):
 ###################################################################################
 
 
+def _compilation_error_message(error: str, args: argparse.Namespace) -> str:
+    """The error of a failed compilation, without the solc diagnostics printed before it"""
+    if error.startswith("Invalid solc compilation") and not args.solc_disable_warnings:
+        error = "solc reported the errors above"
+    return (
+        f"Compilation failed: {error}\n"
+        "Fix the errors, or select a compatible compiler with --solc or solc-select "
+        "(--debug shows the traceback)"
+    )
+
+
 def main() -> None:
     # Codebase with complex domninators can lead to a lot of SSA recursive call
     sys.setrecursionlimit(1500)
@@ -1123,6 +1134,12 @@ def main_impl(
                 len(detector_classes),
                 len(results_detectors),
             )
+
+    except InvalidCompilation as compilation_error:
+        output_error = str(compilation_error)
+        if args.debug:
+            traceback.print_exc()
+        logger.error(red(_compilation_error_message(output_error, args)))
 
     except SlitherException as slither_exception:
         output_error = str(slither_exception)
