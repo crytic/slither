@@ -413,10 +413,18 @@ _FLOW_LABELS = {
 }
 
 
+def flow_source_name(source: object) -> str:
+    """A flow's source as a reader names it: a parameter with its function."""
+    if isinstance(source, LocalVariable):
+        if source in source.function.parameters:
+            return f"{source.name} (parameter of {source.function.canonical_name})"
+    return str(source)
+
+
 def flow_description(flow: "Flow", indent: str = "\t\t") -> str:
     """The lines a finding prints under the value a flow reaches: the source, then each
     step's source text and location (a call or return names the call site)."""
-    lines = [f"{indent}flow from {flow.source}:\n"]
+    lines = [f"{indent}flow from {flow_source_name(flow.source)}:\n"]
     for step in flow.steps:
         location = _format_with_location(step.node.source_text, step.node.source_mapping)
         lines.append(f"{indent}\t{_FLOW_LABELS.get(step.kind, '')}{location}\n")
@@ -436,7 +444,7 @@ def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
         )
         for step in flow.steps
     ]
-    element: JsonDict = {"source": str(flow.source), "steps": steps}
+    element: JsonDict = {"source": flow_source_name(flow.source), "steps": steps}
     if sink is not None:
         element["sink"] = _create_base_element(
             "node",

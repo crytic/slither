@@ -371,14 +371,27 @@ def is_tainted(
     assert isinstance(only_unprotected, bool)
     if isinstance(variable, Constant):
         return False
-    compilation_unit = context.compilation_unit
-    taints = compilation_unit.context[KEY_INPUT]
+    taints = taint_sources(
+        context.compilation_unit, ignore_generic_taint, ignore_constructor_parameters
+    )
+    key = KEY_NON_SSA_UNPROTECTED if only_unprotected else KEY_NON_SSA
+    return variable in taints or _depends_on_any(variable, taints, context, key)
+
+
+def taint_sources(
+    compilation_unit: "SlitherCompilationUnit",
+    ignore_generic_taint: bool = False,
+    ignore_constructor_parameters: bool = False,
+) -> set[SUPPORTED_TYPES]:
+    """What is_tainted counts as user input: the parameters of public and external functions
+    and, unless ignore_generic_taint, msg.sender, msg.value, msg.data, tx.origin and
+    tx.gasprice."""
+    taints: set[SUPPORTED_TYPES] = set(compilation_unit.context[KEY_INPUT])
     if ignore_constructor_parameters:
         taints = {t for t in taints if not _is_constructor_parameter(t)}
     if not ignore_generic_taint:
         taints = taints | GENERIC_TAINT
-    key = KEY_NON_SSA_UNPROTECTED if only_unprotected else KEY_NON_SSA
-    return variable in taints or _depends_on_any(variable, taints, context, key)
+    return taints
 
 
 def _depends_on_any(

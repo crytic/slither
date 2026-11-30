@@ -105,21 +105,28 @@ def explain(
     function: Function,
     rules: FlowRules,
     call_sites: Collection[Node] = (),
+    at: Node | None = None,
 ) -> Flow | None:
     """The path from one of sources to sink (SSA or not) of function, or None if the
     dependency tables do not make sink depend on any of them under rules.
 
     With call_sites (the call sites a detector reported), the path enters function through
-    one of them, and parameters are followed up to it.
+    one of them, and parameters are followed up to it. With at, a non-SSA sink is the
+    version node at reads.
     """
     witness = _Witness(frozenset(sources), rules, frozenset(call_sites))
-    for version in [sink, *_versions(function, sink)]:
+    versions = _versions(function, sink)
+    if at is not None:
+        # The version read there first; the others still count for a non-SSA decision
+        read = [v for ir in at.irs_ssa for v in ir.read if _non_ssa(v) is sink]
+        versions = list(dict.fromkeys([*read, *versions]))
+    for version in [sink, *versions]:
         found = witness.walk(function, version, 0)
         if found is not None:
             path, source = found
             if call_sites and not witness.entered_through_site:
                 return None
-            return Flow(source, tuple(_collapse(path)))
+            return Flow(_non_ssa(source), tuple(_collapse(path)))
     return None
 
 
@@ -225,6 +232,9 @@ class _Witness:
         definition = _definitions(function).get(value)
         if definition is None:
             return self._walk_entry(function, value, depth)
+        if self._is_source(value):
+            # A source defined in function (a balance read): where it is read
+            return [FlowStep("source", definition.node)], value
         if isinstance(definition, Operation):
             return self._walk_operation(function, definition, depth)
         # A merge or another version of a variable: follow its incoming values

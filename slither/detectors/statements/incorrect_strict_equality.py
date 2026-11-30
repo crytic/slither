@@ -6,6 +6,7 @@ Module detecting dangerous strict equality
 from collections.abc import Sequence
 from typing import TypeGuard
 
+from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.analyses.data_dependency.data_dependency import (
     LocalDependency,
     dependency_in_function,
@@ -40,7 +41,7 @@ from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.operation import Operation
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 from slither.utils.type import is_underlying_type_address
 
 
@@ -204,7 +205,9 @@ contract Crowdsale{
 
     def detect_strict_equality(
         self, contract: Contract
-    ) -> dict[FunctionContract, list[Comparison]]:
+    ) -> tuple[dict[FunctionContract, list[Comparison]], list[Variable | SolidityVariable]]:
+        """The tainted comparisons of contract's functions, and the taints (the balance
+        reads and the block values)."""
         funcs: list[Function] = [*contract.all_functions_called, *contract.modifiers]
 
         # Taint all BALANCE accesses
@@ -213,13 +216,33 @@ contract Crowdsale{
         # Accumulate tainted (node,function) pairs involved in strict equality (==) comparisons
         results = self.tainted_equality_nodes(funcs, taints)
 
-        return results
+        return results, taints
+
+    def _flow(
+        self,
+        node: Node,
+        function: Function,
+        taints: list[Variable | SolidityVariable],
+        sites: tuple[Node, ...],
+    ) -> Flow | None:
+        """How an operand of node's strict equality came to depend on a taint, under the
+        rules of the decision."""
+        rules = FlowRules(through_external_calls=False)
+        for ir in node.irs_ssa:
+            if not self.is_direct_comparison(ir):
+                continue
+            for operand in ir.used:
+                if isinstance(operand, Variable):
+                    flow = explain(operand, taints, function, rules, sites)
+                    if flow is not None:
+                        return flow
+        return None
 
     def _detect(self) -> list[Output]:
         results: list[Output] = []
 
         for c in self.compilation_unit.contracts_derived:
-            ret = self.detect_strict_equality(c)
+            ret, taints = self.detect_strict_equality(c)
 
             # sort ret to get deterministic results
             for f, nodes in sorted(ret.items(), key=lambda x: x[0].name):
@@ -236,8 +259,13 @@ contract Crowdsale{
                         set(sites), key=lambda x: (str(x.source_mapping), x.node_id)
                     ):
                         node_info += ["\t\t- tainted argument passed at ", site, "\n"]
+                    flow = self._flow(node, f, taints, sites)
+                    additional_fields = None
+                    if flow is not None:
+                        node_info += [flow_description(flow)]
+                        additional_fields = {"flow": [flow_element(flow, node)]}
 
-                    res = self.generate_result(node_info)
+                    res = self.generate_result(node_info, additional_fields)
                     results.append(res)
 
         return results
