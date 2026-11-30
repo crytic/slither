@@ -445,8 +445,6 @@ class TaintOracle(Interpreter):
         lvalue = ir.lvalue
         if not isinstance(lvalue, LocalIRVariable):
             return EMPTY
-        if ir.node is frame.function.entry_point:
-            return self._argument_labels(frame, lvalue.non_ssa_version)
         return flat(self.labels(frame, ir.rvalues[0])) if ir.rvalues else EMPTY
 
     def _returned_labels(self, frame: Frame, ir: Return) -> list[Labels]:

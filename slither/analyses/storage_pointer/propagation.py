@@ -55,7 +55,7 @@ from slither.analyses.access_path import (
     param_path,
     state_path,
 )
-from slither.analyses.dataflow.ssa import entry_parameter_index, parameter_entry_versions
+from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.storage_pointer.domain import (
     ANY,
     EMPTY,
@@ -223,7 +223,7 @@ class PointsToSolver:
         self._seed_parameters()
 
     def _seed_parameters(self) -> None:
-        entries = parameter_entry_versions(self.function)
+        entries = parameter_versions(self.function)
         versions = [*entries, *self.function.parameters_ssa]
         for version in versions:
             if not isinstance(version, LocalIRVariable):
@@ -437,7 +437,8 @@ class PointsToSolver:
 
     def _apply(self, ir: SSAStep) -> list[object]:
         if isinstance(ir, BlockParameter):
-            if ir.lvalue in self._seeded or not holds_pointer(ir.lvalue):
+            # The callers' values at entry are in their own terms (bound by the summaries)
+            if ir.is_entry or ir.lvalue in self._seeded or not holds_pointer(ir.lvalue):
                 return []
             return self._join(ir.lvalue, self._join_paths(ir.read))
         if not isinstance(ir, OperationWithLValue) or ir.lvalue is None:
@@ -571,8 +572,6 @@ class PointsToSolver:
         return normalize(aliased | copy)
 
     def _merge(self, ir: Phi) -> PathSet:
-        if entry_parameter_index(self.function, ir.node, ir) is not None:
-            return EMPTY
         rvalues = list(ir.rvalues)
         lvalue = ir.lvalue
         assert isinstance(lvalue, LocalIRVariable)

@@ -1878,65 +1878,39 @@ class Function(SourceMapping, metaclass=ABCMeta):
             return True
         return ir.rvalues[0] == ir.lvalue
 
-    def _fix_phi_entry(
+    def _link_entry(
         self,
         node: "Node",
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
     ) -> None:
-        from slither.slithir.operations import Phi, PhiCallback
-        from slither.slithir.variables import StateIRVariable, LocalIRVariable
+        """Bind the entry parameters: a state variable receives its initial version and its
+        versions at the end of every function, a parameter the arguments of the internal
+        callers."""
+        from slither.slithir.variables import StateIRVariable
 
-        for ir in node.irs_ssa:
-            if not isinstance(ir, Phi) or isinstance(ir, PhiCallback):
-                continue
-            if isinstance(ir.lvalue, StateIRVariable):
-                additional = [initial_state_variables_instances[ir.lvalue.canonical_name]]
-                additional += last_state_variables_instances[ir.lvalue.canonical_name]
-                ir.rvalues = _ordered_merge(additional + ir.rvalues)
-            elif isinstance(ir.lvalue, LocalIRVariable):
-                self._fix_parameter_phi(ir)
+        entry_args: list[list[Any]] = []
+        for param in node.ssa_block_params:
+            if isinstance(param, StateIRVariable):
+                name = param.canonical_name
+                values = [initial_state_variables_instances[name]]
+                values += last_state_variables_instances[name]
+                entry_args.append(_ordered_merge(values))
+            else:
+                entry_args.append(self._caller_arguments(param))
+        node.set_ssa_entry_args(entry_args)
 
-    def _fix_parameter_phi(self, ir: "Phi") -> None:
-        """Merge the arguments of the internal callers into the parameter at entry.
+    def _caller_arguments(self, version: "LocalIRVariable") -> list[Any]:
+        """The arguments the internal callers pass to the parameter whose entry version is
+        `version` (constants left out); a storage parameter refers to what they refer to."""
+        from slither.slithir.variables import Constant
 
-        Without internal caller, the parameter keeps its initial version (index 0)
-        and the phi is removed. A function callable from outside also receives
-        its initial version from external callers.
-        """
-        from slither.slithir.utils.ssa_builder import shift_versions_down
-        from slither.slithir.variables import Constant, LocalIRVariable
-
-        lvalue = ir.lvalue
-        assert isinstance(lvalue, LocalIRVariable)
-        parameter = lvalue.non_ssa_version
-        idx = self.parameters.index(parameter)
-        position = self._parameter_ssa_position(parameter)
-        initial = self._parameters_ssa[position]
-        additional = unroll([n.ir.arguments[idx] for n in self.reachable_from_nodes])
-        additional = [a for a in additional if not isinstance(a, Constant)]
-        if not additional:
-            lvalue.index = 0
-            lvalue.refers_to = set(initial.refers_to)
-            self._parameters_ssa[position] = lvalue
-            ir.rvalues = []
-            shift_versions_down(self.nodes, lvalue)
-            return
-        if self.visibility in ["public", "external"] or self.is_constructor:
-            additional.append(initial)
-        ir.rvalues = _ordered_merge(additional + ir.rvalues)
-
-        if lvalue.is_storage:
-            # The storage pointer refers to its own placeholder and to the state
-            # variables (or storage pointers' targets) passed by the callers
-            lvalue.refers_to = set(initial.refers_to) | _storage_targets(ir.rvalues, self)
-
-    def _parameter_ssa_position(self, parameter: LocalVariable) -> int:
-        """The index in parameters_ssa of the initial SSA version of parameter"""
-        for position, parameter_ssa in enumerate(self._parameters_ssa):
-            if parameter_ssa.non_ssa_version is parameter:
-                return position
-        raise SlitherException(f"No SSA version of the parameter {parameter} of {self}")
+        index = self.parameters.index(version.non_ssa_version)
+        arguments = unroll([n.ir.arguments[index] for n in self.reachable_from_nodes])
+        arguments = _ordered_merge([a for a in arguments if not isinstance(a, Constant)])
+        if version.is_storage:
+            version.refers_to = set(version.refers_to) | _storage_targets(arguments, self)
+        return arguments
 
     def fix_phi(
         self,
@@ -1950,7 +1924,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         for node in self.nodes:
             if node == self.entry_point:
-                self._fix_phi_entry(
+                self._link_entry(
                     node, last_state_variables_instances, initial_state_variables_instances
                 )
             for ir in node.irs_ssa:

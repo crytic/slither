@@ -22,7 +22,7 @@ from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
 from slither.analyses.dataflow.dependency_transfer import Dep, Replay, Source
-from slither.analyses.dataflow.ssa import parameter_entry_versions
+from slither.analyses.dataflow.ssa import parameter_versions
 from slither.core.declarations import Function
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
@@ -345,7 +345,7 @@ class _Formals:
                 continue
             entries = self._entries.get(dep.function)
             if entries is None:
-                entries = parameter_entry_versions(dep.function)
+                entries = parameter_versions(dep.function)
                 self._entries[dep.function] = entries
             param = entries[dep.index] if dep.index < len(entries) else None
             if param is not None:

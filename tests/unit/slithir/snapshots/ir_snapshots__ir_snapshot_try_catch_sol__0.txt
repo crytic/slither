@@ -22,7 +22,8 @@ slithir.contract @T {
     slithir.var %data: bytes memory
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%i#0) -> (%r#0)
-  ^bb0 entry_point:
+  ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %r = slithir.assign 1:uint256 {rtype = "uint256"}
@@ -82,7 +83,7 @@ slithir.contract @T {
     %ref.2 = slithir.length %data#1 {points_to = %data#1} : uint256
     %r#5 = slithir.assign %ref.2 {rtype = "uint256"}
     slithir.br ^bb11(%r#5)
-  ^bb11(%r#6) end_try:
+  ^bb11(%r#6: uint256) end_try:
   ssa:
     slithir.br ^bb12
   ^bb12 expression:
@@ -98,7 +99,7 @@ slithir.contract @T {
     slithir.condition %b
   ssa:
     slithir.cond_br %b#1, ^bb16, ^bb17
-  ^bb15(%ternary_0#1) end_if:
+  ^bb15(%ternary_0#1: uint256) end_if:
   ssa:
     slithir.br ^bb4
   ^bb16 expression:
@@ -115,7 +116,8 @@ slithir.contract @T {
   slithir.func external @bare(%i: I) -> (%v: uint256) {
     slithir.var %x: uint256 memory
     slithir.ssa_signature(%i#0) -> (%v#0)
-  ^bb0 entry_point:
+  ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 try:
     %1 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
@@ -142,7 +144,7 @@ slithir.contract @T {
   ssa:
     %v#2 = slithir.assign 7:uint256 {rtype = "uint256"}
     slithir.br ^bb6(%v#2)
-  ^bb6(%v#3) end_try:
+  ^bb6(%v#3: uint256) end_try:
   ssa:
     slithir.br ^bb7
   ^bb7 return:
@@ -194,7 +196,8 @@ slithir.contract @T {
     slithir.var %x: uint256 memory
     slithir.var %y: uint256 memory
     slithir.ssa_signature(%i#0) -> (%v#0)
-  ^bb0 entry_point:
+  ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 try:
     %8 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
@@ -241,10 +244,10 @@ slithir.contract @T {
   ssa:
     %v#3 = slithir.assign 0:uint256 {rtype = "uint256"}
     slithir.br ^bb10(%v#3)
-  ^bb10(%v#4) end_try:
+  ^bb10(%v#4: uint256) end_try:
   ssa:
     slithir.br ^bb11(%v#4)
-  ^bb11(%v#5) end_try:
+  ^bb11(%v#5: uint256) end_try:
   ssa:
     slithir.br ^bb12
   ^bb12 return:
@@ -255,7 +258,8 @@ slithir.contract @T {
   slithir.func external @allReturn(%i: I) -> (uint256) {
     slithir.var %x: uint256 memory
     slithir.ssa_signature(%i#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 try:
     %10 = slithir.call.external %i, "g"() {target = func @I.g()} : uint256
@@ -285,7 +289,8 @@ slithir.contract @T {
     slithir.var %x: uint256 memory
     slithir.var %ternary_0: uint8
     slithir.ssa_signature(%i#0, %c#0) -> (%v#0)
-  ^bb0 entry_point:
+  ^bb0(%i#0: I, %c#0: bool) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb8
   ^bb1 try:
     %11 = slithir.call.external %i, "g"() {target = func @I.g(), value = %ternary_0} : uint256
@@ -312,7 +317,7 @@ slithir.contract @T {
   ssa:
     %v#2 = slithir.assign 3:uint256 {rtype = "uint256"}
     slithir.br ^bb6(%v#2)
-  ^bb6(%v#3) end_try:
+  ^bb6(%v#3: uint256) end_try:
   ssa:
     slithir.br ^bb7
   ^bb7 return:
@@ -323,7 +328,7 @@ slithir.contract @T {
     slithir.condition %c
   ssa:
     slithir.cond_br %c#0, ^bb10, ^bb11
-  ^bb9(%ternary_0#1) end_if:
+  ^bb9(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb10 expression:
@@ -340,7 +345,8 @@ slithir.contract @T {
   slithir.func external @stateRead(%i: I) -> (%v: uint256) {
     slithir.var %x: uint256 memory
     slithir.ssa_signature(%i#0) -> (%v#0)
-  ^bb0 entry_point:
+  ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     @T.s = slithir.assign 1:uint256 {rtype = "uint256"}
@@ -373,7 +379,7 @@ slithir.contract @T {
   ssa:
     %v#2 = slithir.assign @T.s#3 {rtype = "uint256"}
     slithir.br ^bb7(%v#2, @T.s#3)
-  ^bb7(%v#3, @T.s#5) end_try:
+  ^bb7(%v#3: uint256, @T.s#5: uint256) end_try:
   ssa:
     slithir.br ^bb8
   ^bb8 expression:

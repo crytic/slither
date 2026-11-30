@@ -5,7 +5,8 @@ slithir.struct @St(%value: uint256)
 slithir.contract @WithExplicitReturn {
   slithir.func public @foo(%x: int256) -> (%y: int256) {
     slithir.ssa_signature(%x#0) -> (%y#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: int256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 if:
     %0 = slithir.gt %x, 0:int256 : bool
@@ -36,7 +37,8 @@ slithir.contract @WithExplicitReturn {
 slithir.contract @ReturnMultipleWithStruct {
   slithir.func public @foo(%x: St memory) -> (%y: St memory, %z: uint256) {
     slithir.ssa_signature(%x#0) -> (%y#0, %z#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: St) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %ref.0 = slithir.member %x, "value":string {points_to = %x} : uint256
@@ -65,7 +67,8 @@ slithir.contract @NestedIfsWithLoopCompact {
   slithir.func public @foo(%a: uint256) -> (%x: uint256) {
     slithir.var %i: uint256
     slithir.ssa_signature(%a#0) -> (%x#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %x = slithir.assign %a {rtype = "uint256"}
@@ -98,7 +101,7 @@ slithir.contract @NestedIfsWithLoopCompact {
   ssa:
     %i#1 = slithir.assign 0:uint256
     slithir.br ^bb5
-  ^bb8(%x#2, %i#2) if_loop:
+  ^bb8(%x#2: uint256, %i#2: uint256) if_loop:
     %7 = slithir.lt %i, 10:uint256 : bool
     slithir.condition %7
   ssa:
@@ -128,7 +131,7 @@ slithir.contract @NestedIfsWithLoopCompact {
   ssa:
     %11 = slithir.call.builtin "revert()"() : none
     slithir.br ^bb13(%x#2)
-  ^bb13(%x#4) end_if:
+  ^bb13(%x#4: uint256) end_if:
   ssa:
     slithir.br ^bb15(%x#4)
   ^bb14 expression:
@@ -138,7 +141,7 @@ slithir.contract @NestedIfsWithLoopCompact {
     %12 = slithir.assign %x#2 : uint256
     %x#5 = slithir.add %x#2, 1:uint256
     slithir.br ^bb15(%x#5)
-  ^bb15(%x#6) end_if:
+  ^bb15(%x#6: uint256) end_if:
   ssa:
     slithir.br ^bb16
   ^bb16 expression:
@@ -161,7 +164,8 @@ slithir.contract @AssemblySwitchCases {
   slithir.func public @foo(%a: uint256) -> (%x: uint256) {
     slithir.local %switch_expr_1171_136_0_foo_asm_0: uint256 memory
     slithir.ssa_signature(%a#0) -> (%x#0)
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
     slithir.br ^bb2
@@ -178,7 +182,7 @@ slithir.contract @AssemblySwitchCases {
   ssa:
     %14 = slithir.eq %switch_expr_1171_136_0_foo_asm_0#1, 0:uint256 : bool
     slithir.cond_br %14, ^bb6, ^bb7
-  ^bb5(%x#1) end_if {unchecked, yul}:
+  ^bb5(%x#1: uint256) end_if {unchecked, yul}:
   ssa:
     slithir.br ^bb11
   ^bb6 expression {unchecked, yul}:
@@ -192,7 +196,7 @@ slithir.contract @AssemblySwitchCases {
   ssa:
     %15 = slithir.eq %switch_expr_1171_136_0_foo_asm_0#1, 1:uint256 : bool
     slithir.cond_br %15, ^bb9, ^bb10
-  ^bb8(%x#3) end_if {unchecked, yul}:
+  ^bb8(%x#3: uint256) end_if {unchecked, yul}:
   ssa:
     slithir.br ^bb5(%x#3)
   ^bb9 expression {unchecked, yul}:
@@ -219,7 +223,8 @@ slithir.contract @Issue1846TernaryInTernary {
     slithir.var %ternary_0: uint8
     slithir.var %ternary_1: uint8
     slithir.ssa_signature(%x#0) -> (%y#0)
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb3
   ^bb1 expression:
     %19 = slithir.convert %ternary_0 to uint256 : uint256
@@ -238,7 +243,7 @@ slithir.contract @Issue1846TernaryInTernary {
   ssa:
     %17 = slithir.gt %x#0, 0:uint256 : bool
     slithir.cond_br %17, ^bb5, ^bb10
-  ^bb4(%ternary_0#1) end_if:
+  ^bb4(%ternary_0#1: uint8) end_if:
   ssa:
     slithir.br ^bb1
   ^bb5 if:
@@ -247,7 +252,7 @@ slithir.contract @Issue1846TernaryInTernary {
   ssa:
     %18 = slithir.gt %x#0, 1:uint256 : bool
     slithir.cond_br %18, ^bb7, ^bb8
-  ^bb6(%ternary_1#1) end_if:
+  ^bb6(%ternary_1#1: uint8) end_if:
   ssa:
     slithir.br ^bb9
   ^bb7 expression:

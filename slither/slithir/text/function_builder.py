@@ -75,7 +75,7 @@ from slither.slithir.operations import (
 from slither.slithir.operations.call import Call
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.member import MemberLeft
-from slither.slithir.operations.phi import PhiRValue
+from slither.slithir.utils.ssa_form import IncomingValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
 from slither.slithir.variables.variable import SlithIRVariable
 from slither.slithir.utils.ssa_builder import may_modify_state
@@ -93,6 +93,7 @@ from slither.slithir.text.syntax import (
     OperationSyntax,
     SignatureOperand,
     TypeOperand,
+    ValueListSyntax,
     VariableRef,
 )
 from slither.slithir.variables import (
@@ -486,7 +487,37 @@ class FunctionBodyBuilder:
 
     def _block_params(self, node: Node, syntax: NodeSyntax) -> None:
         params = [self._block_variable(ref, syntax.line) for ref in syntax.block_params or []]
+        for param, type_syntax in zip(params, syntax.block_param_types, strict=True):
+            declared = self.symbols.variable_type(type_syntax)
+            if str(declared) != str(param.type):
+                message = f"block parameter {param} has type {param.type}, not {declared}"
+                raise IRTextBuildError(message, syntax.line)
         node.set_ssa_block_params(params)
+        if node is self.function.entry_point:
+            entry_args = [self.incoming_values(values) for values in syntax.entry_args or []]
+            if len(entry_args) != len(params):
+                message = f"{len(params)} entry parameters, {len(entry_args)} entry_args"
+                raise IRTextBuildError(message, syntax.line)
+            node.set_ssa_entry_args(entry_args)
+        elif syntax.entry_args is not None:
+            raise IRTextBuildError("entry_args outside of the entry block", syntax.line)
+
+    def incoming_values(self, values: OperationSyntax | ValueListSyntax) -> list[IncomingValue]:
+        """Values from other functions: an IR variable is typed and a reference gets its
+        target here, as their definitions are elsewhere"""
+        resolved = [self.operand(o) for o in values.operands]
+        for position, operand_type in values.operand_types.items():
+            value = resolved[position]
+            if isinstance(value, Variable) and value.type is None:
+                set_variable_type(value, self.symbols.variable_type(operand_type))
+        for position, target in values.operand_points_to.items():
+            value = resolved[position]
+            if isinstance(value, ReferenceVariable) and value.points_to is None:
+                value.points_to = self.operand(target)
+        for value in resolved:
+            if not isinstance(value, IncomingValue):
+                raise IRTextBuildError(f"expected an SSA variable, got {value}", values.line)
+        return [v for v in resolved if isinstance(v, IncomingValue)]
 
     def _jump_args(self) -> None:
         for syntax in self.syntax.nodes:
@@ -866,25 +897,9 @@ def _phi_variable(op: OperationSyntax, value: object) -> LocalIRVariable | State
     return value
 
 
-def _phi_rvalue(op: OperationSyntax, value: object) -> PhiRValue:
-    if not isinstance(value, PhiRValue):
-        raise _fail(op, "an SSA variable", value)
-    return value
-
-
 def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
     nodes = {b.node(n, op.line) for n in op.nodes or []}
-    rvalues = [b.operand(o) for o in op.operands]
-    for position, operand_type in op.operand_types.items():
-        # An argument of a caller: its definition is not in this function
-        value = rvalues[position]
-        if isinstance(value, Variable) and value.type is None:
-            set_variable_type(value, b.symbols.variable_type(operand_type))
-    for position, target in op.operand_points_to.items():
-        value = rvalues[position]
-        if isinstance(value, ReferenceVariable) and value.points_to is None:
-            value.points_to = b.operand(target)
-    phi_rvalues = [_phi_rvalue(op, v) for v in rvalues]
+    phi_rvalues = b.incoming_values(op)
     if op.opcode == "PHI":
         phi = Phi(_phi_variable(op, lv), nodes)
         phi.rvalues = phi_rvalues

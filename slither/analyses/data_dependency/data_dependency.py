@@ -23,6 +23,7 @@ from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import Index, OperationWithLValue, InternalCall, Operation
+from slither.slithir.utils.ssa_form import BlockParameter, block_parameters
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -384,7 +385,6 @@ def compute_dependency(compilation_unit: "SlitherCompilationUnit") -> None:
 
 def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationUnit") -> None:
     from slither.analyses.data_dependency.context_sensitive import compute_context_sensitive
-    from slither.analyses.dataflow.ssa import parameter_entry_versions
 
     compute_context_sensitive(compilation_unit, (KEY_SSA, KEY_SSA_UNPROTECTED))
     contexts: list[Context_types] = list(compilation_unit.contracts)
@@ -394,9 +394,6 @@ def _compute_dependency_context_sensitive(compilation_unit: "SlitherCompilationU
             if function.visibility in ["public", "external"]:
                 compilation_unit.context[KEY_INPUT].update(function.parameters)
                 compilation_unit.context[KEY_INPUT_SSA].update(function.parameters_ssa)
-                # The body reads the entry merge of a parameter, when there is one
-                entries = parameter_entry_versions(function)
-                compilation_unit.context[KEY_INPUT_SSA].update(v for v in entries if v)
     contexts += compilation_unit.functions_top_level
     for context in contexts:
         table = context.context[KEY_SSA]
@@ -498,7 +495,9 @@ def propagate_contract(contract: Contract, context_key: str, context_key_non_ssa
     transitive_close_dependencies(contract, context_key, context_key_non_ssa)
 
 
-def add_dependency(lvalue: Variable, function: Function, ir: Operation, is_protected: bool) -> None:
+def add_dependency(
+    lvalue: Variable, function: Function, ir: Operation | BlockParameter, is_protected: bool
+) -> None:
     read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
@@ -521,6 +520,9 @@ def compute_dependency_function(function: Function) -> None:
 
     is_protected = function.is_protected()
     for node in function.nodes:
+        for param in block_parameters(node):
+            if not (isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage):
+                add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:
             if isinstance(ir, OperationWithLValue) and ir.lvalue:
                 if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:

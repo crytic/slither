@@ -6,9 +6,8 @@ slithir.contract @Counter {
 
   slithir.func public @bump(%step: uint256) -> (%result: uint256) {
     slithir.ssa_signature(%step#0) -> (%result#0)
-  ^bb0 entry_point:
+  ^bb0(@Counter.count#1: uint256) entry_point {entry_args = [[@Counter.count#0]]}:
   ssa:
-    @Counter.count#1 = slithir.phi(@Counter.count#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 if:
     %0 = slithir.gt %step, 0:uint256 : bool
@@ -21,7 +20,7 @@ slithir.contract @Counter {
   ssa:
     @Counter.count#2 = slithir.add @Counter.count#1, %step#0
     slithir.br ^bb3(@Counter.count#2)
-  ^bb3(@Counter.count#3) end_if:
+  ^bb3(@Counter.count#3: uint256) end_if:
   ssa:
     slithir.br ^bb4
   ^bb4 return:

@@ -235,5 +235,7 @@ def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
     description = output.data["description"]
     assert "slithir.func internal @square(%val: uint256)" in description
     # The parameter of square receives the argument of its caller
-    assert '%val#1 = slithir.phi(%"A.f(uint256)::x"#0)' in description
-    assert "slithir.mul %val#1, %val#1" in description
+    assert (
+        '^bb0(%val#0: uint256) entry_point {entry_args = [[%"A.f(uint256)::x"#0]]}:' in description
+    )
+    assert "slithir.mul %val#0, %val#0" in description

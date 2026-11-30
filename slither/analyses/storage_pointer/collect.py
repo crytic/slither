@@ -139,24 +139,18 @@ class EffectCollector:
         while changed:
             changed = False
             for ir in definitions:
-                changed = self._propagate_dependencies(ir, dependencies, parameters) or changed
+                changed = self._propagate_dependencies(ir, dependencies) or changed
         return dependencies
 
     def _propagate_dependencies(
         self,
         ir: OperationWithLValue | BlockParameter,
         dependencies: dict[object, frozenset[int]],
-        parameters: Mapping[LocalVariable, int],
     ) -> bool:
         lvalue = ir.lvalue
-        if isinstance(ir, Phi) and isinstance(lvalue, LocalIRVariable):
-            index = parameters.get(lvalue.non_ssa_version)
-            if index is not None and ir.node is self._function.entry_point:
-                # Entry merge of the callers' arguments
-                new = frozenset() if lvalue.is_storage else frozenset({index})
-                current = dependencies.get(lvalue, frozenset())
-                dependencies[lvalue] = current | new
-                return not new <= current
+        if isinstance(ir, BlockParameter) and ir.is_entry:
+            # Parameters are seeded; the callers' values are in their own terms
+            return False
         new = self._read_dependencies(ir, dependencies)
         current = dependencies.get(lvalue, frozenset())
         if new <= current:

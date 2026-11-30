@@ -34,8 +34,7 @@ from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
-    entry_parameter_index,
-    parameter_entry_versions,
+    parameter_versions,
     phi_incoming,
 )
 from slither.core.cfg.node import Node
@@ -65,7 +64,7 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.operations.operation import Operation
-from slither.slithir.utils.ssa_form import SSAStep, block_parameters
+from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, block_parameters
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -176,7 +175,7 @@ class FunctionDependency:
 
     def boundary(self, root: Node) -> DepState:
         initial: dict[Variable, Deps] = {}
-        for index, param in enumerate(parameter_entry_versions(self.function)):
+        for index, param in enumerate(parameter_versions(self.function)):
             if param is not None:
                 initial[param] = frozenset({Formal(self.function, index)})
         return DepState(SetMap(initial), SetMap())
@@ -194,8 +193,7 @@ class FunctionDependency:
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
         for param in block_parameters(node):
-            # Bound on the incoming edges (transfer_edge)
-            self.record(param, param.lvalue, work, param.read)
+            self._block_parameter(param, work)
         for ir in node.irs_ssa:
             self._transfer_ir(node, ir, work)
         if self.replay is not None and not node.sons:
@@ -271,14 +269,22 @@ class FunctionDependency:
     # endregion
     # region transfers
 
+    def _block_parameter(self, param: BlockParameter, work: Work) -> None:
+        """Joins are bound on the incoming edges (transfer_edge) and the function's parameters
+        are formals (boundary); a state variable at entry depends on its incoming versions."""
+        lvalue = param.lvalue
+        if not param.is_entry:
+            self.record(param, lvalue, work, param.read)
+        elif isinstance(lvalue, LocalIRVariable):
+            self.record(param, lvalue, work)
+        else:
+            incoming = [v for v in param.read if isinstance(v, Variable)]
+            work.variables[lvalue] = self.read_all(incoming, work)
+            self.record(param, lvalue, work, incoming)
+
     def _merge(self, node: Node, ir: Phi | PhiCallback, work: Work) -> None:
         lvalue = ir.lvalue
         if lvalue is None:
-            return
-        index = entry_parameter_index(self.function, node, ir)
-        if index is not None:
-            work.variables[lvalue] = frozenset({Formal(self.function, index)})
-            self.record(ir, lvalue, work)
             return
         incoming = phi_incoming(ir)
         work.variables[lvalue] = self.read_all(incoming, work)

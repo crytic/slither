@@ -73,7 +73,8 @@ def ssa_basic_properties(function: Function) -> None:
 
         for param in n.ssa_block_params:
             assert param not in ssa_lvalues
-            assert param.index > 0
+            # The function's parameters are the entry parameters at version 0
+            assert param.index > 0 or param in function.parameters_ssa
             ssa_lvalues.add(param)
 
         for ssa in n.irs_ssa:
@@ -127,11 +128,13 @@ def ssa_basic_properties(function: Function) -> None:
             ssa_var = ssa_vars[0]
             assert var.is_storage == ssa_var.is_storage
             if ssa_var.is_storage:
-                assert len(ssa_var.refers_to) == 1
-                # refers_to is a set for parameters/returns: take its only element
-                refers_to = next(iter(ssa_var.refers_to))
-                assert isinstance(refers_to, LocalIRVariable)
-                assert refers_to.location == "reference_to_storage"
+                # The placeholder of the storage it receives, and what the internal callers pass
+                placeholders = [
+                    r
+                    for r in ssa_var.refers_to
+                    if isinstance(r, LocalIRVariable) and r.location == "reference_to_storage"
+                ]
+                assert len(placeholders) == 1
 
     # 5
     check_property_5_and_6(function.parameters, function.parameters_ssa)
@@ -144,7 +147,8 @@ def ssa_phi_node_properties(f: Function) -> None:
     """Every block parameter receives one argument per predecessor"""
     for node in f.nodes:
         for param in block_parameters(node):
-            assert len(set(node.fathers)) == len(param.read)
+            if not param.is_entry:
+                assert len(set(node.fathers)) == len(param.read)
 
 
 # TODO (hbrodin): This should probably go into another file, not specific to SSA

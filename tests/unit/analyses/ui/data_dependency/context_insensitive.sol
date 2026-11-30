@@ -8,6 +8,13 @@ contract Merged {
     function f(uint x) internal returns (uint) { return x; }
     function test1(uint paramA) public { a = f(paramA); }
     function test2(uint paramB) public { b = f(paramB); } //~ depends(contract): a <- paramB
+
+    // The value reaches b through the block parameter of t at the join
+    function join(uint p, bool c) public {
+        uint t = 0;
+        if (c) { t = p; }
+        b = t; //~ depends(contract): b <- p
+    }
 }
 
 contract MergedPointers {

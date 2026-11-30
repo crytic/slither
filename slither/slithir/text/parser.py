@@ -39,6 +39,7 @@ from slither.slithir.text.syntax import (
     TupleTypeSyntax,
     TypeInformationSyntax,
     TypeOperand,
+    ValueListSyntax,
     TypeSyntax,
     VariableDeclaration,
     VariableRef,
@@ -437,8 +438,9 @@ class Parser:
         while self._accept(","):
             op.operands.append(self.parse_operand())
 
-    def _phi_operand(self, op: OperationSyntax) -> Operand:
-        """An operand of a phi, appended to op.operands: "%n: type" for IR variables"""
+    def _phi_operand(self, op: OperationSyntax | ValueListSyntax) -> Operand:
+        """A value from another function, appended to op.operands: "%n: type" for IR
+        variables"""
         operand = self.parse_operand()
         position = len(op.operands)
         if isinstance(operand, VariableRef) and operand.sigil == "$" and self._accept(":"):
@@ -452,6 +454,12 @@ class Parser:
             self._attributes(attribute)
         op.operands.append(operand)
         return operand
+
+    def _value_list(self) -> ValueListSyntax:
+        """[v, ...]: values from other functions"""
+        values = ValueListSyntax(self._current.line)
+        self._bracket_list(lambda: self._phi_operand(values))
+        return values
 
     def _phi_operands(self, op: OperationSyntax) -> None:
         self._expect("(")
@@ -575,6 +583,8 @@ class Parser:
             node.declaration = self._variable_ref()
         elif key == "asm":
             node.inline_asm = self._expect_string("the assembly code")
+        elif key == "entry_args":
+            node.entry_args = self._bracket_list(self._value_list)
         elif key == "clause":
             node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
             self._expect("(")
@@ -587,16 +597,25 @@ class Parser:
         start = self._current
         node_id = self._block()
         params = None
+        types: list[TypeSyntax] = []
         if self._accept("("):
-            params = self._comma_list(")", self._variable_ref)
+            params = self._comma_list(")", lambda: self._typed_parameter(types))
         kind = self._expect_kind(TokenKind.IDENT, "a block kind")
         if kind.text not in NODE_TYPES:
             raise self._error("unknown block kind", kind)
         node = NodeSyntax(node_id, NODE_TYPES[kind.text], start.line, block_params=params)
+        node.block_param_types = types
         self._attributes(lambda key: self._block_attribute(node, key))
         self._expect(":")
         self._end_of_line()
         return node
+
+    def _typed_parameter(self, types: list[TypeSyntax]) -> VariableRef:
+        """%x#n: type, a block parameter"""
+        ref = self._variable_ref()
+        self._expect(":")
+        types.append(self.parse_type())
+        return ref
 
     def _successor(self, node: NodeSyntax) -> None:
         son = self._block()

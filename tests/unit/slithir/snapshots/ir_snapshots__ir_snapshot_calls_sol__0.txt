@@ -5,12 +5,14 @@ slithir.alias @Int = int256
 slithir.contract @OverloadedCallWithInlineArrayArgument {
   slithir.func public @f(%a: uint8[2] memory) {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint8[2]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @f(%a: uint8[3] memory) {
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint8[3]) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
   slithir.func public @g() {
@@ -37,7 +39,8 @@ slithir.contract @AbiDecodeTupleTypesAreTypesC {
     slithir.var %y: uint256 {from_tuple = 0}
     slithir.var %b: bool {from_tuple = 1}
     slithir.ssa_signature(%d#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%d#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %s}:
     slithir.br ^bb2
@@ -83,7 +86,8 @@ slithir.contract @AbiDecodeTupleTypesAreTypesC {
 slithir.library @ReturnOfACallReturningNothingLib {
   slithir.func internal @f(%r: Int) {
     slithir.ssa_signature(%r#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%r#0: Int) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.exit
   }
 }
@@ -95,7 +99,8 @@ slithir.contract @ReturnOfACallReturningNothingT {
   }
   slithir.func public @using_for_call(%b: Int) {
     slithir.ssa_signature(%b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%b#0: Int) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b) {nargs = 0, target = func @ReturnOfACallReturningNothingLib.f(Int)}
@@ -106,7 +111,8 @@ slithir.contract @ReturnOfACallReturningNothingT {
   }
   slithir.func public @library_call(%b: Int) {
     slithir.ssa_signature(%b#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%b#0: Int) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.call.library contract @ReturnOfACallReturningNothingLib, "f"(%b) {target = func @ReturnOfACallReturningNothingLib.f(Int)}
@@ -132,9 +138,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
   slithir.state @arr : uint256[4] {visibility = internal}
   slithir.state @t : uint256 {visibility = internal}
   slithir.func internal @l() -> (uint256) {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.t#1: uint256) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.t#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %7 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
@@ -151,9 +156,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.return 1:uint256
   }
   slithir.func internal @r() -> (uint256) {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.t#3: uint256) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.t#3 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %9 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
@@ -170,9 +174,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.return 2:uint256
   }
   slithir.func internal @k() -> (uint256) {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.t#5: uint256) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.t#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.t#0, @AssignmentEvaluatesRightHandSideFirst.t#2, @AssignmentEvaluatesRightHandSideFirst.t#4, @AssignmentEvaluatesRightHandSideFirst.t#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %11 = slithir.mul @AssignmentEvaluatesRightHandSideFirst.t, 10:uint256 : uint256
@@ -189,9 +192,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.return 3:uint256
   }
   slithir.func external @assign() {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.m#1: mapping<uint256, uint256>) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.m#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %13 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
@@ -209,9 +211,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.exit
   }
   slithir.func external @compound() {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.m#5: mapping<uint256, uint256>) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.m#5 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.m#0, @AssignmentEvaluatesRightHandSideFirst.m#4, @AssignmentEvaluatesRightHandSideFirst.m#8) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %15 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
@@ -229,9 +230,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.exit
   }
   slithir.func external @tuple() {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.arr#1: uint256[4]) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.arr#1 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %17 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
@@ -257,9 +257,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
     slithir.exit
   }
   slithir.func external @nested() {
-  ^bb0 entry_point:
+  ^bb0(@AssignmentEvaluatesRightHandSideFirst.arr#7: uint256[4]) entry_point {entry_args = [[@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6]]}:
   ssa:
-    @AssignmentEvaluatesRightHandSideFirst.arr#7 = slithir.phi(@AssignmentEvaluatesRightHandSideFirst.arr#0, @AssignmentEvaluatesRightHandSideFirst.arr#12, @AssignmentEvaluatesRightHandSideFirst.arr#6) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %20 = slithir.call @AssignmentEvaluatesRightHandSideFirst.r()() : uint256
@@ -289,7 +288,8 @@ slithir.contract @AssignmentEvaluatesRightHandSideFirst {
 slithir.library @SafeCastLib {
   slithir.func internal @safeCastTo128(%x: uint256) -> (uint128) attributes {view, pure} {
     slithir.ssa_signature(%x#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %23 = slithir.convert %x to uint128 : uint128
@@ -303,7 +303,8 @@ slithir.library @SafeCastLib {
 slithir.contract @MixedWidthSum {
   slithir.func external @left(%a: uint128, %d: uint256) -> (uint128) attributes {view, pure} {
     slithir.ssa_signature(%a#0, %d#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint128, %d#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %26 = slithir.convert %a to uint256 : uint256
@@ -318,7 +319,8 @@ slithir.contract @MixedWidthSum {
   }
   slithir.func external @right(%a: uint128, %d: uint256) -> (uint128) attributes {view, pure} {
     slithir.ssa_signature(%a#0, %d#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%a#0: uint128, %d#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %29 = slithir.convert %a to uint256 : uint256
@@ -358,9 +360,8 @@ slithir.contract @YulShadowCaller {
   slithir.state @y : uint256 {visibility = internal}
   slithir.state @s : YulShadowState {visibility = internal}
   slithir.func public @g() {
-  ^bb0 entry_point:
+  ^bb0(@YulShadowCaller.s#1: YulShadowState) entry_point {entry_args = [[@YulShadowCaller.s#0]]}:
   ssa:
-    @YulShadowCaller.s#1 = slithir.phi(@YulShadowCaller.s#0) {nodes = []}
     slithir.br ^bb1
   ^bb1 expression:
     %30 = slithir.call.external @YulShadowCaller.s, "f"() {target = func @YulShadowState.f()} : uint256
@@ -375,7 +376,8 @@ slithir.contract @YulShadowCaller {
 slithir.library @InheritedBodyLibA {
   slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %31 = slithir.add %v, 1:uint256 : uint256
@@ -389,7 +391,8 @@ slithir.library @InheritedBodyLibA {
 slithir.contract @InheritedBodyBase {abstract} {
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %32 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
@@ -403,7 +406,8 @@ slithir.contract @InheritedBodyBase {abstract} {
 slithir.library @InheritedBodyLibB {
   slithir.func internal @other(%v: bytes32) -> (bytes32) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: bytes32) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.return %v
@@ -415,7 +419,8 @@ slithir.library @InheritedBodyLibB {
 slithir.contract @InheritedBodyDerived {bases = [@InheritedBodyBase]} {
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @InheritedBodyBase} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %33 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
@@ -429,7 +434,8 @@ slithir.contract @InheritedBodyDerived {bases = [@InheritedBodyBase]} {
 slithir.library @EachBaseLibA {
   slithir.func internal @ping(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %34 = slithir.add %v, 1:uint256 : uint256
@@ -443,7 +449,8 @@ slithir.library @EachBaseLibA {
 slithir.library @EachBaseLibB {
   slithir.func internal @pong(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %35 = slithir.add %v, 2:uint256 : uint256
@@ -457,7 +464,8 @@ slithir.library @EachBaseLibB {
 slithir.contract @EachBaseA {abstract} {
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %36 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
@@ -471,7 +479,8 @@ slithir.contract @EachBaseA {abstract} {
 slithir.contract @EachBaseB {abstract} {
   slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %37 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
@@ -485,7 +494,8 @@ slithir.contract @EachBaseB {abstract} {
 slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized = [@EachBaseB, @EachBaseA]} {
   slithir.func public @b(%v: uint256) -> (uint256) attributes {view, pure, from = @EachBaseB} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %38 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
@@ -496,7 +506,8 @@ slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized 
   }
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @EachBaseA} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     %39 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
@@ -507,7 +518,8 @@ slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized 
   }
   slithir.func public @c(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
-  ^bb0 entry_point:
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
     slithir.br ^bb1
   ^bb1 return:
     slithir.return 0:uint256

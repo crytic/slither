@@ -20,16 +20,10 @@ from slither.utils.output import Output
 
 
 def _get_variables_entrance(function: Function) -> list[Variable | None]:
-    """
-    Return the first SSA variables of the function
-    Capture the phi operation at the entry point
-    """
-    ret: list[Variable | None] = []
-    if function.entry_point:
-        for ir_ssa in function.entry_point.irs_ssa:
-            if isinstance(ir_ssa, OperationWithLValue):
-                ret.append(ir_ssa.lvalue)
-    return ret
+    """The SSA variables at function entry: the parameters of the entry block"""
+    if function.entry_point is None:
+        return []
+    return list(function.entry_point.ssa_block_params)
 
 
 def _is_vulnerable(node: Node, variables_entrance: list[Variable | None]) -> bool:

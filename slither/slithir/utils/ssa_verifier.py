@@ -9,7 +9,7 @@ The verifier checks, for one function at a time:
 - every use of a local or state variable reads the version that reaches it
   (stale-version) and never a point where several versions reach without a
   merge (missing-merge); a PhiCallback uses the version before the call
-  (rvalue_no_callback), and an entry phi uses no version of the function;
+  (rvalue_no_callback);
 - every merge receives exactly the versions that reach the ends of the
   predecessors of its node (block-argument);
 - locals belong to the function that uses them (foreign-local);
@@ -287,12 +287,9 @@ class _FunctionVerifier:
         if isinstance(ir, PhiCallback):
             # The other rvalues are versions of other functions (see Function.fix_phi)
             self._check_use(node, position, ir.rvalue_no_callback, state)
-        elif not self._is_entry_phi(ir, node):
+        else:
             for used in unroll(ir.read):
                 self._check_use(node, position, used, state)
-
-    def _is_entry_phi(self, ir: Operation, node: Node) -> bool:
-        return isinstance(ir, Phi) and node is self._function.entry_point
 
     def _check_foreign_local(self, node: Node, variable: object) -> None:
         if isinstance(variable, LocalIRVariable) and variable.function is not self._function:

@@ -46,6 +46,7 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
+from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
     Assignment,
     Delete,
@@ -68,7 +69,7 @@ from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
-from slither.slithir.utils.ssa_form import block_parameters, ssa_definitions
+from slither.slithir.utils.ssa_form import block_parameters
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
@@ -650,9 +651,13 @@ class SSABuilder:
         states: dict[str, StateIRVariable],
         inherited: Temporaries,
     ) -> None:
-        if node is self._entry:
-            self._add_entry_phis(locals_, states)
         params = [self._new_version(family, locals_, states) for family in self._params[node]]
+        if node is self._entry:
+            if params:
+                raise SlithIRError(f"the entry of {self._function.canonical_name} is a join")
+            params = self._entry_params(locals_, states)
+            # The callers' values are bound once every function has its SSA (Function.link_ssa)
+            node.set_ssa_entry_args([[] for _ in params])
         node.set_ssa_block_params(params)
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
@@ -709,21 +714,20 @@ class SSABuilder:
                 args = [self._current(f, locals_, edge_states) for f in self._params[son]]
                 node.set_ssa_jump_args(son, args)
 
-    def _add_entry_phis(
+    def _entry_params(
         self, locals_: dict[LocalKey, LocalIRVariable], states: dict[str, StateIRVariable]
-    ) -> None:
+    ) -> list[SSAVariable]:
+        """The parameters of the function (version 0) and the state variables live at entry"""
+        params: list[SSAVariable] = []
         for parameter in self._function.parameters:
             if parameter.name is None or parameter.name == "":
                 continue
-            version = self._new_version(local_key(parameter), locals_, states)
-            initial = self._initial_version(local_key(parameter))
-            if isinstance(version, LocalIRVariable) and isinstance(initial, LocalIRVariable):
-                version.refers_to = set(initial.refers_to)
-            self._entry.add_ssa_ir(Phi(version, set()))
+            params.append(self._current(local_key(parameter), locals_, states))
         live = self._live_in[self._entry]
         for name in self._all_state:
             if name in live:
-                self._entry.add_ssa_ir(Phi(self._new_version(name, locals_, states), set()))
+                params.append(self._new_version(name, locals_, states))
+        return params
 
     def _add_call_phis(
         self,
@@ -915,19 +919,3 @@ def propagate_storage_references(nodes: list[Node]) -> None:
                 if pointed != set(lvalue.refers_to):
                     lvalue.refers_to = pointed
                     changed = True
-
-
-def shift_versions_down(nodes: list[Node], removed: LocalIRVariable) -> None:
-    """Renumber the versions of a local after its version 1 was merged into version 0"""
-    shifted: set[int] = set()
-    for node in nodes:
-        for lvalue in ssa_definitions(node):
-            if (
-                isinstance(lvalue, LocalIRVariable)
-                and lvalue is not removed
-                and local_key(lvalue) == local_key(removed)
-                and lvalue.index > 1
-                and id(lvalue) not in shifted
-            ):
-                shifted.add(id(lvalue))
-                lvalue.index -= 1

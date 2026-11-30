@@ -208,11 +208,11 @@ def test_pipeline_round_trips(via_ir: bool | None) -> None:
                 "@Counter.count#2 = slithir.phi_callback(@Counter.count#1)"
                 " {nodes = [], callee = 7, base = @Counter.count#1}",
             ),
-            "line 22: PHI_CALLBACK: callee 7 is not an SSA operation",
+            "line 21: PHI_CALLBACK: callee 7 is not an SSA operation",
         ),
         (
             COUNTER_SSA.replace("slithir.return @Counter.count#3", "slithir.return @Counter.count"),
-            "line 30: @Counter.count needs an SSA index in SSA code",
+            "line 29: @Counter.count needs an SSA index in SSA code",
         ),
     ],
 )
