@@ -42,7 +42,7 @@ slithir.contract @C {
     slithir.br ^bb6
   ^bb6 expression:
     %3 = slithir.call.builtin "revert(string)"(%err) : none
-    slithir.br ^bb7
+    slithir.exit
   ^bb7 end_try:
     slithir.br ^bb8
   ^bb8 try:
@@ -62,7 +62,7 @@ slithir.contract @C {
   ^bb12 expression:
     %7 = slithir.convert %err_scope_1 to string : string
     %8 = slithir.call.builtin "revert(string)"(%7) : none
-    slithir.br ^bb13
+    slithir.exit
   ^bb13 end_try:
     slithir.br ^bb14
   ^bb14 try:
@@ -81,14 +81,14 @@ slithir.contract @C {
     slithir.br ^bb18
   ^bb18 expression:
     %12 = slithir.call.builtin "revert(string)"(%err_scope_3) : none
-    slithir.br ^bb21
+    slithir.exit
   ^bb19 catch_error {clause = any(%err_scope_4)}:
     %err_scope_4 = slithir.catch any
     slithir.br ^bb20
   ^bb20 expression:
     %13 = slithir.convert %err_scope_4 to string : string
     %14 = slithir.call.builtin "revert(string)"(%13) : none
-    slithir.br ^bb21
+    slithir.exit
   ^bb21 end_try:
     slithir.br ^bb22
   ^bb22 try:

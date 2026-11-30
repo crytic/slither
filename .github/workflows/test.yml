@@ -94,6 +94,23 @@ jobs:
           curl "$URL" -o "$INSTALLDIR/$FILENAME" -L
           chmod 755 "$INSTALLDIR/$FILENAME"
           echo "$INSTALLDIR" >> "$GITHUB_PATH"
+      - name: Install Vyper 0.5
+        # The tests of Vyper 0.5 features run with the compiler that SLITHER_TEST_VYPER_05
+        # names; Vyper 0.5 needs Python >= 3.11, so it gets its own venv
+        if: ${{ runner.os == 'Linux' && matrix.type == 'unit' }}
+        env:
+          VYPER_05_VERSION: "0.5.0b2"
+        run: |
+          set -euo pipefail
+          VENV="$RUNNER_TEMP/vyper-05-venv"
+          # Only vyper in this directory: the tests put it first in PATH
+          BINDIR="$RUNNER_TEMP/vyper-05"
+          uv venv --python 3.12 "$VENV"
+          uv pip install --python "$VENV/bin/python" "vyper==$VYPER_05_VERSION"
+          mkdir -p "$BINDIR"
+          ln -s "$VENV/bin/vyper" "$BINDIR/vyper"
+          "$BINDIR/vyper" --version
+          echo "SLITHER_TEST_VYPER_05=$BINDIR/vyper" >> "$GITHUB_ENV"
       - name: Run ${{ matrix.type }} tests
         env:
           TEST_TYPE: ${{ matrix.type }}

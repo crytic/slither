@@ -1,0 +1,82 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+x = Triple((1,2,3))
+
+IRs:
+TMP_3(uint256[3]) = ['1(uint256)', '2(uint256)', '3(uint256)']
+TMP_4(issue_regressions.Triple) = new Triple(TMP_3)
+x(issue_regressions.Triple) := TMP_4(issue_regressions.Triple)"];
+1->2;
+2[label="Node Type: NEW VARIABLE 2
+
+EXPRESSION:
+s = 0
+
+IRs:
+s(uint256) := 0(uint256)"];
+2->3;
+3[label="Node Type: NEW VARIABLE 3
+
+EXPRESSION:
+i_index = 0
+
+IRs:
+i_index(uint256) := 0(uint256)"];
+3->5;
+4[label="Node Type: NEW VARIABLE 4
+
+EXPRESSION:
+i = x.values[i_index]
+
+IRs:
+REF_4(uint256[3]) -> x.values
+REF_5(uint256) -> REF_4[i_index]
+i(uint256) := REF_5(uint256)"];
+4->9;
+5[label="Node Type: BEGIN_LOOP 5
+"];
+5->6;
+6[label="Node Type: IF_LOOP 6
+
+EXPRESSION:
+i_index < x.values.length
+
+IRs:
+REF_6(uint256[3]) -> x.values
+REF_7 -> LENGTH REF_6
+TMP_5(bool) = i_index < REF_7
+CONDITION TMP_5"];
+6->4[label="True"];
+6->7[label="False"];
+7[label="Node Type: END_LOOP 7
+"];
+7->10;
+8[label="Node Type: EXPRESSION 8
+
+EXPRESSION:
+i_index += 1
+
+IRs:
+i_index(uint256) = i_index (c)+ 1"];
+8->6;
+9[label="Node Type: EXPRESSION 9
+
+EXPRESSION:
+s += i
+
+IRs:
+s(uint256) = s (c)+ i"];
+9->8;
+10[label="Node Type: RETURN 10
+
+EXPRESSION:
+s
+
+IRs:
+RETURN s"];
+}

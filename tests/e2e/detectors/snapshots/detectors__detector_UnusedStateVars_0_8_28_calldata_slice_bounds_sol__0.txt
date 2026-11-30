@@ -1,0 +1,2 @@
+SliceBounds.unused (tests/e2e/detectors/test_data/unused-state/0.8.28/calldata_slice_bounds.sol#9) is never used in SliceBounds (tests/e2e/detectors/test_data/unused-state/0.8.28/calldata_slice_bounds.sol#4-18)
+
