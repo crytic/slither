@@ -99,7 +99,7 @@ slithir.contract @C {
   slithir.func external @c(%strAddress: bytes memory, %i: uint256, %padding: uint256, %length: uint256) {
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%strAddress#0, %i#0, %padding#0, %length#0) -> ()
-  ^bb0(%strAddress#0: bytes, %i#0: uint256, %padding#0: uint256, %length#0: uint256, @C.char#1: bytes) entry_point {entry_args = [[], [], [], [], [@C.char#0, @C.char#2]]}:
+  ^bb0(%strAddress#0: bytes, %i#0: uint256, %padding#0: uint256, %length#0: uint256, @C.char#1: bytes) entry_point {entry_args = [[], [], [], [], [@C.char#0, @C.char#2, @C.char#4, @C.char#6, @C.char#8]]}:
   ssa:
     slithir.br ^bb2
   ^bb1 expression:
@@ -109,8 +109,7 @@ slithir.contract @C {
   ssa:
     %ref.0 = slithir.index %strAddress#0[%ternary_0#1] {points_to = %strAddress#0} : none
     %ref.1 = slithir.index @C.char#1[0:uint256] {points_to = @C.char#2} : none
-    @C.char#2 = slithir.phi(@C.char#1) {nodes = [^bb1]}
-    %ref.1 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2} : none
+    %ref.1, @C.char#2 = slithir.assign %ref.0 {rtype = "bytes1", points_to = @C.char#2, results = [weak(@C.char#1)]} : none
     slithir.exit
   ^bb2 if:
     %2 = slithir.add %padding, 2:uint256 : uint256
@@ -177,7 +176,7 @@ slithir.contract @C {
     slithir.var %ternary_0: uint8
     slithir.var %ternary_1: uint256
     slithir.ssa_signature(%one#0, %two#0) -> ()
-  ^bb0(%one#0: address, %two#0: address) entry_point {entry_args = [[], []]}:
+  ^bb0(%one#0: address, %two#0: address, @C.char#3: bytes, @C.myIntegers#1: uint256[]) entry_point {entry_args = [[], [], [@C.char#0, @C.char#2, @C.char#4, @C.char#6, @C.char#8], [@C.myIntegers#0, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6]]}:
   ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %x}:
@@ -186,7 +185,7 @@ slithir.contract @C {
     %x = slithir.assign %10
   ssa:
     %9 = slithir.convert %one#0 to Test : Test
-    %10 = slithir.call.external %9, "test"() {target = func @Test.test(), value = %ternary_0#1, gas = %ternary_1#1} : uint256
+    %10, @C.char#4, @C.myIntegers#2 = slithir.call.external %9, "test"() {target = func @Test.test(), value = %ternary_0#1, gas = %ternary_1#1, results = [state(@C.char#3, @C.char#2, @C.char#4, @C.char#6, @C.char#8), state(@C.myIntegers#1, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6)]} : uint256
     %x#1 = slithir.assign %10
     slithir.exit
   ^bb2 if:
@@ -234,7 +233,7 @@ slithir.contract @C {
     slithir.var %ternary_1: uint256
     slithir.var %ternary_2: uint8
     slithir.ssa_signature(%one#0, %two#0) -> ()
-  ^bb0(%one#0: address, %two#0: address) entry_point {entry_args = [[], []]}:
+  ^bb0(%one#0: address, %two#0: address, @C.char#5: bytes, @C.myIntegers#3: uint256[]) entry_point {entry_args = [[], [], [@C.char#0, @C.char#2, @C.char#4, @C.char#6, @C.char#8], [@C.myIntegers#0, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6]]}:
   ssa:
     slithir.br ^bb2
   ^bb1 variable {decl = %x}:
@@ -243,7 +242,7 @@ slithir.contract @C {
     %x = slithir.assign %16
   ssa:
     %15 = slithir.convert %one#0 to Test : Test
-    %16 = slithir.call.external %15, "test"() {target = func @Test.test(), value = %ternary_0#1, gas = %ternary_1#1} : uint256
+    %16, @C.char#6, @C.myIntegers#4 = slithir.call.external %15, "test"() {target = func @Test.test(), value = %ternary_0#1, gas = %ternary_1#1, results = [state(@C.char#5, @C.char#2, @C.char#4, @C.char#6, @C.char#8), state(@C.myIntegers#3, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6)]} : uint256
     %x#1 = slithir.assign %16
     slithir.exit
   ^bb2 if:
@@ -310,7 +309,7 @@ slithir.contract @C {
     slithir.var %x: uint256 {from_tuple = 1}
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%one#0, %cond#0, %a#0, %b#0) -> ()
-  ^bb0(%one#0: address, %cond#0: bool, %a#0: uint256, %b#0: uint256, @C.myIntegers#1: uint256[]) entry_point {entry_args = [[], [], [], [], [@C.myIntegers#0, @C.myIntegers#1]]}:
+  ^bb0(%one#0: address, %cond#0: bool, %a#0: uint256, %b#0: uint256, @C.char#7: bytes, @C.myIntegers#5: uint256[]) entry_point {entry_args = [[], [], [], [], [@C.char#0, @C.char#2, @C.char#4, @C.char#6, @C.char#8], [@C.myIntegers#0, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %x}:
@@ -322,8 +321,8 @@ slithir.contract @C {
     %x = slithir.unpack %tuple.0[1]
   ssa:
     %17 = slithir.convert %one#0 to Test : Test
-    %ref.6 = slithir.index @C.myIntegers#1[%ternary_0#1] {points_to = @C.myIntegers#1} : uint256
-    %tuple.0 = slithir.call.external %17, "testTuple"(%ref.6) {target = func @Test.testTuple(uint256)} : (uint256, uint256)
+    %ref.6 = slithir.index @C.myIntegers#5[%ternary_0#1] {points_to = @C.myIntegers#5} : uint256
+    %tuple.0, @C.char#8, @C.myIntegers#6 = slithir.call.external %17, "testTuple"(%ref.6) {target = func @Test.testTuple(uint256), results = [state(@C.char#7, @C.char#2, @C.char#4, @C.char#6, @C.char#8), state(@C.myIntegers#5, @C.myIntegers#2, @C.myIntegers#4, @C.myIntegers#6)]} : (uint256, uint256)
     %x#1 = slithir.unpack %tuple.0[1]
     slithir.exit
   ^bb3 if:

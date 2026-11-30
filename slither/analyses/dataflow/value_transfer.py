@@ -19,7 +19,7 @@ from slither.analyses.dataflow.interproc import CallContext
 from slither.analyses.dataflow.ssa import (
     edge_bindings,
     parameter_versions,
-    phi_incoming,
+    result_incoming,
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue, Nullness
 from slither.analyses.storage_pointer.propagation import folded_constant
@@ -41,8 +41,8 @@ from slither.slithir.operations import (
     LibraryCall,
     NewContract,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    ResultKind,
+    SSAResult,
     SolidityCall,
     TypeConversion,
     Unary,
@@ -50,7 +50,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
-from slither.slithir.utils.ssa_form import block_parameters
+from slither.slithir.utils.ssa_form import BlockParameter, block_parameters, ssa_sequence
 from slither.slithir.variables import Constant, StateIRVariable
 
 if TYPE_CHECKING:
@@ -148,16 +148,11 @@ class FunctionValues:
         self.predicates: dict[Variable, Predicate] = {}
         self.aliases = _alias_classes(function)
         self.code_owners = _code_owners(function)
-        self.defined = frozenset(
-            [
-                *(param for node in function.nodes for param in node.ssa_block_params),
-                *(
-                    ir.lvalue
-                    for node in function.nodes
-                    for ir in node.irs_ssa
-                    if isinstance(ir, OperationWithLValue) and ir.lvalue is not None
-                ),
-            ]
+        self.defined: frozenset[Variable] = frozenset(
+            lvalue
+            for node in function.nodes
+            for step in ssa_sequence(node)
+            if isinstance(lvalue := getattr(step, "lvalue", None), Variable)
         )
 
     @property
@@ -184,10 +179,13 @@ class FunctionValues:
         for param in node.ssa_block_params:
             # Bound on the incoming edges; TOP if no predecessor defined an argument yet
             values.setdefault(param, TOP)
-        for ir in node.irs_ssa:
-            if ir is stop or values is None:
+        for step in ssa_sequence(node):
+            if step is stop or values is None:
                 break
-            values = self.transfer_ir(node, ir, values)
+            if isinstance(step, SSAResult):
+                values[step.lvalue] = self._result(step, values)
+            elif not isinstance(step, BlockParameter):
+                values = self.transfer_ir(node, step, values)
         if values is None:
             return None
         if node.type is NodeType.THROW:
@@ -245,8 +243,6 @@ class FunctionValues:
         self, node: Node, ir: Operation, values: dict[Variable, AbstractValue]
     ) -> AbstractValue | None:
         """The value of the lvalue of ir, or None if ir always reverts"""
-        if isinstance(ir, (Phi, PhiCallback)):
-            return self._merge(node, ir, values)
         if isinstance(ir, Assignment):
             return self._assigned(ir, values)
         if isinstance(ir, TypeConversion):
@@ -261,12 +257,12 @@ class FunctionValues:
             return BOOL
         return NONZERO if isinstance(ir, NewContract) else TOP
 
-    def _merge(
-        self, node: Node, ir: Phi | PhiCallback, values: dict[Variable, AbstractValue]
-    ) -> AbstractValue:
-        if isinstance(ir, PhiCallback):
+    def _result(self, result: SSAResult, values: dict[Variable, AbstractValue]) -> AbstractValue:
+        """A state variable a call may change is unknown; a weak or alias update joins the
+        previous version and the pointer written through."""
+        if result.kind is ResultKind.STATE:
             return TOP
-        return self._join_values(phi_incoming(ir), values)
+        return self._join_values(result_incoming(result), values)
 
     def _join_values(
         self, operands: Iterable[object], values: dict[Variable, AbstractValue]

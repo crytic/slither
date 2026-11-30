@@ -83,7 +83,8 @@ CALL_OPCODES = {
     "call.library": "LIBRARY_CALL",
     "call.low_level": "LOW_LEVEL_CALL",
 }
-OPERAND_ATTRIBUTES = {"value", "gas", "salt", "default", "target", "base", "start", "end"}
+RESULT_KINDS = {"weak", "alias", "state"}
+OPERAND_ATTRIBUTES = {"value", "gas", "salt", "default", "target", "start", "end"}
 # Flags of operations, such as the options of Vyper's external calls
 OPERATION_FLAGS = {"skip_contract_check", "no_revert_on_failure"}
 TYPE_ATTRIBUTES = {"rtype", "returns", "ftype"}
@@ -391,14 +392,10 @@ class Parser:
             op.type = self.parse_type()
         elif key == "nargs":
             op.nargs = self._expect_int()
-        elif key == "callee":
-            op.no_callee = self._accept("none")
-            if not op.no_callee:
-                op.number = self._expect_int()
         elif key == "names":
             op.names = self._bracket_list(lambda: self._expect_string("a name"))
-        elif key == "nodes":
-            op.nodes = self._bracket_list(self._block)
+        elif key == "results":
+            op.results = self._bracket_list(self._result)
         elif key == "call_id":
             op.call_id = self._expect_string("a call id")
         elif key in OPERATION_FLAGS:
@@ -438,7 +435,17 @@ class Parser:
         while self._accept(","):
             op.operands.append(self.parse_operand())
 
-    def _phi_operand(self, op: OperationSyntax | ValueListSyntax) -> Operand:
+    def _result(self) -> tuple[str, ValueListSyntax]:
+        """kind(previous, sources...), an SSA result"""
+        kind = self._expect_kind(TokenKind.IDENT, "a result kind").text
+        if kind not in RESULT_KINDS:
+            raise self._unknown(kind, "result")
+        values = ValueListSyntax(self._current.line)
+        self._expect("(")
+        self._comma_list(")", lambda: self._incoming_operand(values))
+        return kind, values
+
+    def _incoming_operand(self, op: ValueListSyntax) -> Operand:
         """A value from another function, appended to op.operands: "%n: type" for IR
         variables"""
         operand = self.parse_operand()
@@ -458,12 +465,8 @@ class Parser:
     def _value_list(self) -> ValueListSyntax:
         """[v, ...]: values from other functions"""
         values = ValueListSyntax(self._current.line)
-        self._bracket_list(lambda: self._phi_operand(values))
+        self._bracket_list(lambda: self._incoming_operand(values))
         return values
-
-    def _phi_operands(self, op: OperationSyntax) -> None:
-        self._expect("(")
-        self._comma_list(")", lambda: self._phi_operand(op))
 
     def _internal_call(self, op: OperationSyntax) -> None:
         op.operands.append(FunctionOperand(self.function_ref()))
@@ -541,8 +544,7 @@ class Parser:
                 "new_elementary": ("NEW_ELEMENTARY", self._typed_new),
                 "new_contract": ("NEW_CONTRACT", self._named_new),
                 "new_struct": ("NEW_STRUCT", self._named_new),
-                "phi": ("PHI", self._phi_operands),
-                "phi_callback": ("PHI_CALLBACK", self._phi_operands),
+                "placeholder": ("PLACEHOLDER", self._no_operands),
                 "catch": ("CATCH", self._catch_kind),
                 "nop": ("NOP", self._no_operands),
             }
@@ -550,10 +552,19 @@ class Parser:
         return parsers
 
     def parse_operation(self) -> OperationSyntax:
-        """[lvalue =] slithir.mnemonic ... [{attributes}] [: type]"""
+        """[lvalue, results... =] slithir.mnemonic ... [{attributes}] [: type]
+
+        The names before "=" are the lvalue, then the SSA results; the results attribute
+        gives the kind and values of each result, so the first name is the lvalue when there
+        is one more name than results.
+        """
         op = OperationSyntax(opcode="", line=self._current.line)
+        names: list[VariableRef] = []
         if self._current.kind is TokenKind.VAR:
-            op.lvalue = LValueSyntax(self._variable_ref(), None, None)
+            names = [self._variable_ref()]
+            while self._accept(","):
+                names.append(self._variable_ref())
+            op.lvalue = LValueSyntax(names[0], None, None)
             self._expect("=")
         mnemonic = self._mnemonic()
         parser = None if mnemonic is None else self._operation_parsers.get(mnemonic)
@@ -564,10 +575,23 @@ class Parser:
         op.operator = BINARY_OPERATORS.get(mnemonic) or UNARY_OPERATORS.get(mnemonic)
         parse(op)
         self._attributes(lambda key: self._operation_attribute(op, key.removeprefix("flag:")))
+        self._split_results(op, names)
         if op.lvalue is not None and self._accept(":"):
             op.lvalue.type = self.parse_type()
         self._end_of_line()
         return op
+
+    def _split_results(self, op: OperationSyntax, names: list[VariableRef]) -> None:
+        if len(names) == len(op.results) + 1:
+            op.result_refs = names[1:]
+            return
+        if len(names) != len(op.results):
+            message = f"{len(names)} names before '=' for {len(op.results)} results"
+            raise self._error(message)
+        if op.lvalue is not None and op.lvalue.points_to is not None:
+            raise self._error("points_to without an lvalue")
+        op.lvalue = None
+        op.result_refs = names
 
     # endregion
     ###############################################################################

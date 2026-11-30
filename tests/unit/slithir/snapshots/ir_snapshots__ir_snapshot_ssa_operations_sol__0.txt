@@ -444,7 +444,7 @@ slithir.contract @IRCoverage {
   }
   slithir.func external @testIndexLengthMember() -> (uint256) attributes {view} {
     slithir.var %len: uint256
-  ^bb0(@IRCoverage.dynamicArray#1: uint256[]) entry_point {entry_args = [[@IRCoverage.dynamicArray#0, @IRCoverage.dynamicArray#1]]}:
+  ^bb0(@IRCoverage.dynamicArray#1: uint256[]) entry_point {entry_args = [[@IRCoverage.dynamicArray#0, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %len}:
@@ -489,24 +489,21 @@ slithir.contract @IRCoverage {
     %ref.4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.4 = slithir.index %arr#1[0:uint256] {points_to = %arr#2} : uint256
-    %arr#2 = slithir.phi(%arr#1) {nodes = [^bb2]}
-    %ref.4 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr#2} : uint256
+    %ref.4, %arr#2 = slithir.assign 1:uint256 {rtype = "uint256", points_to = %arr#2, results = [weak(%arr#1)]} : uint256
     slithir.br ^bb3
   ^bb3 expression:
     %ref.5 = slithir.index %arr[1:uint256] {points_to = %arr} : uint256
     %ref.5 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.5 = slithir.index %arr#2[1:uint256] {points_to = %arr#3} : uint256
-    %arr#3 = slithir.phi(%arr#2) {nodes = [^bb3]}
-    %ref.5 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#3} : uint256
+    %ref.5, %arr#3 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#3, results = [weak(%arr#2)]} : uint256
     slithir.br ^bb4
   ^bb4 expression:
     %ref.6 = slithir.index %arr[2:uint256] {points_to = %arr} : uint256
     %ref.6 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr} : uint256
   ssa:
     %ref.6 = slithir.index %arr#3[2:uint256] {points_to = %arr#4} : uint256
-    %arr#4 = slithir.phi(%arr#3) {nodes = [^bb4]}
-    %ref.6 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr#4} : uint256
+    %ref.6, %arr#4 = slithir.assign 3:uint256 {rtype = "uint256", points_to = %arr#4, results = [weak(%arr#3)]} : uint256
     slithir.br ^bb5
   ^bb5 return:
     slithir.return %arr
@@ -591,7 +588,7 @@ slithir.contract @IRCoverage {
   }
   slithir.func external @testHighLevelCall(%target: address) -> (uint256) {
     slithir.ssa_signature(%target#0) -> ()
-  ^bb0(%target#0: address) entry_point {entry_args = [[]]}:
+  ^bb0(%target#0: address, @IRCoverage.stateVar#1: uint256, @IRCoverage.dynamicArray#2: uint256[], @IRCoverage.myMapping#1: mapping<uint256, uint256>) entry_point {entry_args = [[], [@IRCoverage.stateVar#0, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8], [@IRCoverage.dynamicArray#0, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7], [@IRCoverage.myMapping#0, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 return:
@@ -600,7 +597,7 @@ slithir.contract @IRCoverage {
     slithir.return %48
   ssa:
     %47 = slithir.convert %target#0 to Target : Target
-    %48 = slithir.call.external %47, "targetFunc"() {target = func @Target.targetFunc()} : uint256
+    %48, @IRCoverage.stateVar#2, @IRCoverage.dynamicArray#3, @IRCoverage.myMapping#2 = slithir.call.external %47, "targetFunc"() {target = func @Target.targetFunc(), results = [state(@IRCoverage.stateVar#1, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8), state(@IRCoverage.dynamicArray#2, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7), state(@IRCoverage.myMapping#1, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6)]} : uint256
     slithir.return %48
   }
   slithir.func external @testLibraryCall(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
@@ -617,14 +614,14 @@ slithir.contract @IRCoverage {
   }
   slithir.func external @testLowLevelCall(%target: address) -> (bool, bytes memory) {
     slithir.ssa_signature(%target#0) -> ()
-  ^bb0(%target#0: address) entry_point {entry_args = [[]]}:
+  ^bb0(%target#0: address, @IRCoverage.stateVar#3: uint256, @IRCoverage.dynamicArray#4: uint256[], @IRCoverage.myMapping#3: mapping<uint256, uint256>) entry_point {entry_args = [[], [@IRCoverage.stateVar#0, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8], [@IRCoverage.dynamicArray#0, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7], [@IRCoverage.myMapping#0, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 return:
     %tuple.0 = slithir.call.low_level %target, "call"("":string) : (bool, bytes)
     slithir.return %tuple.0
   ssa:
-    %tuple.0 = slithir.call.low_level %target#0, "call"("":string) : (bool, bytes)
+    %tuple.0, @IRCoverage.stateVar#4, @IRCoverage.dynamicArray#5, @IRCoverage.myMapping#4 = slithir.call.low_level %target#0, "call"("":string) {results = [state(@IRCoverage.stateVar#3, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8), state(@IRCoverage.dynamicArray#4, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7), state(@IRCoverage.myMapping#3, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6)]} : (bool, bytes)
     slithir.return %tuple.0
   }
   slithir.func external @testTransferSend(%recipient: address) {
@@ -651,13 +648,13 @@ slithir.contract @IRCoverage {
     slithir.return %51
   }
   slithir.func external @testDelete() {
-  ^bb0(@IRCoverage.stateVar#1: uint256) entry_point {entry_args = [[@IRCoverage.stateVar#0, @IRCoverage.stateVar#2]]}:
+  ^bb0(@IRCoverage.stateVar#5: uint256) entry_point {entry_args = [[@IRCoverage.stateVar#0, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
     @IRCoverage.stateVar = slithir.delete @IRCoverage.stateVar
   ssa:
-    @IRCoverage.stateVar#2 = slithir.delete @IRCoverage.stateVar#1
+    @IRCoverage.stateVar#6 = slithir.delete @IRCoverage.stateVar#5
     slithir.exit
   }
   slithir.func external @testNewContract() -> (address) {
@@ -724,7 +721,7 @@ slithir.contract @IRCoverage {
   slithir.func external @testInternalDynamicCall(%a: uint256) -> (uint256) attributes {view, pure} {
     slithir.var %f: function(uint256) -> (uint256)
     slithir.ssa_signature(%a#0) -> ()
-  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ^bb0(%a#0: uint256, @IRCoverage.stateVar#7: uint256, @IRCoverage.dynamicArray#6: uint256[], @IRCoverage.myMapping#5: mapping<uint256, uint256>) entry_point {entry_args = [[], [@IRCoverage.stateVar#0, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8], [@IRCoverage.dynamicArray#0, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7], [@IRCoverage.myMapping#0, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %f}:
@@ -736,7 +733,7 @@ slithir.contract @IRCoverage {
     %57 = slithir.call.indirect %f(%a) {ftype = function(uint256) -> (uint256)} : uint256
     slithir.return %57
   ssa:
-    %57 = slithir.call.indirect %f#1(%a#0) {ftype = function(uint256) -> (uint256)} : uint256
+    %57, @IRCoverage.stateVar#8, @IRCoverage.dynamicArray#7, @IRCoverage.myMapping#6 = slithir.call.indirect %f#1(%a#0) {ftype = function(uint256) -> (uint256), results = [state(@IRCoverage.stateVar#7, @IRCoverage.stateVar#2, @IRCoverage.stateVar#4, @IRCoverage.stateVar#6, @IRCoverage.stateVar#8), state(@IRCoverage.dynamicArray#6, @IRCoverage.dynamicArray#1, @IRCoverage.dynamicArray#3, @IRCoverage.dynamicArray#5, @IRCoverage.dynamicArray#7), state(@IRCoverage.myMapping#5, @IRCoverage.myMapping#2, @IRCoverage.myMapping#4, @IRCoverage.myMapping#6)]} : uint256
     slithir.return %57
   }
   slithir.func external @testNewElementaryType() -> (bytes memory) attributes {view, pure} {

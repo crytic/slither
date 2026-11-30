@@ -47,12 +47,10 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
     Return,
     Unpack,
 )
-from slither.slithir.utils.ssa_form import BlockParameter, ssa_sequence
+from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
 from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,
@@ -60,7 +58,7 @@ from slither.slithir.variables import (
     TupleVariable,
 )
 
-_DEFINITIONS = (Index, Member, Length, Phi, PhiCallback)
+_DEFINITIONS = (Index, Member, Length)
 
 
 def _by_variable(points_to: dict[object, PathSet]) -> dict[object, PathSet]:
@@ -128,11 +126,11 @@ class EffectCollector:
             index = parameters.get(version.non_ssa_version)
             if index is not None and not version.is_storage:
                 dependencies[version] = frozenset({index})
-        definitions: list[OperationWithLValue | BlockParameter] = [
+        definitions: list[OperationWithLValue | BlockParameter | SSAResult] = [
             ir
             for node in self._function.nodes
             for ir in ssa_sequence(node)
-            if isinstance(ir, BlockParameter)
+            if isinstance(ir, (BlockParameter, SSAResult))
             or (isinstance(ir, OperationWithLValue) and ir.lvalue is not None)
         ]
         changed = True
@@ -144,7 +142,7 @@ class EffectCollector:
 
     def _propagate_dependencies(
         self,
-        ir: OperationWithLValue | BlockParameter,
+        ir: OperationWithLValue | BlockParameter | SSAResult,
         dependencies: dict[object, frozenset[int]],
     ) -> bool:
         lvalue = ir.lvalue
@@ -160,7 +158,7 @@ class EffectCollector:
 
     @staticmethod
     def _read_dependencies(
-        ir: Operation | BlockParameter, dependencies: Mapping[object, frozenset[int]]
+        ir: Operation | BlockParameter | SSAResult, dependencies: Mapping[object, frozenset[int]]
     ) -> frozenset[int]:
         result: frozenset[int] = frozenset()
         for read in ir.read:
@@ -217,7 +215,7 @@ class EffectCollector:
 
     def _read_candidates(self, ir: Operation) -> list[object]:
         moves = isinstance(ir, (Assignment, Unpack)) and holds_pointer(ir.lvalue)
-        if moves or isinstance(ir, (Phi, PhiCallback, Length)):
+        if moves or isinstance(ir, Length):
             return []
         if isinstance(ir, (Index, Member)):
             return [ir.variable_right if isinstance(ir, Index) else ir.variable_left]

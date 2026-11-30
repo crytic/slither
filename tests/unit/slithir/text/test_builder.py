@@ -17,7 +17,7 @@ from slither.detectors.abstract_detector import AbstractDetector
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.printers import all_printers
 from slither.printers.abstract_printer import AbstractPrinter
-from slither.slithir.operations import HighLevelCall, OperationWithLValue, Phi
+from slither.slithir.operations import HighLevelCall, OperationWithLValue
 from slither.slithir.text import build_compilation_unit, load_slithir_file, print_compilation_unit
 from slither.slithir.text.lexer import IRTextSyntaxError
 from slither.slithir.text.symbols import IRTextBuildError
@@ -205,10 +205,10 @@ def test_pipeline_round_trips(via_ir: bool | None) -> None:
         (
             COUNTER_SSA.replace(
                 "@Counter.count#2 = slithir.add @Counter.count#1, %step#0",
-                "@Counter.count#2 = slithir.phi_callback(@Counter.count#1)"
-                " {nodes = [], callee = 7, base = @Counter.count#1}",
+                "@Counter.count#2, @Counter.count#4 = slithir.add"
+                " @Counter.count#1, %step#0 {results = [state(1:uint256)]}",
             ),
-            "line 21: PHI_CALLBACK: callee 7 is not an SSA operation",
+            "line 21: expected an SSA variable, got 1",
         ),
         (
             COUNTER_SSA.replace("slithir.return @Counter.count#3", "slithir.return @Counter.count"),

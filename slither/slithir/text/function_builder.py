@@ -61,8 +61,9 @@ from slither.slithir.operations import (
     NewStructure,
     Nop,
     Operation,
-    Phi,
-    PhiCallback,
+    Placeholder,
+    ResultKind,
+    SSAResult,
     Return,
     Send,
     SolidityCall,
@@ -78,7 +79,6 @@ from slither.slithir.operations.member import MemberLeft
 from slither.slithir.utils.ssa_form import IncomingValue
 from slither.slithir.text.symbols import IRTextBuildError, SymbolTable, VariableType
 from slither.slithir.variables.variable import SlithIRVariable
-from slither.slithir.utils.ssa_builder import may_modify_state
 from slither.slithir.utils.utils import LVALUE, RVALUE, CallArgument
 from slither.slithir.text.syntax import (
     BuiltinVariable,
@@ -417,7 +417,19 @@ class FunctionBodyBuilder:
             ir.arguments = self._arguments(op)  # ty: ignore[invalid-assignment]
         if op.lvalue is not None and lvalue is not None:
             self._finish_lvalue(op.lvalue, lvalue)
+        for ref, (kind, values) in zip(op.result_refs, op.results, strict=True):
+            ir.add_ssa_result(self._result(ref, kind, values))
         return ir
+
+    def _result(self, ref: VariableRef, kind: str, values: ValueListSyntax) -> SSAResult:
+        version = self._block_variable(ref, values.line)
+        incoming = self.incoming_values(values)
+        previous = incoming[0] if incoming else None
+        if not isinstance(previous, (LocalIRVariable, StateIRVariable)):
+            raise IRTextBuildError(
+                f"the {kind} result {version} needs its previous version", values.line
+            )
+        return SSAResult(ResultKind(kind), version, previous, incoming[1:])
 
     # endregion
     ###############################################################################
@@ -502,7 +514,7 @@ class FunctionBodyBuilder:
         elif syntax.entry_args is not None:
             raise IRTextBuildError("entry_args outside of the entry block", syntax.line)
 
-    def incoming_values(self, values: OperationSyntax | ValueListSyntax) -> list[IncomingValue]:
+    def incoming_values(self, values: ValueListSyntax) -> list[IncomingValue]:
         """Values from other functions: an IR variable is typed and a reference gets its
         target here, as their definitions are elsewhere"""
         resolved = [self.operand(o) for o in values.operands]
@@ -565,7 +577,6 @@ class FunctionBodyBuilder:
                 continue
             irs: list[Operation] = []
             if ssa:
-                # PHI_CALLBACK finds its call in node.irs_ssa while the list is being built
                 node.irs_ssa = irs
             else:
                 node.irs = irs
@@ -891,38 +902,10 @@ def _new_contract(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | No
     return ir
 
 
-def _phi_variable(op: OperationSyntax, value: object) -> LocalIRVariable | StateIRVariable:
-    if not isinstance(value, (LocalIRVariable, StateIRVariable)):
-        raise _fail(op, "an SSA variable", value)
-    return value
-
-
-def _phi(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
-    nodes = {b.node(n, op.line) for n in op.nodes or []}
-    phi_rvalues = b.incoming_values(op)
-    if op.opcode == "PHI":
-        phi = Phi(_phi_variable(op, lv), nodes)
-        phi.rvalues = phi_rvalues
-        return phi
-    if (op.number is None and not op.no_callee) or b.current_node is None:
-        raise IRTextBuildError("PHI_CALLBACK needs the index of its call", op.line)
-    callee = None if op.number is None else _callee(op, b.current_node, op.number)
-    calls = (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall, SolidityCall)
-    if callee is not None and not (isinstance(callee, calls) and may_modify_state(callee)):
-        raise _fail(op, "a call or an assembly builtin changing storage", callee)
-    lvalue = _phi_variable(op, lv)
-    base = _phi_variable(op, b.option(op, "base"))
-    if not isinstance(lvalue, StateIRVariable) or not isinstance(base, StateIRVariable):
-        raise IRTextBuildError("PHI_CALLBACK merges state variables", op.line)
-    phi_callback = PhiCallback(lvalue, nodes, callee, base)
-    phi_callback.rvalues = phi_rvalues
-    return phi_callback
-
-
-def _callee(op: OperationSyntax, node: Node, index: int) -> Operation:
-    if not 0 <= index < len(node.irs_ssa):
-        raise IRTextBuildError(f"PHI_CALLBACK: callee {index} is not an SSA operation", op.line)
-    return node.irs_ssa[index]
+def _placeholder(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
+    if lv is not None:
+        raise IRTextBuildError("a placeholder has no lvalue", op.line)
+    return Placeholder()
 
 
 def _length(b: FunctionBodyBuilder, op: OperationSyntax, lv: Variable | None) -> Operation:
@@ -1008,8 +991,7 @@ _OPERATION_BUILDERS: dict[str, OperationFactory] = {
     "NEW_CONTRACT": _new_contract,
     "NEW_STRUCT": _new_struct,
     "NEW_ELEMENTARY": _new_elementary,
-    "PHI": _phi,
-    "PHI_CALLBACK": _phi,
+    "PLACEHOLDER": _placeholder,
     "NOP": _nop,
     "CATCH": _catch,
 }

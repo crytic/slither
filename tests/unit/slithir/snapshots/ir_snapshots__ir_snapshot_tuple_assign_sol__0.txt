@@ -11,7 +11,7 @@ slithir.contract @TestEmptyComponent {
     slithir.var %z: uint256 {from_tuple = 0}
     slithir.var %c: uint256 {from_tuple = 2}
     slithir.var %d: uint256 {from_tuple = 3}
-  ^bb0(@TestEmptyComponent.other#1: Other) entry_point {entry_args = [[@TestEmptyComponent.other#0]]}:
+  ^bb0(@TestEmptyComponent.other#1: Other) entry_point {entry_args = [[@TestEmptyComponent.other#0, @TestEmptyComponent.other#2]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 variable {decl = %z}:
@@ -26,7 +26,7 @@ slithir.contract @TestEmptyComponent {
     %c = slithir.unpack %tuple.0[2]
     %d = slithir.unpack %tuple.0[3]
   ssa:
-    %tuple.0 = slithir.call.external @TestEmptyComponent.other#1, "M"(3:uint256) {target = @Other.M} : (uint256, uint256, uint256, uint256)
+    %tuple.0, @TestEmptyComponent.other#2 = slithir.call.external @TestEmptyComponent.other#1, "M"(3:uint256) {target = @Other.M, results = [state(@TestEmptyComponent.other#1, @TestEmptyComponent.other#2)]} : (uint256, uint256, uint256, uint256)
     %z#1 = slithir.unpack %tuple.0[0]
     %c#1 = slithir.unpack %tuple.0[2]
     %d#1 = slithir.unpack %tuple.0[3]

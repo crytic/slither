@@ -31,8 +31,6 @@ from slither.slithir.operations import (
     LowLevelCall,
     Member,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
     SolidityCall,
     Return,
     Operation,
@@ -966,7 +964,7 @@ class Node(SourceMapping):
 
             # Only variables are stored in _vars_read: ir.read can also contain a Contract
             # (library call destination, or member access on a contract name)
-            if not isinstance(ir, (Phi, Index, Member)):
+            if not isinstance(ir, (Index, Member)):
                 self._vars_read += [
                     v
                     for v in ir.read
@@ -975,7 +973,7 @@ class Node(SourceMapping):
                 for var in ir.read:
                     if isinstance(var, ReferenceVariable):
                         self._vars_read.append(var.points_to_origin)
-            elif isinstance(ir, (Member, Index)):
+            else:
                 # TODO investigate types for member variable left
                 var = ir.variable_left if isinstance(ir, Member) else ir.variable_right
                 if isinstance(var, (Variable, SolidityVariable)) and self._is_non_slithir_var(var):
@@ -1072,15 +1070,13 @@ class Node(SourceMapping):
         It uses the result of the storage pointer
         - For "normal" operation, the read are mostly everything in ir.read
         - For "index", the read is the left part (the right part being a reference variable)
-        - For Phi, nothing is considered read
 
         """
 
-        # For variable read, phi and index have special treatments
-        # Phi don't lead to values read
+        # For variable read, index has a special treatment
         # Index leads to read the variable right (the left variable is a ref variable, not the actual object)
         # Not that Member is a normal operation here, given we filter out constant by checking for the IRvaraible
-        if not isinstance(ir, (Phi, Index)):
+        if not isinstance(ir, Index):
             self._ssa_vars_read += [
                 v for v in ir.read if isinstance(v, (StateIRVariable, LocalIRVariable))
             ]
@@ -1090,14 +1086,14 @@ class Node(SourceMapping):
                     if isinstance(origin, (StateIRVariable, LocalIRVariable)):
                         self._ssa_vars_read.append(origin)
 
-                # If we read from a storage variable (outside of phi operator)
+                # If we read from a storage variable
                 if isinstance(var, LocalIRVariable) and var.is_storage:
                     for refer_to in var.refers_to:
                         # the following should always be true
                         if isinstance(refer_to, (StateIRVariable, LocalIRVariable)):
                             self._ssa_vars_read.append(refer_to)
 
-        elif isinstance(ir, Index):
+        else:
             variable_right: RVALUE = ir.variable_right
             if isinstance(variable_right, (StateIRVariable, LocalIRVariable)):
                 self._ssa_vars_read.append(variable_right)
@@ -1118,7 +1114,7 @@ class Node(SourceMapping):
 
         """
 
-        if isinstance(ir, OperationWithLValue) and not isinstance(ir, Phi):
+        if isinstance(ir, OperationWithLValue):
             if isinstance(ir, (Index, Member, Length)):
                 return  # Don't consider Member and Index operations -> ReferenceVariable
 
@@ -1143,9 +1139,6 @@ class Node(SourceMapping):
 
     def update_read_write_using_ssa(self) -> None:
         for ir in self.irs_ssa:
-            if isinstance(ir, PhiCallback):
-                continue
-
             self._update_read_using_ssa(ir)
             self._update_write_using_ssa(ir)
 

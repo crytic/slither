@@ -39,11 +39,9 @@ slithir.contract @BytesPushElementIsBytes1 {
     %ref.3 = slithir.length @BytesPushElementIsBytes1.b#1 {points_to = @BytesPushElementIsBytes1.b#2} : uint256
     %1 = slithir.assign %ref.3 : uint256
     %2 = slithir.add %1, 1:uint256 : uint256
-    @BytesPushElementIsBytes1.b#2 = slithir.phi(@BytesPushElementIsBytes1.b#1) {nodes = [^bb1]}
-    %ref.3 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b#2} : uint256
+    %ref.3, @BytesPushElementIsBytes1.b#2 = slithir.assign %2 {points_to = @BytesPushElementIsBytes1.b#2, results = [weak(@BytesPushElementIsBytes1.b#1)]} : uint256
     %ref.4 = slithir.index @BytesPushElementIsBytes1.b#2[%1] {points_to = @BytesPushElementIsBytes1.b#3} : bytes1
-    @BytesPushElementIsBytes1.b#3 = slithir.phi(@BytesPushElementIsBytes1.b#2) {nodes = [^bb1]}
-    %ref.4 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b#3} : bytes1
+    %ref.4, @BytesPushElementIsBytes1.b#3 = slithir.assign 1:uint256 orig("0x01") {rtype = uint256, points_to = @BytesPushElementIsBytes1.b#3, results = [weak(@BytesPushElementIsBytes1.b#2)]} : bytes1
     slithir.br ^bb2
   ^bb2 expression:
     %ref.6 = slithir.length @BytesPushElementIsBytes1.b {points_to = @BytesPushElementIsBytes1.b} : uint256
@@ -55,8 +53,7 @@ slithir.contract @BytesPushElementIsBytes1 {
     %ref.6 = slithir.length @BytesPushElementIsBytes1.b#3 {points_to = @BytesPushElementIsBytes1.b#4} : uint256
     %4 = slithir.assign %ref.6 : uint256
     %5 = slithir.add %4, 1:uint256 : uint256
-    @BytesPushElementIsBytes1.b#4 = slithir.phi(@BytesPushElementIsBytes1.b#3) {nodes = [^bb2]}
-    %ref.6 = slithir.assign %5 {points_to = @BytesPushElementIsBytes1.b#4} : uint256
+    %ref.6, @BytesPushElementIsBytes1.b#4 = slithir.assign %5 {points_to = @BytesPushElementIsBytes1.b#4, results = [weak(@BytesPushElementIsBytes1.b#3)]} : uint256
     %ref.7 = slithir.index @BytesPushElementIsBytes1.b#4[%4] {points_to = @BytesPushElementIsBytes1.b#4} : bytes1
     slithir.br ^bb3
   ^bb3 expression:
@@ -72,8 +69,7 @@ slithir.contract @BytesPushElementIsBytes1 {
     %ref.10 = slithir.index @BytesPushElementIsBytes1.b#4[%7] {points_to = @BytesPushElementIsBytes1.b#4} : bytes1
     @BytesPushElementIsBytes1.b#5 = slithir.delete %ref.10
     %ref.11 = slithir.length @BytesPushElementIsBytes1.b#5 {points_to = @BytesPushElementIsBytes1.b#6} : uint256
-    @BytesPushElementIsBytes1.b#6 = slithir.phi(@BytesPushElementIsBytes1.b#5) {nodes = [^bb3]}
-    %ref.11 = slithir.assign %7 {points_to = @BytesPushElementIsBytes1.b#6} : uint256
+    %ref.11, @BytesPushElementIsBytes1.b#6 = slithir.assign %7 {points_to = @BytesPushElementIsBytes1.b#6, results = [weak(@BytesPushElementIsBytes1.b#5)]} : uint256
     slithir.exit
   }
 }
@@ -96,8 +92,7 @@ slithir.contract @TupleSwapReadsComponentsBeforeAssigning {
     %ref.13 = slithir.index @TupleSwapReadsComponentsBeforeAssigning.m#1[%k#0] {points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
     %8 = slithir.assign %a#0 : uint256
     %a#1 = slithir.assign %ref.12 {rtype = "tuple()"}
-    @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.phi(@TupleSwapReadsComponentsBeforeAssigning.m#1) {nodes = [^bb1]}
-    %ref.13 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2} : uint256
+    %ref.13, @TupleSwapReadsComponentsBeforeAssigning.m#2 = slithir.assign %8 {rtype = "tuple()", points_to = @TupleSwapReadsComponentsBeforeAssigning.m#2, results = [weak(@TupleSwapReadsComponentsBeforeAssigning.m#1)]} : uint256
     slithir.br ^bb2
   ^bb2 return:
     slithir.return %a

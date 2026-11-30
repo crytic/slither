@@ -1,16 +1,30 @@
 """
-SlithIR SSA construction with basic-block arguments.
+SlithIR SSA construction with basic-block arguments, in the style of MLIR.
 
-Every CFG node is a block. A node where several definitions of a variable meet
-declares a block parameter for it (Node.ssa_block_params) and each predecessor
-passes one argument per parameter on its edge (Node.ssa_jump_args).
+There are no phi operations. Every CFG node is a block:
 
-Construction follows Cytron et al.: parameters are placed on the iterated
-dominance frontier of the definitions of each variable where the variable is
-live (pruned SSA), then variables are renamed along the dominator tree. A state
-variable is live where the function may read it: its value at the exit of the
-function is storage, not an SSA use. On structured (reducible) control flow this
-places the same parameters as Braun et al. 2013 with trivial phi removal.
+- a node where several definitions of a variable meet declares a block parameter for it
+  (Node.ssa_block_params) and each predecessor passes one argument per parameter on its
+  edge (Node.ssa_jump_args);
+- the parameters of the entry node are the function's parameters (always version 0) and
+  the state variables live at entry. What they receive from outside the function
+  (Node.ssa_entry_args) is bound by Function.link_ssa once every function has its SSA: the
+  arguments of the internal call sites for a parameter, and the initial version and the
+  versions at the end of every function of the contract for a state variable (the state a
+  transaction starts from);
+- an operation that changes a variable without naming it as its lvalue defines the new
+  version as a result (Operation.ssa_results, slither.slithir.operations.ssa_result): a
+  WEAK result for the variable written through a reference, ALIAS results for what a storage
+  pointer written through may alias, STATE results for the state variables a call may
+  change. A modifier's `_` is a Placeholder operation, whose STATE results are what the
+  modified function's body may change.
+
+Construction follows Cytron et al.: parameters are placed on the iterated dominance
+frontier of the definitions of each variable where the variable is live (pruned SSA),
+then variables are renamed along the dominator tree. A state variable is live where the
+function may read it, and at its exit when the function may write it (its value there is
+what the callers and the next transactions see). On structured (reducible) control flow
+this places the same parameters as Braun et al. 2013 with trivial phi removal.
 
 Definitions taken into account:
 - direct writes (strong updates);
@@ -21,10 +35,17 @@ Definitions taken into account:
   temporaries, tuples and callees' returns may refer to
   (slither.analyses.storage_pointer.pre_ssa, which runs before SSA); the precise
   points-to analysis for clients runs on the SSA form afterwards;
-- calls that may modify state variables, and the placeholder of a modifier
-  (PhiCallback, refined by fix_phi). A call never changes a constant, nor an
-  immutable outside a constructor (base constructors) or a modifier (which may
-  modify a constructor);
+- calls that may modify state variables, and the placeholder of a modifier (STATE
+  results). An internal call defines the state variables its callee may write, directly or
+  through its own calls (state_write_summaries: a fixpoint over the internal call graph,
+  which covers recursion); the sources of each result are the callee's end versions. An
+  internal call to a function without SSA in this contract (a library's internal function, a
+  free function) defines every state variable. Any other call (external, low-level, through a function pointer, an assembly call or create)
+  may reenter, and a placeholder runs the modified body: they define every state variable,
+  with the end versions of every function of the contract as sources. A library call
+  defines nothing. Results are pruned by liveness, like block parameters. A call never
+  changes a constant, nor an immutable outside a constructor (base constructors) or a
+  modifier (which may modify a constructor);
 - declarations without initial value, which reset a local to its zero value
   (version 0).
 
@@ -36,7 +57,7 @@ clause counts as a definition of the state variables the try call defines.
 """
 
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
@@ -60,16 +81,20 @@ from slither.slithir.operations import (
     Member,
     Operation,
     OperationWithLValue,
-    Phi,
-    PhiCallback,
+    Placeholder,
+    ResultKind,
+    SSAResult,
     SolidityCall,
 )
-from slither.slithir.operations.phi_callback import StateChange
 from slither.analyses.storage_pointer.pre_ssa import ANY_TARGET, Target, pre_ssa_targets
 from slither.analyses.storage_pointer.propagation import is_reference_type
-from slither.slithir.operations.phi import PhiRValue
 from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
-from slither.slithir.utils.ssa_form import block_parameters
+from slither.slithir.utils.ssa_form import (
+    BlockParameter,
+    IncomingValue,
+    SSAStep,
+    ssa_sequence,
+)
 from slither.slithir.utils.try_catch import try_call
 from slither.slithir.variables import (
     Constant,
@@ -162,13 +187,51 @@ STATE_CHANGING_BUILTINS = {
 
 
 def may_modify_state(ir: Operation) -> bool:
-    """Operations after which state variables are given a new version (PhiCallback): calls,
+    """Operations after which state variables are given a new version (STATE results): calls,
     and assembly writing raw storage or calling (`sstore(x.slot, v)` is lowered to `x := v`)"""
     if isinstance(ir, LibraryCall):
         return False
     if isinstance(ir, SolidityCall):
         return ir.function.name in STATE_CHANGING_BUILTINS
     return isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall))
+
+
+def _call_target(ir: Operation) -> Function | None:
+    """The function an internal call runs; None for the other calls, which may reenter"""
+    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
+        return ir.function
+    return None
+
+
+def state_write_summaries(
+    builders: Mapping[Function, "SSABuilder"],
+) -> dict[Function, frozenset[str] | None]:
+    """The state variables each function may write, directly or through the functions it
+    calls (None: any, through a call that may reenter or a function without SSA builder).
+
+    Writes propagate along the internal calls up to a fixpoint, which covers recursion.
+    """
+    summaries: dict[Function, frozenset[str] | None] = {
+        function: builder.direct_state_writes() for function, builder in builders.items()
+    }
+    changed = True
+    while changed:
+        changed = False
+        for function, builder in builders.items():
+            current = summaries[function]
+            if current is None:
+                continue
+            updated: frozenset[str] | None = current
+            for callee in builder.callees():
+                callee_writes = None if callee is None else summaries.get(callee)
+                if callee_writes is None:
+                    updated = None
+                    break
+                updated = updated | callee_writes
+            if updated != current:
+                summaries[function] = updated
+                changed = True
+    return summaries
 
 
 class _Graph:
@@ -242,6 +305,11 @@ class SSABuilder:
         self._live_in: dict[Node, set[Family]] = {}
         self._live_after_call: dict[tuple[Node, int], set[str]] = {}
         self._call_defined = self._states_calls_may_define()
+        # The function each call (node, position) runs, None when it may run anything
+        self._call_targets: dict[tuple[Node, int], Function | None] = {}
+        # The state variables each function may write, directly or through its callees
+        # (None: any); see state_write_summaries
+        self._summaries: Mapping[Function, frozenset[str] | None] = {}
         self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
         # For each TRY node: the state versions before the try call, and its temporaries
         self._before_try: dict[Node, dict[str, StateIRVariable]] = {}
@@ -257,12 +325,53 @@ class SSABuilder:
         }
 
     def run(self) -> None:
-        self._create_initial_versions()
+        self.analyze()
+        self.build({})
+
+    def analyze(self) -> None:
+        """Compute what the operations read and write (no SSA is built yet)"""
+        self._register_initial_families()
         self._compute_events()
+
+    def build(self, summaries: Mapping[Function, frozenset[str] | None]) -> None:
+        """Build the SSA, given what the functions of the contract may write"""
+        self._summaries = summaries
+        self._create_initial_versions()
         self._compute_liveness()
         self._place_parameters()
         self._rename()
         propagate_storage_references(self._graph.nodes)
+
+    def direct_state_writes(self) -> frozenset[str]:
+        """The state variables the operations of the function write (not its callees)"""
+        return frozenset(
+            family
+            for events in self._events.values()
+            for kind, family, _ in events
+            if kind in ("kill", "weak") and isinstance(family, str)
+        )
+
+    def callees(self) -> list[Function | None]:
+        """The functions the calls run (None for a call that may run anything)"""
+        return list(self._call_targets.values())
+
+    def _writes(self, function: Function | None) -> set[str]:
+        """The state variables of this contract a call of function may change"""
+        summary = None if function is None else self._summaries.get(function)
+        if summary is None:
+            return self._call_defined
+        return self._call_defined & summary
+
+    def _register_initial_families(self) -> None:
+        function = self._function
+        for variable in [*function.parameters, *function.returns]:
+            if variable.name is None or variable.name == "":
+                continue
+            self._register(local_key(variable))
+            if variable.is_storage:
+                self._register(storage_key(variable))
+        for name in self._all_state:
+            self._register(name)
 
     # region Families and versions
 
@@ -455,10 +564,12 @@ class SSABuilder:
             events += self._definition_events(node, position, ir, aliases)
             if may_modify_state(ir):
                 events.append(("call", "", position))
+                self._call_targets[(node, position)] = _call_target(ir)
             self._alias_transfer(ir, aliases, (node, position))
         if node.type is NodeType.PLACEHOLDER:
             # The body of the modified function runs here and may write any state variable
             events.append(("call", "", len(node.irs)))
+            self._call_targets[(node, len(node.irs))] = None
         return events
 
     def _definition_events(
@@ -545,13 +656,15 @@ class SSABuilder:
         for node in graph.order:
             upward[node], killed[node] = self._local_liveness(node)
         live_out: dict[Node, set[Family]] = {}
+        # The state a function may write is its result: live where the function ends
+        exit_live: set[Family] = set(self._writes(self._function))
         self._live_in = {node: set(upward[node]) for node in graph.order}
         worklist = deque(reversed(graph.order))
         queued = set(worklist)
         while worklist:
             node = worklist.popleft()
             queued.discard(node)
-            out: set[Family] = set()
+            out: set[Family] = set() if graph.succs[node] else set(exit_live)
             for son in graph.succs[node]:
                 out |= self._live_in[son]
             live_out[node] = out
@@ -565,8 +678,9 @@ class SSABuilder:
     def _record_live_after_calls(self, node: Node, live: set[Family]) -> None:
         for kind, family, position in reversed(self._events[node]):
             if kind == "call":
+                writes = self._writes(self._call_targets[(node, position)])
                 self._live_after_call[(node, position)] = {
-                    f for f in live if isinstance(f, str) and f in self._call_defined
+                    f for f in live if isinstance(f, str) and f in writes
                 }
             elif kind in ("kill", "decl"):
                 live.discard(family)
@@ -662,7 +776,9 @@ class SSABuilder:
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
         if node.type is NodeType.PLACEHOLDER:
-            self._add_call_phis(node, len(node.irs), None, states)
+            placeholder = Placeholder()
+            node.add_ssa_ir(placeholder)
+            self._add_state_results(node, len(node.irs), placeholder, states)
         self._pass_jump_args(node, locals_, states)
 
     def _reset_declared(self, node: Node, locals_: dict[LocalKey, LocalIRVariable]) -> None:
@@ -690,15 +806,10 @@ class SSABuilder:
             new_ir = copy_ir(ir, SSAInstances(locals_, states, temporaries, references, tuples))
             if ir.expression is not None:
                 new_ir.set_expression(ir.expression)
-            before, after = self._define(node, position, new_ir, locals_, states)
-            for operation in [*before, new_ir, *after]:
-                node.add_ssa_ir(operation)
+            self._define(node, position, new_ir, locals_, states)
+            node.add_ssa_ir(new_ir)
             if may_modify_state(ir):
-                assert isinstance(
-                    new_ir,
-                    (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall, SolidityCall),
-                )
-                self._add_call_phis(node, position, new_ir, states)
+                self._add_state_results(node, position, new_ir, states)
         if tried is not None:
             self._try_temporaries[node] = (temporaries, tuples)
 
@@ -729,13 +840,14 @@ class SSABuilder:
                 params.append(self._new_version(name, locals_, states))
         return params
 
-    def _add_call_phis(
+    def _add_state_results(
         self,
         node: Node,
         position: int,
-        call: StateChange | None,
+        operation: Operation,
         states: dict[str, StateIRVariable],
     ) -> None:
+        """New versions of the state variables live after a call or a placeholder"""
         live = self._live_after_call[(node, position)]
         for name in self._all_state:
             if name not in live:
@@ -743,8 +855,7 @@ class SSABuilder:
             before = self._current(name, {}, states)
             assert isinstance(before, StateIRVariable)
             after = self._new_version(name, {}, states)
-            assert isinstance(after, StateIRVariable)
-            node.add_ssa_ir(PhiCallback(after, {node}, call, before))
+            operation.add_ssa_result(SSAResult(ResultKind.STATE, after, before))
 
     def _define(
         self,
@@ -753,26 +864,26 @@ class SSABuilder:
         new_ir: Operation,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> tuple[list[Operation], list[Operation]]:
+    ) -> None:
         if not isinstance(new_ir, OperationWithLValue) or isinstance(new_ir, (Index, Member)):
-            return [], []
+            return
         lvalue = new_ir.lvalue
         if is_store(new_ir):
             assert isinstance(lvalue, ReferenceVariable)
-            return self._define_through_reference(node, position, new_ir, locals_, states)
+            self._define_through_reference(node, position, new_ir, locals_, states)
+            return
         if isinstance(new_ir, Length) or not isinstance(lvalue, (LocalIRVariable, StateIRVariable)):
-            return [], []
+            return
         family = self._family(lvalue)
         if family is None:
-            return [], []
+            return
         version = self._new_version(family, locals_, states)
         new_ir.lvalue = version
         targets = self._def_targets.get((node, position))
         if targets is not None and isinstance(version, LocalIRVariable):
             version.refers_to = {self._current(t, locals_, states) for t in targets}
         if deletes_through_pointer(new_ir):
-            return [], self._alias_phis(node, position, version, locals_, states)
-        return [], []
+            self._add_alias_results(node, position, new_ir, version, locals_, states)
 
     def _define_through_reference(
         self,
@@ -781,7 +892,7 @@ class SSABuilder:
         store: OperationWithLValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> tuple[list[Operation], list[Operation]]:
+    ) -> None:
         reference = store.lvalue
         assert isinstance(reference, ReferenceVariable)
         last = reference
@@ -792,44 +903,37 @@ class SSABuilder:
         if family is None or not isinstance(origin, (LocalIRVariable, StateIRVariable)):
             # A write through storage a call returned: what it may point to is updated
             if origin is None or (node, position) not in self._store_aliases:
-                return [], []
+                return
             assert isinstance(origin, (SlithIRVariable, TemporaryVariable))
-            return [], self._alias_phis(node, position, origin, locals_, states)
+            self._add_alias_results(node, position, store, origin, locals_, states)
+            return
         # A call between the creation of the reference and the store may have defined a version
         previous = self._current(family, locals_, states)
         version = self._new_version(family, locals_, states)
         last.points_to = version
-        before: list[Operation] = [_phi(version, node, [previous])]
+        store.add_ssa_result(SSAResult(ResultKind.WEAK, version, previous))
         # The store reads the variable it writes through (root.children[0] = root) after the
-        # phi, which copies the value
+        # weak update, which copies the value
         _replace_reads(store, previous, version)
         if isinstance(origin, LocalIRVariable) and origin.is_storage:
-            return before, self._alias_phis(node, position, version, locals_, states)
-        return before, []
+            self._add_alias_results(node, position, store, version, locals_, states)
 
-    def _alias_phis(
+    def _add_alias_results(
         self,
         node: Node,
         position: int,
-        pointer: PhiRValue,
+        store: Operation,
+        pointer: IncomingValue,
         locals_: dict[LocalKey, LocalIRVariable],
         states: dict[str, StateIRVariable],
-    ) -> list[Operation]:
+    ) -> None:
         """New versions of what a storage pointer may point to, after a write through it"""
-        phis: list[Operation] = []
         for target in sorted(self._store_aliases.get((node, position), _EMPTY), key=self._rank):
             previous = self._current(target, locals_, states)
             updated = self._new_version(target, locals_, states)
-            phis.append(_phi(updated, node, [previous, pointer]))
-        return phis
+            store.add_ssa_result(SSAResult(ResultKind.ALIAS, updated, previous, [pointer]))
 
     # endregion
-
-
-def _phi(lvalue: SSAVariable, node: Node, rvalues: list[PhiRValue]) -> Phi:
-    phi = Phi(lvalue, {node})
-    phi.rvalues = rvalues
-    return phi
 
 
 def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
@@ -855,9 +959,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     return {value}
 
 
-def _pointer_sources(ir: Operation) -> list[object] | None:
-    if isinstance(ir, Phi) and not isinstance(ir, PhiCallback):
-        return list(ir.rvalues)
+def _pointer_sources(ir: SSAStep) -> list[object] | None:
+    if isinstance(ir, (BlockParameter, SSAResult)):
+        return list(ir.read)
     if isinstance(ir, Assignment):
         return [ir.rvalue]
     if deletes_through_pointer(ir):
@@ -869,11 +973,8 @@ def _pointer_sources(ir: Operation) -> list[object] | None:
 def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
     definitions: list[tuple[LocalIRVariable, list[object]]] = []
     for node in nodes:
-        for param in block_parameters(node):
-            if isinstance(param.lvalue, LocalIRVariable) and param.lvalue.is_storage:
-                definitions.append((param.lvalue, list(param.read)))
-        for ir in node.irs_ssa:
-            if not isinstance(ir, OperationWithLValue):
+        for ir in ssa_sequence(node):
+            if not isinstance(ir, (OperationWithLValue, BlockParameter, SSAResult)):
                 continue
             lvalue = ir.lvalue
             sources = _pointer_sources(ir)

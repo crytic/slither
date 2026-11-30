@@ -745,6 +745,10 @@ class Interpreter:
         if self.steps > self.max_steps:
             raise StepLimitExceeded(f"more than {self.max_steps} operations")
         frame.operation = ir
+        if frame.ssa:
+            from slither.slithir.interpreter.ssa import before_operation
+
+            before_operation(self, frame, ir)
         execute_operation(self, frame, ir)
         if frame.ssa:
             from slither.slithir.interpreter.ssa import after_operation

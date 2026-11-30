@@ -13,7 +13,8 @@ from eth_utils.crypto import keccak
 from slither import Slither
 from slither.slithir.interpreter import Interpreter, TxResult
 from slither.slithir.interpreter.errors import SSAError
-from slither.slithir.operations import InternalCall, Operation, PhiCallback
+from slither.core.cfg.node import Node
+from slither.slithir.operations import InternalCall
 from slither.slithir.variables import StateIRVariable
 
 
@@ -106,11 +107,12 @@ def test_ssa_mode_computes_like_the_ir(slither_from_solidity_source) -> None:
     assert outputs[7:9] == [4, 22]
 
 
-def _is_callback_of(ir: Operation, callee: str) -> bool:
-    if not isinstance(ir, PhiCallback) or not isinstance(ir.callee_ir, InternalCall):
-        return False
-    function = ir.callee_ir.function
-    return function is not None and function.name == callee
+def _calls_to(node: Node, callee: str) -> list[InternalCall]:
+    return [
+        ir
+        for ir in node.irs_ssa
+        if isinstance(ir, InternalCall) and ir.function is not None and ir.function.name == callee
+    ]
 
 
 def test_ssa_mode_reports_a_stale_state_version(slither_from_solidity_source) -> None:
@@ -119,11 +121,10 @@ def test_ssa_mode_reports_a_stale_state_version(slither_from_solidity_source) ->
         assert reads is not None
         # Read the versions from before the call to bump() after it, as if it wrote nothing
         for node in reads.nodes:
-            callbacks = [ir for ir in node.irs_ssa if _is_callback_of(ir, "bump")]
-            for ir in callbacks:
-                assert isinstance(ir, PhiCallback) and isinstance(ir.lvalue, StateIRVariable)
-                ir.lvalue.index = ir.rvalue_no_callback.index
-            node.irs_ssa = [ir for ir in node.irs_ssa if ir not in callbacks]
+            for call in _calls_to(node, "bump"):
+                for result in call.ssa_results:
+                    result.lvalue.index = result.previous.index
+                call.set_ssa_results([])
         ssa = _deploy(slither, True)
         with pytest.raises(SSAError, match=r"total_.* holds 1 but the storage holds 6"):
             _call(ssa, "reads()", [], [])
