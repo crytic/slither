@@ -344,14 +344,14 @@ slithir.contract @YulShadowCaller {
   slithir.state @y : uint256 {visibility = internal}
   slithir.state @s : YulShadowState {visibility = internal}
   slithir.func public @g() {
-  ^bb0(@YulShadowCaller.s#1: YulShadowState) entry_point {entry_args = [[@YulShadowCaller.s#0, @YulShadowCaller.s#2]]}:
+  ^bb0(@YulShadowCaller.s#1: YulShadowState) entry_point {entry_args = [[@YulShadowCaller.s#0]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
     %30 = slithir.call.external @YulShadowCaller.s, "f"() {target = func @YulShadowState.f()} : uint256
     @YulShadowCaller.y = slithir.assign %30 {rtype = "uint256"}
   ssa:
-    %30, @YulShadowCaller.s#2 = slithir.call.external @YulShadowCaller.s#1, "f"() {target = func @YulShadowState.f(), results = [state(@YulShadowCaller.s#1, @YulShadowCaller.s#2)]} : uint256
+    %30 = slithir.call.external @YulShadowCaller.s#1, "f"() {target = func @YulShadowState.f()} : uint256
     @YulShadowCaller.y#1 = slithir.assign %30 {rtype = "uint256"}
     slithir.exit
   }

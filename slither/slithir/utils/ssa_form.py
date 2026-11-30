@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, slots=True)
 class BlockParameter:
     """A block parameter of `node` and the (predecessor, argument) pairs passed to it.
 

@@ -1627,6 +1627,8 @@ class Contract(SourceMapping):
             add_ssa_ir_to_functions(functions, all_ssa_state_variables_instances)
 
     def link_ssa(self) -> None:
+        # What a state variable receives at the entry of any function of the contract
+        entry_values: dict[str, list[StateIRVariable]] = {}
         last_state_variables_instances: dict[str, list[StateIRVariable]] = {}
         initial_state_variables_instances: dict[str, StateIRVariable] = {}
         for v in self._initial_state_variables:
@@ -1640,7 +1642,9 @@ class Contract(SourceMapping):
                 last_state_variables_instances[variable_name] += list(instances)
 
         for func in self.functions + list(self.modifiers):
-            func.link_ssa(last_state_variables_instances, initial_state_variables_instances)
+            func.link_ssa(
+                last_state_variables_instances, initial_state_variables_instances, entry_values
+            )
 
     # endregion
     ###################################################################################

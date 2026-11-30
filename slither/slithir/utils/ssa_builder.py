@@ -22,8 +22,9 @@ There are no phi operations. Every CFG node is a block:
 Construction follows Cytron et al.: parameters are placed on the iterated dominance
 frontier of the definitions of each variable where the variable is live (pruned SSA),
 then variables are renamed along the dominator tree. A state variable is live where the
-function may read it, and at its exit when the function may write it (its value there is
-what the callers and the next transactions see). On structured (reducible) control flow
+function may read it, and at its exit when the function writes it, directly or through its
+internal calls (its value there is what the callers and the next transactions see; what a
+call that may run anything writes is not followed to the exit). On structured (reducible) control flow
 this places the same parameters as Braun et al. 2013 with trivial phi removal.
 
 Definitions taken into account:
@@ -37,8 +38,9 @@ Definitions taken into account:
   points-to analysis for clients runs on the SSA form afterwards;
 - calls that may modify state variables, and the placeholder of a modifier (STATE
   results). An internal call defines the state variables its callee may write, directly or
-  through its own calls (state_write_summaries: a fixpoint over the internal call graph,
-  which covers recursion); the sources of each result are the callee's end versions. An
+  through its own internal calls (state_write_summaries: a fixpoint over the internal call
+  graph, which covers recursion), or every state variable if the callee may run a call that
+  may run anything; the sources of each result are the callee's end versions. An
   internal call to a function without SSA in this contract (a library's internal function, a
   free function) defines every state variable. Any other call (external, low-level, through a function pointer, an assembly call or create)
   may reenter, and a placeholder runs the modified body: they define every state variable,
@@ -58,6 +60,7 @@ clause counts as a definition of the state variables the try call defines.
 
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
@@ -203,31 +206,41 @@ def _call_target(ir: Operation) -> Function | None:
     return None
 
 
+@dataclass(frozen=True)
+class WriteSummary:
+    """The state variables a function writes, directly or through the internal calls of the
+    contract (known), and whether it runs a call that may run anything (unknown: an external,
+    low-level or dynamic call, a placeholder, an assembly builtin writing raw storage, an
+    internal call to a function without SSA in the contract)."""
+
+    known: frozenset[str]
+    unknown: bool
+
+
 def state_write_summaries(
     builders: Mapping[Function, "SSABuilder"],
-) -> dict[Function, frozenset[str] | None]:
-    """The state variables each function may write, directly or through the functions it
-    calls (None: any, through a call that may reenter or a function without SSA builder).
-
-    Writes propagate along the internal calls up to a fixpoint, which covers recursion.
-    """
-    summaries: dict[Function, frozenset[str] | None] = {
-        function: builder.direct_state_writes() for function, builder in builders.items()
+) -> dict[Function, WriteSummary]:
+    """The write summary of each function, propagated along the internal calls up to a
+    fixpoint, which covers recursion."""
+    summaries = {
+        function: WriteSummary(builder.direct_state_writes(), False)
+        for function, builder in builders.items()
     }
     changed = True
     while changed:
         changed = False
         for function, builder in builders.items():
             current = summaries[function]
-            if current is None:
-                continue
-            updated: frozenset[str] | None = current
+            known = set(current.known)
+            unknown = current.unknown
             for callee in builder.callees():
-                callee_writes = None if callee is None else summaries.get(callee)
-                if callee_writes is None:
-                    updated = None
-                    break
-                updated = updated | callee_writes
+                callee_summary = None if callee is None else summaries.get(callee)
+                if callee_summary is None:
+                    unknown = True
+                else:
+                    known |= callee_summary.known
+                    unknown = unknown or callee_summary.unknown
+            updated = WriteSummary(frozenset(known), unknown)
             if updated != current:
                 summaries[function] = updated
                 changed = True
@@ -307,9 +320,8 @@ class SSABuilder:
         self._call_defined = self._states_calls_may_define()
         # The function each call (node, position) runs, None when it may run anything
         self._call_targets: dict[tuple[Node, int], Function | None] = {}
-        # The state variables each function may write, directly or through its callees
-        # (None: any); see state_write_summaries
-        self._summaries: Mapping[Function, frozenset[str] | None] = {}
+        # What each function of the contract may write (state_write_summaries)
+        self._summaries: Mapping[Function, WriteSummary] = {}
         self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
         # For each TRY node: the state versions before the try call, and its temporaries
         self._before_try: dict[Node, dict[str, StateIRVariable]] = {}
@@ -333,7 +345,7 @@ class SSABuilder:
         self._register_initial_families()
         self._compute_events()
 
-    def build(self, summaries: Mapping[Function, frozenset[str] | None]) -> None:
+    def build(self, summaries: Mapping[Function, WriteSummary]) -> None:
         """Build the SSA, given what the functions of the contract may write"""
         self._summaries = summaries
         self._create_initial_versions()
@@ -358,9 +370,16 @@ class SSABuilder:
     def _writes(self, function: Function | None) -> set[str]:
         """The state variables of this contract a call of function may change"""
         summary = None if function is None else self._summaries.get(function)
-        if summary is None:
+        if summary is None or summary.unknown:
             return self._call_defined
-        return self._call_defined & summary
+        return self._call_defined & summary.known
+
+    def _known_writes(self) -> set[str]:
+        """The state variables this function writes, directly or through internal calls: live
+        at its exit (what the calls that may run anything write is not)"""
+        summary = self._summaries.get(self._function)
+        known = set(self._all_state) if summary is None else summary.known
+        return self._call_defined & known
 
     def _register_initial_families(self) -> None:
         function = self._function
@@ -657,7 +676,7 @@ class SSABuilder:
             upward[node], killed[node] = self._local_liveness(node)
         live_out: dict[Node, set[Family]] = {}
         # The state a function may write is its result: live where the function ends
-        exit_live: set[Family] = set(self._writes(self._function))
+        exit_live: set[Family] = set(self._known_writes())
         self._live_in = {node: set(upward[node]) for node in graph.order}
         worklist = deque(reversed(graph.order))
         queued = set(worklist)

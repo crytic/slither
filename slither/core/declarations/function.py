@@ -1868,6 +1868,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         node: "Node",
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]]",
     ) -> None:
         """Bind the entry parameters: a state variable receives its initial version and its
         versions at the end of every function, a parameter the arguments of the internal
@@ -1877,10 +1878,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
         entry_args: list[list[Any]] = []
         for param in node.ssa_block_params:
             if isinstance(param, StateIRVariable):
+                # The same for every function of the contract: computed once, shared
                 name = param.canonical_name
-                values = [initial_state_variables_instances[name]]
-                values += last_state_variables_instances[name]
-                entry_args.append(_ordered_merge(values))
+                if name not in state_entry_values:
+                    values = [initial_state_variables_instances[name]]
+                    values += last_state_variables_instances[name]
+                    state_entry_values[name] = _ordered_merge(values)
+                entry_args.append(state_entry_values[name])
             else:
                 entry_args.append(self._caller_arguments(param))
         node.set_ssa_entry_args(entry_args)
@@ -1901,6 +1905,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self,
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]] | None" = None,
     ) -> None:
         """Bind what the SSA of this function receives from other functions, once every
         function has its SSA: the values of the entry parameters (callers' arguments, state
@@ -1911,13 +1916,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
         from slither.slithir.variables import LocalIRVariable
 
+        # The end versions of each callee, computed once
+        callee_ends: dict[Function, dict[str, set[StateIRVariable]]] = {}
         for node in self.nodes:
             if node == self.entry_point:
                 self._link_entry(
-                    node, last_state_variables_instances, initial_state_variables_instances
+                    node,
+                    last_state_variables_instances,
+                    initial_state_variables_instances,
+                    {} if state_entry_values is None else state_entry_values,
                 )
             for ir in node.irs_ssa:
-                self._link_state_results(ir, last_state_variables_instances)
+                self._link_state_results(ir, last_state_variables_instances, callee_ends)
             for step in ssa_sequence(node):
                 # A storage pointer version whose targets come from the callers (a storage
                 # parameter merged with the pointers passed to it)
@@ -1932,7 +1942,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @staticmethod
     def _link_state_results(
-        ir: "Operation", last_state_variables_instances: dict[str, list["StateIRVariable"]]
+        ir: "Operation",
+        last_state_variables_instances: dict[str, list["StateIRVariable"]],
+        callee_ends: "dict[Function, dict[str, set[StateIRVariable]]]",
     ) -> None:
         from slither.slithir.operations import InternalCall, ResultKind
 
@@ -1944,7 +1956,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 # The callee may leave the variable unchanged on some paths
                 callee = ir.function
                 assert callee is not None, f"Unresolved internal call {ir}"
-                written = list(callee.get_last_ssa_state_variables_instances().get(name, set()))
+                if callee not in callee_ends:
+                    callee_ends[callee] = callee.get_last_ssa_state_variables_instances()
+                written = list(callee_ends[callee].get(name, set()))
             else:
                 written = last_state_variables_instances[name]
             sources = [v for v in _ordered_merge(written) if v is not result.previous]

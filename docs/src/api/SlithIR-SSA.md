@@ -1,18 +1,20 @@
 # SSA
 
 Slither has a Static Single Assignment (SSA) form of SlithIR, `node.irs_ssa`. Every variable is
-assigned once: each assignment of a local or state variable creates a new version (`x_1`,
-`x_2`, ...), and `.non_ssa_version` gives back the original variable. Version 0 is the value at
-function entry (a parameter, the zero value of a local, the storage of a state variable). SSA is
-what the data dependency and the other dataflow analyses run on.
+assigned once: each definition of a local or state variable creates a new version (`x_1`,
+`x_2`, ...), and `.non_ssa_version` gives back the original variable. SSA is what the data
+dependency and the other dataflow analyses run on.
 
-The [SSA printer](../printers/Printer-documentation.md#slithir-ssa) shows this representation.
+The SSA has no phi operations. As in MLIR, merges are block arguments and the effects of an
+operation on variables it does not name are explicit results. The [SSA
+printer](../printers/Printer-documentation.md#slithir-ssa) shows this representation (see
+[SlithIR text format](SlithIR-text.md#ssa)).
 
-## Block arguments
+## Block parameters
 
-Joins are block arguments. A node where several definitions of a variable meet declares a block
-parameter for it, `node.ssa_block_params`, defined when the node is entered. Each predecessor
-passes one argument per parameter on its edge, `pred.ssa_jump_args(node)`, in the same order:
+A node where several definitions of a variable meet declares a block parameter for it,
+`node.ssa_block_params`, defined when the node is entered. Each predecessor passes one argument
+per parameter on its edge, `pred.ssa_jump_args(node)`, in the same order:
 
 ```solidity
 function add(uint256 n) public returns (uint256) {
@@ -22,37 +24,110 @@ function add(uint256 n) public returns (uint256) {
 }
 ```
 
+`slither.slithir.utils.ssa_form.block_parameters(node)` pairs each parameter with the
+`(predecessor, argument)` pairs it receives:
+
 ```python
+from slither.slithir.utils.ssa_form import block_parameters
+
 for node in function.nodes:
-    for pred in node.fathers:
-        args = pred.ssa_jump_args(node)  # None when node has no block parameters
-        print(node, list(zip(node.ssa_block_params, args or [])))
+    for param in block_parameters(node):
+        print(param.lvalue, [(str(pred), str(arg)) for pred, arg in param.incoming])
 ```
 
-Parameters are placed on the iterated dominance frontier of the definitions of each variable
-(pruned by liveness for locals), then variables are renamed along the dominator tree (Cytron et
-al.; `slither/slithir/utils/ssa_builder.py`). Writes through a reference (`x[i] = v`,
-`s.f = v`) are weak updates of the variable the reference points to.
+Analyses on the dataflow framework bind the arguments on each edge with
+`slither.analyses.dataflow.ssa.edge_bindings`, so a value refined on one branch reaches the join
+refined.
 
-`slither.slithir.utils.ssa_form.block_parameters(node)` pairs each parameter with the
-(predecessor, argument) pairs it receives. Analyses on the dataflow framework bind the
-arguments on each edge with `slither.analyses.dataflow.ssa.edge_bindings`, so a value refined on
-one branch reaches the join refined.
+### The entry block
 
-The remaining `Phi` operations are not control-flow joins: the entry phis of parameters and
-state variables merge the values the callers pass, and `PhiCallback` gives a state variable a
-new version after a call that may change it.
+The parameters of the entry node are the function's parameters, always at version 0, and the
+state variables the function reads before writing them. They receive their values from outside
+the function, `entry.ssa_entry_args` (one list per parameter, `None` on the other nodes), which
+`block_parameters` gives with a `None` predecessor (`param.is_entry`):
+
+- a parameter receives the arguments of the internal call sites (constants left out; a function
+  callable from outside also receives arguments the IR cannot see);
+- a state variable receives its initial version and its versions at the end of every function
+  of the contract: a transaction starts from the state any transaction may have left.
+
+Every version a function reads is defined in it: by an operation, an operation's result, a
+block parameter or an entry parameter. Version 0 of a local that is not a parameter is its zero
+value (at entry, and again at a declaration without value).
+
+## Operation results
+
+An operation that changes a variable without naming it as its lvalue defines the new version as
+a result, `ir.ssa_results` (`slither.slithir.operations.SSAResult`). A result has a `kind`
+(`ResultKind`), the version it defines (`lvalue`), the version before the operation
+(`previous`) and the other values it may take (`sources`); `result.read` is
+`[previous, *sources]`.
+
+- `WEAK`: the variable written through a reference (`x[i] = v` defines a new version of `x`).
+  It is defined just before the operation, holding the previous value, and the operation writes
+  into it.
+- `ALIAS`: what a storage pointer written through may point to (`p.f = v` defines new versions
+  of the state variables `p` may alias). Its source is the pointer.
+- `STATE`: a state variable a call may change; `ir.state_results` lists them. Its sources are
+  the versions the variable may have where the callee ends.
+
+Which state variables a call defines:
+
+- an internal call: those its callee may write, directly or through its own internal calls (a
+  fixpoint over the contract's internal call graph, which covers recursion), and every state
+  variable if the callee may make a call that may run anything; the sources are the callee's
+  versions at its end. In `f() { g(); }`, `g() { e(); }`, `e() { a -= 1; }`, g's call
+  to e defines `a` from e's end version, and f's call to g merges g's end version, which is
+  that result. An internal call to a function outside the contract (a library's internal
+  function, a free function) defines every state variable;
+- an external, low-level or dynamic call, and assembly `sstore`, `tstore`, `call`, `callcode`,
+  `delegatecall`, `create`, `create2`: every state variable but the constants (and the
+  immutables outside a constructor or modifier), as the call may reenter any function; the
+  sources are the versions at the end of every function of the contract;
+- the `_` of a modifier, a `Placeholder` operation in `node.irs_ssa`: every state variable, as
+  the modified function's body runs there;
+- a library call: none.
+
+Results are pruned like block parameters: a call defines a state variable only where it is
+still read, or where the function may end with it written (directly or through its internal
+calls).
 
 On the exceptional edges of a try statement (from `TRY` to its `CATCH_ERROR` clauses), the
 tried call has no effect: the clauses see the versions from before the call.
+
+`slither.slithir.utils.ssa_form.ssa_sequence(node)` lists a node's definitions and operations
+in execution order: its block parameters, then each operation preceded by its `WEAK` results
+and followed by its other results. `ssa_definitions(node)` lists the versions it defines.
+
+```python
+from slither.slithir.operations import ResultKind
+from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
+
+for node in function.nodes:
+    for step in ssa_sequence(node):
+        if isinstance(step, BlockParameter):
+            ...  # step.lvalue merges step.read
+        elif isinstance(step, SSAResult) and step.kind is ResultKind.STATE:
+            ...  # step.operation may change step.lvalue, from step.previous or step.sources
+        elif isinstance(step, SSAResult):
+            ...  # a weak or alias update
+        else:
+            ...  # an operation
+```
+
+The values from other functions (entry arguments, the sources of state results) are bound by
+`Function.link_ssa` once every function of the compilation unit has its SSA.
 
 ## Verifier
 
 `verify_function_ssa(function)` (`slither/slithir/utils/ssa_verifier.py`) returns the
 violations of the SSA invariants found in a function, and an empty list when it is well formed:
-one definition per version, every use dominated by its definition and reading the version that
-reaches it, block arguments matching the versions at the end of each predecessor, and locals
-belonging to their function.
+one definition per version, every version read defined (block parameters and results included)
+and its definition dominating the use, every use reading the version that reaches it, block
+arguments matching the versions at the end of each predecessor, and locals belonging to their
+function. It also checks the merges against classic reaching definitions computed on the
+non-SSA IR (`slither/slithir/utils/ssa_reaching.py`): at every use, the version must stand for
+exactly the definitions that reach it.
 
 ```python
 from slither.slithir.utils.ssa_verifier import verify_function_ssa

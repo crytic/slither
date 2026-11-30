@@ -4,7 +4,7 @@ slithir.contract @Test {
   slithir.state @variable : uint256 {visibility = internal}
   slithir.func internal @read() {
     slithir.local %read_value_read_asm_0: uint256 memory
-  ^bb0(@Test.variable#1: uint256) entry_point {entry_args = [[@Test.variable#0, @Test.variable#2, @Test.variable#4]]}:
+  ^bb0(@Test.variable#1: uint256) entry_point {entry_args = [[@Test.variable#0, @Test.variable#2]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
@@ -56,7 +56,7 @@ slithir.contract @Test {
   }
   slithir.func internal @write_parameter(%slot: uint256) {
     slithir.ssa_signature(%slot#0) -> ()
-  ^bb0(%slot#0: uint256, @Test.variable#3: uint256) entry_point {entry_args = [[], [@Test.variable#0, @Test.variable#2, @Test.variable#4]]}:
+  ^bb0(%slot#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 assembly {unchecked, yul}:
@@ -64,7 +64,7 @@ slithir.contract @Test {
   ^bb2 expression {unchecked, yul}:
     %2 = slithir.call.builtin "sstore(uint256,uint256)"(%slot, 1:uint256) : none
   ssa:
-    %2, @Test.variable#4 = slithir.call.builtin "sstore(uint256,uint256)"(%slot#0, 1:uint256) {results = [state(@Test.variable#3, @Test.variable#2, @Test.variable#4)]} : none
+    %2 = slithir.call.builtin "sstore(uint256,uint256)"(%slot#0, 1:uint256) : none
     slithir.br ^bb3
   ^bb3 end_assembly:
     slithir.exit
