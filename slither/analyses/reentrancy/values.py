@@ -112,6 +112,7 @@ SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Deriv
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
 THIS = Sym("this")
+_FIXED = "fixed:"
 # The ether balance of the analyzed contract, as a slot: payable entry points and calls
 # sending ether change it (before the callee can reenter), address(this).balance loads it
 BALANCE = AccessPath(GhostRoot("<balance>"))
@@ -259,10 +260,23 @@ def _is_self_check(left: SymValue, right: SymValue) -> bool:
     return {left, right} in ({CALLER, THIS}, {OTHER_CALLER, THIS})
 
 
+def fixed_address(variable_name: str) -> Sym:
+    """The value of an immutable: fixed at deployment, unknown to the analysis."""
+    return Sym(f"{_FIXED}{variable_name}")
+
+
+def _is_fixed(value: SymValue) -> bool:
+    """An immutable, or a literal or constant address (not zero)."""
+    if isinstance(value, Sym):
+        return value.name.startswith(_FIXED)
+    return isinstance(value, Const) and type(value.value) is int and value.value != 0
+
+
 def _is_privileged_check(left: SymValue, right: SymValue) -> bool:
-    """msg.sender == x, with x an address read from storage (an owner, an admin)."""
+    """msg.sender == x, with x an address read from storage (an owner, an admin), an
+    immutable or a constant address."""
     for caller, other in ((left, right), (right, left)):
-        if caller in (CALLER, OTHER_CALLER) and isinstance(other, Stored):
+        if caller in (CALLER, OTHER_CALLER) and (isinstance(other, Stored) or _is_fixed(other)):
             return True
     return False
 

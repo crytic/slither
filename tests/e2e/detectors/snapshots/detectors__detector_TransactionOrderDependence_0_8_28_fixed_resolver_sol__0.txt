@@ -1,0 +1,8 @@
+Transaction order dependence in Settable.update() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/fixed_resolver.sol#60-65):
+	Ether transfers:
+	- lastQuery = oracle.query{value: price}("URL") (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/fixed_resolver.sol#64)
+	depend on state variables that other users can write first:
+	- oracle, written by:
+		- Settable.setOracle(IOracle) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/fixed_resolver.sol#56-58)
+		- Settable.update() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/fixed_resolver.sol#60-65)
+

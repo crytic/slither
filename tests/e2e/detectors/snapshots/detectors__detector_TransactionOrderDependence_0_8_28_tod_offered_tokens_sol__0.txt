@@ -1,0 +1,7 @@
+Transaction order dependence in Market.accept(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_offered_tokens.sol#16-22):
+	Ether transfers:
+	- seller.transfer(msg.value) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_offered_tokens.sol#19)
+	depend on state variables that other users can write first:
+	- tokensOffered, written by:
+		- Market.offer(uint256,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_offered_tokens.sol#11-14)
+

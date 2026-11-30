@@ -53,6 +53,8 @@ class AccessKind(Enum):
     READ_LOWER_BOUND = "read_lower_bound"
     # The value is only used by a relative update of the same slot (x += a)
     READ_UPDATE = "read_update"
+    # The value read is the one the function itself wrote since the last external call
+    READ_OWN = "read_own"
     WRITE = "write"
     WRITE_INCREMENT = "write_increment"
     WRITE_DECREMENT = "write_decrement"
@@ -61,7 +63,12 @@ class AccessKind(Enum):
 
     @property
     def is_read(self) -> bool:
-        return self in (AccessKind.READ, AccessKind.READ_LOWER_BOUND, AccessKind.READ_UPDATE)
+        return self in _READS
+
+
+_READS = frozenset(
+    {AccessKind.READ, AccessKind.READ_LOWER_BOUND, AccessKind.READ_UPDATE, AccessKind.READ_OWN}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +404,8 @@ class CallFlags:
     sends_eth: bool
     # A delegatecall of this contract: it runs any of its functions, with the caller's data
     self_delegate: bool = False
+    # Ether sent to an address that does not depend on who calls (a parameter, a constant)
+    fixed_recipient: bool = False
 
 
 @dataclass
@@ -513,10 +522,15 @@ class EffectState(Domain):
     verified: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
     # Slots read by the conditions evaluated so far (may)
     conditions: frozenset[AccessPath] = frozenset()
+    # Slots that what the caller receives depends on: values written to slots keyed by the
+    # caller, and calls made with the caller as an argument (may)
+    consideration: frozenset[AccessPath] = frozenset()
     # Slots that a condition evaluated since each active call loaded again after it, on
     # every path (must), and those a condition loaded since the function's entry
     rechecked: dict[CallSiteId, frozenset[AccessPath]] = field(default_factory=dict)
     entry_rechecked: frozenset[AccessPath] = frozenset()
+    # Slots the function wrote since the last external call, on every path (must)
+    own: frozenset[AccessPath] = frozenset()
 
     def copy(self) -> "Self":
         return replace(
@@ -589,8 +603,10 @@ class EffectState(Domain):
             returned_refs=self.returned_refs | other.returned_refs,
             verified=_join_must(self.verified, other.verified),
             conditions=self.conditions | other.conditions,
+            consideration=self.consideration | other.consideration,
             rechecked=_join_must(self.rechecked, other.rechecked),
             entry_rechecked=self.entry_rechecked & other.entry_rechecked,
+            own=self.own & other.own,
         )
         if joined == self:
             return False
@@ -666,6 +682,12 @@ class EffectState(Domain):
     def kill_store(self, written: AccessPath) -> None:
         self.kill_stores((written,))
 
+    def kill_own(self, written: Iterable[AccessPath]) -> None:
+        """Imprecise writes may overwrite what the function wrote to a slot."""
+        paths = [w for w in written if not w.is_precise]
+        if paths and self.own:
+            self.own = frozenset(p for p in self.own if not any(p.may_alias(w) for w in paths))
+
     def kill_stores(self, written: Iterable[AccessPath]) -> None:
         paths = set(written)
         if not paths or not self.stores:
@@ -687,6 +709,7 @@ class EffectState(Domain):
         self.calls[call_id] = info if current is None else current.join(info)
         self.active |= {call_id}
         self.stores = {}
+        self.own = frozenset()
         self.verified[call_id] = frozenset()
         self.rechecked[call_id] = frozenset()
 
@@ -732,8 +755,14 @@ class EffectState(Domain):
         for callee_id, paths in callee.rechecked.items():
             self.rechecked[call_id(callee_id)] = paths
         self.conditions |= callee.conditions
+        self.consideration |= callee.consideration
         self.facts = dict(callee.facts)
         self.kill_stores(key.path for key in callee.writes.access_keys)
+        if callee.calls:
+            self.own = callee.own
+        else:
+            self.kill_own(key.path for key in callee.writes.access_keys)
+            self.own |= callee.own
         return _rebased(callee.returned, call_id, active_at_call)
 
     def _recheck_groups(self) -> RecheckGroups:
@@ -761,6 +790,7 @@ class EffectState(Domain):
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)
         self.stores = {}
+        self.own = frozenset()
 
 
 def _via(call: Operation | None, log: Log, active: frozenset[CallSiteId]) -> tuple[_Atom, ...]:

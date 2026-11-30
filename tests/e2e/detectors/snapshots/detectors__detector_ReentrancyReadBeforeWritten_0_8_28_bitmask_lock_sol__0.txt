@@ -1,0 +1,9 @@
+Reentrancy in Unlocked.touch(IModule) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#47-51):
+	External calls:
+	- module.attach(address(this)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#49)
+	State variables written after the call(s):
+	- balance = saved (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#50)
+	Unlocked.balance (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#41) can be used in cross function reentrancies:
+	- Unlocked.deposit() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#43-45)
+	- Unlocked.touch(IModule) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/bitmask_lock.sol#47-51)
+

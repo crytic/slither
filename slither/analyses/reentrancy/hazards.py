@@ -564,9 +564,17 @@ class ContractReentrancy:
                 continue
             dependence = OrderDependence(function, call_id)
             locks = _locks(info, afters.get(call_id, AfterInfo()))
-            for path in info.depends - locks:
+            # A payment into the function: what the payer receives for it is ordered too
+            received = state.consideration if function.payable else frozenset()
+            for path in (info.depends | received) - locks:
+                if self._is_released_lock(path, info.facts_at):
+                    continue
                 lowered = path in info.inverse
-                changed_by = {w.function for w in self._front_runners if _changes(w, path, lowered)}
+                changed_by = {
+                    w.function
+                    for w in self._front_runners
+                    if _changes(w, path, lowered) and not _same_payment(w, function, info)
+                }
                 if changed_by:
                     dependence.paths[path] = changed_by
             if dependence.paths:
@@ -613,7 +621,7 @@ class ContractReentrancy:
             if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
                 self._pending_write(hazards, path, writes, reentries)
                 continue
-            if path in held:
+            if path in held or self._is_released_lock(path, hazards.info.facts_at):
                 continue
             for provenance, group in _by_provenance(writes).items():
                 plain = [w.plain for w in group]
@@ -666,7 +674,8 @@ class ContractReentrancy:
             # The ether sent left before the reentry point: a reentry reading the balance
             # runs after that part of A, and its write of path before A's
             return _WriteHazard.STALE
-        pre = reads_before.kinds(path, rechecked, updates)
+        # A read of what the function itself wrote is no read of the shared state
+        pre = reads_before.kinds(path, rechecked, updates) - {AccessKind.READ_OWN}
         if not pre:
             # Another contract's write the analyzed code never read is that contract's own
             if isinstance(path.root, RemoteRoot):
@@ -681,6 +690,24 @@ class ContractReentrancy:
             ):
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
+
+    def _is_released_lock(self, path: AccessPath, facts: Facts) -> bool:
+        """A bitmask lock restored after the call, or a slot that holds the same value
+        whoever writes it, and already held it at the call (facts: those at the call): a
+        constant the function wrote before the call, or an address picked on deployment (a
+        resolver's answer, or by the code at fixed addresses). Writing it after the call, or
+        another user writing it first, changes nothing; a constant only set later (a public
+        initializer) is still a change from its initial value."""
+        root = path.root
+        if not isinstance(root, StateRoot):
+            return False
+        variable = root.variable
+        if self._summaries.is_restored_lock(variable):
+            return True
+        value = self._summaries.fixed_value(variable)
+        if not isinstance(value, tuple):
+            return False
+        return value[0] in ("call", "network") or path in facts
 
     def _pending_write(
         self,
@@ -719,7 +746,11 @@ class ContractReentrancy:
         reads_before = self._keys_index(hazards.info.reads_before.access_keys)
         feeding = _by_path(read for read in after.reads if read.feeds_call)
         for path, reads in feeding.items():
-            if stale.aliasing(path) or not reads_before.kinds(path):
+            if (
+                stale.aliasing(path)
+                or not reads_before.kinds(path) - {AccessKind.READ_OWN}
+                or self._is_released_lock(path, hazards.info.facts_at)
+            ):
                 continue
             writers: frozenset[Target] = frozenset(reentries.writers(path))
             for read in reads if writers else []:
@@ -791,6 +822,13 @@ def _locks(info: CallInfo, after: AfterInfo) -> frozenset[AccessPath]:
     return frozenset(
         path for path in info.facts_at if any(path.may_alias(w.path) for w in after.writes)
     )
+
+
+def _same_payment(writer: Reentry, function: FunctionContract, info: CallInfo) -> bool:
+    """The writer is the paying function itself, and the recipient does not depend on who
+    calls it (refund(investor)): running it first makes the same payment to the same
+    address, which the second run then does not repeat."""
+    return writer.function is function and info.flags.fixed_recipient
 
 
 def _changes(writer: Reentry, path: AccessPath, lowered: bool) -> bool:

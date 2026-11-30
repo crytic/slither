@@ -1,0 +1,7 @@
+Transaction order dependence in Pot.take() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_same_payment.sol#27-31):
+	Ether transfers:
+	- address(msg.sender).transfer(value) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_same_payment.sol#30)
+	depend on state variables that other users can write first:
+	- pot, written by:
+		- Pot.take() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_same_payment.sol#27-31)
+

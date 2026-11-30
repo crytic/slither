@@ -1,0 +1,7 @@
+Transaction order dependence in Drain.pay() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/safemath_accumulator.sol#52-54):
+	Ether transfers:
+	- address(msg.sender).transfer(pot) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/safemath_accumulator.sol#53)
+	depend on state variables that other users can write first:
+	- pot, written by:
+		- Drain.withdraw(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/safemath_accumulator.sol#47-50)
+
