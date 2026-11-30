@@ -72,6 +72,7 @@ class DependencyDriver:
         self._returned: dict[Function, list[Variable]] = {}
         self._copies: dict[Contract, dict[tuple[Contract, str], Function]] = {}
         self._released = False
+        self._interned: dict[Deps, Deps] = {}
 
     # region InterproceduralAnalysis
 
@@ -97,6 +98,9 @@ class DependencyDriver:
             if state is not None:
                 analysis.transfer_node(node, state)
         replay = analysis.replay
+        # Tables are kept for the whole run and many variables have the same dependencies
+        interned = self._interned
+        replay.table = {var: interned.setdefault(deps, deps) for var, deps in replay.table.items()}
         self.results[function] = replay
         self._formals.pop(function, None)
         return DepSummary(tuple(replay.returns), dict(replay.exit_paths))
@@ -252,6 +256,7 @@ class DependencyDriver:
         self.engine = SummaryEngine(self, k=0)
         self._formals.clear()
         self._returned.clear()
+        self._interned.clear()
         for replay in self.results.values():
             replay.returns = []
             replay.call_sites = []
