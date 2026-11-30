@@ -121,6 +121,23 @@ contract C {
     }
 }
 """,
+    # A conditional of functions was typed with the type of its first function (selector of
+    # f whatever c) or with its return types
+    "function-conditional": """
+contract C {
+    function f() external {}
+    function g() external {}
+    function x() internal pure returns (uint256) {
+        return 1;
+    }
+    function y() internal pure returns (uint256) {
+        return 2;
+    }
+    function h(bool c) external view returns (bytes4, uint256) {
+        return ((c ? this.f : this.g).selector, (c ? x : y)());
+    }
+}
+""",
 }
 
 
