@@ -68,6 +68,7 @@ _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
     all_detectors.IncorrectUnaryExpressionDetection: "AST expressions",
     all_detectors.OptimismDeprecation: "AST expressions",
     all_detectors.RedundantStatements: "AST expressions",
+    all_detectors.UnusedImport: "import directives",
 }
 # Programs that test `// slither-disable` comments, which the text does not keep
 _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
@@ -81,7 +82,14 @@ _DIVERGES: dict[str, str] = {
     "ShiftParameterMixup-0.6.11-shift_parameter_mixup.sol": "Function.contains_assembly",
     "ShiftParameterMixup-0.7.6-shift_parameter_mixup.sol": "Function.contains_assembly",
     "IncorrectUsingFor-0.8.17-IncorrectUsingForTopLevel.sol": "top-level using-for directives",
+    "ShiftParameterMixup-0.8.28-shift_yul_operands.sol": "Node.is_yul",
+    "IncorrectOperatorExponentiation-0.8.28-incorrect_exp_yul.sol": "Node.is_yul",
+    "ExternalFunction-0.4.25-external_function_3.sol": "which contracts are abstract",
+    "ExternalFunction-0.5.16-external_function_3.sol": "which contracts are abstract",
+    "ExternalFunction-0.4.25-external_function_abstract.sol": "which contracts are abstract",
+    "ExternalFunction-0.6.8-external_function_abstract.sol": "which contracts are abstract",
     "DeadCode-0.8.0-dead-code.sol": "one finding is reported twice",
+    "DeadCode-0.8.0-function_values.sol": "functions referenced as values",
     "ReentrancyEth-0.4.25-DAO.sol": "the nodes of one finding",
     **{
         f"MsgValueInLoop-{version}-msg_value_loop.sol": "a false positive in good2"
