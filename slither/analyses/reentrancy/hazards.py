@@ -269,13 +269,14 @@ class CallSiteHazards:
     function: FunctionContract
     call_id: CallSiteId
     info: CallInfo
-    stale_writes: dict[Access, set[Target]] = field(default_factory=dict)
-    destructive_reads: dict[Access, set[Target]] = field(default_factory=dict)
-    read_only: dict[Access, set[Target]] = field(default_factory=dict)
-    benign_writes: set[Access] = field(default_factory=set)
-    events: set[EventAccess] = field(default_factory=set)
+    # The sets are shared between accesses and with the accesses after the call: read-only
+    stale_writes: dict[Access, frozenset[Target]] = field(default_factory=dict)
+    destructive_reads: dict[Access, frozenset[Target]] = field(default_factory=dict)
+    read_only: dict[Access, frozenset[Target]] = field(default_factory=dict)
+    benign_writes: frozenset[Access] = frozenset()
+    events: frozenset[EventAccess] = frozenset()
     # Writes after a send, transfer or gas-capped call, if it could reenter with more gas
-    limited_gas_writes: set[Access] = field(default_factory=set)
+    limited_gas_writes: frozenset[Access] = frozenset()
     # Calls sending ether before each write or event after the call
     eth_calls: dict[Access | EventAccess, set[CallSiteId]] = field(default_factory=dict)
 
@@ -286,7 +287,7 @@ class CallSiteHazards:
             (self.read_only, other.read_only),
         ):
             for access, targets in theirs.items():
-                mine.setdefault(access, set()).update(targets)
+                mine[access] = mine.get(access, frozenset()) | targets
         for access, calls in other.eth_calls.items():
             self.eth_calls.setdefault(access, set()).update(calls)
         self.benign_writes |= other.benign_writes
@@ -467,15 +468,15 @@ class ContractReentrancy:
             reentrant = reentries.changes_state
             if info.flags.limited_gas:
                 if reentrant:
-                    hazards.limited_gas_writes = {
+                    hazards.limited_gas_writes = frozenset(
                         w for w in after.writes if not isinstance(w.path.root, RemoteRoot)
-                    }
-                    hazards.events = set(after.events)
+                    )
+                    hazards.events = after.events
             else:
                 self._writes_after(hazards, after, reentries, held)
                 self._reads_after(hazards, after, reentries)
                 if reentrant:
-                    hazards.events = set(after.events)
+                    hazards.events = after.events
             results.append(hazards)
         return results
 
@@ -527,6 +528,7 @@ class ContractReentrancy:
         The hazard of a write depends on its path only: writes are classified per path."""
         writes_after = self._writes_index(after.writes)
         reads_before = self._keys_index(hazards.info.reads_before.access_keys)
+        benign: list[Access] = []
         for path, writes in writes_after.groups.items():
             if path in held:
                 continue
@@ -534,7 +536,7 @@ class ContractReentrancy:
             if not pre:
                 # Another contract's write the analyzed code never read is that contract's own
                 if not isinstance(path.root, RemoteRoot):
-                    hazards.benign_writes.update(writes)
+                    benign.extend(writes)
                 continue
             # Some state-changing reentry accessing the path does not commute with the
             # write (see _pre_post_commute), and the write does not revalidate the check
@@ -545,13 +547,17 @@ class ContractReentrancy:
                     not _pre_post_commute(pre, post) or reentries.noncommuting(path)
                 )
             if exploited:
-                targets = self._with_getter(path, reentries.targets(path))
+                targets = frozenset(self._with_getter(path, reentries.targets(path)))
                 for write in writes:
-                    hazards.stale_writes[write] = set(targets)
+                    hazards.stale_writes[write] = targets
                 continue
-            viewers = self._with_getter(path, reentries.observers(path))
+            viewers = frozenset(self._with_getter(path, reentries.observers(path)))
             for write in writes if viewers else []:
-                hazards.read_only[write] = set(viewers)
+                hazards.read_only[write] = viewers
+        # All the writes are benign in the common case: share the set of writes after the call
+        hazards.benign_writes = (
+            after.writes if len(benign) == len(after.writes) else frozenset(benign)
+        )
 
     def _reads_after(
         self, hazards: CallSiteHazards, after: AfterInfo, reentries: ReentrySet
@@ -563,9 +569,9 @@ class ContractReentrancy:
         for path, reads in feeding.items():
             if stale.aliasing(path) or not reads_before.kinds(path):
                 continue
-            writers: set[Target] = set(reentries.writers(path))
+            writers: frozenset[Target] = frozenset(reentries.writers(path))
             for read in reads if writers else []:
-                hazards.destructive_reads[read] = set(writers)
+                hazards.destructive_reads[read] = writers
 
     def _keys_index(self, keys: frozenset[AccessKey]) -> "_PathIndex[AccessKey]":
         """The index of the reads before a call, shared by the calls with the same reads
