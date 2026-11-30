@@ -1,0 +1,9 @@
+Reentrancy in Config.bumpA() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#17-21):
+	External calls:
+	- hook.hook() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#19)
+	State variables written after the call(s):
+	- settings.a = a + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#20)
+	Config.settings (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#14) can be used in cross function reentrancies:
+	- Config.bumpA() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#17-21)
+	- Config.bumpB() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/storage_fields.sol#23-27)
+

@@ -1,0 +1,9 @@
+Read-only reentrancy in Pool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#29-37):
+	External calls:
+	- (ok,None) = msg.sender.call{value: value}() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#34)
+	State variables written after the call(s):
+	- reserve = currentReserve - value (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#36)
+	Pool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#7) can be read during the call(s) by:
+	- Pool.price() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#18-20)
+	- Pool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_pool.sol#7)
+

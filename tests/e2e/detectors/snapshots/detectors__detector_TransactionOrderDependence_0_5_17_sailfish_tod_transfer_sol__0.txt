@@ -1,0 +1,7 @@
+Transaction order dependence in Splitter.claim(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_transfer.sol#11-16):
+	Ether transfers:
+	- msg.sender.transfer(amount) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_transfer.sol#14)
+	depend on state variables that other users can write first:
+	- allowance, written by:
+		- Splitter.grant(address,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_tod_transfer.sol#7-9)
+

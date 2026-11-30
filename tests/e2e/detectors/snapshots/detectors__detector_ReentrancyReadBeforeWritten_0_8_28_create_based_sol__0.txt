@@ -1,0 +1,9 @@
+Reentrancy in Factory.deploy(IHook) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#18-23):
+	External calls:
+	- child = new Child(hook) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#20)
+	State variables written after the call(s):
+	- deployed = index + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#22)
+	Factory.deployed (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#15) can be used in cross function reentrancies:
+	- Factory.deploy(IHook) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#18-23)
+	- Factory.deployed (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/create_based.sol#15)
+
