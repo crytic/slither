@@ -45,6 +45,14 @@ def test_pointer_corpus_is_covered(solc_binary_path) -> None:
         assert report.checked > 100
 
 
+def test_bytes_literal_keys_are_covered() -> None:
+    reports = check_file(CORPUS.parent / "bytes_keys.vy", "vyper", seed=5, transactions=20)
+    assert reports
+    for report in reports:
+        assert not report.violations, "\n".join(str(v) for v in report.violations)
+        assert report.checked > 0
+
+
 @pytest.mark.parametrize(
     ("query", "empty"),
     [("points_to_paths", lambda function, variable: frozenset()), ("may_alias", lambda *_: False)],

@@ -58,14 +58,29 @@ def _location(ref: StorageRef) -> Location:
 
 
 def _key_value(value: object) -> object:
-    """Concrete keys compared as integers or bytes."""
+    """Concrete keys compared as integers, or as bytes when longer than a word (a constant
+    `bytes` key is the same value as the `BytesValue` the program computes)."""
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, BytesValue):
-        return bytes(value.data)
+        value = bytes(value.data)
     if isinstance(value, bytes) and len(value) <= 32:
         return int.from_bytes(value, "big")
     return value
+
+
+def _constant_keys(value: object) -> list[object]:
+    """A string constant is the key of its text; one written `0x...` may also be the bytes
+    it spells (Vyper's `b"..."` literals are hex strings)."""
+    if not isinstance(value, str):
+        return [_key_value(value)]
+    keys = [_key_value(value.encode())]
+    if value.startswith("0x"):
+        try:
+            keys.append(_key_value(bytes.fromhex(value[2:])))
+        except ValueError:
+            pass
+    return keys
 
 
 class PointsToOracle(Interpreter):
@@ -224,20 +239,19 @@ class PointsToOracle(Interpreter):
             return kind == "length"
         if kind != "index":
             return False
-        expected = self._key(frame, function, step.key)
-        return expected is None or expected == key
+        expected = self._keys(frame, function, step.key)
+        return expected is None or key in expected
 
-    def _key(self, frame: Frame, function: Function, key: Key) -> object:
-        """The concrete value of a key in the frame, None if it may be anything."""
+    def _keys(self, frame: Frame, function: Function, key: Key) -> list[object] | None:
+        """The concrete values a key may stand for in the frame, None if it may be anything."""
         if isinstance(key, Const):
-            value = key.value
-            return value.encode() if isinstance(value, str) else _key_value(value)
+            return _constant_keys(key.value)
         if key == CALLER:
-            return frame.message.sender
+            return [frame.message.sender]
         if isinstance(key, Sym):
             for index in range(len(function.parameters)):
                 if key == argument_key(function, index):
-                    return _key_value(self._argument(frame, index))
+                    return [_key_value(self._argument(frame, index))]
         return None
 
     def _descendants(self, roots: set[Location]) -> set[Location]:
