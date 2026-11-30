@@ -52,7 +52,7 @@ slithir.contract @B {bases = [@A]} {
     slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
     slithir.exit
   }
-  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows} {
+  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows, overrides = [func @A.a(uint256, uint256, uint256), func @B::A.a(uint256, uint256, uint256)]} {
     slithir.ssa_signature(%q#0, %ww#0, %e#0) -> ()
   ^bb0(%q#0: uint256, %ww#0: uint256, %e#0: uint256) entry_point {entry_args = [[], [], []]}:
   ssa:

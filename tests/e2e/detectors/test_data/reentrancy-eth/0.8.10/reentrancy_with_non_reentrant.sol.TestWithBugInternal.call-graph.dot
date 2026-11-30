@@ -1,0 +1,20 @@
+strict digraph {
+rankdir="LR"
+node [shape=box]
+subgraph cluster_278_TestWithBugInternal {
+label = "TestWithBugInternal"
+"278_withdraw(uint256)" [label="withdraw(uint256)"]
+"278_withdraw_internal(uint256)" [label="withdraw_internal(uint256)"]
+"278_withdraw_all()" [label="withdraw_all()"]
+"278_withdraw_all_internal()" [label="withdraw_all_internal()"]
+"278_withdraw(uint256)" -> "278_nonReentrant()"
+"278_withdraw_all()" -> "278_withdraw_all_internal()"
+"278_withdraw(uint256)" -> "278_withdraw_internal(uint256)"
+}subgraph cluster_solidity {
+label = "[Solidity]"
+"require(bool)" 
+"278_withdraw_internal(uint256)" -> "require(bool)"
+}subgraph cluster_toplevel {
+label = "[Top Level]"
+}
+}

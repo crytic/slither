@@ -113,6 +113,7 @@ class SymbolTable:
             [variable(t) for t in syntax.params],
             [variable(t) for t in syntax.returns],
             syntax.visibility,
+            syntax.state_mutability,
         )
 
     def _type_information(self, syntax: TypeInformationSyntax) -> TypeInformation:

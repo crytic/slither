@@ -136,6 +136,10 @@ class ExpressionControlFlow:
         self.offset = 0
         # The statement's node when it remains (its expression reads what the others compute)
         self.statement: Node | None = None
+        # The text of the statement's expression as written, before the lowering split it
+        self.source_text: str | None = None
+        # The variables holding the values the lowering computes (short_circuit_0...)
+        self.variables: set[LocalVariable] = set()
         # The decisions the statement's conditionals add to the source-level control flow, as
         # splitting the statement on each made them: one, two for a branching condition (both
         # copies branch), none for a return (each copy returns)
@@ -200,7 +204,7 @@ class Node(SourceMapping):
         self._ssa_vars_written: list[SlithIRVariable] = []
         self._ssa_vars_read: list[SlithIRVariable] = []
 
-        self._internal_calls: list[InternalCall | SolidityCall] = []  # contains solidity calls
+        self._internal_calls: list[InternalCall] = []
         self._solidity_calls: list[SolidityCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []  # contains library calls
         self._library_calls: list[LibraryCall] = []
@@ -443,7 +447,7 @@ class Node(SourceMapping):
     ###################################################################################
 
     @property
-    def internal_calls(self) -> list[InternalCall | SolidityCall]:
+    def internal_calls(self) -> list[InternalCall]:
         """
         list(InternalCall): List of IR operations with internal/solidity function calls
         """
@@ -561,6 +565,18 @@ class Node(SourceMapping):
         """
         return self._expression
 
+    @property
+    def source_text(self) -> str:
+        """The text of the node's expression as written, "" without expression. A node made by
+        lowering the control flow of an expression (`x = a && f()` is `t = a; IF(t) -> t = f();
+        x = t`) that names a variable of the lowering is described by its statement."""
+        group = self.expression_control_flow
+        if group is not None and group.source_text is not None:
+            used = {*self.local_variables_read, *self.local_variables_written}
+            if used & group.variables:
+                return group.source_text
+        return str(self._expression) if self._expression is not None else ""
+
     def add_expression(self, expression: Expression, bypass_verif_empty: bool = False) -> None:
         assert self._expression is None or bypass_verif_empty
         self._expression = expression
@@ -597,7 +613,7 @@ class Node(SourceMapping):
             ir.function is not None
             and ir.function.name
             in ["require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)"]
-            for ir in self.internal_calls
+            for ir in self.solidity_calls
         )
 
     def contains_if(self, include_loop: bool = True) -> bool:
@@ -993,9 +1009,7 @@ class Node(SourceMapping):
             if isinstance(ir, InternalCall):
                 self._internal_calls.append(ir)
             if isinstance(ir, SolidityCall):
-                # TODO: consider removing dependency of solidity_call to internal_call
                 self._solidity_calls.append(ir)
-                self._internal_calls.append(ir)
             if isinstance(ir, LowLevelCall):
                 assert isinstance(ir.destination, (Variable, SolidityVariable))
                 self._low_level_calls.append(ir)

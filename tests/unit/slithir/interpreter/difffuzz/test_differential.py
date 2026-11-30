@@ -191,6 +191,18 @@ def test_solc_0_4_callable_values_match_evm(ssa: bool, solc_binary_path) -> None
         assert report.status == "ok", report
 
 
+@pytest.mark.parametrize("version", ["0.4.26", "0.6.12"])
+@pytest.mark.parametrize("ssa", [False, True], ids=["ir", "ssa"])
+def test_legacy_call_options_match_evm(version: str, ssa: bool, solc_binary_path) -> None:
+    """`.value()` and `.gas()` options, and functions named value or gas."""
+    solc_binary_path(version)
+    path = TEST_DATA / "solc_0_4" / "legacy_call_options.sol"
+    reports = run_file(path, version, seed=3, transactions=40, via_ir=False, ssa=ssa)
+    assert "LegacyCallOptions" in {r.contract for r in reports}
+    for report in reports:
+        assert report.status == "ok", report
+
+
 EVALUATION_ORDER = TEST_DATA / "evaluation_order"
 _LEGACY_ONLY = [("0.8.28", False), ("0.6.12", False), ("0.4.26", False)]
 # Probes of what solc's pipelines do differently (see slither/visitors/slithir/evaluation_order.py

@@ -13,6 +13,7 @@ from slither.core.declarations import (
     Event,
     Structure,
 )
+from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions import (
     AssignmentOperation,
@@ -33,7 +34,7 @@ from slither.core.expressions.index_range_access import IndexRangeAccess
 from slither.core.expressions.literal import Literal
 from slither.core.expressions.new_array import NewArray
 from slither.core.expressions.new_contract import NewContract
-from slither.core.expressions.tuple_expression import TupleExpression
+from slither.core.expressions.tuple_expression import TupleExpression, unparenthesized
 from slither.core.expressions.unary_operation import UnaryOperation
 from slither.core.solidity_types import (
     ArrayType,
@@ -231,15 +232,6 @@ def _is_literal_expression(expression: Expression) -> bool:
     )
 
 
-def _literal_subexpressions(expression: Expression) -> list[Expression]:
-    """All the expressions of a literal-only expression tree."""
-    found: list[Expression] = [expression]
-    for operand in _foldable_operands(expression) or []:
-        if operand is not None:
-            found += _literal_subexpressions(operand)
-    return found
-
-
 def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
     """A literal-only expression is a rational constant: `-5` is not `0 - 5` in uint256, and
     `2**256 - 1` does not overflow."""
@@ -329,6 +321,9 @@ def may_change_state(expression: Expression | None) -> bool:
     return any(may_change_state(child) for child in _children(expression))
 
 
+# The declarations of a contract that a member access `C.X` denotes, as types or errors
+_TYPE_MEMBERS = (Structure, Enum, TypeAlias, CustomError)
+
 # Builtins that may write state (directly, or through the code they call or create)
 _WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_", "call(")
 
@@ -364,8 +359,8 @@ def _callable_value(expression: Expression | None) -> Event | _Creation | None:
     solc < 0.5 stores such values in `var` locals. solc takes their callee from the type, which
     `var` infers from the initializer: after `var x = E; x = F;`, `x(1)` emits E. At runtime,
     the value is nothing but the wei bound by `.value(v)`."""
-    if isinstance(expression, TupleExpression) and len(expression.expressions) == 1:
-        return _callable_value(expression.expressions[0])
+    if expression is not None:
+        expression = unparenthesized(expression)
     if isinstance(expression, Identifier):
         if isinstance(expression.value, Event):
             return expression.value
@@ -418,6 +413,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # and Yul computes on 256-bit words (exp(256, 0x8000) is 0)
         scope = node.scope
         in_yul = isinstance(scope, Scope) and scope.is_yul
+        self._in_yul = in_yul
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity and not in_yul
         self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
@@ -546,12 +542,33 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result.append(operation)
         return snapshot
 
+    def _folds(self, expression: Expression) -> bool:
+        """A literal-only expression is folded as a whole: its literals, such as 1e100 in
+        `(-1) ** 1e100`, need not fit in a uint256. A negative literal is folded in every
+        language, arithmetic on literals only in Solidity outside assembly."""
+        if not _is_literal_expression(expression):
+            return False
+        return isinstance(expression, UnaryOperation) or self._folds_literal_arithmetic
+
+    def _visit_unary_operation(self, expression: UnaryOperation) -> None:
+        if not self._folds(expression):
+            super()._visit_unary_operation(expression)
+
     def _visit_binary_operation(self, expression: BinaryOperation) -> None:
+        if self._folds(expression):
+            return
         operands = binary_operands(expression, self._legacy)
         if not self._visit_in_order(operands, None):
             super()._visit_binary_operation(expression)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
+        if expression.binds_option:
+            # The function value, as SlithIR has no function values with options
+            called = expression.called
+            assert isinstance(called, MemberAccess)
+            self._visit_expression(called.expression)
+            self._visit_operands(expression.arguments)
+            return
         if self._copies_operands:
             self._visit_vyper_call(expression)
             return
@@ -675,7 +692,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
             return
         for target, value in zip(left, right, strict=True):
             if target is not None:
-                component_type = target.type if typed_by_target else return_type
+                # The type of the tuple, as `tuple()` for `(a, b) = (b, a)`, is not the type of
+                # a component. A reference target is only typed later, as its value
+                component_type = target.type if target.type is not None else value.type
                 operation = convert_assignment(target, value, expression.type, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
@@ -767,14 +786,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 # a = b = 1;
                 set_val(expression, left)
 
-    def _drop_operations_of(self, expression: Expression) -> None:
-        """Remove the operations computing a literal-only expression that is folded instead."""
-        folded_ids = {id(e) for e in _literal_subexpressions(expression)}
-        self._result = [ir for ir in self._result if id(ir.expression) not in folded_ids]
-
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
-        if self._folds_literal_arithmetic and _is_literal_expression(expression):
-            self._drop_operations_of(expression)
+        if self._folds(expression):
             set_val(expression, _fold_literal_expression(expression))
             return
         left = get(expression.expression_left)
@@ -809,6 +822,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
         else:
             operation = Binary(val, left, right, _binary_to_binary[expression.type])
             _type_from_common_type(operation, expression)
+            if self._in_yul and not BinaryType.return_bool(operation.type):
+                # A Yul value is a word, whatever its operands denote: add(arr, 0x20) is an
+                # address, not an array
+                val.set_type(ElementaryType("uint256"))
             operation.set_expression(expression)
             self._result.append(operation)
 
@@ -816,8 +833,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
     def _post_call_expression(self, expression: CallExpression) -> None:
         assert isinstance(expression, CallExpression)
-
         expression_called = expression.called
+        if expression.binds_option:
+            assert isinstance(expression_called, MemberAccess)
+            set_val(expression, get(expression_called.expression))
+            return
+
         called = get(expression_called)
 
         args = [get(a) for a in expression.arguments if a]
@@ -1059,15 +1080,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # Because we looked at the AST structure, we need to look into the nested expression
         # Hopefully this is always on a direct sub field, and there is no weird construction
 
-        if isinstance(expression.expression, CallExpression) and expression.member_name in [
-            "min",
-            "max",
-        ]:
-            if isinstance(expression.expression.called, Identifier):
-                if expression.expression.called.value == SolidityFunction("type()"):
-                    assert len(expression.expression.arguments) == 1
+        accessed = unparenthesized(expression.expression)
+        if isinstance(accessed, CallExpression) and expression.member_name in ["min", "max"]:
+            if isinstance(accessed.called, Identifier):
+                if accessed.called.value == SolidityFunction("type()"):
+                    assert len(accessed.arguments) == 1
                     val = TemporaryVariable(self._node)
-                    type_expression_found = expression.expression.arguments[0]
+                    type_expression_found = accessed.arguments[0]
                     type_found: ElementaryType | UserDefinedType
                     if isinstance(type_expression_found, ElementaryTypeNameExpression):
                         type_expression_found_type = type_expression_found.type
@@ -1130,22 +1149,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, expr)
             return
 
+        if isinstance(expr, Contract) and isinstance(expression.declaration, _TYPE_MEMBERS):
+            # A type or an error declared in a contract, as in `abi.decode(d, (L.S))`, `C.E.A`
+            # or `C.Err.selector`: the declaration itself
+            set_val(expression, expression.declaration)
+            return
         if isinstance(expr, Contract):
-            # Early lookup to detect user defined types from other contracts definitions
-            # contract A { type MyInt is int}
-            # contract B { function f() public{ A.MyInt test = A.MyInt.wrap(1);}}
-            # The logic is handled by _post_call_expression
-            if expression.member_name in expr.type_aliases_as_dict:
-                set_val(expression, expr.type_aliases_as_dict[expression.member_name])
-                return
-            # Lookup errors referred to as member of contract e.g. Test.myError.selector
-            if expression.member_name in expr.custom_errors_as_dict:
-                set_val(expression, expr.custom_errors_as_dict[expression.member_name])
-                return
-            # Lookup enums when in a different contract e.g. C.E
-            if str(expression) in expr.enums_as_dict:
-                set_val(expression, expr.enums_as_dict[str(expression)])
-                return
             # C.x, with x a state variable of the contract or of a base: the variable itself
             variable = self._own_state_variable(expr, expression.member_name)
             if variable is not None:
@@ -1230,10 +1239,15 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, val)
 
     def _post_unary_operation(self, expression: UnaryOperation) -> None:
+        if self._folds(expression):
+            set_val(expression, _fold_literal_expression(expression))
+            return
         value = get(expression.expression)
         operation: Operation
         if expression.type in [UnaryOperationType.BANG, UnaryOperationType.TILD]:
             lvalue = TemporaryVariable(self._node)
+            if self._in_yul and expression.type is UnaryOperationType.TILD:
+                lvalue.set_type(ElementaryType("uint256"))
             operation = Unary(lvalue, value, _unary_to_unary[expression.type])
             operation.set_expression(expression)
             self._result.append(operation)
@@ -1274,9 +1288,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
         # Only MINUS_PRE is left: the branches above handle every other unary operation
-        elif _is_literal_expression(expression):
-            self._drop_operations_of(expression.expression)
-            set_val(expression, _fold_literal_expression(expression))
         else:
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)

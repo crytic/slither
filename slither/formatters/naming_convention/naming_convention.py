@@ -570,8 +570,10 @@ def _explore_structures_declaration(
 def get_ir_variables(ir: Operation) -> list[SourceMapping]:
     all_vars: list[SourceMapping | None] = list(ir.read)
 
-    if isinstance(ir, (InternalCall, InternalDynamicCall, HighLevelCall)):
+    if isinstance(ir, (InternalCall, InternalDynamicCall)):
         all_vars += [ir.function]
+    if isinstance(ir, HighLevelCall):
+        all_vars += [ir.called_function or ir.called_getter]
 
     if isinstance(ir, (HighLevelCall, Send, LowLevelCall, Transfer)):
         all_vars += [ir.call_value]

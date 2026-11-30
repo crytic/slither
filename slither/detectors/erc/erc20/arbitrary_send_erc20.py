@@ -30,9 +30,9 @@ class ArbitrarySendErc20:
     def _detect_arbitrary_from(self, contract: Contract) -> None:
         for f in contract.functions:
             all_high_level_calls = [
-                ir.function.solidity_signature
+                ir.called_function.solidity_signature
                 for _, ir in f.high_level_calls
-                if isinstance(ir.function, Function)
+                if ir.called_function is not None
             ]
             all_library_calls = [
                 ir.function.solidity_signature for ir in f.library_calls if ir.function is not None
@@ -74,8 +74,8 @@ class ArbitrarySendErc20:
             ):
                 results.append(ir.node)
             elif (
-                isinstance(ir.function, Function)
-                and ir.function.solidity_signature == "transferFrom(address,address,uint256)"
+                ir.called_function is not None
+                and ir.called_function.solidity_signature == "transferFrom(address,address,uint256)"
                 and isinstance(ir.arguments[0], (Variable, SolidityVariable))
                 and not (
                     is_dependent(

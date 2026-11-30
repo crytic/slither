@@ -22,11 +22,11 @@ slithir.contract @C {
   ^bb2 variable {decl = %max}:
     slithir.br ^bb4
   ^bb3 expression:
-    %min = slithir.assign %ternary_0 {rtype = "tuple()"}
-    %max = slithir.assign %ternary_1 {rtype = "tuple()"}
+    %min = slithir.assign %ternary_0
+    %max = slithir.assign %ternary_1
   ssa:
-    %min#1 = slithir.assign %ternary_0#1 {rtype = "tuple()"}
-    %max#1 = slithir.assign %ternary_1#1 {rtype = "tuple()"}
+    %min#1 = slithir.assign %ternary_0#1
+    %max#1 = slithir.assign %ternary_1#1
     slithir.exit
   ^bb4 if:
     %0 = slithir.lt %a, %b : bool
@@ -38,18 +38,18 @@ slithir.contract @C {
   ssa:
     slithir.br ^bb3
   ^bb6 expression:
-    %ternary_0 = slithir.assign %a {rtype = "tuple(uint256,uint256)"}
-    %ternary_1 = slithir.assign %b {rtype = "tuple(uint256,uint256)"}
+    %ternary_0 = slithir.assign %a
+    %ternary_1 = slithir.assign %b
   ssa:
-    %ternary_0#2 = slithir.assign %a#0 {rtype = "tuple(uint256,uint256)"}
-    %ternary_1#2 = slithir.assign %b#0 {rtype = "tuple(uint256,uint256)"}
+    %ternary_0#2 = slithir.assign %a#0
+    %ternary_1#2 = slithir.assign %b#0
     slithir.br ^bb5(%ternary_0#2, %ternary_1#2)
   ^bb7 expression:
-    %ternary_0 = slithir.assign %b {rtype = "tuple(uint256,uint256)"}
-    %ternary_1 = slithir.assign %a {rtype = "tuple(uint256,uint256)"}
+    %ternary_0 = slithir.assign %b
+    %ternary_1 = slithir.assign %a
   ssa:
-    %ternary_0#3 = slithir.assign %b#0 {rtype = "tuple(uint256,uint256)"}
-    %ternary_1#3 = slithir.assign %a#0 {rtype = "tuple(uint256,uint256)"}
+    %ternary_0#3 = slithir.assign %b#0
+    %ternary_1#3 = slithir.assign %a#0
     slithir.br ^bb5(%ternary_0#3, %ternary_1#3)
   }
   slithir.func external @b(%a: address, %b: address) {
@@ -66,11 +66,11 @@ slithir.contract @C {
   ^bb2 variable {decl = %tokenB}:
     slithir.br ^bb4
   ^bb3 expression:
-    %tokenA = slithir.assign %ternary_0 {rtype = "tuple()"}
-    %tokenB = slithir.assign %ternary_1 {rtype = "tuple()"}
+    %tokenA = slithir.assign %ternary_0
+    %tokenB = slithir.assign %ternary_1
   ssa:
-    %tokenA#1 = slithir.assign %ternary_0#1 {rtype = "tuple()"}
-    %tokenB#1 = slithir.assign %ternary_1#1 {rtype = "tuple()"}
+    %tokenA#1 = slithir.assign %ternary_0#1
+    %tokenB#1 = slithir.assign %ternary_1#1
     slithir.exit
   ^bb4 if:
     %1 = slithir.lt %a, %b : bool
@@ -82,18 +82,18 @@ slithir.contract @C {
   ssa:
     slithir.br ^bb3
   ^bb6 expression:
-    %ternary_0 = slithir.assign %a {rtype = "tuple(address,address)"}
-    %ternary_1 = slithir.assign %b {rtype = "tuple(address,address)"}
+    %ternary_0 = slithir.assign %a
+    %ternary_1 = slithir.assign %b
   ssa:
-    %ternary_0#2 = slithir.assign %a#0 {rtype = "tuple(address,address)"}
-    %ternary_1#2 = slithir.assign %b#0 {rtype = "tuple(address,address)"}
+    %ternary_0#2 = slithir.assign %a#0
+    %ternary_1#2 = slithir.assign %b#0
     slithir.br ^bb5(%ternary_0#2, %ternary_1#2)
   ^bb7 expression:
-    %ternary_0 = slithir.assign %b {rtype = "tuple(address,address)"}
-    %ternary_1 = slithir.assign %a {rtype = "tuple(address,address)"}
+    %ternary_0 = slithir.assign %b
+    %ternary_1 = slithir.assign %a
   ssa:
-    %ternary_0#3 = slithir.assign %b#0 {rtype = "tuple(address,address)"}
-    %ternary_1#3 = slithir.assign %a#0 {rtype = "tuple(address,address)"}
+    %ternary_0#3 = slithir.assign %b#0
+    %ternary_1#3 = slithir.assign %a#0
     slithir.br ^bb5(%ternary_0#3, %ternary_1#3)
   }
   slithir.func external @c(%strAddress: bytes memory, %i: uint256, %padding: uint256, %length: uint256) {

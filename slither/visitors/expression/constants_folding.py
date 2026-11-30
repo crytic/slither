@@ -21,10 +21,11 @@ from slither.core.expressions import (
 )
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
+from slither.core.expressions.tuple_expression import unparenthesized
 from slither.core.variables import Variable
 from slither.utils.integer_conversion import convert_string_to_fraction, convert_string_to_int
 from slither.visitors.expression.expression import ExpressionVisitor
-from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.elementary_type import Byte, ElementaryType, Int, Uint
 from slither.core.solidity_types.type import Type
 
 if TYPE_CHECKING:
@@ -141,10 +142,17 @@ def _fold_binary(operation: BinaryOperationType, left: Operand, right: Operand) 
     raise NotConstant
 
 
+def _as_bytes(value: FoldedValue) -> bytes:
+    """The bytes of a string (UTF-8) or of a hex literal"""
+    if isinstance(value, bytes):
+        return value
+    return str(value).encode("utf8")
+
+
 def _fold_builtin_call(name: str, args: list[FoldedValue]) -> FoldedValue:
     if name == "keccak256(bytes)":
         digest = keccak.new(digest_bits=256)
-        digest.update(str(args[0]).encode("utf8"))
+        digest.update(_as_bytes(args[0]))
         return digest.digest()
     if name == "erc7201(string)":
         # Solidity 0.8.35 comptime builtin
@@ -201,6 +209,39 @@ def _type_min_max(type_call: CallExpression, member_name: str) -> int:
     return enum.max if member_name == "max" else enum.min
 
 
+def _fold_conversion(literal: Literal, target: "Type") -> Operand:
+    """The value of the explicit conversion of a constant to target: bytesN keep their first N
+    bytes, ints wrap to their bits."""
+    value = literal.value
+    if isinstance(target, ElementaryType) and target.name in ("bytes", "string"):
+        return value
+    if isinstance(target, ElementaryType) and target.name in Byte:
+        size = target.size // 8
+        if isinstance(value, str):
+            # A string literal: its UTF-8 bytes
+            value = value.encode("utf8")
+        if isinstance(value, bytes):
+            return value[:size].ljust(size, b"\0")
+        return (value % (1 << target.size)).to_bytes(size, "big")
+    number: int | Fraction = (
+        int.from_bytes(value, "big")
+        if isinstance(value, bytes)
+        else convert_string_to_fraction(literal.converted_value)
+    )
+    integral = isinstance(number, int) or number.denominator == 1
+    if isinstance(target, ElementaryType) and target.name in Int + Uint and integral:
+        return _wrap(int(number), target.name in Int, target.size)
+    return number
+
+
+def _wrap(value: int, signed: bool, bits: int) -> int:
+    """value in an int of bits bits"""
+    value %= 1 << bits
+    if signed and value >= 1 << (bits - 1):
+        value -= 1 << bits
+    return value
+
+
 class ConstantFolding(ExpressionVisitor):
     """
     Fold a constant expression into a Literal
@@ -223,7 +264,8 @@ class ConstantFolding(ExpressionVisitor):
         # float: power with a non-integer exponent
         if isinstance(value, (Fraction, float)):
             value = int(value)
-            # emulate 256-bit wrapping
+        # emulate 256-bit wrapping
+        if isinstance(value, int) and not isinstance(value, bool):
             if str(self._type).startswith("uint"):
                 value = value & (2**256 - 1)
         return Literal(value, self._type)
@@ -294,7 +336,11 @@ class ConstantFolding(ExpressionVisitor):
         if str(expression.type) == "bool":
             set_val(expression, expression.converted_value)
         elif str(expression.type) in ("string", "bytes"):
-            set_val(expression, expression.converted_value)
+            value = expression.converted_value
+            if expression.hex_written and isinstance(value, str):
+                # hex"aaeeaa": the bytes aa ee aa, not the text "0xaaeeaa"
+                value = bytes.fromhex(value[2:])
+            set_val(expression, value)
         else:
             try:
                 set_val(expression, convert_string_to_fraction(expression.converted_value))
@@ -366,7 +412,7 @@ class ConstantFolding(ExpressionVisitor):
         from slither.core.declarations import Contract, Enum
         from slither.core.solidity_types import TypeAlias
 
-        accessed = expression.expression
+        accessed = unparenthesized(expression.expression)
         if isinstance(accessed, CallExpression) and expression.member_name in ["min", "max"]:
             set_val(expression, _type_min_max(accessed, expression.member_name))
             return
@@ -456,12 +502,4 @@ class ConstantFolding(ExpressionVisitor):
         cf = ConstantFolding(expr, self._type)
         expr = cf.result()
         assert isinstance(expr, Literal)
-        if str(expression.type).startswith("uint") and isinstance(expr.value, bytes):
-            value = int.from_bytes(expr.value, "big")
-        elif str(expression.type).startswith("byte") and isinstance(expr.value, int):
-            value = int.to_bytes(expr.value, 32, "big")
-        elif str(expression.type).startswith("byte") and isinstance(expr.value, str):
-            value = expr.value
-        else:
-            value = convert_string_to_fraction(expr.converted_value)
-        set_val(expression, value)
+        set_val(expression, _fold_conversion(expr, expression.type))

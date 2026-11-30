@@ -1,6 +1,6 @@
 Transaction order dependence in Faucet.drip() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_loop.sol#12-22):
 	Ether transfers:
-	- msg.sender.call.value(amount)() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_loop.sol#17)
+	- msg.sender.call.value(amount)("") (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_loop.sol#17)
 	depend on state variables that other users can write first:
 	- pool, written by:
 		- Faucet.drip() (tests/e2e/detectors/test_data/transaction-order-dependence/0.5.17/sailfish_loop.sol#12-22)

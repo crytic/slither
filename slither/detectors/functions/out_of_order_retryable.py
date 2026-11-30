@@ -105,8 +105,8 @@ Bob calls `doStuffOnL2` but the first retryable ticket calling `claim_rewards` f
         for ir in node.irs + internal_ops:
             if (
                 isinstance(ir, HighLevelCall)
-                and isinstance(ir.function, Function)
-                and ir.function.name
+                and ir.called_function is not None
+                and ir.called_function.name
                 in [
                     "createRetryableTicket",
                     "outboundTransferCustomRefund",

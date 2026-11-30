@@ -42,7 +42,7 @@ class HighLevelCall(Call, OperationWithLValue):
         self._nbr_arguments = nbr_arguments
         self._type_call = type_call
         self._lvalue = result
-        self._function_instance: Function | Variable | None = None
+        self._function_instance: Function | StateVariable | None = None
 
         self._call_value: Variable | SolidityVariable | None = None
         self._call_gas: Variable | SolidityVariable | None = None
@@ -99,19 +99,15 @@ class HighLevelCall(Call, OperationWithLValue):
     def function_name(self) -> Constant:
         return self._function_name
 
-    @property
-    def function(self) -> Function | Variable | None:
-        """
-        The callee: a function, or a public state variable whose getter is called.
-        It is None until the IR conversion resolves it, or if it could not be resolved.
-        Prefer called_function / called_getter, which say which kind of callee they return.
-        """
-        return self._function_instance
+    def set_target(self, target: Function | StateVariable | None) -> None:
+        """Resolve the callee: a function, or a public state variable whose getter is called"""
+        assert target is None or isinstance(target, (Function, StateVariable))
+        self._function_instance = target
 
-    @function.setter
-    def function(self, function: Function | Variable | None) -> None:
-        assert function is None or isinstance(function, (Function, StateVariable))
-        self._function_instance = function
+    @property
+    def is_resolved(self) -> bool:
+        """The callee is known: a function or a getter"""
+        return self._function_instance is not None
 
     @property
     def called_function(self) -> Function | None:
@@ -141,9 +137,10 @@ class HighLevelCall(Call, OperationWithLValue):
     def is_static_call(self) -> bool:
         # If solidity >0.5, STATICCALL is used
         if self.compilation_unit.solc_version and self.compilation_unit.solc_version >= "0.5.0":
-            if isinstance(self.function, Function) and (self.function.view or self.function.pure):
+            function = self.called_function
+            if function is not None and (function.view or function.pure):
                 return True
-            if isinstance(self.function, Variable):
+            if self.called_getter is not None:
                 return True
         return False
 
@@ -169,10 +166,10 @@ class HighLevelCall(Call, OperationWithLValue):
 
     def _this_call_can_reenter(self, callstack: list[Function | Variable] | None) -> bool:
         """A call through `this` can reenter unless it calls a getter or recurses"""
-        function = self.function
-        if isinstance(function, Variable):
+        if self.called_getter is not None:
             return False
-        if isinstance(function, Function):
+        function = self.called_function
+        if function is not None:
             callstack = [] if callstack is None else callstack
             if function in callstack:
                 return False

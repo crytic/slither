@@ -111,7 +111,8 @@ class FunctionContract(Function, ContractLevel):
             [str(x) for x in self.modifiers],
             [str(x) for x in self.state_variables_read + self.solidity_variables_read],
             [str(x) for x in self.state_variables_written],
-            [str(x) for x in self.internal_calls],
+            # The calls of functions and of builtins
+            [str(x) for x in [*self.internal_calls, *self.solidity_calls]],
             [str(x) for x in self.external_calls_as_expressions],
             compute_cyclomatic_complexity(self),
         )

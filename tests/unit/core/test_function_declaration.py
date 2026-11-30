@@ -432,3 +432,22 @@ def __default__():
             ElementaryType("address"),
             MappingType(ElementaryType("address"), ElementaryType("uint256")),
         )
+
+
+def test_internal_calls_exclude_builtins(slither_from_solidity_source) -> None:
+    """internal_calls are the calls of functions; the calls of builtins are solidity_calls"""
+    source = """
+    contract C {
+        function g(uint256 x) internal pure returns (uint256) { return x; }
+        function f(uint256 x) external pure returns (uint256) {
+            require(x > 0);
+            return g(x);
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        (contract,) = slither.get_contract_from_name("C")
+        (f,) = [function for function in contract.functions if function.name == "f"]
+        assert [str(ir.function) for ir in f.internal_calls] == ["g"]
+        assert [ir.function.name for ir in f.solidity_calls] == ["require(bool)"]
+        assert [str(ir.function) for ir in f.all_internal_calls()] == ["g"]

@@ -33,12 +33,15 @@ class CallExpression(Expression):
         self._arguments: list[Expression] = arguments
         self._type_call: str = type_call
         self._names: list[str] | None = names
-        # gas and value are only available if the syntax is {gas: , value: }
-        # For the .gas().value(), the member are considered as function call
-        # And converted later to the correct info (convert.py)
+        # The options of the call, written {gas: , value: , salt: } or, before Solidity 0.7.0,
+        # .gas() and .value()
         self._gas: Expression | None = None
         self._value: Expression | None = None
         self._salt: Expression | None = None
+        # The options written .value() or .gas(), in the order written
+        self.member_options: list[tuple[str, Expression]] = []
+        # `f.value(v)` or `f.gas(g)` not called: the function value f, with an option set
+        self.binds_option = False
         # See calls_function_value, attached_function and declared_names
         self.calls_function_value = False
         self.attached_function: Function | None = None
@@ -111,7 +114,9 @@ class CallExpression(Expression):
 
     def __str__(self) -> str:
         txt = str(self._called)
-        if self.call_gas or self.call_value:
+        if self.member_options:
+            txt += "".join(f".{name}({value})" for name, value in self.member_options)
+        elif self.call_gas or self.call_value:
             gas = f"gas: {self.call_gas}" if self.call_gas else ""
             value = f"value: {self.call_value}" if self.call_value else ""
             salt = f"salt: {self.call_salt}" if self.call_salt else ""

@@ -71,7 +71,7 @@ def _composite_type_key(t: object) -> str | None:
     if isinstance(t, FunctionType):
         params = ",".join(_type_key(p.type) for p in t.params)
         returns = ",".join(_type_key(r.type) for r in t.return_values)
-        return f"function({params}) {t.visibility} returns({returns})"
+        return f"function({params}) {t.visibility} {t.state_mutability} returns({returns})"
     return None
 
 

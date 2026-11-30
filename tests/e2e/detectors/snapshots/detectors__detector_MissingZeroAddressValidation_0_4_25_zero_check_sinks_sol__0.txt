@@ -1,5 +1,5 @@
 ZeroCheckSinks.bad_call(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#46) lacks a zero-check on :
-		- require(bool)(a.call.value(1)()) (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#47)
+		- require(bool)(a.call.value(1)("")) (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#47)
 
 ZeroCheckSinks.bad_internal_sink(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#28) lacks a zero-check on :
 		- _setOwner(a) (tests/e2e/detectors/test_data/missing-zero-check/0.4.25/zero_check_sinks.sol#29)

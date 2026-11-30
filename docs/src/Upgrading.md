@@ -83,6 +83,18 @@ Detectors and scripts that match IR patterns may see different operations:
   (`contract B is A(1)`) are `InternalCall`s at the start of its constructor. A contract
   without a constructor that gives such arguments gets an implicit one
   (`Function.is_implicit_constructor`).
+- `HighLevelCall.function`, which was a `Function` or a `StateVariable`, is replaced by
+  `called_function` (the `Function`, or None), `called_getter` (the public `StateVariable`
+  whose getter is called, or None) and `is_resolved`. `LibraryCall.function` is always a
+  `Function`.
+- `internal_calls` and `all_internal_calls` (of `Node` and `Function`) list only calls to
+  functions and modifiers. Calls to builtins such as `require` or `keccak256` are in
+  `solidity_calls` and `all_solidity_calls`.
+- Call options are recognized from the AST: `f.value(v)` and `f.gas(g)` (before 0.7) only when
+  `value`/`gas` is the builtin member of a function value. A user function named `value` or
+  `gas` is an ordinary call.
+- Literals print as they are written in Solidity: strings quoted, `hex"..."`, and fixed bytes
+  as 0x-hex. Function types print with their visibility and mutability.
 
 ### Solidity parser
 

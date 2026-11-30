@@ -32,7 +32,7 @@ _ETHER_SENDING_SOLIDITY_FUNCTIONS = [
 
 
 def _calls_selfdestruct(function: Function) -> bool:
-    calls = [ir.function.name for ir in function.internal_calls if ir.function is not None]
+    calls = [ir.function.name for ir in function.solidity_calls]
     return "suicide(address)" in calls or "selfdestruct(address)" in calls
 
 

@@ -171,9 +171,9 @@ slithir.contract @AssemblySwitchCases {
   ^bb2 variable {unchecked, yul, decl = %switch_expr_1171_136_0_foo_asm_0}:
     slithir.br ^bb3
   ^bb3 expression {unchecked, yul}:
-    %switch_expr_1171_136_0_foo_asm_0 = slithir.assign %a {rtype = "uint256"}
+    %switch_expr_1171_136_0_foo_asm_0 = slithir.assign %a
   ssa:
-    %switch_expr_1171_136_0_foo_asm_0#1 = slithir.assign %a#0 {rtype = "uint256"}
+    %switch_expr_1171_136_0_foo_asm_0#1 = slithir.assign %a#0
     slithir.br ^bb4
   ^bb4 if {unchecked, yul}:
     %14 = slithir.eq %switch_expr_1171_136_0_foo_asm_0, 0:uint256 : bool
@@ -185,9 +185,9 @@ slithir.contract @AssemblySwitchCases {
   ssa:
     slithir.br ^bb11
   ^bb6 expression {unchecked, yul}:
-    %x = slithir.assign 0:uint256 {rtype = "None"}
+    %x = slithir.assign 0:uint256
   ssa:
-    %x#2 = slithir.assign 0:uint256 {rtype = "None"}
+    %x#2 = slithir.assign 0:uint256
     slithir.br ^bb5(%x#2)
   ^bb7 if {unchecked, yul}:
     %15 = slithir.eq %switch_expr_1171_136_0_foo_asm_0, 1:uint256 : bool
@@ -199,9 +199,9 @@ slithir.contract @AssemblySwitchCases {
   ssa:
     slithir.br ^bb5(%x#3)
   ^bb9 expression {unchecked, yul}:
-    %x = slithir.assign 1:uint256 {rtype = "None"}
+    %x = slithir.assign 1:uint256
   ssa:
-    %x#4 = slithir.assign 1:uint256 {rtype = "None"}
+    %x#4 = slithir.assign 1:uint256
     slithir.br ^bb8(%x#4)
   ^bb10 expression {unchecked, yul}:
     %16 = slithir.call.builtin "return(uint256,uint256)"(0:uint256 orig("0x0"), 32:uint256) : none

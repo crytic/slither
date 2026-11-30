@@ -20,6 +20,7 @@ from slither.analyses.storage_pointer.solver import strongly_connected_component
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
+from slither.slithir.operations import HighLevelCall
 
 
 def representatives(compilation_unit: SlitherCompilationUnit) -> dict[Function, Function]:
@@ -91,7 +92,10 @@ def targets(function: Function) -> list[Function]:
     result: list[Function] = [m.modifier for m in function.modifiers_statements]
     for node in function.nodes:
         for ir in node.irs:
-            target = getattr(ir, "function", None)
+            if isinstance(ir, HighLevelCall):
+                target = ir.called_function
+            else:
+                target = getattr(ir, "function", None)
             if isinstance(target, Function):
                 result.append(target)
     return result

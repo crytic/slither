@@ -1,18 +1,18 @@
-Reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#19-25):
+Reentrancy in Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#27-32):
 	External calls:
-	- (ok,None) = msg.sender.call{value: amount}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#22)
+	- (ok,None) = msg.sender.call{value: balance}("") (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#29)
 	State variables written after the call(s):
-	- balances[msg.sender] = balance - amount (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#24)
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#31)
 	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#13) can be used in cross function reentrancies:
 	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#15-17)
 	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#19-25)
 	- Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#27-32)
 
-Reentrancy in Vault.withdrawAll() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#27-32):
+Reentrancy in Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#19-25):
 	External calls:
-	- (ok,None) = msg.sender.call{value: balance}() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#29)
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#22)
 	State variables written after the call(s):
-	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#31)
+	- balances[msg.sender] = balance - amount (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#24)
 	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#13) can be used in cross function reentrancies:
 	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#15-17)
 	- Vault.withdraw(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/guard_lock_not_checked.sol#19-25)

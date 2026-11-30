@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from slither.core.declarations import SolidityFunction, Function
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.source_mapping import source_of
@@ -249,9 +250,10 @@ class PrinterHumanSummary(AbstractPrinter):
                 ]:
                     can_delegatecall = True
                 if isinstance(ir, HighLevelCall):
+                    target = ir.called_function or ir.called_getter
                     if (
-                        isinstance(ir.function, (Function, StateVariable))
-                        and ir.function.contract.is_possible_token
+                        isinstance(target, (FunctionContract, StateVariable))
+                        and target.contract.is_possible_token
                     ):
                         has_token_interaction = True
 
