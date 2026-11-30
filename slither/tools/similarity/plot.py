@@ -40,12 +40,8 @@ def plot(args: argparse.Namespace) -> None:
     try:
         model = args.model
         model = load_model(model)
-        # contract = args.contract
         contract, fname = parse_target(args.fname)
-        # solc = args.solc
         infile = args.input
-        # ext = args.filter
-        # nsamples = args.nsamples
 
         if fname is None or infile is None:
             logger.error("The plot mode requieres fname and input parameters.")

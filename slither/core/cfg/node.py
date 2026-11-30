@@ -1216,23 +1216,4 @@ def insert_node(origin: Node, node_inserted: Node) -> None:
         link_nodes(node_inserted, son)
 
 
-def recheable(node: Node) -> set[Node]:
-    """
-    Return the set of nodes reachable from the node
-    :param node:
-    :return: set(Node)
-    """
-    nodes = node.sons
-    visited = set()
-    while nodes:
-        next_node = nodes[0]
-        nodes = nodes[1:]
-        if next_node not in visited:
-            visited.add(next_node)
-            for son in next_node.sons:
-                if son not in visited:
-                    nodes.append(son)
-    return visited
-
-
 # endregion

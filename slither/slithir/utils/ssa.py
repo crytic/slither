@@ -81,15 +81,9 @@ def transform_slithir_vars_to_ssa(
             if isinstance(ir, OperationWithLValue) and ir.lvalue not in variables:
                 variables += [ir.lvalue]
 
-    tmp_variables = [v for v in variables if isinstance(v, TemporaryVariable)]
-    for idx, _ in enumerate(tmp_variables):
-        tmp_variables[idx].index = idx
-    ref_variables = [v for v in variables if isinstance(v, ReferenceVariable)]
-    for idx, _ in enumerate(ref_variables):
-        ref_variables[idx].index = idx
-    tuple_variables = [v for v in variables if isinstance(v, TupleVariable)]
-    for idx, _ in enumerate(tuple_variables):
-        tuple_variables[idx].index = idx
+    for kind in (TemporaryVariable, ReferenceVariable, TupleVariable):
+        for idx, variable in enumerate(v for v in variables if isinstance(v, kind)):
+            variable.index = idx
 
 
 ###################################################################################

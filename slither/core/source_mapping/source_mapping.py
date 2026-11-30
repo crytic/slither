@@ -36,7 +36,6 @@ class Source:
             # TODO investigate filename_used usecase
             # It creates non-deterministic result
             # As it sometimes refer to the relative and sometimes to the absolute
-            # "filename_used": self.filename.used,
             "filename_relative": self.filename.relative,
             "filename_absolute": self.filename.absolute,
             "filename_short": self.filename.short,

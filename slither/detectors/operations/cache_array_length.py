@@ -9,15 +9,8 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import Length, Delete, HighLevelCall, Operation
+from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
-
-
-def _loop_depth_change(node: Node) -> int:
-    if node.type == NodeType.STARTLOOP:
-        return 1
-    if node.type == NodeType.ENDLOOP:
-        return -1
-    return 0
 
 
 def _may_reference_length(op: Operation, array: StateVariable) -> bool:
@@ -137,7 +130,7 @@ contract C
         - checking if `array.length` is indeed modified would require much more work
         """
         visited.add(node)
-        depth += _loop_depth_change(node)
+        depth += loop_depth_change(node)
         if depth == 0:
             return False
 

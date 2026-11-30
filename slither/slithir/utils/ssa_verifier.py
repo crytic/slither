@@ -22,19 +22,17 @@ On the exceptional edges of a TRY node (to its catch clauses) the try call
 reverted: the state versions its PhiCallbacks define do not reach the clauses.
 """
 
-from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from slither.core.cfg.node import Node, NodeType
+from slither.slithir.utils.ssa_builder import dedup, is_store
+from slither.utils.utils import unroll
 from slither.core.declarations.function import Function
 from slither.slithir.operations import (
     BlockArgumentPhi,
     HighLevelCall,
     InternalDynamicCall,
     NewContract,
-    Index,
-    Length,
-    Member,
     Operation,
     OperationWithLValue,
     Phi,
@@ -92,18 +90,6 @@ def _version_key(variable: object) -> VersionKey | None:
     return None
 
 
-def _flatten(values: Iterable[object]) -> Iterator[object]:
-    for value in values:
-        if isinstance(value, list):
-            yield from _flatten(value)
-        else:
-            yield value
-
-
-def _dedup(nodes: list[Node]) -> list[Node]:
-    return list(dict.fromkeys(nodes))
-
-
 def is_join_phi(ir: Operation, node: Node) -> bool:
     """A phi merging values at a control-flow join (not an entry, call or alias phi)"""
     if not isinstance(ir, Phi) or isinstance(ir, PhiCallback):
@@ -111,17 +97,9 @@ def is_join_phi(ir: Operation, node: Node) -> bool:
     return bool(node.fathers) and ir.nodes != {node}
 
 
-def _is_store(ir: Operation) -> bool:
-    """A write through a reference: it defines no variable of its own"""
-    if not isinstance(ir, OperationWithLValue) or isinstance(ir, (Index, Member, Length)):
-        return False
-    lvalue = ir.lvalue
-    return isinstance(lvalue, ReferenceVariable) and lvalue.points_to is not None
-
-
 def _defined_lvalue(ir: Operation) -> object | None:
     """The variable an operation defines (stores through references define nothing)"""
-    if not isinstance(ir, OperationWithLValue) or _is_store(ir):
+    if not isinstance(ir, OperationWithLValue) or is_store(ir):
         return None
     return ir.lvalue
 
@@ -263,7 +241,7 @@ class _FunctionVerifier:
         """Check the arguments passed to the block parameters; False if their shape is wrong"""
         params = node.ssa_block_params
         well_formed = True
-        for father in _dedup(self._fathers(node)):
+        for father in dedup(self._fathers(node)):
             args = father.ssa_jump_args(node)
             if args is None or len(args) != len(params):
                 if params or (args is not None and len(args) > 0):
@@ -312,7 +290,7 @@ class _FunctionVerifier:
             # The other rvalues are versions of other functions (see Function.fix_phi)
             self._check_use(node, position, ir.rvalue_no_callback, state)
         elif not self._is_entry_phi(ir, node):
-            for used in _flatten(ir.read):
+            for used in unroll(ir.read):
                 self._check_use(node, position, used, state)
 
     def _is_entry_phi(self, ir: Operation, node: Node) -> bool:

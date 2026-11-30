@@ -26,7 +26,6 @@ def train(args: argparse.Namespace) -> None:
         cache = []
         with open(last_data_train_filename, "w", encoding="utf8") as f:
             for filename in contracts:
-                # cache[filename] = dict()
                 for (filename_inner, contract, function), ir in encode_contract(
                     filename, **vars(args)
                 ).items():
