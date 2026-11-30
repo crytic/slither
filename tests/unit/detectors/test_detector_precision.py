@@ -773,7 +773,7 @@ def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> 
     with slither_from_solidity_source(TIMESTAMP_OVERRIDE, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
     assert [d.split("(")[0] for d in descriptions] == ["Base._isLatest"]
-    assert descriptions[0].count("_isLatest(clock())") == 1
+    assert descriptions[0].count("argument passed at _isLatest(clock())") == 1
 
 
 TIMESTAMP_LIBRARY_CHAIN = """
