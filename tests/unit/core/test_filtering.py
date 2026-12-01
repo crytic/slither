@@ -330,7 +330,7 @@ def test_block_comment_ranges(tmp_path: Path) -> None:
             return self.lines[line - 1] if line <= len(self.lines) else None
 
     comments = IgnoreComments()
-    comments.parse(Source(), "f.sol")  # type: ignore[arg-type]
+    comments.parse(Source(), "f.sol")  # ty: ignore[invalid-argument-type]
     assert comments.ranges["f.sol"]["all"] == [(1, 3)]
 
 
