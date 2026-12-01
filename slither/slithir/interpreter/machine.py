@@ -86,8 +86,8 @@ class Snapshot:
     balances: dict[int, int]
     nonces: dict[int, int]
     log_count: int
-    # The storage writes of the accounts so far
-    writes: int
+    # The number of storage writes of each account so far
+    writes: dict[int, int]
     destroyed: set[int]
     locks: set[int]
 
@@ -147,7 +147,7 @@ class World:
             balances=dict(self.balances),
             nonces=dict(self.nonces),
             log_count=len(self.logs),
-            writes=self.storage_writes(),
+            writes={a: i.storage.writes for a, i in self.instances.items()},
             destroyed=set(self.destroyed),
             locks=set(self.locks),
         )
@@ -162,6 +162,8 @@ class World:
         for address, instance in self.instances.items():
             instance.storage.words = dict(snapshot.storages[address])
             instance.storage.transient_words = dict(snapshot.transient_storages[address])
+            # A reverted write is no write: a static call around the reverted call may go on
+            instance.storage.writes = snapshot.writes[address]
             instance.immutables.clear()
             instance.immutables.update(snapshot.immutables[address])
         self.balances = dict(snapshot.balances)
@@ -178,7 +180,7 @@ class World:
         call may not do)."""
         if len(self.logs) != snapshot.log_count or self.balances != snapshot.balances:
             return True
-        if self.storage_writes() != snapshot.writes:
+        if self.storage_writes() != sum(snapshot.writes.values()):
             return True
         if set(self.instances) != set(snapshot.instances):
             return True
