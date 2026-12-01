@@ -10,6 +10,17 @@ from slither.visitors.expression.read_var import ReadVar
 from slither.visitors.expression.write_var import WriteVar
 
 
+def compute_expression_uses(node: Node) -> None:
+    """Compute the variables and calls of a node from its expression (Yul nodes classify their
+    built-in calls with the Yul predicate)"""
+    if node.is_yul:
+        from slither.solc_parsing.yul.parse_yul import _is_external_yul_identifier
+
+        analyze_node_expression(node, _is_external_yul_identifier)
+    else:
+        analyze_node_expression(node)
+
+
 def analyze_node_expression(
     node: Node, is_external_identifier: ExternalIdentifierPredicate | None = None
 ) -> None:

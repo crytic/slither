@@ -303,3 +303,89 @@ def old_state_init(v: Any) -> Any:
     if isinstance(e, Identifier) and isinstance(e.value, StateVariable):
         return e.value
     return None
+
+
+_EAGER_USES: dict[int, Any] = {}
+
+
+def _uses_now(node: Any) -> Any:
+    """The *_as_expression(s) views of node's expression as analyze_node_expression made them"""
+    from slither.visitors.expression.call_classification import classify_calls
+    from slither.visitors.expression.find_calls import FindCalls
+    from slither.visitors.expression.read_var import ReadVar
+    from slither.visitors.expression.write_var import WriteVar
+
+    expression = node.expression
+    if expression is None:
+        return ([], [], [], [], [])
+    predicate = None
+    if node.is_yul:
+        from slither.solc_parsing.yul.parse_yul import _is_external_yul_identifier
+
+        predicate = _is_external_yul_identifier
+    calls = FindCalls(expression).result()
+    internal, external = classify_calls(calls, predicate)
+    lists = (ReadVar(expression).result(), WriteVar(expression).result(), calls, internal, external)
+    return tuple([str(e) for e in values] for values in lists)
+
+
+def record_expression_uses(node: Any) -> None:
+    """Keep the views a node had when its expression was analyzed eagerly"""
+    _EAGER_USES[id(node)] = (node, _uses_now(node))
+
+
+def check_expression_uses(node: Any) -> None:
+    """The lazily computed views of node must be the ones computed eagerly"""
+    recorded = _EAGER_USES.get(id(node))
+    if recorded is None or recorded[0] is not node:
+        return
+    lazy = tuple(
+        [str(e) for e in values]
+        for values in (
+            node._expression_vars_read,
+            node._expression_vars_written,
+            node._expression_calls,
+            node._internal_calls_as_expressions,
+            node._external_calls_as_expressions,
+        )
+    )
+    report("expression-uses", lazy, recorded[1], node)
+
+
+_EAGER_FUNCTION_USES: dict[int, Any] = {}
+
+
+def _function_uses_now(function: Any) -> Any:
+    """The *_as_expression(s) views of function as _analyze_read_write/_analyze_calls made them"""
+    from itertools import groupby
+
+    uses = [node._expression_uses() for node in function.nodes]
+    written = list({e for u in uses for e in u[1]})
+    written = [next(o) for _, o in groupby(sorted(written, key=str), str)]
+    read = [e for u in uses for e in u[0]]
+    read = [next(o) for _, o in groupby(sorted(read, key=str), str)]
+    calls = list({e for u in uses for e in u[2]})
+    external = list({e for u in uses for e in u[4]})
+    return (
+        [str(e) for e in read],
+        [str(e) for e in written],
+        sorted(str(e) for e in calls),
+        sorted(str(e) for e in external),
+    )
+
+
+def record_function_expression_uses(function: Any) -> None:
+    _EAGER_FUNCTION_USES[id(function)] = (function, _function_uses_now(function))
+
+
+def check_function_expression_uses(function: Any) -> None:
+    recorded = _EAGER_FUNCTION_USES.get(id(function))
+    if recorded is None or recorded[0] is not function:
+        return
+    lazy = (
+        [str(e) for e in function._expression_vars_read],
+        [str(e) for e in function._expression_vars_written],
+        sorted(str(e) for e in function._expression_calls),
+        sorted(str(e) for e in function._external_calls_as_expressions),
+    )
+    report("function-expression-uses", lazy, recorded[1], function)

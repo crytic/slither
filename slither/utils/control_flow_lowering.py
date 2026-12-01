@@ -47,7 +47,6 @@ from slither.utils.expression_effects import (
     may_revert_or_have_effects,
     ordered_operands,
 )
-from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.visitors.slithir.evaluation_order import assigns_variables, has_side_effects
 
 _SHORT_CIRCUITS = (BinaryOperationType.ANDAND, BinaryOperationType.OROR)
@@ -202,7 +201,7 @@ class _Lowering:
         node = self.function.new_node(node_type, statement.source_mapping, statement.scope)
         if expression is not None:
             node.add_expression(expression)
-            analyze_node_expression(node)
+            node.track_expression_uses()
         node.set_is_reachable(statement.is_reachable)
         node.expression_control_flow = self.origin
         self.created.append(node)
@@ -261,7 +260,7 @@ class _Lowering:
         lowered = self._value(expression, cursor)
         cursor.link_to(node)
         node.add_expression(lowered, bypass_verif_empty=True)
-        analyze_node_expression(node)
+        node.track_expression_uses()
         node.expression_control_flow = self.origin
         self._move_entry(node)
 

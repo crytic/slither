@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
-from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -86,7 +85,7 @@ class YulNode:
                 variable_declaration, expression, self._node.compilation_unit
             )
             self._node.add_expression(expression, bypass_verif_empty=True)
-        analyze_node_expression(self._node, _is_external_yul_identifier)
+        self._node.track_expression_uses()
 
     def _add_expression(self) -> None:
         """Give the node the initial value of its variable, or its parsed expression"""

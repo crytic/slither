@@ -149,6 +149,27 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+### Expressions
+
+The expression tree on nodes and variables (`slither.core.expressions`) is the input of the IR
+lowering. Read the IR for facts about the code. Each operation now carries what used to be taken
+from its expression:
+
+| Before | Now |
+| --- | --- |
+| `ir.expression.source_mapping` | `ir.source` |
+| `str(ir.expression)` | `ir.source_text` |
+| `ir.expression` is a `pop()` or `push()` call, `type(C).creationCode`, `x++`, `-x` | `ir.origin` (`slither.slithir.operations.Origin`) |
+| `ir.expression.common_type` | `Binary.common_type` |
+| `ir.expression.type` of `a += b` | `Binary.assignment_operator` (`"+="`) |
+| `ConstantFolding(variable.expression, t).result()` | `slither.analyses.constant_value.fold_initializer(variable, t)` |
+| `isinstance(variable.expression, Literal)` | `variable.initializer_is_literal`, `literal_initializer(variable)` |
+| `ExportValues(state_variable.expression)` | the operations of `state_variable.initializer_irs` |
+| `slither.analyses.storage_pointer.propagation.folded_constant` | `slither.analyses.constant_value.folded_constant` |
+
+`slither.visitors.expression.expression_printer.ExpressionPrinter`, which nothing used, is
+removed.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
@@ -159,6 +180,19 @@ against Slither may need updates.
 `CodeSize` are `OperationWithLValue[ReferenceVariable]`, and only `SolidityCall`,
 `InternalCall`, `HighLevelCall` (and `LibraryCall`), `InternalDynamicCall` and `Catch` have an
 optional lvalue. Annotate a parameter that takes any operation as `Operation`.
+
+## Deprecations
+
+These still work and emit a `DeprecationWarning`. They are computed from the expression of a
+node when first read:
+
+| Deprecated | Use |
+| --- | --- |
+| `Node.variables_read_as_expression`, `Function.variables_read_as_expression` | `variables_read` |
+| `Node.variables_written_as_expression`, `Function.variables_written_as_expression` | `variables_written` |
+| `Node.calls_as_expression`, `Function.calls_as_expressions` | the call operations of `irs` |
+| `Node.internal_calls_as_expressions` | `internal_calls`, `solidity_calls`, `library_calls` |
+| `Node.external_calls_as_expressions`, `Function.external_calls_as_expressions` | `high_level_calls`, `low_level_calls` |
 
 ## New features
 

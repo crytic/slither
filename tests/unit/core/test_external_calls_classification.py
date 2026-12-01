@@ -1,3 +1,7 @@
+import warnings
+
+import pytest
+
 from slither.core.declarations import SolidityFunction
 from slither.core.expressions.identifier import Identifier
 
@@ -98,3 +102,27 @@ contract C {
         assert function is not None
         external = sorted(str(call) for call in function.external_calls_as_expressions)
         assert external == ["t.f()"]
+
+
+def test_expression_views_are_deprecated(slither_from_solidity_source):
+    """The *_as_expression(s) views warn: the IR (high_level_calls, variables_read, ...) has the
+    same facts"""
+    source = """
+pragma solidity ^0.8.0;
+interface IT { function f() external; }
+contract C {
+    IT t;
+    function g() external { t.f(); }
+}
+"""
+    with slither_from_solidity_source(source) as sl:
+        function = sl.get_contract_from_name("C")[0].get_function_from_signature("g()")
+        assert function is not None
+        with pytest.warns(DeprecationWarning, match="external_calls_as_expressions"):
+            assert [str(call) for call in function.external_calls_as_expressions] == ["t.f()"]
+        with pytest.warns(DeprecationWarning, match="variables_read_as_expression"):
+            assert [str(e) for e in function.nodes[1].variables_read_as_expression] == ["t"]
+        # The function summary keeps the external calls, without warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert function.get_summary()[7] == ["t.f()"]
