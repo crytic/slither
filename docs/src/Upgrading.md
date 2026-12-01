@@ -300,7 +300,7 @@ lowering. `slither.core.expressions` and its submodules still import, and are th
 as `slither.hir` and its submodules (`slither.core.expressions.literal.Literal` is
 `slither.hir.literal.Literal`); import `slither.hir` in new code. Inside Slither, only the
 parsers, the lowering, the pre-IR constant evaluation and three syntax detectors import it
-(`tests/unit/hir/test_import_allowlist.py`).
+(`tests/unit/hir/test_import_freeze.py`).
 
 Read the IR for facts about the code. Each operation now carries what used to be taken from its
 expression:
