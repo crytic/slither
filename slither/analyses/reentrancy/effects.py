@@ -267,6 +267,7 @@ class _CodeFacts:
     restored: dict[StateVariable, bool] = field(default_factory=dict)
     fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
     applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
+    constants: dict[StateVariable, SymValue] = field(default_factory=dict)
     pointers: dict[Function, PointerAccesses] = field(default_factory=dict)
     node_accesses: dict[tuple[Function, Node], NodeAccesses] = field(default_factory=dict)
     run_keys: dict[Function, frozenset[NodeKey]] = field(default_factory=dict)
@@ -482,6 +483,13 @@ class EffectSummaries:
                 ):
                     return True
         return False
+
+    def constant_value(self, variable: StateVariable) -> SymValue:
+        """The value of a constant (see literal_value), folded once."""
+        constants = self._code.constants
+        if variable not in constants:
+            constants[variable] = literal_value(variable)
+        return constants[variable]
 
     def is_deployment_fixed(self, variable: StateVariable) -> bool:
         return self.fixed_value(variable) is not None
@@ -1007,7 +1015,7 @@ class NodeTransfer:
                 return self._load_ghost(BALANCE)
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
-            value = literal_value(variable) if variable.is_constant else TOP
+            value = self.summaries.constant_value(variable) if variable.is_constant else TOP
             if isinstance(value, Top) and (variable.is_constant or variable.is_immutable):
                 return fixed_address(variable.canonical_name)
             return value
