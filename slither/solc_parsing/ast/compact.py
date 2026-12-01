@@ -663,10 +663,11 @@ def _yul_statement(raw: JsonDict) -> y.YulStatement:
 
 
 def _inline_assembly(raw: JsonDict) -> n.InlineAssembly:
+    yul = opt_dict(raw, "AST")
     return n.InlineAssembly(
         src=get_str(raw, "src"),
         id=opt_int(raw, "id"),
-        yul=opt_dict(raw, "AST"),
+        yul=None if yul is None else convert_yul_block(yul),
         operations=opt_str(raw, "operations"),
         external_references=get_external_references(raw),
     )

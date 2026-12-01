@@ -1,6 +1,7 @@
 """The Yul AST of inline assembly parsed from its text (solc < 0.6, crytic/slither#1775), checked
 against the Yul AST solc >= 0.6 gives for the same source."""
 
+import dataclasses
 import json
 import subprocess
 from pathlib import Path
@@ -10,7 +11,6 @@ import pytest
 
 from slither.solc_parsing.ast import yul_nodes as y
 from slither.solc_parsing.ast.compact import convert_yul_block
-from slither.solc_parsing.ast.yul_nodes import as_json
 from slither.solc_parsing.yul.text import parse_assembly
 
 # Functional style that every solc from 0.6 accepts as is
@@ -43,7 +43,7 @@ contract C {
 }
 """
 
-# Keys the conversion to SlithIR reads (slither/solc_parsing/yul/parse_yul.py)
+# Fields the conversion to SlithIR reads (slither/solc_parsing/yul/parse_yul.py)
 _KEYS = (
     "nodeType",
     "src",
@@ -52,9 +52,9 @@ _KEYS = (
     "kind",
     "statements",
     "variables",
-    "variableNames",
+    "variable_names",
     "expression",
-    "functionName",
+    "function_name",
     "arguments",
     "condition",
     "body",
@@ -62,8 +62,18 @@ _KEYS = (
     "pre",
     "post",
     "parameters",
-    "returnVariables",
+    "return_variables",
 )
+
+
+def _as_dict(node: Any) -> Any:
+    """The typed Yul node as nested dicts of its fields, with its type as nodeType"""
+    if isinstance(node, list):
+        return [_as_dict(item) for item in node]
+    if not isinstance(node, y.YulNode):
+        return node
+    raw = {field.name: _as_dict(getattr(node, field.name)) for field in dataclasses.fields(node)}
+    return {"nodeType": type(node).__name__, **raw}
 
 
 def _shape(ast: Any) -> Any:
@@ -152,10 +162,10 @@ def test_text_parse_matches_solc_yul_ast(version: str, solc_binary_path, tmp_pat
     ast = compiled["sources"]["C.sol"]["ast"]
     [assembly] = _inline_assemblies(ast)
     # Both sides typed: solc's Yul AST through the compact converter
-    expected = as_json(convert_yul_block(assembly["AST"]))
+    expected = _as_dict(convert_yul_block(assembly["AST"]))
     block = parse_assembly(SHARED.encode(), assembly["src"])
     assert block is not None
-    parsed = as_json(block)
+    parsed = _as_dict(block)
     # solc's file index is that of the compilation; the text parser takes the statement's
     differences = _differences(_shape(parsed), _shape(expected))
     if version.startswith("0.8"):

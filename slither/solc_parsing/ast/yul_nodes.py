@@ -11,7 +11,7 @@ of inline assembly bind to Solidity declarations by it (InlineAssembly.external_
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 
 @dataclass(slots=True, kw_only=True)
@@ -143,28 +143,3 @@ type YulStatement = (
 )
 
 # endregion
-
-
-_JSON_KEYS = {
-    "function_name": "functionName",
-    "variable_names": "variableNames",
-    "return_variables": "returnVariables",
-    "hex_value": "hexValue",
-}
-
-
-def as_json(node: object) -> object:
-    """node as solc's compact JSON, for slither.solc_parsing.yul.parse_yul, which reads the
-    JSON until it reads these nodes."""
-    if isinstance(node, list):
-        return [as_json(item) for item in node]
-    if not isinstance(node, YulNode):
-        return node
-    raw: dict[str, object] = {"nodeType": type(node).__name__}
-    for field in fields(node):
-        raw[_JSON_KEYS.get(field.name, field.name)] = as_json(getattr(node, field.name))
-    if isinstance(node, YulCase) and node.value is None:
-        raw["value"] = "default"
-    if isinstance(node, YulVariableDeclaration) and node.value is None:
-        del raw["value"]
-    return raw

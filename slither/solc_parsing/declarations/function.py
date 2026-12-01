@@ -1,5 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Optional, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
 from slither.core.declarations.visibility import Visibility
 from slither.analyses.storage_pointer.propagation import is_reference_type
@@ -30,8 +30,7 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.solc_parsing.ast.nodes import JsonDict
-from slither.solc_parsing.ast.yul_nodes import as_json
+from slither.solc_parsing.ast.yul_nodes import YulBlock as YulAst
 from slither.solc_parsing.yul.text import parse_assembly
 
 if TYPE_CHECKING:
@@ -755,15 +754,14 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(asm_node, end_assembly)
         return end_assembly
 
-    def _legacy_yul(self, src: str) -> JsonDict | None:
+    def _legacy_yul(self, src: str) -> YulAst | None:
         """The Yul AST of the inline assembly at src, from its source text (solc < 0.6); None
         if it is in instructional style or its source is not available."""
         source = _convert_source_mapping(src, self.compilation_unit)
         code = self.compilation_unit.core.source_code.get(source.filename.absolute)
         if code is None:
             return None
-        block = parse_assembly(code.encode("utf-8"), src)
-        return None if block is None else cast("JsonDict", as_json(block))
+        return parse_assembly(code.encode("utf-8"), src)
 
     def _parse_simple_statement(
         self, statement: n.Statement, node: NodeSolc, scope: Scope | Function
