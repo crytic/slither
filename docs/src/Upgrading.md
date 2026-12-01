@@ -177,7 +177,8 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
 ## New features
 
-- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`,
+  `arithmetic-before-widening`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,

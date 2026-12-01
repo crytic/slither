@@ -1,0 +1,9 @@
+ArithmeticBeforeWidening.bad2() (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#18-21) computes arithmetic in a narrow type before widening it:
+	- scaled = rate << shift (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#19)
+
+ArithmeticBeforeWidening.bad1() (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#14-16) computes arithmetic in a narrow type before widening it:
+	- total = uint256(rate + duration) (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#15)
+
+ArithmeticBeforeWidening.bad0() (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#9-11) computes arithmetic in a narrow type before widening it:
+	- rate * duration (tests/e2e/detectors/test_data/arithmetic-before-widening/0.8.28/arithmetic_before_widening.sol#10)
+

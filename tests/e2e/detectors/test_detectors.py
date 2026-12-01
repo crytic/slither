@@ -2513,6 +2513,7 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "read_only_lock_checking_views.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_half_updated.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_exclusive_branches.sol", "0.8.28"),
+    Test(all_detectors.ArithmeticBeforeWidening, "arithmetic_before_widening.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"
