@@ -14,7 +14,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import TypeConversion
-from slither.core.declarations.enum import Enum
+from slither.core.solidity_types import EnumType
 from slither.utils.output import Output
 
 
@@ -32,7 +32,7 @@ def _detect_dangerous_enum_conversions(
         for f in contract.functions_declared
         for n in f.nodes
         for ir in n.irs_of(TypeConversion)
-        if isinstance(ir.type.type, Enum)
+        if isinstance(ir.type, EnumType)
         # The converted value is an rvalue: a variable (including constants) or a
         # Solidity variable such as msg.value
         and isinstance(ir.variable, (Variable, SolidityVariable))
