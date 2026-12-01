@@ -4,8 +4,8 @@ slithir.alias @Operand = uint256
 slithir.alias @BPS = uint16
 slithir.struct @Pair(%z: uint256)
 slithir.struct @IntegrityState(%op: Operand, %x: uint256)
-slithir.const @OPS_LENGTH : uint256
-slithir.const @DOUBLE : uint256
+slithir.const @OPS_LENGTH : uint256 {value = 3}
+slithir.const @DOUBLE : uint256 {value = 6}
 
 slithir.contract @ShadowedMember {
   slithir.state @a : Pair {visibility = internal}

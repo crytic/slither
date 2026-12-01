@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 
 from typing import TYPE_CHECKING
 
+from slither.analyses.constant_value import constant_variable
 from slither.analyses.manager import Analysis
 from slither.analyses.dataflow.engine import Solution, Strategy, solve
 from slither.analyses.dataflow.interproc import GENERAL, CallContext, SummaryEngine
@@ -28,6 +29,7 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import InternalCall, LibraryCall, Return
 from slither.slithir.operations.operation import Operation
@@ -89,7 +91,9 @@ class ValueDriver:
     _solutions: dict[Function, tuple[FunctionValues, Solution[ValueState]]] = field(
         default_factory=dict
     )
-    _constants: dict[StateVariable, AbstractValue | None] = field(default_factory=dict)
+    _constants: dict[StateVariable | TopLevelVariable, AbstractValue | None] = field(
+        default_factory=dict
+    )
     storage_values: dict[tuple["Contract", StateVariable], AbstractValue] = field(
         default_factory=dict
     )
@@ -128,12 +132,13 @@ class ValueDriver:
         return cached
 
     def state_constant(self, var: object) -> AbstractValue | None:
-        """The value of `var` if it is a `constant` state variable that folds."""
-        if not isinstance(var, StateVariable) or not var.is_constant:
+        """The value of `var` if it is a `constant` state or file-level variable that folds."""
+        constant = constant_variable(var)
+        if constant is None:
             return None
-        if var not in self._constants:
-            self._constants[var] = state_constant(var)
-        return self._constants[var]
+        if constant not in self._constants:
+            self._constants[constant] = state_constant(constant)
+        return self._constants[constant]
 
     def value_before(
         self, function: Function, node: Node, ir: Operation, var: object

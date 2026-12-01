@@ -98,13 +98,14 @@ attrs       := "{" (KEY ["=" value]),* "}"
 contract    := ("slithir.contract"|"slithir.interface"|"slithir.library") SYMBOL [attrs] "{" NL
                member* "}" NL                       -- abstract, name, bases, linearized, calls, layout
 member      := alias | struct | enum | event | error | function
-             | "slithir.state" SYMBOL ":" type [attrs] NL   -- visibility, constant, immutable, location
+             | "slithir.state" SYMBOL ":" type [attrs] NL   -- visibility, constant, immutable, location,
+                                                    --   value
 alias       := "slithir.alias" SYMBOL "=" type NL
 struct      := "slithir.struct" SYMBOL "(" decl,* ")" NL
 enum        := "slithir.enum" SYMBOL "(" NAME,* ")" NL
 event       := "slithir.event" SYMBOL "(" decl,* ")" [attrs] NL           -- anonymous
 error       := "slithir.error" SYMBOL "(" decl,* ")" NL
-const       := "slithir.const" SYMBOL ":" type NL
+const       := "slithir.const" SYMBOL ":" type [attrs] NL               -- name, value
 decl        := [VAR ":"] type [LOCATION | "none"] [attrs]                 -- from_tuple, indexed
 
 function    := ("slithir.func"|"slithir.modifier") [VISIBILITY] SYMBOL "(" decl,* ")"
