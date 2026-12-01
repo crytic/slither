@@ -1,5 +1,7 @@
 """The flow a finding prints explains the dependency that decided it (crytic/slither#2563)."""
 
+from typing import cast
+
 from slither.analyses.data_dependency.data_dependency import dependency_in_function
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
@@ -154,8 +156,10 @@ def test_walk_visits_each_value_of_a_cycle_once(monkeypatch) -> None:
     monkeypatch.setattr(module._Witness, "_walk_definition", walk_definition)
     monkeypatch.setattr(module._Witness, "contains", lambda self, function, value: True)
     witness = module._Witness(frozenset(), FlowRules(), frozenset())
-    assert witness.walk(None, "root", 0) is None  # type: ignore[arg-type]
+    # The graph stands for one function's values
+    function = cast("Function", None)
+    assert witness.walk(function, "root", 0) is None
     assert max(visits.values()) == 1, visits.most_common(3)
     # The component failed as a whole: every value is cached, none is walked again
-    assert witness.walk(None, "b5", 0) is None  # type: ignore[arg-type]
+    assert witness.walk(function, "b5", 0) is None
     assert visits["b5"] == 1
