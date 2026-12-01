@@ -91,14 +91,14 @@ def arbitrary_send(func: Function) -> bool | list[Node]:
     return ret
 
 
-def _destination_flow(node: Node) -> Flow | None:
+def _destination_flow(function: Function, node: Node) -> Flow | None:
     """How the destination of node's ether transfer came to depend on user input, under the
     rules of is_tainted with the node as context."""
     for ir in node.irs:
         if isinstance(ir, (HighLevelCall, LowLevelCall, Transfer, Send)) and ir.call_value:
             destination = ir.destination
             if isinstance(destination, Variable):
-                flow = explain_tainted(destination, node)
+                flow = explain_tainted(destination, function, node)
                 if flow is not None:
                     return flow
     return None
@@ -168,7 +168,7 @@ Bob calls `setDestination` and `withdraw`. As a result he withdraws the contract
             flows = []
             for node in nodes:
                 info += ["\t- ", node, "\n"]
-                add_flow(info, flows, _destination_flow(node), node)
+                add_flow(info, flows, _destination_flow(func, node), node)
 
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)

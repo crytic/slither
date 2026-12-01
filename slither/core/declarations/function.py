@@ -1017,6 +1017,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """The calls of this binding at node, in IR order."""
         return list(self._calls_by_node().get(node, ()))
 
+    def operations_at(self, node: "Node") -> list["Operation"]:
+        """The operations of node (of this binding's body) and of the functions its internal
+        calls reach in this binding, recursively (all_slithir_operations)."""
+        from slither.core.declarations.binding import CallKind
+
+        operations = list(node.irs)
+        for call in self.calls_at(node):
+            callee = call.inline_callee
+            if call.kind is CallKind.INTERNAL and callee is not None:
+                operations += callee.all_slithir_operations()
+        return operations
+
     def all_calls(self) -> list["Call"]:
         """The calls of this binding and of the functions it reaches through internal and
         library calls and modifiers (see _explore_functions)."""

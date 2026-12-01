@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import pytest
 from web3 import Web3
+from web3.types import RPCEndpoint
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,7 @@ def fixture_anvil() -> Generator[AnvilInstance, None, None]:
         try:
             w3 = Web3(Web3.HTTPProvider(provider, request_kwargs={"timeout": 30}))
             _wait_until_up(w3, process)
-            w3.provider.make_request("anvil_setBalance", [eth_address, hex(10**24)])
+            w3.provider.make_request(RPCEndpoint("anvil_setBalance"), [eth_address, hex(10**24)])
             yield AnvilInstance(provider, eth_address, eth_privkey)
         finally:
             process.kill()

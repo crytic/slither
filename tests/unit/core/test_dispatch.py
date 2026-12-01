@@ -105,7 +105,7 @@ def test_dispatch_sites(slither_from_solidity_source):
         }
 
         # Diamond linearizes to Diamond, Right, Left, Top: super in Right reaches Left in
-        # Diamond, Top in Right
+        # Diamond, Top in Right, bound to the contract the body runs in
         diamond = unit.get_contract_from_name("Diamond")[0]
         left = unit.get_contract_from_name("Left")[0]
         right = unit.get_contract_from_name("Right")[0]
@@ -116,5 +116,8 @@ def test_dispatch_sites(slither_from_solidity_source):
         (super_call,) = _calls(right_s)
         assert super_call.dispatch.kind is Dispatch.SUPER
         assert super_call.function.contract_declarer is left
+        assert super_call.function.contract is diamond
         assert super_call.dispatch.target.contract_declarer is top
-        assert resolve_site(super_call.dispatch, right) is super_call.dispatch.target
+        in_right = resolve_site(super_call.dispatch, right)
+        assert in_right.contract_declarer is top
+        assert in_right.contract is right

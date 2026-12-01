@@ -31,7 +31,7 @@ def _variables(tmp_path: Path, solc_path: str) -> dict[str, StateVariable]:
     path.write_text(SOURCE)
     compilation = CryticCompile(path.as_posix(), solc=solc_path, compile_force_framework="solc")
     (contract,) = Slither(compilation).get_contract_from_name("C")
-    return {v.name: v for v in contract.state_variables}
+    return {v.name: v for v in contract.state_variables if v.name is not None}
 
 
 def test_constant_values(tmp_path: Path, solc_binary_path) -> None:
