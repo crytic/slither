@@ -32,7 +32,7 @@ from slither.visitors.expression.export_values import ExportValues
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 LOGGER = logging.getLogger("FunctionSolc")
@@ -129,9 +129,9 @@ class FunctionSolc(CallerContextExpression):
         function: Function,
         function_data: n.FunctionDefinition | n.ModifierDefinition,
         contract_parser: Optional["ContractSolc"],
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
-        self._slither_parser: SlitherCompilationUnitSolc = slither_parser
+        self._slither_parser: SolidityCompilationUnit = slither_parser
         self._contract_parser = contract_parser
         self._function = function
 
@@ -179,7 +179,7 @@ class FunctionSolc(CallerContextExpression):
         return self._contract_parser
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

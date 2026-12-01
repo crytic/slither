@@ -9,7 +9,7 @@ from slither.solc_parsing.variables.local_variable import LocalVariableSolc
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 # Part of the code was copied from the function parsing
@@ -22,9 +22,9 @@ class CustomErrorSolc(CallerContextExpression):
         custom_error: CustomError,
         custom_error_data: n.ErrorDefinition,
         contract_parser: Optional["ContractSolc"],
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
-        self._slither_parser: SlitherCompilationUnitSolc = slither_parser
+        self._slither_parser: SolidityCompilationUnit = slither_parser
         self._custom_error = custom_error
         custom_error.name = custom_error_data.name
         self._contract_parser = contract_parser
@@ -70,7 +70,7 @@ class CustomErrorSolc(CallerContextExpression):
         return self._custom_error
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

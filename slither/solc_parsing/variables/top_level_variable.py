@@ -7,7 +7,7 @@ from slither.solc_parsing.variables.variable_declaration import VariableDeclarat
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 class TopLevelVariableSolc(VariableDeclarationSolc, CallerContextExpression):
@@ -15,7 +15,7 @@ class TopLevelVariableSolc(VariableDeclarationSolc, CallerContextExpression):
         self,
         variable: TopLevelVariable,
         declaration: n.VariableDeclaration,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
         super().__init__(variable, declaration)
         self._slither_parser = slither_parser
@@ -25,7 +25,7 @@ class TopLevelVariableSolc(VariableDeclarationSolc, CallerContextExpression):
         return self._slither_parser.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

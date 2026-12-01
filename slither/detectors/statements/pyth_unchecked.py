@@ -8,6 +8,7 @@ from slither.utils.output import Output
 from slither.slithir.operations import Member, Binary, Assignment
 from slither.core.cfg.node import Node
 from slither.core.variables import Variable
+from slither.slithir.operations import HighLevelCall
 
 
 class PythUnchecked(AbstractDetector):
@@ -54,7 +55,11 @@ class PythUnchecked(AbstractDetector):
 
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for target_contract, ir in contract.all_high_level_calls:
+        for call in contract.all_calls():
+            ir = call.operation
+            target_contract = call.target_contract
+            if not isinstance(ir, HighLevelCall) or target_contract is None:
+                continue
             if target_contract.name != "IPyth" or ir.function_name not in self.PYTH_FUNCTIONS:
                 continue
             # We know for sure the last IR in the node is an Assignment operation of the TMP variable. Example:

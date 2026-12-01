@@ -30,7 +30,7 @@ def _function(slither, signature: str) -> Function:
 def _ssa_values(function: Function) -> list[Variable]:
     values = []
     for node in function.nodes:
-        for step in ssa_sequence(node):
+        for step in ssa_sequence(node, function.ssa_links):
             lvalue = getattr(step, "lvalue", None)
             if isinstance(lvalue, Variable) and lvalue not in values:
                 values.append(lvalue)

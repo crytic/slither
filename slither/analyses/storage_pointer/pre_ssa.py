@@ -31,8 +31,9 @@ from slither.analyses.storage_pointer.propagation import (
     is_storage_pointer,
     variables_at_slot,
 )
-from slither.analyses.storage_pointer.results import StorageCall, storage_callee
+from slither.analyses.storage_pointer.results import StorageCall
 from slither.analyses.storage_pointer.solver import callees_among, strongly_connected_components
+from slither.core.declarations.binding import inline_callee
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
@@ -172,7 +173,7 @@ class FunctionTargets:
         return frozenset(v.canonical_name for v in variables_at_slot(contract, slot))
 
     def _call(self, ir: StorageCall) -> bool:
-        callee = storage_callee(ir)
+        callee = inline_callee(self.function, ir)
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return False

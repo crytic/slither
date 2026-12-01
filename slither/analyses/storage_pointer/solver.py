@@ -35,10 +35,10 @@ from slither.analyses.storage_pointer.domain import (
     substitute,
 )
 from slither.analyses.storage_pointer.propagation import PointsToSolver
+from slither.core.declarations.binding import inline_callee
 from slither.analyses.storage_pointer.results import (
     FunctionPointsTo,
     FunctionSummary,
-    storage_callee,
 )
 from slither.core.declarations.function import Function
 from slither.core.variables.state_variable import StateVariable
@@ -115,7 +115,7 @@ def callees_among(functions: list[Function], ssa: bool = True) -> dict[Function,
         found: dict[Function, None] = {}
         for node in function.nodes:
             for ir in node.irs_ssa if ssa else node.irs:
-                callee = storage_callee(ir)
+                callee = inline_callee(function, ir)
                 if callee is not None and callee in known:
                     found[callee] = None
         callees[function] = list(found)

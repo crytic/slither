@@ -103,7 +103,7 @@ def _arithmetic_helper(function: Function) -> BinaryType | None:
     touches_state = (
         function.state_variables_read
         or function.state_variables_written
-        or function.high_level_calls
+        or any(call.is_high_level for call in function.calls)
         or function.low_level_calls
     )
     if touches_state or len(parameters) != 2:

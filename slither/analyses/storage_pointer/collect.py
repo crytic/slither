@@ -26,13 +26,13 @@ from slither.analyses.storage_pointer.propagation import (
     is_reference_type,
     is_storage_pointer,
 )
+from slither.core.declarations.binding import inline_callee
 from slither.analyses.storage_pointer.results import (
     EMPTY_SUMMARY,
     CallInfo,
     FunctionPointsTo,
     FunctionSummary,
     StorageCall,
-    storage_callee,
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
@@ -81,6 +81,7 @@ class EffectCollector:
     ) -> None:
         self._solver = solver
         self._function = solver.function
+        self._links = solver.function.ssa_links
         self._summaries = summaries
         self._dependencies = self._value_dependencies()
         self._write_dependencies: dict[ParamRoot, set[int]] = {}
@@ -107,7 +108,7 @@ class EffectCollector:
         variables, parameters and locals at entry)."""
         points_to = dict(self._solver.points_to)
         for ir in self._solver.operations:
-            for variable in ir.read:
+            for variable in self._links.read(ir):
                 if variable not in points_to and isinstance(variable, Variable):
                     paths = self._solver.paths(variable)
                     if paths:
@@ -127,7 +128,7 @@ class EffectCollector:
         definitions: list[Operation | BlockParameter | SSAResult] = [
             ir
             for node in self._function.nodes
-            for ir in ssa_sequence(node)
+            for ir in ssa_sequence(node, self._links)
             if isinstance(ir, (BlockParameter, SSAResult)) or ir.lvalue is not None
         ]
         changed = True
@@ -153,12 +154,13 @@ class EffectCollector:
         dependencies[lvalue] = current | new
         return True
 
-    @staticmethod
     def _read_dependencies(
-        ir: Operation | BlockParameter | SSAResult, dependencies: Mapping[object, frozenset[int]]
+        self,
+        ir: Operation | BlockParameter | SSAResult,
+        dependencies: Mapping[object, frozenset[int]],
     ) -> frozenset[int]:
         result: frozenset[int] = frozenset()
-        for read in ir.read:
+        for read in self._links.read(ir):
             result |= dependencies.get(read, frozenset())
         return result
 
@@ -223,14 +225,13 @@ class EffectCollector:
                 for index, value in enumerate(ir.values)
                 if index >= len(returns) or not is_storage_pointer(returns[index])
             ]
-        if isinstance(ir, StorageCall) and storage_callee(ir) is not None:
+        if isinstance(ir, StorageCall) and inline_callee(self._function, ir) is not None:
             return self._call_reads(ir)
         return list(ir.read)
 
-    @staticmethod
-    def _call_reads(ir: StorageCall) -> list[object]:
+    def _call_reads(self, ir: StorageCall) -> list[object]:
         """Arguments passed to value parameters (passing storage reads nothing)."""
-        callee = storage_callee(ir)
+        callee = inline_callee(self._function, ir)
         storage = [] if callee is None else [p.is_storage for p in callee.parameters]
         return [
             argument
@@ -245,7 +246,7 @@ class EffectCollector:
         if isinstance(ir, InternalDynamicCall):
             self._collect_dynamic_call(node, ir)
             return
-        callee = storage_callee(ir)
+        callee = inline_callee(self._function, ir)
         if callee is None or not isinstance(ir, StorageCall):
             return
         binding = self._solver.binding(ir, callee)

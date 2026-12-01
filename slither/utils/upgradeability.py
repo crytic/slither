@@ -19,6 +19,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    HighLevelCall,
     LowLevelCall,
 )
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
@@ -26,6 +27,7 @@ from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
 from slither.utils.source_mapping import source_of
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.core.declarations.binding import CallKind
 
 
 class TaintedExternalContract:
@@ -192,7 +194,11 @@ def tainted_external_contracts(funcs: list[Function]) -> list[TaintedExternalCon
     tainted_list: list[TaintedExternalContract] = []
 
     for func in funcs:
-        for contract, ir in func.all_high_level_calls():
+        for call in func.all_calls():
+            ir = call.operation
+            contract = call.target_contract
+            if not isinstance(ir, HighLevelCall) or contract is None:
+                continue
             target = ir.called_function
             if contract.is_library:
                 # Not interested in library calls
@@ -269,9 +275,9 @@ def tainted_inheriting_contracts(
             for f in c.functions_declared:
                 # Search for functions that call an inherited tainted function or access an inherited tainted variable
                 internal_calls = [
-                    ir.function
-                    for ir in f.all_internal_calls()
-                    if isinstance(ir.function, Function)
+                    call.target
+                    for call in f.all_calls()
+                    if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
                 ]
                 if any(
                     call.canonical_name == t.canonical_name

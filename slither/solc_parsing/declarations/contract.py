@@ -40,7 +40,7 @@ _ElemT = TypeVar("_ElemT", bound=FunctionContract)
 _ElemParserT = TypeVar("_ElemParserT", bound=FunctionSolc)
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -153,7 +153,7 @@ def _add_base_constructor_calls(
 class ContractSolc(CallerContextExpression):
     def __init__(
         self,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
         contract: Contract,
         data: n.ContractDefinition,
     ) -> None:
@@ -224,7 +224,7 @@ class ContractSolc(CallerContextExpression):
         return self._contract.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

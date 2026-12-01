@@ -11,6 +11,7 @@ from eth_utils.crypto import keccak
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.dispatch import bound_in
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.array_type import ArrayType
@@ -184,7 +185,6 @@ class Interpreter:
         # The value of each constant, read in checked or in unchecked arithmetic
         self.constants: dict[tuple[Variable, bool], Value] = {}
         self._top_level_initializers: dict[Variable, tuple[Node, Variable]] = {}
-        self._copies: dict[Contract, dict[tuple[str, str], Function]] = {}
         self._entry_points: dict[Contract, dict[bytes, ENTRY]] = {}
         self._coder_v1: dict[Contract, bool] = {}
         self._vyper_entry_points: dict[Contract, dict[bytes, VyperEntry]] = {}
@@ -556,15 +556,9 @@ class Interpreter:
 
     def resolve(self, function: Function, contract: Contract) -> Function:
         """The copy of `function` that belongs to `contract` (virtual dispatch happens in IR)."""
-        if not isinstance(function, FunctionContract) or function.contract == contract:
+        if not isinstance(function, FunctionContract):
             return function
-        copies = self._copies.get(contract)
-        if copies is None:
-            copies: dict[tuple[str, str], Function] = {}
-            for candidate in contract.functions + list(contract.modifiers):
-                copies[(candidate.contract_declarer.name, candidate.full_name)] = candidate
-            self._copies[contract] = copies
-        return copies.get((function.contract_declarer.name, function.full_name), function)
+        return bound_in(contract, function)
 
     def call(
         self,

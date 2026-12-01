@@ -33,6 +33,10 @@ from slither.slithir.variables import Constant, ReferenceVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 from slither.utils.output import Output
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.core.declarations.binding import CallKind
+
+
+_LOW_LEVEL = (CallKind.LOW_LEVEL, CallKind.DELEGATE)
 
 
 def _get_name(f: Function | Variable) -> str:
@@ -385,7 +389,8 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     ret: dict[str, list[str]] = defaultdict(list)
     for contract in contracts:
         for function in contract.functions_entry_points:
-            if function.all_high_level_calls() or function.all_low_level_calls():
+            calls = function.all_calls()
+            if any(call.is_high_level or call.kind in _LOW_LEVEL for call in calls):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:
             ret[contract.name] = list(dict.fromkeys(ret[contract.name]))

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from slither.solc_parsing.declarations.function import FunctionSolc
     from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
     from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
     from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
 logger = logging.getLogger("TypeParsing")
@@ -191,7 +191,7 @@ class _TypeScope:
 
     compilation_unit: "SlitherCompilationUnit"
     # Context used to parse the nested type names (array base, mapping key and value)
-    next_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"]
+    next_context: Union[CallerContextExpression, "SolidityCompilationUnit"]
     type_aliases: Mapping[str, TypeAlias]
     functions: Collection["Function"]
     contracts: Collection["Contract"]
@@ -220,14 +220,14 @@ class _TypeScope:
 
 
 def _compilation_unit_scope(
-    caller_context: Union["SlitherCompilationUnitSolc", "FunctionSolc"],
+    caller_context: Union["SolidityCompilationUnit", "FunctionSolc"],
 ) -> _TypeScope:
     """Scope of the compilation unit, or of a top level function"""
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
-    if isinstance(caller_context, SlitherCompilationUnitSolc):
+    if isinstance(caller_context, SolidityCompilationUnit):
         sl = caller_context.compilation_unit
-        next_context: CallerContextExpression | SlitherCompilationUnitSolc = caller_context
+        next_context: CallerContextExpression | SolidityCompilationUnit = caller_context
         type_aliases: Mapping[str, TypeAlias] = sl.type_aliases
     else:
         sl = caller_context.underlying_function.compilation_unit
@@ -349,7 +349,7 @@ def _contract_scope(caller_context: Union["ContractSolc", "FunctionSolc"]) -> _T
 
 
 def _type_scope(
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+    caller_context: Union[CallerContextExpression, "SolidityCompilationUnit"],
 ) -> _TypeScope:
     # local import to avoid circular dependency
     from slither.solc_parsing.declarations.contract import ContractSolc
@@ -358,12 +358,12 @@ def _type_scope(
     from slither.solc_parsing.declarations.function import FunctionSolc
     from slither.solc_parsing.declarations.structure_top_level import StructureTopLevelSolc
     from slither.solc_parsing.declarations.using_for_top_level import UsingForTopLevelSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
     from slither.solc_parsing.variables.top_level_variable import TopLevelVariableSolc
 
     # Note: for convenience top level functions use the same parser as function in contract
     # but contract_parser is set to None
-    if isinstance(caller_context, SlitherCompilationUnitSolc) or (
+    if isinstance(caller_context, SolidityCompilationUnit) or (
         isinstance(caller_context, FunctionSolc) and caller_context.contract_parser is None
     ):
         return _compilation_unit_scope(caller_context)
@@ -383,7 +383,7 @@ def _type_scope(
 
 def _parse_function_type_name(
     t: n.FunctionTypeName,
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+    caller_context: Union[CallerContextExpression, "SolidityCompilationUnit"],
 ) -> FunctionType:
     from slither.solc_parsing.variables.function_type_variable import FunctionTypeVariableSolc
 
@@ -406,7 +406,7 @@ def _parse_function_type_name(
 
 def type_of_declaration(
     reference: int | None,
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+    caller_context: Union[CallerContextExpression, "SolidityCompilationUnit"],
 ) -> Type | None:
     """The type a contract, structure, enum or user defined value type declaration defines"""
     declaration = caller_context.slither_parser.declarations.get(reference)
@@ -419,11 +419,11 @@ def type_of_declaration(
 
 def parse_type(
     t: n.TypeName | n.IdentifierPath | UnknownType,
-    caller_context: Union[CallerContextExpression, "SlitherCompilationUnitSolc"],
+    caller_context: Union[CallerContextExpression, "SolidityCompilationUnit"],
 ) -> Type:
     """
-    caller_context can be a SlitherCompilationUnitSolc because we recursively call the function
-    and go up in the context's scope. If we are really lost we just go over the SlitherCompilationUnitSolc
+    caller_context can be a SolidityCompilationUnit because we recursively call the function
+    and go up in the context's scope. If we are really lost we just go over the SolidityCompilationUnit
     """
     # local import to avoid circular dependency
     from slither.solc_parsing.expressions.expression_parsing import parse_expression

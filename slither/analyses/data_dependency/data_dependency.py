@@ -43,6 +43,7 @@ from slither.slithir.variables import (
     TemporaryVariableSSA,
     TupleVariableSSA,
 )
+from slither.core.declarations.binding import inline_callee
 
 if TYPE_CHECKING:
     from slither.analyses.data_dependency.context_sensitive import ContractTable
@@ -248,10 +249,9 @@ def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
     for caller in unit.functions_and_modifiers:
         for node in caller.nodes:
             for ir in node.irs_ssa:
-                if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
-                    ir.function, Function
-                ):
-                    sites.setdefault(ir.function, []).append((node, ir))
+                callee = inline_callee(caller, ir)
+                if callee is not None and isinstance(ir, (InternalCall, LibraryCall)):
+                    sites.setdefault(callee, []).append((node, ir))
     return sites
 
 
@@ -724,8 +724,9 @@ def compute_dependency_function(function: Function) -> None:
     function.context[KEY_SSA_UNPROTECTED] = {}
 
     is_protected = function.is_protected()
+    links = function.ssa_links
     for node in function.nodes:
-        for param in block_parameters(node):
+        for param in block_parameters(node, links):
             if not param.lvalue.is_storage_pointer:
                 add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:

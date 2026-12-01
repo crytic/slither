@@ -46,15 +46,15 @@ and `PhiCallback` operations are removed from `slither.slithir.operations`, and
 | Before | Now |
 | --- | --- |
 | a `Phi` at the start of a node (a join) | `node.ssa_block_params`; `pred.ssa_jump_args(node)`; or `block_parameters(node)` (`slither.slithir.utils.ssa_form`), whose `.lvalue` is the parameter and `.incoming` the `(predecessor, argument)` pairs |
-| a `Phi` in the entry node (`x_1 = phi(x_0, callers' arguments)`, `s_1 = phi(s_0, end versions)`) | the entry block's parameters: a function parameter is its version 0 (`function.parameters_ssa`), a state variable its version at entry; `entry.ssa_entry_args` (or `block_parameters(entry)`, with a `None` predecessor) gives what the callers bind to them |
-| a `PhiCallback` after a call or in a modifier's placeholder | the call's `STATE` results: `ir.ssa_results` (`SSAResult`, kind `ResultKind.STATE`), or `ir.state_results` for the versions. `result.previous` is the former `rvalue_no_callback`, `result.sources` the versions the callee (or any function) may leave, `result.operation` the former `callee_ir`. The placeholder is a `Placeholder` operation |
+| a `Phi` in the entry node (`x_1 = phi(x_0, callers' arguments)`, `s_1 = phi(s_0, end versions)`) | the entry block's parameters: a function parameter is its version 0 (`function.parameters_ssa`), a state variable its version at entry; `function.ssa_links.entry_args` (or `block_parameters(entry, function.ssa_links)`, with a `None` predecessor) gives what the callers bind to them |
+| a `PhiCallback` after a call or in a modifier's placeholder | the call's `STATE` results: `ir.ssa_results` (`SSAResult`, kind `ResultKind.STATE`), or `ir.state_results` for the versions. `result.previous` is the former `rvalue_no_callback`, `function.ssa_links.sources(result)` the versions the callee (or any function) may leave, `result.operation` the former `callee_ir`. The placeholder is a `Placeholder` operation |
 | a `Phi` before a write through a reference (`x_2 = phi(x_1)`) | the store's `WEAK` result (`result.lvalue` is `x_2`, `result.previous` is `x_1`) |
 | a `Phi` after a write through a storage pointer (`s_3 = phi(s_2, p_2)`) | the store's `ALIAS` results (`result.previous` is `s_2`, `result.sources` is `[p_2]`) |
-| `phi.rvalues`, `phi.read` | `param.read`, `result.read` (the previous version, then the sources) |
+| `phi.rvalues`, `phi.read` | `param.read`, `function.ssa_links.read(result)` (the previous version, then the sources) |
 | `Function.fix_phi`, `Contract.fix_phi`, `SlitherCompilationUnit.finish_ssa(fix_phi=...)` | `Function.link_ssa`, `Contract.link_ssa`, `slither.pipeline.link_ssa(unit, link=...)` |
 | `parameter_entry_versions` (`slither.analyses.dataflow.ssa`) | `parameter_versions`: the entry version of a parameter is always its version 0 |
 
-To walk a node's definitions in execution order, use `ssa_sequence(node)`: its block
+To walk a node's definitions in execution order, use `ssa_sequence(node, function.ssa_links)`: its block
 parameters, then each operation preceded by its `WEAK` results and followed by its other
 results. `ssa_definitions(node)` lists the versions a node defines.
 
@@ -76,6 +76,43 @@ the lvalue (see [SlithIR text format](./api/SlithIR-text.md#ssa)).
   `slither.slithir.utils.ssa`. The construction is `SSABuilder` in
   `slither.slithir.utils.ssa_builder`, run by `Function.generate_slithir_ssa`.
 - SSA version numbers can differ from previous releases.
+
+### Calls of a binding
+
+A function body declared in a contract runs in every contract inheriting it, and what its
+calls reach depends on that contract. The functions and modifiers a contract lists are its
+bindings: `binding.function` is the declaration and `binding.contract` the contract it is
+reached in. The calls of a binding are `binding.calls`, `binding.calls_at(node)` and, through
+internal and library calls and modifiers, `binding.all_calls()` (`Contract.all_calls()` for
+every function and modifier of a contract). Each is a `Call`
+(`slither.core.declarations.binding`) with its `operation`, `node`, `caller`, `kind`
+(`CallKind`), `target` and `target_contract`:
+
+| Kind | Operation | `target` |
+| --- | --- | --- |
+| `INTERNAL` | `InternalCall` | the binding called (the override the contract reaches) |
+| `EXTERNAL` | `HighLevelCall`, `this.f()` included | the function called, or the `StateVariable` whose getter is called |
+| `LIBRARY` | `LibraryCall` | the library function |
+| `DELEGATE` | `LowLevelCall` (`delegatecall`, `callcode`) | None |
+| `LOW_LEVEL` | `LowLevelCall` (`call`, `staticcall`) | None |
+| `BUILTIN` | `SolidityCall` | the `SolidityFunction` |
+| `DYNAMIC` | `InternalDynamicCall` | None |
+
+`call.inline_callee` is the function an internal or library call runs on the caller's storage
+(`inline_callee(caller, ir)` for an operation, SSA or not); it replaces
+`storage_callee` (`slither.analyses.storage_pointer.results`), which is removed.
+
+| Before | Now |
+| --- | --- |
+| `function.high_level_calls`, `node.high_level_calls` (deprecated) | `[c for c in function.calls if c.is_high_level]` (`function.calls_at(node)`); the contract is `c.target_contract` |
+| `function.all_high_level_calls()`, `contract.all_high_level_calls` (deprecated) | `function.all_calls()`, `contract.all_calls()`, filtered the same way |
+| `HighLevelCall.destination_contract` (deprecated) | `Call.target_contract`, which takes `this` from the binding, not from `node.function` |
+| `ir.called_function if isinstance(ir, HighLevelCall) else ir.function` | `call.target` |
+| `slither.core.declarations.dispatch.resolve` (now private) | `call.target` |
+
+The deprecated forms keep their tuple results and raise a `DeprecationWarning`.
+`function.internal_calls` and `function.library_calls` are views over `calls`: they list the
+operations in node and IR order, without duplicates as before.
 
 ### try/catch control flow
 
@@ -123,6 +160,40 @@ The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON
 `MultipleVariablesDeclaration` are removed. `slither.solc_parsing.ast.load.is_compact_ast`
 tells the JSON flavors apart.
 
+`SlitherCompilationUnitSolc` is renamed `SolidityCompilationUnit`, after its Vyper counterpart
+`VyperCompilationUnit`. The module (`slither.solc_parsing.slither_compilation_unit_solc`) is
+unchanged. Importing the old name still works but raises a `DeprecationWarning`, and it will be
+removed in a later release.
+
+### Result filtering
+
+Detector results go through one filtering stage, `slither.result_filter`
+(`slither.core.filtering.ResultFilter`), whose `drop_reason(result)` says why a result is
+dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_to_include` and
+`get_unused_ignore_comments` still work and use it. Two behaviors changed:
+
+- A trailing `/` of a `--filter-paths` or `--include-paths` expression is kept: `test/` no
+  longer matches `test_utils/A.sol` or `/home/me/test_project/src/A.sol`. Only the leading
+  `./`, `../` and `/` are stripped.
+- An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
+  instead of logging an error for every result and being ignored.
+- `slither.db.json` entries are `{id, check, description, triage_key}`: no elements, no
+  absolute paths. A result is hidden when its id or its `triage_key` (detector, and the type,
+  name, parent and relative file of its elements) matches one; older databases are read as
+  before and rewritten in the new form.
+- `--warn-unused-ignores` no longer lists comments in files the path filters drop, and a comment
+  that suppressed a path-filtered result counts as used.
+- `slither-disable` comments can be block comments (`/* ... */`).
+- `--detect a,b` runs the detectors by impact, like the default (crytic/slither#2497).
+- `--diff REF` (`diff=` in Python) keeps only the results on lines changed since `REF`.
+- `unused-import` results have the unused directives as elements (type `import`), so path
+  filters and `slither-disable` comments apply to them; they had no elements before, and no
+  filter dropped them. Their descriptions and ids are unchanged.
+
+The private attributes `_paths_to_filter`, `_paths_to_include`, `_exclude_dependencies`,
+`_ignore_ranges`, `_all_ignore_comments`, `_used_ignore_comments` and
+`_previous_results_ids` are gone; their data is in `slither.result_filter`.
+
 ### Data dependency
 
 The data dependency is context- and field-sensitive by default, so `is_dependent`,
@@ -149,6 +220,13 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+`calls-loop`, `costly-loop`, `delegatecall-loop` and `msg-value-loop` replace the "Calls stack
+containing the loop" lines of a finding reached through internal calls with its call path from
+the entry point: the loop's condition, then each call site, as `loop:` and `call:` steps in the
+format of the taint flows. The JSON has it in `additional_fields.call_path` (`source`, the entry
+point; `steps`, node elements with a `flow_kind`; `sink`), built with
+`slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
@@ -162,7 +240,9 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
 ## New features
 
-- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
+- solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
+  (see [Usage](./Usage.md#solc-json)).
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`, `ecrecover-malleable`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,

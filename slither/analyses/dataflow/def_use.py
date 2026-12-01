@@ -63,9 +63,10 @@ def _index(function: "Function") -> DefUse:
 
 def _build(function: "Function") -> DefUse:
     index = DefUse()
+    links = function.ssa_links
     for node in function.nodes:
-        for step in ssa_sequence(node):
-            for value in dict.fromkeys(step.read):
+        for step in ssa_sequence(node, links):
+            for value in dict.fromkeys(links.read(step)):
                 if isinstance(value, Variable) and not isinstance(value, Constant):
                     index.uses.setdefault(value, []).append(step)
             lvalue = getattr(step, "lvalue", None)

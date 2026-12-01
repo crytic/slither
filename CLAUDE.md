@@ -127,11 +127,20 @@ Modernization targets:
 - CLI features should have Python API equivalents in the `Slither` class
 
 ### Traversal patterns
-- **Per-definition analysis** (naming, arithmetic, structure): Use `contracts_derived` + `functions_declared`
-- **Reachability analysis** (call graphs, taint): Use `contracts_derived` + `functions` (inherited functions needed)
-- **Global deduplication**: Use `compilation_unit.functions` directly to process each function exactly once
-- Filter by `function.contract_declarer == contract` when iterating `contract.functions`
-- `high_level_calls` returns `List[Tuple[Contract, Call]]` - don't forget tuple unpacking
+Detectors declare a traversal scope instead of iterating by hand (`slither/detectors/scope.py`,
+CONTRIBUTING.md "Traversal scopes"): set `SCOPE` and implement its visit method.
+- **Per-definition analysis** (naming, arithmetic, structure): `Scope.FUNCTION_DECLARATIONS` →
+  `visit_function(function)`, each function and modifier once, including those declared only in
+  base contracts (`contracts_derived` + `functions_declared` misses those)
+- **Reachability analysis** (call graphs, taint): `Scope.REACHABLE_FUNCTIONS` →
+  `visit_reachable_function(contract, function)`, the contract the function is reached in
+- **Per contract**: `Scope.CONTRACTS` or `Scope.DERIVED_CONTRACTS` → `visit_contract(contract)`
+- Only a detector that needs its own iteration leaves `SCOPE` unset and implements `_detect`
+- Don't rely on inherited functions being per-contract copies: resolve calls in a contract with
+  `slither.core.declarations.dispatch`, and filter by `function.contract_declarer` only where a
+  scope doesn't fit
+- `high_level_calls` returns `list[tuple[Contract, HighLevelCall]]`; `HighLevelCall.destination_contract`
+  gives the target of one call
 
 ### Type handling
 - Expand `isinstance()` checks rather than removing assertions

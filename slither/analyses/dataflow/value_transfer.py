@@ -143,6 +143,7 @@ class FunctionValues:
 
     def __init__(self, function: Function, context: CallContext, driver: "ValueDriver") -> None:
         self.function = function
+        self.links = function.ssa_links
         self.context = context
         self.driver = driver
         self.predicates: dict[Variable, Predicate] = {}
@@ -151,7 +152,7 @@ class FunctionValues:
         self.defined: frozenset[Variable] = frozenset(
             lvalue
             for node in function.nodes
-            for step in ssa_sequence(node)
+            for step in ssa_sequence(node, self.links)
             if (lvalue := step.lvalue) is not None
         )
 
@@ -174,12 +175,12 @@ class FunctionValues:
     def run(self, node: Node, state: ValueState, stop: Operation | None) -> ValueState | None:
         """Apply the node's operations, stopping before `stop` if given."""
         values: dict[Variable, AbstractValue] | None = dict(state.values)
-        if node.ssa_entry_args is not None:
+        if node is self.links.entry:
             self._bind_entry(node, values)
         for param in node.ssa_block_params:
             # Bound on the incoming edges; TOP if no predecessor defined an argument yet
             values.setdefault(param, TOP)
-        for step in ssa_sequence(node):
+        for step in ssa_sequence(node, self.links):
             if step is stop or values is None:
                 break
             if isinstance(step, SSAResult):
@@ -194,7 +195,7 @@ class FunctionValues:
 
     def _bind_entry(self, node: Node, values: dict[Variable, AbstractValue]) -> None:
         """A state variable at entry joins its versions at the end of the functions."""
-        for param in block_parameters(node):
+        for param in block_parameters(node, self.links):
             if isinstance(param.lvalue, StateIRVariable):
                 values[param.lvalue] = self._join_values(param.read, values)
 
@@ -268,7 +269,7 @@ class FunctionValues:
         previous version and the pointer written through."""
         if result.kind is ResultKind.STATE:
             return TOP
-        return self._join_values(result_incoming(result), values)
+        return self._join_values(result_incoming(result, self.links), values)
 
     def _join_values(
         self, operands: Iterable[object], values: dict[Variable, AbstractValue]
