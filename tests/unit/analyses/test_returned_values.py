@@ -153,3 +153,25 @@ contract C {
     with slither_from_solidity_source(source, version) as slither:
         assert returns_source(find_function(slither, "copy"), SENDER) == [0]
         assert returns_source(find_function(slither, "either"), SENDER) == []
+
+
+def test_inline_assembly_caller_and_origin(slither_from_solidity_source) -> None:
+    """Yul caller() and origin() are msg.sender and tx.origin; a value stored to memory and
+    loaded back is not followed."""
+    source = """
+contract C {
+    function sender() public view returns (address r) { assembly { r := caller() } }
+    function origin_() public view returns (address r) { assembly { r := origin() } }
+    function throughMemory() public view returns (address r) {
+        assembly {
+            mstore(0x00, caller())
+            r := mload(0x00)
+        }
+    }
+}
+"""
+    with slither_from_solidity_source(source, "0.8.28") as slither:
+        assert returns_source(find_function(slither, "sender"), SENDER) == [0]
+        assert returns_source(find_function(slither, "origin_"), ORIGIN) == [0]
+        assert returns_source(find_function(slither, "origin_"), SENDER) == []
+        assert returns_source(find_function(slither, "throughMemory"), SENDER) == []
