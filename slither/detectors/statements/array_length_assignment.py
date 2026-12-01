@@ -3,7 +3,6 @@ Module detecting assignment of array length
 """
 
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
-from slither.core.variables import Variable
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,

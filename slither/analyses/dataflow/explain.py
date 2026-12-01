@@ -16,7 +16,6 @@ the path is deterministic.
 
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
-from typing import cast
 
 from slither.analyses.access_path import TOP, AccessPath, Const, SlotRoot, state_path
 from slither.analyses.data_dependency.context_sensitive import (
@@ -52,7 +51,7 @@ from slither.slithir.operations import (
     Return,
     SolidityCall,
 )
-from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
+from slither.slithir.utils.ssa_form import BlockParameter
 from slither.slithir.variables import (
     LocalIRVariable,
     ReferenceVariable,

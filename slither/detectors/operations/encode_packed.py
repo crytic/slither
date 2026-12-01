@@ -14,7 +14,6 @@ from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types import ArrayType
-from slither.utils.output import flow_description, flow_element
 
 
 def _is_dynamic_type(arg: Variable | SolidityVariable) -> bool:
