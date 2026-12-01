@@ -16,18 +16,16 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
 
     @staticmethod
     def get_msg_sender_checks(function: Function) -> list[str]:
-        all_functions = [
-            ir.function for ir in function.all_internal_calls() if isinstance(ir.function, Function)
-        ] + [function]
+        callees = [ir.function for ir in function.all_internal_calls() if ir.function is not None]
+        all_functions = list(dict.fromkeys([*callees, function]))
 
-        all_nodes_ = [f.nodes for f in all_functions]
-        all_nodes = [item for sublist in all_nodes_ for item in sublist]
+        all_nodes = [node for f in all_functions for node in f.nodes]
 
         all_conditional_nodes = [
             n for n in all_nodes if n.contains_if() or n.contains_require_or_assert()
         ]
         all_conditional_nodes_on_msg_sender = [
-            str(n.expression)
+            n.source_text
             for n in all_conditional_nodes
             if "msg.sender" in [v.name for v in n.solidity_variables_read]
         ]
@@ -45,7 +43,7 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
         for contract in self.contracts:
             txt += f"\nContract {contract.name}\n"
             table = MyPrettyTable(
-                ["Function", "State variables written", "Conditions on msg.sender"]
+                ["Function", "State variables written", "Conditions on msg.sender", "Protected"]
             )
             for function in contract.functions:
                 state_variables_written = [
@@ -59,6 +57,7 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
                         function.name,
                         str(sorted(state_variables_written)),
                         str(sorted(msg_sender_condition)),
+                        "yes" if function.is_protected() else "no",
                     ]
                 )
             all_tables.append((contract.name, table))

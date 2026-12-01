@@ -1,5 +1,6 @@
 """Regressions for printer bugs found while typing slither/printers."""
 
+from slither.printers.functions.authorization import PrinterWrittenVariablesAndAuthorization
 from slither.printers.summary.data_depenency import DataDependency
 from slither.printers.summary.declaration import Declaration
 from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
@@ -65,6 +66,31 @@ contract Second {
 }
 """
 
+MSG_SENDER_HELPER = """
+contract Owned {
+    address owner;
+    uint value;
+
+    function _msgSender() internal view returns (address) {
+        return msg.sender;
+    }
+
+    function _check() internal view {
+        require(_msgSender() == owner);
+    }
+
+    function set(uint v) external {
+        _check();
+        _check();
+        value = v;
+    }
+
+    function open(uint v) external {
+        value = v;
+    }
+}
+"""
+
 
 def _run_printer(slither, printer_class):
     slither.register_printer(printer_class)
@@ -109,3 +135,14 @@ def test_data_dependency_printer_tables(slither_from_solidity_source) -> None:
             "Second",
             "Second.setB(uint256)",
         ]
+
+
+def test_vars_and_auth_protected_column(slither_from_solidity_source) -> None:
+    # A check through _msgSender() reads no msg.sender in its node: the Protected column says
+    # the function is protected
+    with slither_from_solidity_source(MSG_SENDER_HELPER) as slither:
+        output = _run_printer(slither, PrinterWrittenVariablesAndAuthorization)
+        rows = {row[0]: row[1:] for row in output.elements[0]["name"]["content"]["rows"]}
+        assert rows["set"][2] == "yes"
+        assert rows["open"][2] == "no"
+        assert rows["_msgSender"][1] == "[]"
