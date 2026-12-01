@@ -6,7 +6,6 @@ from typing import Any, Optional, Protocol
 
 from slither.core.declarations.visibility import Visibility
 from slither.core.variables.data_location import DataLocation
-from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -88,7 +87,7 @@ class YulNode:
                 variable_declaration, expression, self._node.compilation_unit
             )
             self._node.add_expression(expression, bypass_verif_empty=True)
-        analyze_node_expression(self._node, _is_external_yul_identifier)
+        self._node.track_expression_uses()
 
     def _add_expression(self) -> None:
         """Give the node the initial value of its variable, or its parsed expression"""
@@ -126,6 +125,7 @@ def _name_to_yul_name(variable_name: str, yul_id: list[str]) -> str:
 class YulScope(metaclass=abc.ABCMeta):
     __slots__ = [
         "_contract",
+        "_halts",
         "_id",
         "_leaves",
         "_loop_jumps",
@@ -155,6 +155,8 @@ class YulScope(metaclass=abc.ABCMeta):
         self._loop_jumps: list[list[YulNode]] = []
         # The leave nodes of a Yul function
         self._leaves: list[YulNode] = []
+        # The statements ending the execution (return, revert, stop, invalid, selfdestruct)
+        self._halts: list[YulNode] = []
 
     def enter_loop(self) -> None:
         self._loop_jumps.append([])
@@ -170,6 +172,20 @@ class YulScope(metaclass=abc.ABCMeta):
 
     def add_leave(self, node: "YulNode") -> None:
         self._leaves.append(node)
+
+    def add_halt(self, node: "YulNode") -> None:
+        self._halts.append(node)
+
+    @property
+    def halts(self) -> list["YulNode"]:
+        """The statements of the scope that end the execution"""
+        return list(self._halts)
+
+    def end_halting_paths(self) -> None:
+        """A statement ending the execution has no successor: the statements after it were
+        linked to it as if it fell through"""
+        for halt in self._halts:
+            _jump_to(halt, None)
 
     @property
     @abc.abstractmethod
@@ -353,6 +369,7 @@ class YulFunction(YulScope):
         # `leave` ends the function: the statements after it are not its successors
         for leave in self._leaves:
             _jump_to(leave, None)
+        self.end_halting_paths()
 
     def parse_body(self) -> None:
         for node in self._nodes:
@@ -559,8 +576,21 @@ def convert_yul_expression_statement(
     expression = root.new_node(NodeType.EXPRESSION, src)
     expression.add_unparsed_expression(expression_ast)
     link_underlying_nodes(parent, expression)
+    if _halts(expression_ast):
+        root.add_halt(expression)
 
     return expression
+
+
+# The builtins that end the execution of the transaction (or of the call frame)
+_HALTING_BUILTINS = frozenset({"return", "revert", "stop", "invalid", "selfdestruct"})
+
+
+def _halts(ast: dict[str, Any]) -> bool:
+    """Whether the Yul expression statement ends the execution"""
+    if ast.get("nodeType") != "YulFunctionCall":
+        return False
+    return ast["functionName"].get("name") in _HALTING_BUILTINS
 
 
 def convert_yul_if(

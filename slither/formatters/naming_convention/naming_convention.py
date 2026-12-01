@@ -609,10 +609,10 @@ def _patch_ir_expression(
     convert: CONVENTION_F_TYPE,
     ir: Operation,
 ) -> None:
-    """Patch every occurrence of the target's name in the source of ir's expression"""
-    if ir.expression is None:
-        raise FormatError(f"No expression for {ir}")
-    source_mapping = source_of(ir.expression)
+    """Patch every occurrence of the target's name in the source of ir"""
+    source_mapping = ir.source
+    if source_mapping is None:
+        raise FormatError(f"No source for {ir}")
     filename_source_code = source_mapping.filename.absolute
     full_txt_start = source_mapping.start
     full_txt = source_mapping.content.encode("utf8")

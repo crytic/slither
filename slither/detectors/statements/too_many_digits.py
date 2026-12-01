@@ -13,8 +13,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.core.expressions import MemberAccess
-from slither.slithir.operations import Assignment, Operation
+from slither.slithir.operations import Operation, Origin
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
@@ -72,11 +71,7 @@ Use:
     @staticmethod
     def _is_contract_code(ir: Operation) -> bool:
         """type(C).creationCode/runtimeCode, which Slither replaces by the compiler's bytecode"""
-        return (
-            isinstance(ir, Assignment)
-            and isinstance(ir.expression, MemberAccess)
-            and ir.expression.member_name in ("creationCode", "runtimeCode")
-        )
+        return ir.origin is Origin.CONTRACT_CODE
 
     @staticmethod
     def _detect_too_many_digits(f: FunctionContract) -> list[Node]:

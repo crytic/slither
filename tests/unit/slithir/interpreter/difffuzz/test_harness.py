@@ -49,3 +49,25 @@ def test_transaction_the_evm_refuses_is_an_error() -> None:
     # The sender has no balance to pay the value: not a revert of the called code
     with pytest.raises(EvmError, match="LackOfFund"):
         evm.transact(0x1234, 0x5678, b"", value=5)
+
+
+def test_huge_fixed_array_storage_is_compared_without_listing_its_slots(
+    tmp_path: Path, solc_binary_path
+) -> None:
+    """A fixed array of 2**200 elements: comparing storage listed every declared slot, which
+    grew until the corpus run ran out of memory (semanticTests erc7201 *_comptime)"""
+    from slither.slithir.interpreter.difffuzz.semantic import SOLC_VERSION, run_semantic_test
+
+    solc_binary_path(SOLC_VERSION)
+    path = tmp_path / "huge.sol"
+    path.write_text(
+        """contract C {
+    uint8[2**200] array;
+    function set(uint8 v) public returns (uint8) { array[3] = v; return array[3]; }
+}
+// ----
+// set(uint8): 7 -> 7
+"""
+    )
+    report = run_semantic_test(path, ssa=False, fuzz_transactions=0, via_ir=False)
+    assert report.status == "pass", report

@@ -132,7 +132,7 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
             (variable, contract.get_functions_reading_from_variable(variable))
             for variable in contract.state_variables
             if variable not in written_variables
-            and not variable.expression
+            and variable.initialized is not True
             and variable in read_variables
         ]
 

@@ -24,6 +24,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.convert import convert_expression
+from slither.utils.deprecation import warn_deprecated
 from slither.slithir.operations import (
     Delete,
     HighLevelCall,
@@ -292,7 +293,8 @@ class Node(SourceMapping):
         self._ssa_local_vars_written: list[LocalIRVariable] = []
 
         self._expression_vars_written: list[Expression] = []
-        self._expression_vars_read: list[Expression] = []
+        # None: tracked, not computed yet (see track_expression_uses)
+        self._expression_vars_read: list[Expression] | None = []
         self._expression_calls: list[CallExpression] = []
 
         # Computed on the fly, can be True of False
@@ -443,7 +445,9 @@ class Node(SourceMapping):
 
     @property
     def variables_read_as_expression(self) -> list[Expression]:
-        return self._expression_vars_read
+        """Deprecated: the expressions of the variables read (read variables_read)"""
+        warn_deprecated("Node.variables_read_as_expression", "variables_read")
+        return self._expression_uses()[0]
 
     @variables_read_as_expression.setter
     def variables_read_as_expression(self, exprs: list[Expression]) -> None:
@@ -508,7 +512,9 @@ class Node(SourceMapping):
 
     @property
     def variables_written_as_expression(self) -> list[Expression]:
-        return self._expression_vars_written
+        """Deprecated: the expressions of the variables written (read variables_written)"""
+        warn_deprecated("Node.variables_written_as_expression", "variables_written")
+        return self._expression_uses()[1]
 
     @variables_written_as_expression.setter
     def variables_written_as_expression(self, exprs: list[Expression]) -> None:
@@ -570,9 +576,10 @@ class Node(SourceMapping):
     @property
     def external_calls_as_expressions(self) -> list[CallExpression]:
         """
-        list(CallExpression): List of message calls (that creates a transaction)
+        Deprecated: list(CallExpression): List of message calls (that creates a transaction)
         """
-        return self._external_calls_as_expressions
+        warn_deprecated("Node.external_calls_as_expressions", "high_level_calls")
+        return self._expression_uses()[4]
 
     @external_calls_as_expressions.setter
     def external_calls_as_expressions(self, exprs: list[CallExpression]) -> None:
@@ -581,9 +588,10 @@ class Node(SourceMapping):
     @property
     def internal_calls_as_expressions(self) -> list[CallExpression]:
         """
-        list(CallExpression): List of internal calls (that dont create a transaction)
+        Deprecated: list(CallExpression): List of internal calls (that dont create a transaction)
         """
-        return self._internal_calls_as_expressions
+        warn_deprecated("Node.internal_calls_as_expressions", "internal_calls")
+        return self._expression_uses()[3]
 
     @internal_calls_as_expressions.setter
     def internal_calls_as_expressions(self, exprs: list[CallExpression]) -> None:
@@ -591,7 +599,38 @@ class Node(SourceMapping):
 
     @property
     def calls_as_expression(self) -> list[CallExpression]:
-        return list(self._expression_calls)
+        """Deprecated: the call expressions (read the call operations of irs)"""
+        warn_deprecated("Node.calls_as_expression", "irs")
+        return list(self._expression_uses()[2])
+
+    def track_expression_uses(self) -> None:
+        """Give the node the deprecated *_as_expression(s) views of its expression, computed
+        when first read"""
+        self._expression_vars_read = None
+
+    def _expression_uses(
+        self,
+    ) -> tuple[
+        list[Expression],
+        list[Expression],
+        list[CallExpression],
+        list[CallExpression],
+        list[CallExpression],
+    ]:
+        """The variables read and written, the calls, the internal and the external calls of
+        the expression (computed once tracked, see track_expression_uses)"""
+        if self._expression_vars_read is None:
+            from slither.visitors.expression.node_uses import compute_expression_uses
+
+            self._expression_vars_read = []
+            compute_expression_uses(self)
+        return (
+            self._expression_vars_read,
+            self._expression_vars_written,
+            self._expression_calls,
+            self._internal_calls_as_expressions,
+            self._external_calls_as_expressions,
+        )
 
     @calls_as_expression.setter
     def calls_as_expression(self, exprs: list[CallExpression]) -> None:
@@ -1168,7 +1207,7 @@ class Node(SourceMapping):
 
     def _unresolved_call(self, ir: HighLevelCall, reason: str) -> SlitherException:
         return SlitherException(
-            f"Unresolved call `{ir.expression}` in {self.function.canonical_name} "
+            f"Unresolved call `{ir.source_text}` in {self.function.canonical_name} "
             f"({self.source_mapping}): {reason}. slither could not bind the called function (a "
             "`using for` directive or a member it did not resolve). Please report it with the "
             "source code at https://github.com/crytic/slither/issues"
