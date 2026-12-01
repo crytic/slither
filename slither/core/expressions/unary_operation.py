@@ -102,7 +102,7 @@ class UnaryOperation(Expression):
             UnaryOperationType.PLUSPLUS_POST,
             UnaryOperationType.MINUSMINUS_POST,
         ]:
-            expression.set_lvalue()
+            expression.is_lvalue = True
 
     @property
     def expression(self) -> Expression:

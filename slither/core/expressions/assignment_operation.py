@@ -88,7 +88,7 @@ class AssignmentOperation(Expression):
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
         super().__init__()
-        left_expression.set_lvalue()
+        left_expression.is_lvalue = True
         self._expressions = [left_expression, right_expression]
         self._type: AssignmentOperationType = expression_type
         # Type from the node parsers, typeString (str) from the solc/yul AST parsers
