@@ -11,7 +11,7 @@ from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
-from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 from slither.utils.output import JsonDict
@@ -91,7 +91,7 @@ class Slither(SlitherCore):
 
         self.no_fail = kwargs.get("no_fail", False)
 
-        self._parsers: list[SlitherCompilationUnitSolc | VyperCompilationUnit] = []
+        self._parsers: list[SolidityCompilationUnit | VyperCompilationUnit] = []
         if isinstance(target, str) and target.endswith(SLITHIR_EXTENSION):
             # SlithIR text: no compilation, the IR is loaded as it is written
             self.filename = target
@@ -139,7 +139,7 @@ class Slither(SlitherCore):
             "no_fail": self.no_fail,
             "verify": kwargs.get("verify_ir", False),
         }
-        solidity = [p for p in self._parsers if isinstance(p, SlitherCompilationUnitSolc)]
+        solidity = [p for p in self._parsers if isinstance(p, SolidityCompilationUnit)]
         run_pipeline(SOLIDITY_PIPELINE, solidity, **options)
         vyper = [p for p in self._parsers if isinstance(p, VyperCompilationUnit)]
         run_pipeline(VYPER_PIPELINE, vyper, **options)
@@ -169,7 +169,7 @@ class Slither(SlitherCore):
             if compilation_unit_slither.is_vyper:
                 self._parsers.append(VyperCompilationUnit(compilation_unit_slither))
             else:
-                self._parsers.append(SlitherCompilationUnitSolc(compilation_unit_slither))
+                self._parsers.append(SolidityCompilationUnit(compilation_unit_slither))
 
     @property
     def detectors(self) -> list[AbstractDetector]:

@@ -21,7 +21,7 @@ from slither.solc_parsing.resolution.binding import bind_function
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 LOGGER = logging.getLogger("UsingForTopLevelSolc")
 
@@ -35,7 +35,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
         self,
         uftl: UsingForTopLevel,
         top_level_data: n.UsingForDirective,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
         if top_level_data.type_name is None:
             raise ParsingError(f"Top level using for without type at {top_level_data.src}")
@@ -87,7 +87,7 @@ class UsingForTopLevelSolc(CallerContextExpression):
         return self._slither_parser.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

@@ -13,7 +13,7 @@ from slither.solc_parsing.declarations.caller_context import CallerContextExpres
 from slither.solc_parsing.variables.structure_variable import StructureVariableSolc
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 class StructureTopLevelSolc(CallerContextExpression):
@@ -27,7 +27,7 @@ class StructureTopLevelSolc(CallerContextExpression):
         self,
         st: StructureTopLevel,
         struct: n.StructDefinition,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
         self._structure = st
         st.name = struct.name
@@ -57,7 +57,7 @@ class StructureTopLevelSolc(CallerContextExpression):
         return self._slither_parser.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

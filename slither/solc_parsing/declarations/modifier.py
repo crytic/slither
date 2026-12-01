@@ -14,7 +14,7 @@ from slither.solc_parsing.declarations.function import FunctionSolc
 if TYPE_CHECKING:
     from slither.core.declarations import Function
     from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 class ModifierSolc(FunctionSolc):
@@ -23,7 +23,7 @@ class ModifierSolc(FunctionSolc):
         modifier: Modifier,
         function_data: n.ModifierDefinition,
         contract_parser: "ContractSolc",
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
         super().__init__(modifier, function_data, contract_parser, slither_parser)
         # _modifier is equal to _function, but keep it here to prevent

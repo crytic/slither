@@ -123,6 +123,11 @@ The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON
 `MultipleVariablesDeclaration` are removed. `slither.solc_parsing.ast.load.is_compact_ast`
 tells the JSON flavors apart.
 
+`SlitherCompilationUnitSolc` is renamed `SolidityCompilationUnit`, after its Vyper counterpart
+`VyperCompilationUnit`. The module (`slither.solc_parsing.slither_compilation_unit_solc`) is
+unchanged. Importing the old name still works but raises a `DeprecationWarning`, and it will be
+removed in a later release.
+
 ### Data dependency
 
 The data dependency is context- and field-sensitive by default, so `is_dependent`,
