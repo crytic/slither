@@ -33,7 +33,10 @@ from slither.core.solidity_types import (
     StructureType,
     UserDefinedType,
     TypeInformation,
+    TupleType,
+    FunctionRefType,
 )
+from slither.core.solidity_types.tuple_type import type_of_values
 from slither.core.solidity_types.elementary_type import (
     Int as ElementaryTypeInt,
     Uint,
@@ -665,7 +668,7 @@ def propagate_types(ir: Operation, node: "Node") -> Operation | list[Operation] 
     _retype_binary_with_literal_left(ir, lvalue)
     lvalue_type = lvalue.type
     # Force assignment in case of missing previous correct type
-    if lvalue_type is not None and not (isinstance(lvalue_type, list) and len(lvalue_type) == 0):
+    if lvalue_type is not None:
         return None
     if isinstance(ir, (HighLevelCall, InternalCall, InternalDynamicCall, LowLevelCall, Member)):
         return _propagate_call_types(ir, node)
@@ -720,18 +723,16 @@ def _set_return_type(
     ir: InternalCall | InternalDynamicCall, return_type: list[Type] | None
 ) -> None:
     """
-    Type the lvalue of a call with the types the target returns (not a list for a single one),
+    Type the lvalue of a call with the types the target returns (not a tuple for a single one),
     or remove the lvalue of a call returning nothing
     """
-    if return_type is None or len(return_type) == 0:
+    value_type = type_of_values(return_type)
+    if value_type is None:
         ir.lvalue = None
         return
     lvalue = ir.lvalue
     assert lvalue is not None
-    if len(return_type) == 1:
-        lvalue.set_type(return_type[0])
-    else:
-        lvalue.set_type(return_type)
+    lvalue.set_type(value_type)
 
 
 def _resolve_internal_call(ir: InternalCall, node: "Node") -> None:
@@ -776,15 +777,18 @@ def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
     return True
 
 
-def _assigned_type(ir: Assignment) -> Type | list[Type] | Function | None:
+def _assigned_type(ir: Assignment) -> Type | None:
     """The type of the value an assignment copies.
 
     A function, or a reference to one (this.f), is typed with its function type: the type of
     a Function is its list of return types. solc's type string tells whether it is external.
     """
     value = ir.rvalue
-    function = value.type if isinstance(value, ReferenceVariable) else value
-    if not isinstance(function, Function):
+    if isinstance(value, Function):
+        function = value
+    elif isinstance(value.type, FunctionRefType):
+        function = value.type.function
+    else:
         return value.type
     type_string = ir.variable_return_type
     is_external = isinstance(type_string, str) and "external" in type_string.split()
@@ -822,20 +826,17 @@ def _propagate_typed_operation_types(
         lvalue.set_type(ir.rvalue.type)
     elif isinstance(ir, Unpack):
         tuple_type = ir.tuple.type
-        # The type of a tuple is the list of the types of its elements
-        assert tuple_type is not None and not isinstance(tuple_type, (Type, Function))
-        lvalue.set_type(tuple_type[ir.index])
+        assert isinstance(tuple_type, TupleType), f"{ir.tuple} of type {tuple_type} unpacked"
+        lvalue.set_type(tuple_type.elements[ir.index])
     else:
         if ir.function.name in ["type(address)", "type()"]:
             type_arg = ir.arguments[0]
             # type(X) is only valid on contracts, elementary types and enums
             assert isinstance(type_arg, (Contract, ElementaryType, Enum))
             ir.function.return_type = [TypeInformation(type_arg)]
-        sol_return_type = ir.function.return_type
-        if len(sol_return_type) == 1:
-            lvalue.set_type(sol_return_type[0])
-        elif len(sol_return_type) > 1:
-            lvalue.set_type(list(sol_return_type))
+        value_type = type_of_values(ir.function.return_type)
+        if value_type is not None:
+            lvalue.set_type(value_type)
 
 
 def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
@@ -847,8 +848,7 @@ def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
         first_value = ir.init_values[0]
         assert isinstance(first_value, (Variable, SolidityVariable))
         element_type = first_value.type
-        # ArrayType requires a Type
-        assert isinstance(element_type, Type)
+        assert element_type is not None, f"{first_value} is untyped"
         lvalue.set_type(ArrayType(element_type, len(ir.init_values)))
     elif isinstance(ir, NewArray):
         lvalue.set_type(ir.array_type)
@@ -907,7 +907,7 @@ def _propagate_high_level_call(
 
 
 def _convert_using_for_call(
-    ir: HighLevelCall, node: "Node", t: Type | list[Type] | Function
+    ir: HighLevelCall, node: "Node", t: Type
 ) -> LibraryCall | InternalCall | None:
     """Convert a call to a function attached by `using for` (to the type, or to `this`)"""
     using_for = _using_for_of(node, t)
@@ -953,9 +953,7 @@ def _convert_call_to_address(ir: HighLevelCall, node: "Node") -> Operation | Non
     return None
 
 
-def _convert_array_member_call(
-    ir: HighLevelCall, node: "Node", t: Type | list[Type] | Function
-) -> list[Operation] | None:
+def _convert_array_member_call(ir: HighLevelCall, node: "Node", t: Type) -> list[Operation] | None:
     """Convert push (append in Vyper) and pop of an array or bytes into several operations"""
     if not isinstance(t, ArrayType) and not (isinstance(t, ElementaryType) and t.type == "bytes"):
         return None
@@ -1053,9 +1051,7 @@ def _convert_member_of_value(
     return None
 
 
-def _selector_member(
-    ir: Member, left: object, left_type: Type | list[Type] | Function | None
-) -> Assignment | None:
+def _selector_member(ir: Member, left: object, left_type: Type | None) -> Assignment | None:
     """Replace the selector of an error, an event or a function by its value"""
     if isinstance(left, CustomError):
         selector = get_function_id(left.solidity_signature)
@@ -1065,9 +1061,11 @@ def _selector_member(
         # selector which returns a bytes4
         selector = get_event_id(left.full_name)
         return _constant_member(ir, Constant(str(selector), ElementaryType("bytes32")), "bytes32")
-    # A function, as in `f.selector`, or a function value, as in `this.f.selector`
-    function = left if isinstance(left, Function) else left_type
-    if isinstance(function, Function):
+    # A function, as in `f.selector`, or a reference to one, as in `this.f.selector`
+    function = left if isinstance(left, Function) else None
+    if isinstance(left_type, FunctionRefType):
+        function = left_type.function
+    if function is not None:
         selector = get_function_id(function.solidity_signature)
         return _constant_member(ir, Constant(str(selector), ElementaryType("bytes4")), "bytes4")
     return None
@@ -1100,9 +1098,9 @@ def _type_member(ir: Member, lvalue: ReferenceVariable) -> None:
         targeted_function = next(
             x for x in ir_func.contract.functions if x.name == str(ir.variable_right)
         )
-        lvalue.set_type(targeted_function)
+        lvalue.set_type(FunctionRefType(targeted_function))
         return
-    t: Type | list[Type] | Function | None = None
+    t: Type | None = None
     if isinstance(left, (Variable, SolidityVariable)):
         t = left.type
     elif isinstance(left, (Contract, Enum, Structure)):
@@ -1133,7 +1131,7 @@ def _type_member_of_user_defined_type(
     # if there are multiple functions with the same name
     f = next((f for f in type_t.functions if f.name == ir.variable_right), None)
     if f is not None:
-        lvalue.set_type(f)
+        lvalue.set_type(FunctionRefType(f))
         return
     # Allow propagation for variable access through contract's name
     # like Base_contract.my_variable
@@ -1205,7 +1203,7 @@ def _extract_member_call(
         return _extract_call_to_contract_member(ins, ori_left, ori_right, lvalue)
     if isinstance(ori_left, Function):
         return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
-    if isinstance(ori_left, Variable) and isinstance(ori_left.type, Function):
+    if isinstance(ori_left, Variable) and isinstance(ori_left.type, FunctionRefType):
         # An external function value, as in `this.f.g()` with `using L for function() external`
         return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
     concat = _extract_concat(ins, ori, lvalue)
@@ -1328,8 +1326,8 @@ def _function_type_signature(value: Function | Variable) -> tuple[str, str]:
     if isinstance(value, Function):
         function, visibility = value, "internal"
     else:
-        assert isinstance(value.type, Function)
-        function, visibility = value.type, "external"
+        assert isinstance(value.type, FunctionRefType)
+        function, visibility = value.type.function, "external"
     params = ",".join(str(p.type) for p in function.parameters)
     returns = ",".join(str(r.type) for r in function.returns)
     return visibility, f"({params}) returns({returns})" if returns else f"({params})"
@@ -1588,9 +1586,9 @@ def convert_to_low_level(
                 "bytes": [data_type],
             }
             types = vyper_types.get(str(ir.type_call), [ElementaryType("bool")])
-            call_lvalue.set_type(types if len(types) > 1 else types[0])
+            call_lvalue.set_type(type_of_values(types))
         elif ir.node.compilation_unit.solc_version >= "0.5":
-            call_lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
+            call_lvalue.set_type(TupleType([ElementaryType("bool"), ElementaryType("bytes")]))
         else:
             call_lvalue.set_type(ElementaryType("bool"))
         new_ir.set_expression(ir.expression)
@@ -1652,11 +1650,11 @@ def convert_to_solidity_func(
         if decoded is not None:
             lvalue.set_type(decoded)
     else:
-        lvalue.set_type(list(call.return_type))
+        lvalue.set_type(type_of_values(call.return_type))
     return new_ir
 
 
-def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | list[Type] | None:
+def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | None:
     """The type of abi.decode(data, decode_types), None if it cannot be resolved here"""
     type_list = _as_list(decode_types)
     if into_tuple and type_list is not None:
@@ -1668,7 +1666,7 @@ def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | li
                 # See https://github.com/crytic/slither/issues/566
                 return None
             types.append(decode_type)
-        return types if types else None
+        return TupleType(types) if types else None
     # abi.decode where the type to decode is a singleton
     # abi.decode(a, (uint))
     # If the variable is a referenceVariable, we are lost
@@ -1987,7 +1985,7 @@ def convert_to_library_or_top_level(
     # Only library calls have a contract as destination
     assert not isinstance(destination, Contract)
     t = destination.type
-    if isinstance(t, Type) and _type_in_using_for(t, using_for):
+    if t is not None and _type_in_using_for(t, using_for):
         new_ir = look_for_library_or_top_level(ir, using_for, t)
         if new_ir:
             return new_ir
@@ -2015,7 +2013,7 @@ def convert_to_library_or_top_level(
 
 
 def get_type(
-    t: Type | list[Type] | Function | None,
+    t: Type | None,
 ) -> str:
     """
     Convert a type to a str
@@ -2036,8 +2034,8 @@ def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> Librar
         # The target was unknown when the arguments were attached, in call order
         ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
     # otherwise its a variable (getter)
-    t = _value_type_of_function(func) if isinstance(func, Function) else func.type
-    if t is not None and not (isinstance(t, list) and len(t) == 0):
+    t = type_of_values(func.return_type) if isinstance(func, Function) else func.type
+    if t is not None:
         lvalue = ir.lvalue
         assert lvalue is not None
         lvalue.set_type(t)
@@ -2054,14 +2052,6 @@ def _named_in_declaration_order(
     bound = len(arguments) - len(names)
     declared: list[list[str | None]] = [[p.name for p in function.parameters[bound:]]]
     return arguments[:bound] + reorder_arguments(arguments[bound:], names, declared)
-
-
-def _value_type_of_function(func: Function) -> Type | list[Type] | None:
-    """The types a function returns, a single type not being a tuple"""
-    return_type = func.return_type
-    if return_type is not None and len(return_type) == 1:
-        return return_type[0]
-    return return_type
 
 
 def _find_library_call_target(
@@ -2117,8 +2107,7 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
         ret: list[Type] = []
         for v in return_type.type.elems_ordered:
             elem_type = v.type
-            # The members of a structure have a type
-            assert isinstance(elem_type, Type)
+            assert elem_type is not None, f"{v} is untyped"
             ret += _convert_to_structure_to_list(elem_type)
         return ret
     # Mapping and arrays are not included in external call
@@ -2238,10 +2227,10 @@ def _find_high_level_call_target(
 
 def _value_type_of_target(
     func: Function | StateVariable,
-) -> Type | list[Type] | Function | None:
+) -> Type | None:
     """The type of the value returned by a call to a function or to a getter"""
     if isinstance(func, Function):
-        return _value_type_of_function(func)
+        return type_of_values(func.return_type)
     # otherwise its a variable (getter)
     # If its a mapping or a array
     # we iterate until we find the final type
@@ -2258,18 +2247,16 @@ def _value_type_of_target(
     return value_type
 
 
-def _type_call_result(
-    ir: HighLevelCall | InternalCall, return_type: Type | list[Type] | Function | None
-) -> None:
+def _type_call_result(ir: HighLevelCall | InternalCall, return_type: Type | None) -> None:
     lvalue = ir.lvalue
-    if return_type is None or (isinstance(return_type, list) and len(return_type) == 0):
+    if return_type is None:
         ir.lvalue = None
         return
     # If the return type is a structure, but the lvalue is a tuple
-    # We convert the type of the structure to a list of element
+    # We convert the type of the structure to a tuple of its elements
     # TODO: explore to replace all tuple variables by structures
     if isinstance(lvalue, TupleVariable) and isinstance(return_type, StructureType):
-        return_type = _convert_to_structure_to_list(return_type)
+        return_type = TupleType(_convert_to_structure_to_list(return_type))
     assert lvalue is not None
     lvalue.set_type(return_type)
 
@@ -2444,7 +2431,7 @@ def _retype_event_arguments(ir: EventCall) -> bool:
 
 def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
     func = ir.function if isinstance(ir, InternalCall) else ir.called_function or ir.called_getter
-    types: list[Type] | list[Type | list[Type] | Function | None]
+    types: list[Type] | list[Type | None]
     if isinstance(func, StateVariable):
         types = export_nested_types_from_variable(func)
     elif isinstance(func, Function):
@@ -2582,10 +2569,9 @@ def convert_value_references(irs: list[Operation], node: "Node") -> None:
             continue
         temporary = TemporaryVariable(node)
         lvalue_type = lvalue.type
-        # A call to balance(address) & co. returns a one element list of types
-        single = lvalue_type[0] if isinstance(lvalue_type, list) and len(lvalue_type) == 1 else None
-        if isinstance(single, Type):
-            temporary.set_type(single)
+        # A call to balance(address) & co. returns a one element tuple
+        if isinstance(lvalue_type, TupleType) and len(lvalue_type.elements) == 1:
+            temporary.set_type(lvalue_type.elements[0])
         else:
             temporary.set_type(lvalue_type)
         for later in irs[idx:]:

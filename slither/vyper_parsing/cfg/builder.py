@@ -652,7 +652,7 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
 
 def _local_type(variable: LocalVariable) -> Type:
     var_type = variable.type
-    if not isinstance(var_type, Type):
+    if var_type is None:
         raise ParsingError(f"Untyped local variable {variable.name}")
     return var_type
 

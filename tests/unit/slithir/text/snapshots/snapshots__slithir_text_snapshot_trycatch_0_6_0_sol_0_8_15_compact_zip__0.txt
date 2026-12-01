@@ -12,14 +12,14 @@ slithir.contract @ERC20 {
 slithir.contract @C {
   slithir.func public @tryCatchFunctionCall() {
     slithir.var %actualBalance: uint256
-    slithir.var %balance: uint256 memory
+    slithir.var %balance: uint256
     slithir.var %err: string memory
-    slithir.var %balance_scope_0: uint256 memory
+    slithir.var %balance_scope_0: uint256
     slithir.var %err_scope_1: bytes memory
-    slithir.var %balance_scope_2: uint256 memory
+    slithir.var %balance_scope_2: uint256
     slithir.var %err_scope_3: string memory
     slithir.var %err_scope_4: bytes memory
-    slithir.var %balance_scope_5: uint256 memory
+    slithir.var %balance_scope_5: uint256
     slithir.var %c: uint256
     slithir.var %i: uint256
   ^bb0 entry_point:
@@ -140,7 +140,7 @@ slithir.contract @C {
     slithir.exit
   }
   slithir.func public @tryCatchContractDeployment() {
-    slithir.var %deployed: ERC20 memory
+    slithir.var %deployed: ERC20
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 try:

@@ -5,9 +5,11 @@ from slither.core.declarations.enum_contract import EnumContract
 from slither.core.declarations.structure import Structure
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type_alias import TypeAlias
 from slither.core.solidity_types.user_defined_type import (
     UserDefinedType,
@@ -22,11 +24,20 @@ DECIMAL = "fixed168x10"
 DECIMAL_SCALE = 10**10
 
 
+def value_type(t: Type | None) -> Type | None:
+    """The type of the single value a variable of type t holds: None for a tuple of values, for
+    a reference to a declared function (`this.f`, whose value is a function pointer) and for no
+    type."""
+    if isinstance(t, TupleType | FunctionRefType):
+        return None
+    return t
+
+
 def type_of(var: Variable) -> Type:
     """The declared type of a variable; fails clearly when Slither could not type it."""
-    t = var.type
-    if not isinstance(t, Type):
-        raise Unsupported(f"variable {var.name} has no single Solidity type ({t!r})")
+    t = value_type(var.type)
+    if t is None:
+        raise Unsupported(f"variable {var.name} has no single Solidity type ({var.type!r})")
     return t
 
 

@@ -122,7 +122,7 @@ class CKContractMetrics:
 
     def calculate_metrics(self) -> None:
         """Calculate the metrics for a contract"""
-        rfc = self.public  # initialize with public getter count
+        rfc = self.rfc  # the public getters, counted by count_variables
         for func in self.contract.functions:
             if func.name == "constructor":
                 continue
@@ -178,7 +178,7 @@ class CKContractMetrics:
                 immutable_count += 1
             else:
                 state_variable_count += 1
-            if variable.visibility == "Public":
+            if variable.visibility == "public":
                 public_getter_count += 1
         self.state_variables = state_variable_count
         self.constants = constant_count

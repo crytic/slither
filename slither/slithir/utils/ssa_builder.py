@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import cast
 from dataclasses import dataclass
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
 from slither.core.dominators.utils import compute_dominance, reverse_postorder
@@ -431,7 +432,7 @@ class SSABuilder:
             if ssa.is_storage:
                 placeholder = LocalIRVariable(variable)
                 placeholder.name = storage_key(variable)[1]
-                placeholder.set_location("reference_to_storage")
+                placeholder.set_location(DataLocation.REFERENCE_TO_STORAGE)
                 ssa.refers_to = {placeholder}
                 self._initial[storage_key(variable)] = placeholder
                 self._register(storage_key(variable))

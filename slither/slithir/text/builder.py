@@ -12,6 +12,8 @@ from pathlib import Path
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
+from slither.core.declarations.visibility import ContractKind, Visibility
+from slither.core.variables.data_location import DataLocation
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract, Modifier
 from slither.core.declarations.custom_error import CustomError
@@ -135,7 +137,7 @@ class CompilationUnitBuilder:
             contract = Contract(self.compilation_unit, self.file_scope)
             contract.name = syntax.real_name or syntax.name
             contract.id = index
-            contract.contract_kind = syntax.kind
+            contract.contract_kind = ContractKind(syntax.kind)
             contract.is_interface = syntax.kind == "interface"
             contract.is_library = syntax.kind == "library"
             contract.is_abstract = syntax.abstract
@@ -251,9 +253,7 @@ class CompilationUnitBuilder:
             return syntax.language
         return "solidity" if self.compilation_unit.is_solidity else "vyper"
 
-    def _local_variable(
-        self, declaration: VariableDeclaration, role: str, language: str
-    ) -> LocalVariable:
+    def _local_variable(self, declaration: VariableDeclaration, language: str) -> LocalVariable:
         variable = LocalVariable()
         if declaration.from_tuple:
             variable = LocalVariableInitFromTuple()
@@ -263,9 +263,9 @@ class CompilationUnitBuilder:
         variable.set_type(self.symbols.solidity_type(declaration.type))
         location = declaration.location
         if location is None:
-            location = implied_location(variable.type, role, language)
+            location = implied_location(variable.type, language)
         if location is not None and location != NO_LOCATION:
-            variable.set_location(location)
+            variable.set_location(DataLocation(location))
         self._locate(variable, declaration.line)
         return variable
 
@@ -287,7 +287,7 @@ class CompilationUnitBuilder:
         error.name = name
         self._locate(error, line)
         for param in params:
-            error.add_parameters(self._local_variable(param, "parameter", "solidity"))
+            error.add_parameters(self._local_variable(param, "solidity"))
         error.set_solidity_sig()
 
     def _declare_events_and_errors(self) -> None:
@@ -380,7 +380,7 @@ class CompilationUnitBuilder:
             variable.name = declaration.name
             variable.set_contract(contract)
             variable.set_type(self.symbols.solidity_type(declaration.type))
-            variable.visibility = declaration.visibility
+            variable.visibility = Visibility(declaration.visibility)
             variable.is_constant = "constant" in declaration.flags
             if declaration.value is not None:
                 variable.expression = Literal(str(declaration.value), ElementaryType("uint256"))
@@ -389,7 +389,7 @@ class CompilationUnitBuilder:
             default_location = "default" if self.compilation_unit.is_solidity else None
             location = declaration.location or default_location
             if location is not None:
-                variable.set_location(location)
+                variable.set_location(DataLocation(location))
             self._locate(variable, declaration.line)
             key = self._key(contract, declaration.name)
             self.symbols.declare(self.symbols.state_variables, key, variable, declaration.line)
@@ -405,7 +405,7 @@ class CompilationUnitBuilder:
     def _function_signature(self, function: Function, syntax: FunctionSyntax) -> None:
         function.name = syntax.name
         if syntax.visibility is not None:
-            function.set_visibility(syntax.visibility)
+            function.set_visibility(Visibility(syntax.visibility))
         function.view = "view" in syntax.flags
         function.pure = "pure" in syntax.flags
         function.payable = "payable" in syntax.flags
@@ -424,7 +424,7 @@ class CompilationUnitBuilder:
         roles += [(d, "return") for d in syntax.returns] + [(d, "local") for d in syntax.variables]
         language = self._language(syntax)
         for declaration, role in roles:
-            variable = self._local_variable(declaration, role, language)
+            variable = self._local_variable(declaration, language)
             variable.set_function(function)
             if role == "parameter":
                 function.add_parameters(variable)
@@ -495,7 +495,7 @@ class CompilationUnitBuilder:
             if variable.name is not None:
                 builder.locals.setdefault(variable.name, variable)
         for declaration in builder.syntax.unlisted_variables:
-            variable = self._local_variable(declaration, "local", self._language(builder.syntax))
+            variable = self._local_variable(declaration, self._language(builder.syntax))
             variable.set_function(builder.function)
             # A local of another function, named after it in the text: %"C.g(uint256)::x";
             # a local sharing its name with another: %"i::2" (printer._local_text_names)

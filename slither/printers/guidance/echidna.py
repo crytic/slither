@@ -223,7 +223,7 @@ def _extract_constant_variable(
     else:
         value_type = var_read.type
     # A constant variable always has an initial expression and a single Type
-    if var_read.expression is not None and isinstance(value_type, Type):
+    if var_read.expression is not None and value_type is not None:
         try:
             value = ConstantFolding(var_read.expression, value_type).result()
             all_cst_used.append(ConstantValue(str(value), str(value_type)))
@@ -277,7 +277,7 @@ def _extract_folded_binary(ir: Binary, all_cst_used: list[ConstantValue]) -> Non
     if ir.expression is None:
         return
     type_ = ir.lvalue.type
-    if not isinstance(type_, Type):
+    if type_ is None:
         return
     try:
         cst = ConstantFolding(ir.expression, type_).result()
