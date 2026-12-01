@@ -1345,12 +1345,16 @@ class NodeTransfer:
         entry = EffectEntry(frame, tuple(values), tuple(refs), facts, pointers=self.pointers)
         summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
-        if self.state.reachable and ir.lvalue is not None:
-            self.define(ir.lvalue, returned if returned is not None else TOP)
-            returns = callee.returns
-            if len(returns) == 1 and is_storage_pointer(returns[0]):
-                # A storage pointer returned: the result refers to what it refers to
-                self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
+        if not self.state.reachable or ir.lvalue is None:
+            return
+        returns = callee.returns
+        if len(returns) == 1 and is_storage_pointer(returns[0]):
+            # A storage pointer returned: the result refers to what it refers to. It is
+            # re-pointed, not written through (in a loop it still refers to what the previous
+            # iteration's call returned)
+            self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
+            return
+        self.define(ir.lvalue, returned if returned is not None else TOP)
 
 
 _MAX_BRANCH_WALK = 6
