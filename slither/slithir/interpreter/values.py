@@ -77,8 +77,8 @@ class StorageRef:
     transient: bool = False
 
     def at(self, t: Type, slot: int, offset: int = 0) -> "StorageRef":
-        """A location in the same storage space."""
-        return StorageRef(t, slot, offset, self.transient)
+        """A location in the same storage space; slots wrap at 2**256, as in the EVM."""
+        return StorageRef(t, slot % 2**256, offset, self.transient)
 
 
 @final
