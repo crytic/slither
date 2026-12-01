@@ -206,7 +206,7 @@ class VyperStorage(Storage):
             slot += slots_of(member_type)
         raise Unsupported(f"no member {name} in {struct.name}")
 
-    def set_length(self, ref: StorageRef, new_length: int) -> None:
+    def set_length(self, ref: StorageRef, new_length: int, whole_slots: bool = False) -> None:
         t = unalias(ref.type)
         if not isinstance(t, BoundedArrayType):
             raise Unsupported(f"cannot resize {t}")

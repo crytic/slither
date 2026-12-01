@@ -224,7 +224,9 @@ class Storage:
         member_type = dict(struct_members(struct))[name]
         return ref.at(member_type, ref.slot + delta, offset)
 
-    def set_length(self, ref: StorageRef, new_length: int) -> None:
+    def set_length(self, ref: StorageRef, new_length: int, whole_slots: bool = False) -> None:
+        """Resize a dynamic array; `whole_slots`: the slots past the new end are cleared whole,
+        the bits that assembly set included (solc's resize; pop clears only the element)."""
         t = unalias(ref.type)
         if is_dynamic_bytes(t):
             if new_length > MAX_CLEARED_ELEMENTS:
@@ -235,23 +237,37 @@ class Storage:
         if not isinstance(t, ArrayType) or fixed_length(t) is not None:
             raise Unsupported(f"cannot resize {t}")
         old_length = self.load(ref.slot, ref.transient)
-        if old_length - new_length > MAX_CLEARED_ELEMENTS:
-            self._clear_slot_range(ref, t.type, new_length, old_length)
+        if new_length >= old_length:
+            pass
+        elif (
+            whole_slots and is_value_type(t.type)
+        ) or old_length - new_length > MAX_CLEARED_ELEMENTS:
+            self._clear_slot_range(ref, t.type, new_length, old_length, whole_slots)
         else:
             for index in range(new_length, old_length):
                 self.clear(self.element(ref, index))
         self.store(ref.slot, new_length, ref.transient)
 
-    def _clear_slot_range(self, ref: StorageRef, elem: Type, start: int, end: int) -> None:
-        """Clear elements [start, end) of a huge array like solc: by slots, which wrap at 2**256
-        (an empty range when the end slot wraps below the start slot)."""
+    def _clear_slot_range(
+        self, ref: StorageRef, elem: Type, start: int, end: int, whole_slots: bool
+    ) -> None:
+        """Clear elements [start, end) of an array like solc: the slots after the slot of
+        element `start` whole, which wrap at 2**256 (an empty range when the end slot wraps
+        below the start slot), and in that slot the elements, or with `whole_slots` every byte
+        from the one of `start` on."""
         if not is_value_type(elem):
             raise Unsupported(f"shrinking an array of {end - start} {elem} elements")
-        per_slot = 32 // value_type_size(elem)
+        size = value_type_size(elem)
+        per_slot = 32 // size
         first_full = -(-start // per_slot)
-        for index in range(start, min(end, first_full * per_slot)):
-            self.clear(self.element(ref, index))
         base = keccak_int(ref.slot.to_bytes(32, "big"))
+        if start % per_slot and not whole_slots:
+            for index in range(start, min(end, first_full * per_slot)):
+                self.clear(self.element(ref, index))
+        elif start % per_slot:
+            slot = base + start // per_slot
+            kept = (1 << (8 * size * (start % per_slot))) - 1
+            self.store(slot, self.load(slot, ref.transient) & kept, ref.transient)
         first = (base + first_full) & WORD_MASK
         last = (base - (-end // per_slot)) & WORD_MASK
         words = self.space(ref.transient)
@@ -437,7 +453,12 @@ class Storage:
             self.write_bytes(ref, b"")
         elif isinstance(t, ArrayType):
             if fixed_length(t) is None:
-                self.set_length(ref, 0)
+                self.set_length(ref, 0, whole_slots=True)
+                return
+            if is_value_type(t.type):
+                # solc zeroes the slots of the elements whole, bits that assembly set included
+                for slot in range(ref.slot, ref.slot + storage_slots(t)):
+                    self.store(slot, 0, ref.transient)
                 return
             for index in range(self.length(ref)):
                 self.clear(self.element(ref, index))
