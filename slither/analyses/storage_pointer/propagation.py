@@ -81,6 +81,7 @@ from slither.core.solidity_types import (
     MappingType,
     StructureType,
 )
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -476,11 +477,12 @@ class PointsToSolver:
 
     def _allocate_tuple(self, ir: Operation, lvalue: TupleVariable) -> list[object]:
         """The values of a tuple decoded or received from outside are fresh memory."""
-        if lvalue in self.tuples or not isinstance(lvalue.type, list):
+        tuple_type = lvalue.type
+        if lvalue in self.tuples or not isinstance(tuple_type, TupleType):
             return []
         self.tuples[lvalue] = {
             i: allocation((ir, i), f"{ir.node.function.name}:{lvalue}[{i}]")
-            for i, t in enumerate(lvalue.type)
+            for i, t in enumerate(tuple_type.elements)
             if is_reference_type(t)
         }
         return [lvalue]

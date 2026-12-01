@@ -24,6 +24,7 @@ from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function import ModifierStatements
 from slither.core.solidity_types import ArrayType, FunctionType, MappingType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -62,6 +63,8 @@ def _type_key(t: object) -> str:
         return "none"
     if isinstance(t, list):
         return "(" + ",".join(_type_key(x) for x in t) + ")"
+    if isinstance(t, TupleType):
+        return "(" + ",".join(_type_key(x) for x in t.elements) + ")"
     if isinstance(t, Function):
         return "function:" + _function_key(t)
     composite = _composite_type_key(t)

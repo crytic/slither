@@ -240,8 +240,6 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
         txt = "{}HIGH_LEVEL_CALL, dest:{}({}), function:{}, arguments:{} {} {}"
         if not self.lvalue:
             lvalue = ""
-        elif isinstance(self.lvalue.type, (list,)):
-            lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         destination = self.destination

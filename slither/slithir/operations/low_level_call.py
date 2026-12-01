@@ -115,9 +115,6 @@ class LowLevelCall(Call, OperationWithLValue[Variable]):
         lvalue = self.lvalue
         return_type = lvalue.type
 
-        if isinstance(return_type, list) and return_type:
-            return_type = ",".join(str(x) for x in return_type)
-
         txt = "{}({}) = LOW_LEVEL_CALL, dest:{}, function:{}, arguments:{} {} {}"
         return txt.format(
             lvalue,

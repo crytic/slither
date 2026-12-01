@@ -11,6 +11,7 @@ from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -338,7 +339,8 @@ def _vyper_raw_call_results(
     lvalue = ir.lvalue
     if isinstance(lvalue, TupleVariable):
         types = lvalue.type
-        bound = _bytes_bound(types[1]) if isinstance(types, list) and len(types) == 2 else None
+        two_values = isinstance(types, TupleType) and len(types.elements) == 2
+        bound = _bytes_bound(types.elements[1]) if two_values else None
         interp.write(frame, lvalue, (success, BytesValue(output[:bound])))
         return
     if isinstance(lvalue.type, Type) and is_bool(lvalue.type):

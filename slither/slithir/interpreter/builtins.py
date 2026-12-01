@@ -11,6 +11,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomRevert,
 )
 from slither.core.declarations.function import Function
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import (
     abi_decode,
@@ -225,7 +226,7 @@ def _abi_decode(
     if lvalue is None:
         return None
     raw = lvalue.type
-    types = list(raw) if isinstance(raw, list) else [type_of(lvalue)]
+    types = list(raw.elements) if isinstance(raw, TupleType) else [type_of(lvalue)]
     values = abi_decode(bytes_of(args[0]), types, interp.coder_v1(frame.instance.contract))
     return tuple(values) if isinstance(lvalue, TupleVariable) else values[0]
 

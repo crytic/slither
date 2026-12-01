@@ -47,6 +47,7 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
 from slither.core.variables.local_variable import LocalVariable
@@ -192,7 +193,7 @@ def _alias_name(alias: TypeAlias) -> str:
 
 
 def format_type(t: object) -> str:
-    """Format a variable type: a Type, a tuple of types (list), None or a function."""
+    """Format a type: a Type, a list of types formatted as a tuple, None or a function."""
     if t is None:
         return "none"
     if isinstance(t, str):
@@ -200,6 +201,8 @@ def format_type(t: object) -> str:
         return json.dumps(t)
     if isinstance(t, list):
         return "(" + ", ".join(format_type(x) for x in t) + ")"
+    if isinstance(t, TupleType):
+        return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
     if isinstance(t, Function):
         return "func " + function_ref(t)
     if isinstance(t, Type):

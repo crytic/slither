@@ -69,10 +69,7 @@ class SolidityCall(Call, OperationWithLValue[Variable | None]):
 
         lvalue = ""
         if self.lvalue:
-            if isinstance(self.lvalue.type, (list,)):
-                lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
-            else:
-                lvalue = f"{self.lvalue}({self.lvalue.type}) = "
+            lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         options = ""
         if self.call_value is not None:
             options += f" value:{self.call_value}"

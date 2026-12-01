@@ -31,7 +31,7 @@ class Variable(SourceMapping):
         super().__init__()
         self._name: str | None = None
         self._initial_expression: Expression | None = None
-        self._type: Type | list[Type] | Function | None = None
+        self._type: Type | Function | None = None
         self._initialized: bool | None = None
         self._visibility: str | None = None
         self._is_constant = False
@@ -102,7 +102,7 @@ class Variable(SourceMapping):
         self._name = name
 
     @property
-    def type(self) -> Union[Type, list[Type], "Function"] | None:
+    def type(self) -> Union[Type, "Function"] | None:
         return self._type
 
     @type.setter
@@ -145,7 +145,7 @@ class Variable(SourceMapping):
     def visibility(self, v: str) -> None:
         self._visibility = v
 
-    def set_type(self, t: Union[Type, list[Type], "Function", str] | None) -> None:
+    def set_type(self, t: Union[Type, "Function", str] | None) -> None:
         """
         A Function type is used by slithIR to track function selectors (this.f, C.f)
         """
@@ -154,7 +154,7 @@ class Variable(SourceMapping):
         if isinstance(t, str):
             self._type = ElementaryType(t)
             return
-        assert isinstance(t, (Type, list, Function)) or t is None
+        assert isinstance(t, (Type, Function)) or t is None
         self._type = t
 
     @property

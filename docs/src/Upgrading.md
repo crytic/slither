@@ -116,6 +116,15 @@ Detectors and scripts that match IR patterns may see different operations:
 - Literals print as they are written in Solidity: strings quoted, `hex"..."`, and fixed bytes
   as 0x-hex. Function types print with their visibility and mutability.
 
+### Variable types
+
+`Variable.type` no longer holds values that are not `Type` objects. Their replacements print
+the same text in SlithIR:
+
+| Before | Now |
+| --- | --- |
+| a `list[Type]` for a tuple (the lvalue of a call returning several values, a `TupleVariable`) | `TupleType`, whose `elements` are the types: `isinstance(v.type, TupleType)` and `v.type.elements[i]` |
+
 ### Solidity parser
 
 The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON. The

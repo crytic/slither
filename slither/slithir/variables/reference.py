@@ -75,7 +75,7 @@ class ReferenceVariable(Variable):
     # overide of core.variables.variables
     # reference can have Function has a type
     # to handle the function selector
-    def set_type(self, t: Type | list[Type] | Function | str | None) -> None:
+    def set_type(self, t: Type | Function | str | None) -> None:
         if not isinstance(t, Function):
             super().set_type(t)
         else:
