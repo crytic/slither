@@ -20,4 +20,8 @@ contract Bank {
         Notifier.notifyUser(rewards, msg.sender, amount);
         points[msg.sender] = 0;
     }
+
+    function setRewards(IRewards r) external {
+        rewards = r;
+    }
 }

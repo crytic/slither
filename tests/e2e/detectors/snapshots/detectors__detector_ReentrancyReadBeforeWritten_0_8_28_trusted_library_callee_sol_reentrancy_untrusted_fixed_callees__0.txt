@@ -1,0 +1,9 @@
+Reentrancy in ImmutableAssetVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#44-48):
+	External calls:
+	- asset.safeTransferFrom(msg.sender,address(this),amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#46) [token call]
+		- success__callOptionalReturn_asm_0 = call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),token,0,data + 0x20,mload(uint256)(data),0,0x20) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#21)
+	State variables written after the call(s):
+	- credit[msg.sender] += asset.balanceOf(address(this)) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#47)
+	ImmutableAssetVault.credit (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#38) can be used in cross function reentrancies:
+	- ImmutableAssetVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/trusted_library_callee.sol#44-48)
+

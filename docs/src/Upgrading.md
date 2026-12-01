@@ -240,11 +240,14 @@ and report at the entry point. Their `find_reentrancies` methods and `FindingKey
 `ReentrancyNoGas.can_callback` and `slither.detectors.reentrancy.reentrancy.to_hashable`. They
 derive from `StaleStateReentrancy` and `AfterCallReentrancy`. Locks are proven by analysis, not
 recognized by modifier name. Expect different findings, including findings through internal
-calls and libraries.
+calls and libraries. Calls made from inline assembly are external calls too: `call` and
+`callcode` (sending ether unless the value is zero) and `delegatecall` can reenter; `staticcall`
+cannot change state, like a view call.
 
 The reentrancy detectors trust addresses no attacker can set: a call to an immutable or
 constant address, or to a variable set only in the constructor or only by owner-guarded
-setters, is no reentrancy point, whether it changes state or not (a contract the codebase
+setters, is no reentrancy point, whether it changes state or not, also once passed to a
+library such as SafeERC20 (a contract the codebase
 creates there is analyzed from its code). Such a callee that calls back anyway, like a token
 with transfer hooks, is then not reported. `--reentrancy-untrusted-fixed-callees`, or
 `Slither(..., reentrancy_untrusted_fixed_callees=True)`, trusts only their view calls.
