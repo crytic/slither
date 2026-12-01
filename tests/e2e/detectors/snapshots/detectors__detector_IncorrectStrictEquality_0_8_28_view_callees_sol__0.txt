@@ -1,0 +1,4 @@
+ViewCallees._isExpired() (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/view_callees.sol#18-20) uses a dangerous strict equality:
+	- block.timestamp == deadline (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/view_callees.sol#19)
+		flow from block.timestamp
+

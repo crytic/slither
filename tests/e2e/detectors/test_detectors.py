@@ -2321,6 +2321,11 @@ ALL_TESTS = [
     Test(
         all_detectors.ReentrancyReadBeforeWritten, "sailfish_cross_function_chained.sol", "0.4.24"
     ),
+    Test(
+        all_detectors.IncorrectStrictEquality,
+        "view_callees.sol",
+        "0.8.28",
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "sailfish_cross_function_chained.sol", "0.4.24"),
     Test(all_detectors.TransactionOrderDependence, "sailfish_cross_function_chained.sol", "0.4.24"),
     Test(all_detectors.ReentrancyEth, "sailfish_cross_function_guarded_by_state.sol", "0.4.24"),

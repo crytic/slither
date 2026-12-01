@@ -72,6 +72,18 @@ def _reads_balance(ir: Operation) -> bool:
 Comparison = tuple[Node, tuple[Node, ...]]
 
 
+def _reached_by_state_changes(functions: list[Function]) -> set[Function]:
+    """The functions that may run in a call changing the state: those that are not view or
+    pure, and the functions and modifiers they call, transitively."""
+    changing = [f for f in functions if not (f.view or f.pure)]
+    reached: set[Function] = set(changing)
+    for function in changing:
+        for ir in [*function.all_internal_calls(), *function.all_library_calls()]:
+            if isinstance(ir.function, Function):
+                reached.add(ir.function)
+    return reached
+
+
 class IncorrectStrictEquality(AbstractDetector):
     ANALYSES = (DATA_DEPENDENCY,)
     SCOPE = Scope.DERIVED_CONTRACTS
@@ -176,10 +188,15 @@ contract Crowdsale{
         results: dict[FunctionContract, list[Comparison]] = {}
         taints += self.sources_taint
 
+        reached = _reached_by_state_changes(funcs)
         for func in funcs:
             # Disable the detector on top level function until we have good taint on those
             # (functions are either top level functions or FunctionContract)
             if not isinstance(func, FunctionContract):
+                continue
+            # A comparison only an external call of a view function makes decides no state
+            # change (crytic/slither#3041)
+            if (func.view or func.pure) and func not in reached:
                 continue
             for node in func.nodes:
                 for ir in node.irs_ssa:
