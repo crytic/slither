@@ -10,6 +10,7 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
@@ -190,10 +191,16 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
             return False
         if self.destination == SolidityVariable("this"):
             return self._this_call_can_reenter(callstack)
-        if isinstance(self.destination, Variable):
-            if not self.destination.is_reentrant:
+        destination = self.destination
+        if isinstance(destination, ReferenceVariable):
+            # An element or member of an annotated variable (`_tokens[i].f()`, #1800)
+            origin = destination.points_to_origin
+            if isinstance(origin, Variable) and not origin.is_reentrant:
                 return False
-            if _is_cheatcode_address(self.destination):
+        if isinstance(destination, Variable):
+            if not destination.is_reentrant:
+                return False
+            if _is_cheatcode_address(destination):
                 return False
 
         return True

@@ -68,8 +68,9 @@ _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
     all_detectors.RedundantStatements: "AST expressions",
     all_detectors.UnusedImport: "import directives",
 }
-# Programs that test `// slither-disable` comments, which the text does not keep
-_COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol"}
+# Programs that test comments (`// slither-disable`, `@custom:security` annotations), which the
+# text does not keep
+_COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol", "non_reentrant_array.sol"}
 
 # Findings that differ on rebuilt IR, with what the text loses (none at the moment)
 _DIVERGES: dict[str, str] = {}
