@@ -170,7 +170,7 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     ###################################################################################
     def is_static_call(self) -> bool:
         # If solidity >0.5, STATICCALL is used
-        if self.compilation_unit.solc_version and self.compilation_unit.solc_version >= "0.5.0":
+        if self.compilation_unit.solc_version and self.compilation_unit.solc_at_least(0, 5):
             function = self.called_function
             if function is not None and (function.view or function.pure):
                 return True

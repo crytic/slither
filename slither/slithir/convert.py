@@ -1589,7 +1589,7 @@ def convert_to_low_level(
             }
             types = vyper_types.get(str(ir.type_call), [ElementaryType("bool")])
             call_lvalue.set_type(types if len(types) > 1 else types[0])
-        elif ir.node.compilation_unit.solc_version >= "0.5":
+        elif ir.node.compilation_unit.solc_at_least(0, 5):
             call_lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
         else:
             call_lvalue.set_type(ElementaryType("bool"))

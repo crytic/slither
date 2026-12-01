@@ -412,8 +412,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         version = self._compilation_unit.compiler_version.version
         if version is None or version == "":
             return True
-        major, minor = (int(part) for part in version.split(".")[:2])
-        return (major, minor) >= (0, 5)
+        return self._compilation_unit.solc_at_least(0, 5)
 
     def _add_visible_declarations(self, path: str, scope: FileScope) -> None:
         """Fill scope with the top level declarations visible in it, under their local name"""

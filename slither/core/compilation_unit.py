@@ -34,6 +34,12 @@ if TYPE_CHECKING:
     from slither.core.slither_core import SlitherCore
 
 
+def parse_version(version: str) -> tuple[int, int, int]:
+    """A compiler version such as "0.8.19+commit.7dd6d404" as (0, 8, 19)"""
+    major, minor, patch = (int(part) for part in version.split("+")[0].split(".")[:3])
+    return major, minor, patch
+
+
 class Language(Enum):
     SOLIDITY = "solidity"
     VYPER = "vyper"
@@ -170,6 +176,15 @@ class SlitherCompilationUnit(Context):
         if version is None:
             raise SlitherException("The compiler version is unknown")
         return version
+
+    @property
+    def solc_version_tuple(self) -> tuple[int, int, int]:
+        """solc_version as (major, minor, patch)"""
+        return parse_version(self.solc_version)
+
+    def solc_at_least(self, major: int, minor: int, patch: int = 0) -> bool:
+        """Whether the compiler version is major.minor.patch or later"""
+        return self.solc_version_tuple >= (major, minor, patch)
 
     @property
     def has_crytic_compile(self) -> bool:
