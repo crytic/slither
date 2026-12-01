@@ -1344,6 +1344,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._all_nodes = self._explore_functions(lambda x: x.nodes)
         return self._all_nodes
 
+    def all_bound_nodes(self) -> list[tuple["Function", "Node"]]:
+        """all_nodes with the binding each node runs in: this binding, then the bindings its
+        internal and library calls and modifiers reach (a node of a shared body runs in each
+        binding of it)"""
+        return self._explore_functions(lambda x: [(x, node) for node in x.nodes])
+
     def all_expressions(self) -> list["Expression"]:
         """recursive version of variables_read"""
         if self._all_expressions is None:

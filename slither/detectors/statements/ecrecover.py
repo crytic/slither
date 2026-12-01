@@ -255,9 +255,9 @@ def _arguments_of_parameters(function: Function) -> dict[object, list[object]]:
     """For each parameter of a function `function` calls (transitively), the arguments
     passed to it."""
     arguments: dict[object, list[object]] = {}
-    for node in function.all_nodes():
+    for binding, node in function.all_bound_nodes():
         for ir in node.irs_ssa:
-            callee = inline_callee(node.function, ir)
+            callee = inline_callee(binding, ir)
             if callee is None or not isinstance(ir, (InternalCall, LibraryCall)):
                 continue
             for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
@@ -434,15 +434,15 @@ def _restricts_caller(function: Function) -> bool:
     it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
     nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
-    # all_nodes reaches the modifiers and the callees, each node once
-    for node in function.all_nodes():
+    # all_bound_nodes reaches the modifiers and the callees, each node once, with the
+    # binding it runs in
+    for context, node in function.all_bound_nodes():
         for ir in node.irs:
             if not isinstance(ir, Binary) or ir.type not in (
                 BinaryType.EQUAL,
                 BinaryType.NOT_EQUAL,
             ):
                 continue
-            context = node.function
             if any(
                 read == sender
                 or (isinstance(read, Variable) and is_dependent(read, sender, context))
