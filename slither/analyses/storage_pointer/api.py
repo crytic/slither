@@ -74,14 +74,13 @@ def may_alias(function: Function, left: object, right: object) -> bool:
     return any(a.may_alias(b) for a in left_paths for b in right_paths)
 
 
-def store_targets(ir: Operation) -> tuple[PathSet, bool]:
-    """(locations, strong) of an SSA operation writing through a reference.
+def store_targets(function: Function, ir: Operation) -> tuple[PathSet, bool]:
+    """(locations, strong) of an SSA operation of function writing through a reference.
 
     strong: the write overwrites exactly one known location (a strong update); otherwise
     each location may or may not be written (a weak update).
     """
-    node = ir.node
-    result = storage_pointer_result(node.function)
+    result = storage_pointer_result(function)
     if result is None:
         return EMPTY, False
     paths = result.info.stores.get(ir)
@@ -94,29 +93,30 @@ def store_targets(ir: Operation) -> tuple[PathSet, bool]:
 # region Calls
 
 
-def call_info(ir: Operation) -> CallInfo | None:
-    """The analysis of a call (SSA or not) to an internal, library or modifier function."""
-    result = storage_pointer_result(ir.node.function)
+def call_info(function: Function, ir: Operation) -> CallInfo | None:
+    """The analysis of a call of function (SSA or not) to an internal, library or modifier
+    function."""
+    result = storage_pointer_result(function)
     if result is None:
         return None
     info = result.info
     return info.calls.get(info.ssa_calls.get(ir, ir))
 
 
-def call_site_state_writes(ir: StorageCall) -> frozenset[StateVariable]:
-    """State variables the call ir writes through storage pointers, its callee's storage
-    parameters bound to this call's arguments (transitive callees included)"""
-    info = call_info(ir)
-    result = storage_pointer_result(ir.node.function)
+def call_site_state_writes(function: Function, ir: StorageCall) -> frozenset[StateVariable]:
+    """State variables the call ir of function writes through storage pointers, its callee's
+    storage parameters bound to this call's arguments (transitive callees included)"""
+    info = call_info(function, ir)
+    result = storage_pointer_result(function)
     if info is None or result is None:
         return frozenset()
     return state_variables(result.resolve(info.writes))
 
 
-def call_site_state_reads(ir: StorageCall) -> frozenset[StateVariable]:
+def call_site_state_reads(function: Function, ir: StorageCall) -> frozenset[StateVariable]:
     """Read counterpart of call_site_state_writes"""
-    info = call_info(ir)
-    result = storage_pointer_result(ir.node.function)
+    info = call_info(function, ir)
+    result = storage_pointer_result(function)
     if info is None or result is None:
         return frozenset()
     return state_variables(result.resolve(info.reads))
@@ -127,10 +127,10 @@ def _resolved_binding(call: CallInfo, caller: Function, bindings: Bindings) -> B
 
 
 def call_state_variable_nodes(
-    ir: StorageCall,
+    function: Function, ir: StorageCall
 ) -> tuple[dict[StateVariable, set[Node]], dict[StateVariable, set[Node]]]:
-    """(reads, writes): the state variables accessed by the callee of ir and its transitive
-    callees, with the nodes accessing them.
+    """(reads, writes): the state variables accessed by the callee of the call ir of function
+    and its transitive callees, with the nodes accessing them.
 
     Context-sensitive: each callee is walked with its storage parameters bound to the
     arguments of the call chain from ir, so a function writing its parameter only
@@ -138,8 +138,8 @@ def call_state_variable_nodes(
     """
     reads: dict[StateVariable, set[Node]] = {}
     writes: dict[StateVariable, set[Node]] = {}
-    caller = storage_pointer_result(ir.node.function)
-    info = call_info(ir)
+    caller = storage_pointer_result(function)
+    info = call_info(function, ir)
     if caller is None or info is None:
         return reads, writes
     binding = _resolved_binding(info, caller.info.function, caller.bindings)
@@ -193,10 +193,12 @@ class _ContextWalk:
 # region Read and write sets
 
 
-def node_state_variables_written_through_parameters(node: Node) -> frozenset[StateVariable]:
-    """State variables node writes only through the storage parameters of its function:
-    which of them a call writes depends on the arguments of that call site"""
-    result = storage_pointer_result(node.function)
+def node_state_variables_written_through_parameters(
+    function: Function, node: Node
+) -> frozenset[StateVariable]:
+    """State variables node of function writes only through the storage parameters of
+    function: which of them a call writes depends on the arguments of that call site"""
+    result = storage_pointer_result(function)
     if result is None:
         return frozenset()
     paths = result.info.node_writes.get(node, EMPTY)

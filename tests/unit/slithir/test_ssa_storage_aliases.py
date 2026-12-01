@@ -29,7 +29,7 @@ PROGRAMS = [
 
 def _precise_families(function: Function, ir: OperationWithLValue) -> set[str] | None:
     """State variables and storage parameters the points-to analysis says ir writes"""
-    paths, _ = store_targets(ir)
+    paths, _ = store_targets(function, ir)
     families: set[str] = set()
     for path in paths:
         root = path.root

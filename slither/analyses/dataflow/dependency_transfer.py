@@ -88,6 +88,7 @@ from slither.slithir.variables import (
     StateIRVariable,
     TupleVariable,
 )
+from slither.core.declarations.binding import inline_callee
 
 if TYPE_CHECKING:
     from slither.analyses.dataflow.dependency import DependencyDriver
@@ -229,7 +230,9 @@ class FunctionDependency:
             self._new_structure(ir, ir.lvalue, work)
         elif isinstance(ir, Assignment) and self._copy_fields(ir, work):
             pass
-        elif isinstance(ir, (InternalCall, LibraryCall)) and has_body(ir.function):
+        elif isinstance(ir, (InternalCall, LibraryCall)) and has_body(
+            inline_callee(self.function, ir)
+        ):
             self.driver.apply_call(self, ir, work)
         elif isinstance(ir, InternalDynamicCall) and self.driver.apply_dynamic_call(self, ir, work):
             pass

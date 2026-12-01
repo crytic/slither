@@ -289,6 +289,20 @@ def test_echidna_printer_receive_fallback(solc_binary_path) -> None:
     assert sorted(payable["ReceiveFallback"]) == ["deposit()", "fallback()", "receive()"]
 
 
+def test_echidna_printer_new_contract_not_constant(solc_binary_path) -> None:
+    """Contract creation makes a function non-constant (the check used the Expression class)"""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "new_contract.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    constant = json.loads(output.data["description"])["constant_functions"]
+    assert constant["Creator"] == ["noop()"]
+
+
 def test_pdg_printer(solc_binary_path, tmp_path, monkeypatch) -> None:
     """Data dependence from the def-use index (through the merge of y), control dependence
     from post-dominance: only the assignment inside the if depends on the condition."""

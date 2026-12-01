@@ -19,7 +19,7 @@ from slither.slithir.interpreter.abi import is_dynamic
 from slither.utils.output import Output, add_flow
 
 
-def _destination_flow(node: Node) -> Flow | None:
+def _destination_flow(function: Function, node: Node) -> Flow | None:
     """How the destination of node's gas-limited call came to depend on user input."""
     for ir in node.irs:
         if (
@@ -27,7 +27,7 @@ def _destination_flow(node: Node) -> Flow | None:
             and ir.call_gas is not None
             and isinstance(ir.destination, Variable)
         ):
-            flow = explain_tainted(ir.destination, node)
+            flow = explain_tainted(ir.destination, function, node)
             if flow is not None:
                 return flow
     return None
@@ -141,7 +141,7 @@ Callee unexpectedly makes the caller OOG.
             flows = []
             for node in sorted(nodes, key=lambda x: x.node_id):
                 info += ["\t", node, "\n"]
-                add_flow(info, flows, _destination_flow(node), node)
+                add_flow(info, flows, _destination_flow(function, node), node)
 
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)

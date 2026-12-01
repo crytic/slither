@@ -137,31 +137,35 @@ def _nonzero(value: object) -> bool:
     return value is None or getattr(value, "nullness", None) is Nullness.NONZERO
 
 
-def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable) -> bool:
-    """True if `ir` uses the recovered `var` in a way that needs it to be non-zero."""
+def _unchecked_use(
+    driver: ValueDriver, function: Function, node: Node, ir: Operation, var: Variable
+) -> bool:
+    """True if `ir` of function uses the recovered `var` in a way that needs it to be
+    non-zero."""
     if isinstance(ir, Binary) and ir.type in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
         other = ir.variable_right if ir.variable_left is var else ir.variable_left
-        other_value = driver.value_before(node, ir, other)
+        other_value = driver.value_before(function, node, ir, other)
         if other_value is not None and other_value.singleton == 0:
             # a comparison with zero (a literal or a constant) is the zero check
             return False
         # a state variable proven non-zero in storage (set once in the constructor) is not
         # a zero the signer can match; one that is always zero is the bug itself
-        stored = value_with_storage(driver, node, ir, other)
-        if _nonzero(driver.value_before(node, ir, var)) or _nonzero(stored):
+        stored = value_with_storage(driver, function, node, ir, other)
+        if _nonzero(driver.value_before(function, node, ir, var)) or _nonzero(stored):
             return False
         # `require(owner == signer && owner != address(0))` checks the other side
         return not (
-            _checked_by_condition(driver, node, var) or _checked_by_condition(driver, node, other)
+            _checked_by_condition(driver, function, node, var)
+            or _checked_by_condition(driver, function, node, other)
         )
     if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
-        return not _nonzero(driver.value_after(node, ir, var))
+        return not _nonzero(driver.value_after(function, node, ir, var))
     if isinstance(ir, Assignment) and isinstance(ir.lvalue, (ReferenceVariable, StateIRVariable)):
-        return not _nonzero(driver.value_before(node, ir, var))
+        return not _nonzero(driver.value_before(function, node, ir, var))
     return False
 
 
-def _checked_by_condition(driver: ValueDriver, node: Node, var: object) -> bool:
+def _checked_by_condition(driver: ValueDriver, function: Function, node: Node, var: object) -> bool:
     """True if the condition this comparison belongs to also proves `var` non-zero.
 
     The comparison may be evaluated before the zero check in the same condition, as in
@@ -169,9 +173,9 @@ def _checked_by_condition(driver: ValueDriver, node: Node, var: object) -> bool:
     """
     if node.contains_require_or_assert():
         last = node.irs_ssa[-1] if node.irs_ssa else None
-        return last is not None and _nonzero(driver.value_after(node, last, var))
+        return last is not None and _nonzero(driver.value_after(function, node, last, var))
     if node.type in (NodeType.IF, NodeType.IFLOOP) and node.son_true is not None:
-        return _nonzero(driver.value_in(node.son_true, var))
+        return _nonzero(driver.value_in(function, node.son_true, var))
     return False
 
 
@@ -181,7 +185,7 @@ def unchecked_uses(driver: ValueDriver, recovered: _Recovered, function: Functio
     for node in function.nodes:
         for ir in node.irs_ssa:
             used = [v for v in ir.read_variables if v in sources]
-            if any(_unchecked_use(driver, node, ir, var) for var in used):
+            if any(_unchecked_use(driver, function, node, ir, var) for var in used):
                 nodes.append(node)
                 break
     return nodes
@@ -250,9 +254,9 @@ def _arguments_of_parameters(function: Function) -> dict[object, list[object]]:
     """For each parameter of a function `function` calls (transitively), the arguments
     passed to it."""
     arguments: dict[object, list[object]] = {}
-    for node in function.all_nodes():
+    for binding, node in function.all_bound_nodes():
         for ir in node.irs_ssa:
-            callee = inline_callee(node.function, ir)
+            callee = inline_callee(binding, ir)
             if callee is None or not isinstance(ir, (InternalCall, LibraryCall)):
                 continue
             for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
@@ -429,15 +433,15 @@ def _restricts_caller(function: Function) -> bool:
     it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
     nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
-    # all_nodes reaches the modifiers and the callees, each node once
-    for node in function.all_nodes():
+    # all_bound_nodes reaches the modifiers and the callees, each node once, with the
+    # binding it runs in
+    for context, node in function.all_bound_nodes():
         for ir in node.irs:
             if not isinstance(ir, Binary) or ir.type not in (
                 BinaryType.EQUAL,
                 BinaryType.NOT_EQUAL,
             ):
                 continue
-            context = node.function
             if any(
                 read == sender
                 or (isinstance(read, Variable) and is_dependent(read, sender, context))
@@ -583,10 +587,10 @@ class _Malleability:
         return checks
 
     def _low(self, function: Function, node: Node, ir: Operation, s: object) -> bool:
-        if _at_most_half_order(self._driver.value_before(node, ir, s)):
+        if _at_most_half_order(self._driver.value_before(function, node, ir, s)):
             return True
         return any(
-            _at_most_half_order(self._driver.value_before(node, ir, conversion.lvalue))
+            _at_most_half_order(self._driver.value_before(function, node, ir, conversion.lvalue))
             for conversion in self._integer_conversions(function)
             if conversion.variable is s
         )

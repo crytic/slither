@@ -94,7 +94,7 @@ from slither.slithir.operations import (
 from slither.slithir.operations.codesize import CodeSize
 from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.text.lexer import is_plain_identifier, quote_name
-from slither.slithir.utils.ssa_form import SSALinks
+from slither.slithir.utils.ssa_form import SSALinks, pointer_targets
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -356,8 +356,9 @@ def _format_local(variable: LocalVariable, ssa_index: int | None) -> str:
         return name
     name += f"#{ssa_index}"
     assert isinstance(variable, LocalIRVariable)
-    if variable.refers_to:
-        targets = sorted(_shallow_operand(v) for v in variable.refers_to)
+    pointed = pointer_targets(variable)
+    if pointed:
+        targets = sorted(_shallow_operand(v) for v in pointed)
         name += "{" + ", ".join(targets) + "}"
     return name
 
@@ -1063,7 +1064,7 @@ def _locals_in(value: object, found: dict[int, LocalVariable]) -> None:
     elif isinstance(value, LocalIRVariable):
         found.setdefault(id(value.non_ssa_version), value.non_ssa_version)
         # The placeholders a storage pointer refers to name the parameter they stand for
-        for target in value.refers_to:
+        for target in pointer_targets(value):
             if isinstance(target, LocalIRVariable):
                 found.setdefault(id(target.non_ssa_version), target.non_ssa_version)
     elif isinstance(value, LocalVariable):
@@ -1214,7 +1215,7 @@ def _state_variable(variable: StateVariable) -> str:
     attributes = [f"visibility = {variable.visibility}"]
     if variable.is_constant:
         attributes.append("constant")
-        from slither.analyses.storage_pointer.propagation import folded_constant
+        from slither.analyses.constant_value import folded_constant
 
         # The value of an integer constant, which analyses fold (storage slots of assembly)
         value = folded_constant(variable)

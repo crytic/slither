@@ -1,6 +1,5 @@
 from typing import Union, TYPE_CHECKING
 
-from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import Node
 from slither.core.cfg.node import NodeType
 from slither.core.expressions.assignment_operation import (
@@ -54,7 +53,7 @@ class NodeSolc:
             assert variable is not None
             expression = assignment_to_variable(variable, expression, self._node.compilation_unit)
             self._node.add_expression(expression, bypass_verif_empty=True)
-        analyze_node_expression(self._node)
+        self._node.track_expression_uses()
 
     def _parse_unparsed_expression(
         self, caller_context: Union["FunctionSolc", "ModifierSolc"]

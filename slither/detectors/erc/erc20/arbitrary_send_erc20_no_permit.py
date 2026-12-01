@@ -44,7 +44,7 @@ Use `msg.sender` as `from` in transferFrom.
         arbitrary_sends.detect()
         for func, node in arbitrary_sends.no_permit_results:
             info: DETECTOR_INFO = [func, " uses arbitrary from in transferFrom: ", node, "\n"]
-            origin = origin_of_from(node)
+            origin = origin_of_from(func, node)
             additional_fields = None
             if origin is not None:
                 info += [flow_description(origin, "\t", "origin of `from`: ")]

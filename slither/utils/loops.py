@@ -3,12 +3,16 @@
 from collections.abc import Callable
 
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import Contract
-from slither.slithir.operations import InternalCall, Operation
+from slither.core.declarations import Contract, Function
+from slither.core.declarations.binding import CallKind, call_of
+from slither.slithir.operations import Operation
 from slither.utils.call_path import CallPath
 
-# The node of each matching operation, with the path from the entry point to it
-LoopMatches = list[tuple[Node, CallPath]]
+# The binding and node of each matching operation, with the path from the entry point to it
+LoopMatches = list[tuple[Function, Node, CallPath]]
+# What a walk from one entry point looks for, where it puts the matches, and the nodes it has
+# visited
+_Search = tuple[Callable[[Operation], bool], LoopMatches, set[tuple[Node, bool]]]
 
 
 def loop_depth_change(node: Node) -> int:
@@ -60,29 +64,29 @@ def operations_in_loops(
     matches: LoopMatches = []
     for function in contract.functions_entry_points:
         if function.is_implemented and (function.payable or not payable_only):
-            _walk(function.entry_point, 0, set(), CallPath(function), (is_match, matches))
+            search = (is_match, matches, set())
+            _walk(function, function.entry_point, 0, CallPath(function), search)
     return matches
 
 
 def _walk(
-    node: Node | None,
-    depth: int,
-    visited: set[tuple[Node, bool]],
-    path: CallPath,
-    search: tuple[Callable[[Operation], bool], LoopMatches],
+    binding: Function, node: Node | None, depth: int, path: CallPath, search: _Search
 ) -> None:
+    """Walk node of binding"""
+    is_match, matches, visited = search
     # A function called before a loop and inside it is walked again inside the loop
     if node is None or (node, depth > 0) in visited:
         return
     visited.add((node, depth > 0))
-    is_match, matches = search
     depth, path = step_into_loops(node, depth, path)
 
     for ir in node.irs:
         if depth > 0 and is_match(ir):
-            matches.append((ir.node, path))
-        if isinstance(ir, InternalCall) and ir.function:
-            _walk(ir.function.entry_point, depth, visited, path.call(node), search)
+            matches.append((binding, ir.node, path))
+        call = call_of(binding, ir)
+        callee = call.inline_callee if call is not None and call.kind is CallKind.INTERNAL else None
+        if callee is not None:
+            _walk(callee, callee.entry_point, depth, path.call(node), search)
 
     for son in node.sons:
-        _walk(son, depth, visited, path, search)
+        _walk(binding, son, depth, path, search)

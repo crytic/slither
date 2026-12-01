@@ -14,6 +14,7 @@ from slither.analyses.reentrancy.state import AccessKind
 from slither.core.cfg.node import Node
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
+from slither.core.declarations.binding import inline_callee
 from slither.core.declarations.function import Function
 from slither.slithir.operations import (
     Assignment,
@@ -128,12 +129,12 @@ def _arithmetic_helper(function: Function) -> BinaryType | None:
     return operation if operation in (BinaryType.ADDITION, BinaryType.SUBTRACTION) else None
 
 
-def _helper_update(ir: Operation) -> tuple[object, object, AccessKind] | None:
-    """(x, a, kind) of TMP = add(x, a) or x.add(a)."""
+def _helper_update(binding: Function, ir: Operation) -> tuple[object, object, AccessKind] | None:
+    """(x, a, kind) of TMP = add(x, a) or x.add(a), a call of binding."""
     if not isinstance(ir, (InternalCall, LibraryCall)) or len(ir.arguments) != 2:
         return None
-    function = ir.function
-    if not isinstance(function, Function):
+    function = inline_callee(binding, ir)
+    if function is None:
         return None
     operation = arithmetic_helper(function)
     if operation is BinaryType.ADDITION:
@@ -171,13 +172,14 @@ def _overflow_guards(node: Node, keys: dict[int, SyntacticKey], result: Relative
                     result.update_reads.add((id(addition), id(operand)))
 
 
-def relative_updates(node: Node) -> RelativeUpdates:
+def relative_updates(binding: Function, node: Node) -> RelativeUpdates:
+    """The relative updates of node, run in binding (what its helper calls reach)."""
     keys = _reference_keys(node)
     result = RelativeUpdates()
     _overflow_guards(node, keys, result)
     candidates: dict[int, tuple[Operation, object, AccessKind]] = {}
     for ir in node.irs:
-        helper = _helper_update(ir)
+        helper = _helper_update(binding, ir)
         if helper is not None and isinstance(ir, (InternalCall, LibraryCall)):
             left, right, kind = helper
             operand = left if _key(left, keys) is not None else None

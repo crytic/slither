@@ -46,11 +46,11 @@ def _from_argument(node: Node) -> Variable | None:
     return None
 
 
-def origin_of_from(node: Node) -> Flow | None:
+def origin_of_from(function: Function, node: Node) -> Flow | None:
     """Where the `from` of node's transfer comes from: the finding rests on it not depending
     on msg.sender or this, so this is the user input it depends on, if any."""
     argument = _from_argument(node)
-    return None if argument is None else explain_tainted(argument, node)
+    return None if argument is None else explain_tainted(argument, function, node)
 
 
 class ArbitrarySendErc20:

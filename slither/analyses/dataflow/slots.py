@@ -18,7 +18,7 @@ from slither.core.solidity_types import (
     StructureType,
 )
 from slither.analyses.access_path import HashInput
-from slither.analyses.storage_pointer.propagation import folded_constant
+from slither.analyses.constant_value import folded_constant
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
     Assignment,
@@ -33,6 +33,7 @@ from slither.slithir.operations import (
     UnaryType,
 )
 from slither.slithir.variables import Constant
+from slither.core.declarations.binding import inline_callee
 
 _HASHES = ("keccak256(", "sha3(")
 # Offsetting a hashed slot by a constant keeps it a hashed slot (a struct field, an element),
@@ -73,8 +74,9 @@ def _hash_of(ir: Operation, function: Function, seen: set[Function]) -> Operatio
             # dynamic arrays (offsets far smaller than the distance between two hashes)
             return _hash_of_value(left, function, seen) or _hash_of_value(right, function, seen)
         return None
-    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-        return _returned_hash(ir.function, seen)
+    callee = inline_callee(function, ir) if isinstance(ir, InternalCall) else None
+    if callee is not None:
+        return _returned_hash(callee, seen)
     return None
 
 

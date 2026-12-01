@@ -84,13 +84,12 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
         # A write in a helper may run on each iteration of the caller's loop: only a node in
         # the loop of its own function is known to run once
         values = [
-            (node, path)
-            for node, path in operations_in_loops(contract, _writes_state)
+            (binding, node, path)
+            for binding, node, path in operations_in_loops(contract, _writes_state)
             if path.through_calls or _runs_again(node)
         ]
-        for node, path in values:
-            func = node.function
-            info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
+        for binding, node, path in values:
+            info: DETECTOR_INFO = [binding, " has costly operations inside a loop:\n"]
             info += ["\t- ", node, "\n"]
             lines, fields = call_path_info(path, node)
             results.append(self.generate_result(info + lines, fields))

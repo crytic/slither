@@ -1,4 +1,4 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -20,10 +20,10 @@ class PythUnchecked(AbstractDetector):
     PYTH_FUNCTIONS = []
     PYTH_FIELD = ""
 
-    def _is_checked(self, call: HighLevelCall) -> bool:
-        """Whether the PYTH_FIELD of the price the call returns is checked"""
+    def _is_checked(self, function: Function, call: HighLevelCall) -> bool:
+        """Whether the PYTH_FIELD of the price the call of function (a binding) returns is
+        checked"""
         ssa = ssa_call(call)
-        function = call.node.function
         if ssa.lvalue is None:
             return False
         return any(
@@ -44,7 +44,7 @@ class PythUnchecked(AbstractDetector):
                 continue
             if target_contract.name != "IPyth" or ir.function_name not in self.PYTH_FUNCTIONS:
                 continue
-            if self._is_checked(ir):
+            if self._is_checked(call.caller, ir):
                 continue
             info: DETECTOR_INFO = [
                 f"Pyth price {self.PYTH_FIELD} field is not checked in ",

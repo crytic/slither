@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, TypeVar
 
 from slither.core.cfg.scope import Scope
 from slither.core.declarations import Function
-from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
@@ -170,9 +169,8 @@ class _Converter:
 
 def _common_type(ir: Binary) -> tuple[Type | None, bool]:
     """The type both operands of ir are converted to, and whether solc reported it"""
-    expression = ir.expression
-    if isinstance(expression, BinaryOperation) and expression.common_type is not None:
-        return expression.common_type, True
+    if ir.common_type is not None:
+        return ir.common_type, True
     left, right = ir.variable_left, ir.variable_right
     left_type = left.type if isinstance(left, Variable) else None
     right_type = right.type if isinstance(right, Variable) else None
@@ -312,8 +310,7 @@ def insert_implicit_conversions(irs: list[Operation], node: "Node") -> list[Oper
         expression = ir.expression
         if new_ir is not ir:
             new_ir.set_node(ir.node)
-            if expression is not None:
-                new_ir.set_expression(expression)
+            new_ir.inherit_source(ir)
         for conversion in converter.conversions:
             if expression is not None:
                 conversion.set_expression(expression)

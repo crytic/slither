@@ -1,4 +1,4 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -57,10 +57,10 @@ The `bad` function gets the price from Chronicle by calling the read function ho
     WIKI_RECOMMENDATION = "Validate that the price returned by the oracle is valid."
 
     @staticmethod
-    def _is_price_checked(ir: HighLevelCall) -> bool:
-        """Whether the value the call returns (or its validity flag) is checked"""
+    def _is_price_checked(function: Function, ir: HighLevelCall) -> bool:
+        """Whether the value the call of function (a binding) returns, or its validity flag,
+        is checked"""
         ssa = ssa_call(ir)
-        function = ir.node.function
         if ssa.lvalue is None:
             return False
         if ir.function_name in ("read", "latestAnswer"):
@@ -88,7 +88,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 continue
             if ir.function_name not in _ORACLE_READ_FUNCTIONS:
                 continue
-            if self._is_price_checked(ir):
+            if self._is_price_checked(call.caller, ir):
                 continue
             info: DETECTOR_INFO = [
                 "Chronicle price is not checked to be valid in ",

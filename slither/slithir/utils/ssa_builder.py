@@ -101,6 +101,7 @@ from slither.slithir.utils.ssa_form import (
     IncomingValue,
     SSALinks,
     SSAStep,
+    pointer_targets,
     ssa_sequence,
 )
 from slither.slithir.utils.try_catch import try_call
@@ -824,8 +825,7 @@ class SSABuilder:
             if ir is tried:
                 self._before_try[node] = dict(states)
             new_ir = copy_ir(ir, SSAInstances(locals_, states, temporaries, references, tuples))
-            if ir.expression is not None:
-                new_ir.set_expression(ir.expression)
+            new_ir.inherit_source(ir)
             self._define(node, position, new_ir, locals_, states)
             node.add_ssa_ir(new_ir)
             if may_modify_state(ir):
@@ -966,8 +966,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     if isinstance(value, ReferenceVariable):
         value = value.points_to_origin
     if isinstance(value, LocalIRVariable) and value.is_storage:
-        if value.refers_to:
-            return set(value.refers_to)
+        targets = pointer_targets(value)
+        if targets:
+            return set(targets)
         return {value} if fallback else set()
     if isinstance(value, Constant) or not isinstance(value, SlithIRVariable):
         # Constants, top level and Solidity variables are not storage locations; what a
@@ -1027,19 +1028,25 @@ def _replace_reads(ir: Operation, old: object, new: object) -> None:
             setattr(ir, name, [new if item is old else item for item in value])
 
 
-def propagate_storage_references(nodes: list[Node], links: SSALinks) -> None:
-    """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
+def propagate_storage_references(nodes: list[Node], links: SSALinks, bound: bool = False) -> None:
+    """Compute what storage pointer versions refer to, up to a fixpoint (loops): their
+    refers_to while the SSA is built, their targets in the binding (SSALinks.pointers) once the
+    callers are bound (bound)."""
     definitions = _storage_pointer_definitions(nodes, links)
     for fallback in (False, True):
         changed = True
         while changed:
             changed = False
             for lvalue, sources in definitions:
-                if fallback and lvalue.refers_to:
+                current = pointer_targets(lvalue)
+                if fallback and current:
                     continue
-                pointed: set[PointerTarget] = set(lvalue.refers_to)
+                pointed: set[PointerTarget] = set(current)
                 for source in sources:
                     pointed |= own_targets(_pointed_variables(source, fallback), lvalue.function)
-                if pointed != set(lvalue.refers_to):
-                    lvalue.refers_to = pointed
+                if pointed != set(current):
+                    if bound:
+                        lvalue.function.ssa_links.pointers[lvalue] = pointed
+                    else:
+                        lvalue.refers_to = pointed
                     changed = True

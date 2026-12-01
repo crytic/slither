@@ -42,7 +42,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.operations import Operation, SSAResult
-from slither.slithir.utils.ssa_form import SSALinks
+from slither.slithir.utils.ssa_form import SSALinks, pointer_targets
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -58,9 +58,17 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
+# The source span, text and origin of an operation, and a Binary's common type and compound
+# assignment operator, describe the source it was lowered from, which the text format does not
+# keep
 _SKIPPED_ATTRIBUTES = {
     "_node",
     "_expression",
+    "_source",
+    "_source_text",
+    "_origin",
+    "common_type",
+    "assignment_operator",
     "_context",
     "_type_call",
     "_ssa_results",
@@ -126,7 +134,7 @@ def _describe_variable(variable: Variable) -> Description:
     if isinstance(variable, ReferenceVariable) and variable.points_to is not None:
         description["points_to"] = _shallow_key(variable.points_to)
     if isinstance(variable, LocalIRVariable):
-        description["refers_to"] = sorted(_shallow_key(v) for v in variable.refers_to)
+        description["refers_to"] = sorted(_shallow_key(v) for v in pointer_targets(variable))
         description["non_ssa"] = _variable_key(variable.non_ssa_version)
     non_ssa = getattr(variable, "_non_ssa_version", None)
     if isinstance(non_ssa, Variable):

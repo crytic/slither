@@ -1,5 +1,6 @@
 """Whether a value is read, or checked, on the def-use chains of the SSA form: for the oracle
-detectors (pyth-unchecked-*, chronicle-unchecked-price) and unchecked-lowlevel.
+detectors (pyth-unchecked-*, chronicle-unchecked-price) and unchecked-lowlevel. The chains start
+in a binding (the caller of the call) and follow its internal calls as it resolves them.
 
 A value is checked when it, or a value computed from it, decides a branch or a revert: it is
 compared, or it is the condition of a require, an assert or an if. The chains follow copies,
@@ -19,11 +20,14 @@ from slither.slithir.operations import (
     HighLevelCall,
     Index,
     InternalCall,
+    LibraryCall,
     Member,
     SolidityCall,
     TypeConversion,
     Unpack,
 )
+from slither.core.declarations.binding import inline_callee
+from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, SSAStep
 from slither.slithir.variables import ReferenceVariable
 
@@ -63,13 +67,17 @@ def _copy(step: SSAStep) -> Variable | None:
     return None
 
 
-def _into_callee(step: SSAStep, value: Variable) -> list[Value]:
-    """The parameters of the internal callee of step bound to value."""
-    if not isinstance(step, InternalCall) or step.function is None:
+def _into_callee(owner: Function, step: SSAStep, value: Variable) -> list[Value]:
+    """The parameters of the internal or library callee of step, as owner (a binding) calls
+    it, bound to value."""
+    if not isinstance(step, Operation):
         return []
-    parameters = step.function.parameters_ssa
+    callee = inline_callee(owner, step)
+    if callee is None or not isinstance(step, (InternalCall, LibraryCall)):
+        return []
+    parameters = callee.parameters_ssa
     return [
-        (step.function, parameters[i])
+        (callee, parameters[i])
         for i, argument in enumerate(step.arguments)
         if argument == value and i < len(parameters)
     ]
@@ -90,7 +98,7 @@ def copies(function: Function, value: Variable) -> Iterator[Value]:
             copied = _copy(step)
             if copied is not None:
                 worklist.append((owner, copied))
-            worklist += _into_callee(step, variable)
+            worklist += _into_callee(owner, step, variable)
 
 
 def is_read(function: Function, value: Variable) -> bool:
@@ -141,5 +149,5 @@ def is_checked(function: Function, value: Variable) -> bool:
             derived = _derived(step, variable)
             if derived is not None:
                 worklist.append((owner, derived))
-            worklist += _into_callee(step, variable)
+            worklist += _into_callee(owner, step, variable)
     return False

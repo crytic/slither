@@ -12,7 +12,19 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
-from slither.visitors.expression.export_values import ExportValues
+from slither.slithir.operations import HighLevelCall, InternalCall, Operation
+
+
+def _reads_state_or_calls(ir: Operation) -> bool:
+    """Whether ir reads a non-constant state variable or calls a non-pure function"""
+    if any(isinstance(read, StateVariable) and not read.is_constant for read in ir.read):
+        return True
+    called: object = None
+    if isinstance(ir, InternalCall):
+        called = ir.function
+    elif isinstance(ir, HighLevelCall):
+        called = ir.called_function
+    return isinstance(called, Function) and not called.pure
 
 
 def detect_function_init_state_vars(contract: Contract) -> list[StateVariable]:
@@ -24,16 +36,8 @@ def detect_function_init_state_vars(contract: Contract) -> list[StateVariable]:
     results = []
 
     for state_variable in contract.state_variables_declared:
-        # If it has an expression, we try to break it down to identify if it contains a function call, or reference
-        # to a non-constant state variable.
-        if state_variable.expression:
-            exported_values = ExportValues(state_variable.expression).result()
-            for exported_value in exported_values:
-                if (
-                    isinstance(exported_value, StateVariable) and not exported_value.is_constant
-                ) or (isinstance(exported_value, Function) and not exported_value.pure):
-                    results.append(state_variable)
-                    break
+        if any(_reads_state_or_calls(ir) for ir in state_variable.initializer_irs):
+            results.append(state_variable)
 
     return results
 

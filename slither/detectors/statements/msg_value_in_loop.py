@@ -38,7 +38,7 @@ def _is_msg_value_compared_to_zero(driver: ValueDriver, ir: Operation) -> bool:
     others = [value for value in ssa.read if value != _MSG_VALUE]
     if len(others) != 1:
         return False
-    value = driver.value_before(node, ssa, others[0])
+    value = driver.value_before(node.function, node, ssa, others[0])
     return value is not None and value.constants == frozenset({0})
 
 
@@ -92,10 +92,10 @@ Provide an explicit array of amounts alongside the receivers array, and check th
         """"""
         results: list[Output] = []
         driver = value_analysis(self.compilation_unit)
-        for node, path in operations_in_loops(
+        for binding, node, path in operations_in_loops(
             contract, partial(_is_reportable_msg_value_use, driver), payable_only=True
         ):
-            info: DETECTOR_INFO = [node.function, " use msg.value in a loop: ", node, "\n"]
+            info: DETECTOR_INFO = [binding, " use msg.value in a loop: ", node, "\n"]
             lines, fields = call_path_info(path, node)
             results.append(self.generate_result(info + lines, fields))
         return results

@@ -32,7 +32,7 @@ def _may_be_uninitialized(function: Function, value: object, seen: set[object]) 
         return isinstance(value, LocalIRVariable) and value.index == 0
     if isinstance(step, BlockParameter):
         if step.is_entry:
-            return isinstance(value, StateIRVariable) and value.non_ssa_version.expression is None
+            return isinstance(value, StateIRVariable) and not value.non_ssa_version.initializer_irs
         return any(_may_be_uninitialized(function, incoming, seen) for incoming in step.read)
     if isinstance(step, (Member, Index)):
         return _may_be_uninitialized(function, step.variable_left, seen)

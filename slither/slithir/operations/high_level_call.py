@@ -283,7 +283,7 @@ _cheatcode_variables: "WeakKeyDictionary[Variable, bool]" = WeakKeyDictionary()
 
 def _is_cheatcode_address(destination: Variable) -> bool:
     """A constant state variable holding the cheatcode address (forge-std's `vm`)."""
-    from slither.analyses.storage_pointer.propagation import folded_constant
+    from slither.analyses.constant_value import folded_constant
     from slither.core.variables.state_variable import StateVariable
 
     if not isinstance(destination, StateVariable) or not destination.is_constant:
