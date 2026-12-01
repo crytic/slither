@@ -16,6 +16,7 @@ from slither.core.declarations.visibility import ContractKind, Visibility
 from slither.core.variables.data_location import DataLocation
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract, Modifier
+from slither.core.declarations.bound import bind
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
@@ -118,6 +119,8 @@ class CompilationUnitBuilder:
         self.symbols = SymbolTable()
         self._contract_syntax: dict[Contract, ContractSyntax] = {}
         self._bodies: list[tuple[Function, FunctionSyntax, StateSSATable]] = []
+        # The bindings of inherited functions, which share the body of their declaration
+        self._bindings: list[tuple[FunctionContract, FunctionSyntax]] = []
         # The id of each declaration, by canonical name: its copies share it
         self._function_ids: dict[str, int] = {}
 
@@ -454,15 +457,24 @@ class CompilationUnitBuilder:
             # Like the solc frontend, unnamed variables share the "" key
             function.variables_as_dict[variable.name or ""] = variable
 
-    def _declare_contract_functions(self, contract: Contract, syntax: ContractSyntax) -> None:
-        functions: dict[str, FunctionContract] = {}
-        modifiers: dict[str, Modifier] = {}
+    def _declare_contract_functions(
+        self, contract: Contract, syntax: ContractSyntax
+    ) -> list[FunctionContract | FunctionSyntax]:
+        """Declare the functions and modifiers the contract declares; an inherited one (with
+        a declarer) stays its syntax, bound once every contract declared its own."""
+        entries: list[FunctionContract | FunctionSyntax] = []
         state_ssa: StateSSATable = {}
         for function_syntax in syntax.declarations.functions:
             if function_syntax.visibility is None:
                 raise IRTextBuildError(
                     f"{syntax.name}.{function_syntax.name} needs a visibility", function_syntax.line
                 )
+            declarer = function_syntax.declarer or syntax.name
+            # The Solidity frontend binds an inherited function to its declaration's body; the
+            # Vyper frontend builds a copy
+            if declarer != syntax.name and self.syntax.language == "solidity":
+                entries.append(function_syntax)
+                continue
             is_modifier = function_syntax.keyword == "modifier"
             function = (
                 Modifier(self.compilation_unit)
@@ -470,15 +482,51 @@ class CompilationUnitBuilder:
                 else FunctionContract(self.compilation_unit)
             )
             function.set_contract(contract)
-            declarer = function_syntax.declarer or syntax.name
             function.set_contract_declarer(self.symbols.contract(declarer, function_syntax.line))
             self._function_signature(function, function_syntax)
+            # Like the AST ids of solc: the bindings of a declaration share its id, which binds
+            # a declaration to its binding in a contract (dispatch.bound_in)
+            key = function.canonical_name
+            function.id = self._function_ids.setdefault(key, len(self._function_ids) + 1)
+            self._bodies.append((function, function_syntax, state_ssa))
+            entries.append(function)
+        return entries
+
+    def _bind_function(self, contract: Contract, syntax: FunctionSyntax) -> FunctionContract:
+        """The binding in contract of the function or modifier syntax names in its declarer"""
+        assert syntax.declarer is not None
+        declarer = self.symbols.contract(syntax.declarer, syntax.line)
+        declared = [f for f in declarer.functions_and_modifiers_declared if f.name == syntax.name]
+        probe = FunctionContract(self.compilation_unit)
+        probe.set_contract(contract)
+        probe.set_contract_declarer(declarer)
+        probe.name = syntax.name
+        probe.internal_scope = list(syntax.internal_scope)
+        for declaration in syntax.parameters:
+            probe.add_parameters(self._local_variable(declaration, self._language(syntax)))
+        found = [f for f in declared if f.canonical_name == probe.canonical_name]
+        if not found:
+            raise IRTextBuildError(f"{probe.canonical_name} is not declared", syntax.line)
+        binding = bind(found[0], contract)
+        binding.is_shadowed = "shadowed" in syntax.flags
+        binding.shadows = "shadows" in syntax.flags
+        self._bindings.append((binding, syntax))
+        return binding
+
+    def _set_contract_functions(
+        self, contract: Contract, entries: list[FunctionContract | FunctionSyntax]
+    ) -> None:
+        functions: dict[str, FunctionContract] = {}
+        modifiers: dict[str, Modifier] = {}
+        for entry in entries:
+            function = entry if isinstance(entry, FunctionContract) else None
+            if function is None:
+                assert isinstance(entry, FunctionSyntax)
+                function = self._bind_function(contract, entry)
             key = function.canonical_name
             if key in functions or key in modifiers:
-                raise IRTextBuildError(f"{key} is declared twice", function_syntax.line)
-            # Like the AST ids of solc: the copies of a declaration share its id, which binds
-            # a declaration to its copy in a contract (dispatch.bound_in)
-            function.id = self._function_ids.setdefault(key, len(self._function_ids) + 1)
+                line = entry.line if isinstance(entry, FunctionSyntax) else 0
+                raise IRTextBuildError(f"{key} is declared twice", line)
             if isinstance(function, Modifier):
                 modifiers[key] = function
                 self.compilation_unit.add_modifier(function)
@@ -487,13 +535,17 @@ class CompilationUnitBuilder:
                 # Like Contract.add_constructor_variables, which does not register them
                 if function.function_type not in _CONSTRUCTOR_VARIABLES:
                     self.compilation_unit.add_function(function)
-            self._bodies.append((function, function_syntax, state_ssa))
         contract.set_functions(functions)
         contract.set_modifiers(modifiers)
 
     def _declare_functions(self) -> None:
-        for contract, syntax in self._contract_syntax.items():
-            self._declare_contract_functions(contract, syntax)
+        declared = {
+            contract: self._declare_contract_functions(contract, syntax)
+            for contract, syntax in self._contract_syntax.items()
+        }
+        # A contract binds the functions of its bases once these are set
+        for contract in sorted(declared, key=lambda c: len(c.inheritance)):
+            self._set_contract_functions(contract, declared[contract])
         for function_syntax in self.syntax.declarations.functions:
             function = FunctionTopLevel(self.compilation_unit, self.file_scope)
             self._function_signature(function, function_syntax)
@@ -571,14 +623,15 @@ class CompilationUnitBuilder:
 
     def build_ssa(self) -> None:
         """The SSA as written, with its dominators, or built from the IR"""
+        from slither.slithir.utils.ssa import add_ssa_ir_to_contracts
+
         compilation_unit = self.compilation_unit
         if self.syntax.ssa:
             for function in self._functions_with_ir():
                 compute_dominators(function.nodes)
                 compute_dominance_frontier(function.nodes)
             return
-        for contract in compilation_unit.contracts:
-            contract.convert_expression_to_slithir_ssa()
+        add_ssa_ir_to_contracts(compilation_unit.contracts)
         for function in compilation_unit.functions_top_level:
             function.generate_slithir_ssa({})
 
@@ -586,7 +639,8 @@ class CompilationUnitBuilder:
 
     def _link_overrides(self) -> None:
         """The base functions each function overrides, and the functions overriding each"""
-        for function, syntax, _ in self._bodies:
+        linked = [(f, syntax) for f, syntax, _ in self._bodies] + self._bindings
+        for function, syntax in linked:
             for ref in syntax.overrides:
                 base = self.symbols.function(ref)
                 assert isinstance(function, FunctionContract) and isinstance(base, FunctionContract)
@@ -633,7 +687,7 @@ class CompilationUnitBuilder:
         the declaring contract's function, as when compiled (each copy is printed in the text
         with the contract inheriting it)."""
         for contract in self.compilation_unit.contracts:
-            for function in contract.functions + list(contract.modifiers):
+            for function in contract.functions_and_modifiers_with_body:
                 declarer = function.contract_declarer
                 if declarer is contract:
                     continue

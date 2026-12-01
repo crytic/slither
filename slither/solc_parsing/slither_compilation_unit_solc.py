@@ -9,6 +9,9 @@ from pathlib import Path
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function
+from slither.core.declarations.dispatch import DispatchSite, resolve_bound
+from slither.core.declarations.function_contract import FunctionContract
+from slither.core.source_mapping.source_mapping import Source
 from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
 from slither.core.declarations.enum_top_level import EnumTopLevel
 from slither.core.declarations.event_top_level import EventTopLevel
@@ -79,6 +82,9 @@ class SolidityCompilationUnit(CallerContextExpression):
         # For top level functions, there should only be one `Function` since they can't be virtual and therefore can't be overridden.
         # Keyed by AST id, None for a function whose AST has no id
         self._functions_by_id: dict[int | None, list[Function]] = defaultdict(list)
+        # The references with a dispatch site: the site, what it names, where (see
+        # _bind_inherited_references)
+        self._dispatched_references: list[tuple[DispatchSite, object, Source]] = []
         self._declarations = DeclarationTable()
         self._scope_graph = ScopeGraph()
         # Typed AST and file scope of each source unit, by absolute path
@@ -128,6 +134,23 @@ class SolidityCompilationUnit(CallerContextExpression):
     @property
     def contracts_by_id(self) -> dict[int, Contract]:
         return self._contracts_by_id
+
+    def add_dispatched_reference(self, site: DispatchSite, value: object, source: Source) -> None:
+        self._dispatched_references.append((site, value, source))
+
+    def _bind_inherited_references(self) -> None:
+        """A reference with a dispatch site, parsed once in the body declaring it, also refers
+        to what its site reaches in each contract inheriting the body."""
+        contracts = self._compilation_unit.contracts
+        for site, value, source in self._dispatched_references:
+            for contract in contracts:
+                if contract is site.declarer or site.declarer not in contract.inheritance:
+                    continue
+                target = resolve_bound(site, contract)
+                if isinstance(value, FunctionContract) and target.function is value.function:
+                    continue
+                target.references.append(source)
+        self._dispatched_references = []
 
     @property
     def functions_by_id(self) -> dict[int | None, list[Function]]:
@@ -462,6 +485,7 @@ class SolidityCompilationUnit(CallerContextExpression):
         self._analyze_top_level_using_for()
 
         self._in_inheritance_order(libraries + others, ContractSolc.analyze_using_for)
+        self._bind_inherited_references()
 
     def _resolve_inheritance(self, contract_parser: ContractSolc) -> None:
         """Bind the bases of a contract by their AST id"""
@@ -609,7 +633,8 @@ class SolidityCompilationUnit(CallerContextExpression):
         for contract in self._compilation_unit.contracts:
             contract.add_constructor_variables()
 
-            for func in contract.functions + contract.modifiers:
+            # Once per declaration: the bindings of inherited functions share the body
+            for func in contract.functions_and_modifiers_with_body:
                 try:
                     func.generate_slithir_and_analyze()
 
@@ -646,14 +671,15 @@ class SolidityCompilationUnit(CallerContextExpression):
     def build_ssa(self) -> None:
         """The SSA of every function; it looks at the storage the callees return, so all the
         IR comes first"""
-        for contract in self._compilation_unit.contracts:
-            try:
-                contract.convert_expression_to_slithir_ssa()
-            except Exception as e:
-                logger.error(
-                    f"\nFailed to convert IR to SSA for {contract.name} contract. Please open an issue https://github.com/crytic/slither/issues.\n "
-                )
-                raise e
+        from slither.slithir.utils.ssa import add_ssa_ir_to_contracts
+
+        try:
+            add_ssa_ir_to_contracts(self._compilation_unit.contracts)
+        except Exception as e:
+            logger.error(
+                "\nFailed to convert IR to SSA. Please open an issue https://github.com/crytic/slither/issues.\n "
+            )
+            raise e
 
         for func in self._compilation_unit.functions_top_level:
             try:

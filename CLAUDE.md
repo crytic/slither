@@ -138,8 +138,10 @@ CONTRIBUTING.md "Traversal scopes"): set `SCOPE` and implement its visit method.
 - Only a detector that needs its own iteration leaves `SCOPE` unset and implements `_detect`
 - `contract.functions` lists bindings: a function or modifier run in a contract.
   `binding.function` is the declaration it runs, `binding.contract` the contract it runs in,
-  `binding.contract_declarer` the contract declaring it. Don't rely on inherited functions being
-  per-contract copies, nor on `node.function` naming the contract a node runs in
+  `binding.contract_declarer` the contract declaring it. Bindings of one declaration share its
+  nodes, IR and SSA: `node.function` is the declaration, never the contract a node runs in.
+  Key per-node state by `(binding, node)`, and process each body once with
+  `contract.functions_and_modifiers_with_body`
 - To follow a call, don't resolve dispatch or read `ir.function`: use the binding's `Call`s
   (`binding.calls`, `binding.calls_at(node)`, `binding.all_calls()`,
   `slither.core.declarations.binding`). `call.target` is what the call reaches in the binding's

@@ -86,7 +86,11 @@ class Call:
             called = ir.called_function
             if called is None:
                 return ir.called_getter
-            return called if ir.dispatch is None else _resolve_in(self.caller, ir.dispatch)
+            if ir.dispatch is None:
+                return called
+            resolved = _resolve_in(self.caller, ir.dispatch)
+            getter = _getter_override(self.caller, resolved)
+            return resolved if getter is None else getter
         if isinstance(ir, InternalCall):
             return ir.function if ir.dispatch is None else _resolve_in(self.caller, ir.dispatch)
         if isinstance(ir, SolidityCall):
@@ -125,6 +129,23 @@ def _resolve_in(caller: Function, site: DispatchSite) -> FunctionContract:
     if caller.is_constructor_variables:
         return resolve_bound(site, site.declarer)
     return resolve_bound(site, caller.contract)
+
+
+def _getter_override(caller: Function, resolved: FunctionContract) -> StateVariable | None:
+    """The public state variable whose getter overrides resolved in caller's contract, for
+    `this.x()` reaching it (dispatch sites resolve to functions only)."""
+    if not isinstance(caller, FunctionContract):
+        return None
+    contract = caller.contract
+    for base in [contract, *contract.inheritance]:
+        if base is resolved.contract_declarer:
+            return None
+        for variable in base.state_variables_declared:
+            if variable.name == resolved.name and variable.visibility == "public":
+                return variable
+        if any(f.full_name == resolved.full_name for f in base.functions_declared):
+            return None
+    return None
 
 
 def function_value(caller: Function, node: "Node", value: Function) -> Function:

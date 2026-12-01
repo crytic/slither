@@ -59,7 +59,7 @@ clause counts as a definition of the state variables the try call defines.
 """
 
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import cast
 from dataclasses import dataclass
 
@@ -204,12 +204,13 @@ def may_modify_state(ir: Operation) -> bool:
 
 
 def _call_target(binding: Function, ir: Operation) -> Function | None:
-    """The function an internal call of binding runs; None for the other calls, which may
+    """The declaration an internal call of binding runs; None for the other calls, which may
     reenter (a library call among them)"""
     call = call_of(binding, ir)
     if call is None or call.kind is not CallKind.INTERNAL:
         return None
-    return call.inline_callee
+    callee = call.inline_callee
+    return None if callee is None else callee.function
 
 
 @dataclass(frozen=True)
@@ -304,12 +305,19 @@ class SSABuilder:
         self,
         function: Function,
         all_state_variables_instances: dict[str, StateIRVariable],
+        bindings: Sequence[Function] = (),
+        states: Iterable[str] | None = None,
     ) -> None:
         assert function.entry_point is not None
         self._function = function
+        # The bindings running the body: a call runs the callee of any of them
+        self._bindings = list(bindings) or [function]
         self._entry: Node = function.entry_point
-        # Latest version of each state variable, shared by all the functions of a contract
+        # Latest version of each state variable, shared by all the functions (the versions of
+        # a variable are numbered across them)
         self._all_state = all_state_variables_instances
+        # The state variables the function sees (all of them by default), in order
+        self._states = dict.fromkeys(all_state_variables_instances if states is None else states)
         self._graph = _Graph(function, self._entry)
         self._pointers = pre_ssa_targets(function)
         # Families each storage pointer definition (node, position) may refer to
@@ -324,8 +332,9 @@ class SSABuilder:
         self._live_in: dict[Node, set[Family]] = {}
         self._live_after_call: dict[tuple[Node, int], set[str]] = {}
         self._call_defined = self._states_calls_may_define()
-        # The function each call (node, position) runs, None when it may run anything
-        self._call_targets: dict[tuple[Node, int], Function | None] = {}
+        # The declarations each call (node, position) runs in the bindings, None when it may
+        # run anything
+        self._call_targets: dict[tuple[Node, int], list[Function | None]] = {}
         # What each function of the contract may write (state_write_summaries)
         self._summaries: Mapping[Function, WriteSummary] = {}
         self._params: dict[Node, list[Family]] = {node: [] for node in self._graph.nodes}
@@ -338,7 +347,7 @@ class SSABuilder:
         immutables_may_change = function.is_constructor or isinstance(function, Modifier)
         return {
             name
-            for name, variable in self._all_state.items()
+            for name, variable in ((n, self._all_state[n]) for n in self._states)
             if not variable.is_constant and (immutables_may_change or not variable.is_immutable)
         }
 
@@ -370,21 +379,24 @@ class SSABuilder:
         )
 
     def callees(self) -> list[Function | None]:
-        """The functions the calls run (None for a call that may run anything)"""
-        return list(self._call_targets.values())
+        """The declarations the calls run (None for a call that may run anything)"""
+        return [callee for callees in self._call_targets.values() for callee in callees]
 
-    def _writes(self, function: Function | None) -> set[str]:
-        """The state variables of this contract a call of function may change"""
-        summary = None if function is None else self._summaries.get(function)
-        if summary is None or summary.unknown:
-            return self._call_defined
-        return self._call_defined & summary.known
+    def _writes(self, callees: list[Function | None]) -> set[str]:
+        """The state variables a call running one of callees may change"""
+        writes: set[str] = set()
+        for function in callees:
+            summary = None if function is None else self._summaries.get(function)
+            if summary is None or summary.unknown:
+                return self._call_defined
+            writes |= summary.known
+        return self._call_defined & writes
 
     def _known_writes(self) -> set[str]:
         """The state variables this function writes, directly or through internal calls: live
         at its exit (what the calls that may run anything write is not)"""
         summary = self._summaries.get(self._function)
-        known = set(self._all_state) if summary is None else summary.known
+        known = set(self._states) if summary is None else summary.known
         return self._call_defined & known
 
     def _register_initial_families(self) -> None:
@@ -395,7 +407,7 @@ class SSABuilder:
             self._register(local_key(variable))
             if variable.is_storage:
                 self._register(storage_key(variable))
-        for name in self._all_state:
+        for name in self._states:
             self._register(name)
 
     # region Families and versions
@@ -409,7 +421,7 @@ class SSABuilder:
             variable = variable.points_to_origin
         if isinstance(variable, StateVariable):
             name = variable.canonical_name
-            if name not in self._all_state:
+            if name not in self._states:
                 return None
             self._seen.add(name)
             return name
@@ -439,7 +451,7 @@ class SSABuilder:
                 ssa.refers_to = {placeholder}
                 self._initial[storage_key(variable)] = placeholder
                 self._register(storage_key(variable))
-        for name in self._all_state:
+        for name in self._states:
             self._register(name)
 
     def _initial_version(self, family: Family) -> SSAVariable:
@@ -499,7 +511,7 @@ class SSABuilder:
             if target == ANY_TARGET or isinstance(target, tuple):
                 families |= self._call_defined
                 families |= {storage_key(v) for v in self._storage_parameters()}
-            elif isinstance(target, str) and target in self._all_state:
+            elif isinstance(target, str) and target in self._states:
                 families.add(target)
             elif isinstance(target, int):
                 parameter = self._function.parameters[target]
@@ -585,12 +597,14 @@ class SSABuilder:
             events += self._definition_events(node, position, ir, aliases)
             if may_modify_state(ir):
                 events.append(("call", "", position))
-                self._call_targets[(node, position)] = _call_target(self._function, ir)
+                self._call_targets[(node, position)] = list(
+                    dict.fromkeys(_call_target(binding, ir) for binding in self._bindings)
+                )
             self._alias_transfer(ir, aliases, (node, position))
         if node.type is NodeType.PLACEHOLDER:
             # The body of the modified function runs here and may write any state variable
             events.append(("call", "", len(node.irs)))
-            self._call_targets[(node, len(node.irs))] = None
+            self._call_targets[(node, len(node.irs))] = [None]
         return events
 
     def _definition_events(
@@ -855,7 +869,7 @@ class SSABuilder:
                 continue
             params.append(self._current(local_key(parameter), locals_, states))
         live = self._live_in[self._entry]
-        for name in self._all_state:
+        for name in self._states:
             if name in live:
                 params.append(self._new_version(name, locals_, states))
         return params
@@ -869,7 +883,7 @@ class SSABuilder:
     ) -> None:
         """New versions of the state variables live after a call or a placeholder"""
         live = self._live_after_call[(node, position)]
-        for name in self._all_state:
+        for name in self._states:
             if name not in live:
                 continue
             before = self._current(name, {}, states)
@@ -1038,7 +1052,7 @@ def propagate_storage_references(nodes: list[Node], links: SSALinks, bound: bool
         while changed:
             changed = False
             for lvalue, sources in definitions:
-                current = pointer_targets(lvalue)
+                current = links.refers_to(lvalue)
                 if fallback and current:
                     continue
                 pointed: set[PointerTarget] = set(current)
@@ -1046,7 +1060,7 @@ def propagate_storage_references(nodes: list[Node], links: SSALinks, bound: bool
                     pointed |= own_targets(_pointed_variables(source, fallback), lvalue.function)
                 if pointed != set(current):
                     if bound:
-                        lvalue.function.ssa_links.pointers[lvalue] = pointed
+                        links.pointers[lvalue] = pointed
                     else:
                         lvalue.refers_to = pointed
                     changed = True

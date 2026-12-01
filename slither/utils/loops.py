@@ -11,8 +11,10 @@ from slither.utils.call_path import CallPath
 # The binding and node of each matching operation, with the path from the entry point to it
 LoopMatches = list[tuple[Function, Node, CallPath]]
 # What a walk from one entry point looks for, where it puts the matches, and the nodes it has
-# visited
-_Search = tuple[Callable[[Function, Operation], bool], LoopMatches, set[tuple[Node, bool]]]
+# visited (a body is shared by its bindings)
+_Search = tuple[
+    Callable[[Function, Operation], bool], LoopMatches, set[tuple[Function, Node, bool]]
+]
 
 
 def loop_depth_change(node: Node) -> int:
@@ -77,9 +79,9 @@ def _walk(
     """Walk node of binding"""
     is_match, matches, visited = search
     # A function called before a loop and inside it is walked again inside the loop
-    if node is None or (node, depth > 0) in visited:
+    if node is None or (binding, node, depth > 0) in visited:
         return
-    visited.add((node, depth > 0))
+    visited.add((binding, node, depth > 0))
     depth, path = step_into_loops(node, depth, path)
 
     for ir in node.irs:

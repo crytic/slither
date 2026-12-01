@@ -108,10 +108,10 @@ def _check(step: Pass[Any], problems: list[str]) -> None:
 
 
 def _functions(unit: "SlitherCompilationUnit") -> list["Function"]:
-    """The implemented functions and modifiers of the unit, each declaration once."""
+    """The implemented functions and modifiers of the unit, each body once."""
     seen: dict[Function, None] = {}
     for contract in unit.contracts:
-        for function in contract.functions_and_modifiers_declared:
+        for function in contract.functions_and_modifiers_with_body:
             seen[function] = None
     for function in unit.functions_top_level:
         seen[function] = None
@@ -124,7 +124,7 @@ def lower_control_flow(unit: "SlitherCompilationUnit") -> None:
     from slither.utils.control_flow_lowering import lower_control_flow as lower
 
     for contract in unit.contracts:
-        for function in [*contract.functions, *contract.modifiers]:
+        for function in contract.functions_and_modifiers_with_body:
             lower(function)
     for function in unit.functions_top_level:
         lower(function)
@@ -142,9 +142,10 @@ def link_ssa(unit: "SlitherCompilationUnit", link: bool = True) -> None:
 
     release_pre_ssa_targets(unit)
     unit.propagate_function_calls()
+    for contract in unit.contracts:
+        # The bindings of a shared body are linked even when the SSA was read as written
+        contract.link_ssa(bindings_only=not link)
     if link:
-        for contract in unit.contracts:
-            contract.link_ssa()
         for function in unit.functions_top_level:
             # Top level functions have no state variables
             function.link_ssa({}, {})

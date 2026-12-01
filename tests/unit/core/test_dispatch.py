@@ -1,13 +1,12 @@
 """Every reference to a contract's function or modifier whose target depends on the contract a
-body runs in has a dispatch site (slither.core.declarations.dispatch); each site resolves to the
-copy's target, and the IR of each inherited copy is its declaration's once references are
-replaced by their sites."""
+body runs in has a dispatch site (slither.core.declarations.dispatch); in each binding of the
+body, the site resolves to the binding's target."""
 
-from slither.core.declarations.dispatch import Dispatch, declaration_of
+from slither.core.declarations.binding import CallKind, function_value
+from slither.core.declarations.dispatch import Dispatch
 from slither.core.declarations.dispatch import _resolve as resolve_site
 from slither.core.declarations.function_contract import FunctionContract
-from slither.slithir.operations import HighLevelCall, InternalCall
-from slither.slithir.utils.dispatch_check import check_dispatch, copy_differences
+from slither.slithir.utils.dispatch_check import check_dispatch
 from tests.utils import find_function
 
 
@@ -60,8 +59,9 @@ contract Diamond is Left, Right {
 """
 
 
-def _calls(function):
-    return [ir for node in function.nodes for ir in node.irs if isinstance(ir, InternalCall)]
+def _calls(binding):
+    """The internal calls of binding, with what each reaches in it"""
+    return [(c.operation, c.target) for c in binding.calls if c.kind is CallKind.INTERNAL]
 
 
 def test_dispatch_sites(slither_from_solidity_source):
@@ -73,15 +73,15 @@ def test_dispatch_sites(slither_from_solidity_source):
         root = unit.get_contract_from_name("Root")[0]
 
         f = find_function(leaf, "f")
-        assert copy_differences(declaration_of(f), f) == []
-        targets = {ir.function.name: ir for ir in _calls(f)}
+        assert f.entry_point is f.function.entry_point
+        targets = {ir.function.name: (ir, target) for ir, target in _calls(f)}
         # virtual call and modifier: Mid's overrides
-        assert targets["g"].function.contract_declarer is mid
-        assert targets["g"].dispatch.kind is Dispatch.VIRTUAL
-        assert targets["m"].function.contract_declarer is mid
+        assert targets["g"][1].contract_declarer is mid
+        assert targets["g"][0].dispatch.kind is Dispatch.VIRTUAL
+        assert targets["m"][1].contract_declarer is mid
         # private: the declaration, bound to Leaf
-        assert targets["p"].dispatch.kind is Dispatch.STATIC
-        assert targets["p"].function.contract is leaf
+        assert targets["p"][0].dispatch.kind is Dispatch.STATIC
+        assert targets["p"][1].contract is leaf
         # function value: Mid's override of clock, whose site names Root's declaration
         values = [
             (node, v)
@@ -90,16 +90,17 @@ def test_dispatch_sites(slither_from_solidity_source):
             for v in ir.read
             if isinstance(v, FunctionContract) and v.name == "clock"
         ]
-        assert values and all(v.contract_declarer is mid for _, v in values)
+        assert values
+        reached = [function_value(f, n, v) for n, v in values]
+        assert all(isinstance(r, FunctionContract) and r.contract_declarer is mid for r in reached)
         assert all(n.dispatch_sites[v].target.contract_declarer is root for n, v in values)
         # this.v(): Mid's override
-        self_calls = [ir for node in f.nodes for ir in node.irs if type(ir) is HighLevelCall]
-        called = [ir.called_function for ir in self_calls]
+        called = [c.target for c in f.calls if c.kind is CallKind.EXTERNAL]
         assert [c.contract_declarer for c in called if isinstance(c, FunctionContract)] == [mid]
 
         # Root.m and Root.g name Root's declarations, whatever the contract
         q = find_function(leaf, "q")
-        assert {(ir.function.name, ir.function.contract_declarer) for ir in _calls(q)} == {
+        assert {(t.name, t.contract_declarer) for _, t in _calls(q)} == {
             ("m", root),
             ("g", root),
         }
@@ -113,10 +114,10 @@ def test_dispatch_sites(slither_from_solidity_source):
         right_s = next(
             f for f in diamond.functions if f.name == "s" and f.contract_declarer is right
         )
-        (super_call,) = _calls(right_s)
+        ((super_call, super_target),) = _calls(right_s)
         assert super_call.dispatch.kind is Dispatch.SUPER
-        assert super_call.function.contract_declarer is left
-        assert super_call.function.contract is diamond
+        assert super_target.contract_declarer is left
+        assert super_target.contract is diamond
         assert super_call.dispatch.target.contract_declarer is top
         in_right = resolve_site(super_call.dispatch, right)
         assert in_right.contract_declarer is top
@@ -159,6 +160,38 @@ def test_super_skips_unimplemented_declarations(slither_from_solidity_source):
             f = next(
                 g for g in contract.functions if g.name == "f" and g.contract_declarer is contract
             )
-            (super_call,) = _calls(f)
-            assert super_call.function.contract_declarer is a
-            assert super_call.function.is_implemented
+            ((_, target),) = _calls(f)
+            assert target.contract_declarer is a
+            assert target.is_implemented
+
+
+# solc semantic test variables/public_state_overridding.sol, with a self call from the base
+GETTER_OVERRIDES = """
+pragma solidity 0.8.19;
+
+contract Base {
+    function value() external view virtual returns (uint256) { return 5; }
+    function read() public view returns (uint256) { return this.value(); }
+}
+
+contract Derived is Base {
+    uint256 public override value;
+}
+"""
+
+
+def test_self_call_reaches_overriding_getter(slither_from_solidity_source):
+    """this.value() in a body of Base reaches the getter of Derived's public variable when it
+    runs in Derived, though the shared IR names Base.value."""
+    with slither_from_solidity_source(GETTER_OVERRIDES, "0.8.19") as slither:
+        unit = slither.compilation_units[0]
+        base = unit.get_contract_from_name("Base")[0]
+        derived = unit.get_contract_from_name("Derived")[0]
+
+        def target(contract):
+            read = find_function(contract, "read")
+            (call,) = [c for c in read.calls if c.kind is CallKind.EXTERNAL]
+            return call.target
+
+        assert target(base) is find_function(base, "value")
+        assert target(derived) is derived.get_state_variable_from_name("value")

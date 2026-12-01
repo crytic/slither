@@ -39,7 +39,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
   slithir.func public @constructor() attributes {kind = constructor} {
     slithir.var %ternary_0: uint8
     slithir.base_constructor_call contract @Base {entry = ^bb0, nodes = [^bb0, ^bb3, ^bb4, ^bb5, ^bb6, ^bb2]}
-  ^bb0(@ShortCircuits.list#1: uint256[]) entry_point {entry_args = [[@ShortCircuits.list#0, @ShortCircuits.list#4, @ShortCircuits.list#5]]}:
+  ^bb0(@Base.baseArg#2: uint256, @ShortCircuits.list#1: uint256[]) entry_point {entry_args = [[@Base.baseArg#0, @Base.baseArg#1, @Base.baseArg#3], [@ShortCircuits.list#0, @ShortCircuits.list#3, @ShortCircuits.list#4]]}:
   ssa:
     slithir.br ^bb3
   ^bb1 expression:
@@ -50,19 +50,19 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     %ref.2 = slithir.index @ShortCircuits.list[%1] {points_to = @ShortCircuits.list} : uint256
     %ref.2 = slithir.assign 1:uint256 {points_to = @ShortCircuits.list} : uint256
   ssa:
-    %ref.1 = slithir.length @ShortCircuits.list#2 {points_to = @ShortCircuits.list#3} : uint256
+    %ref.1 = slithir.length @ShortCircuits.list#1 {points_to = @ShortCircuits.list#2} : uint256
     %1 = slithir.assign %ref.1 : uint256
     %2 = slithir.add %1, 1:uint256 : uint256
-    %ref.1, @ShortCircuits.list#3 = slithir.assign %2 {points_to = @ShortCircuits.list#3, results = [weak(@ShortCircuits.list#2)]} : uint256
-    %ref.2 = slithir.index @ShortCircuits.list#3[%1] {points_to = @ShortCircuits.list#4} : uint256
-    %ref.2, @ShortCircuits.list#4 = slithir.assign 1:uint256 {points_to = @ShortCircuits.list#4, results = [weak(@ShortCircuits.list#3)]} : uint256
+    %ref.1, @ShortCircuits.list#2 = slithir.assign %2 {points_to = @ShortCircuits.list#2, results = [weak(@ShortCircuits.list#1)]} : uint256
+    %ref.2 = slithir.index @ShortCircuits.list#2[%1] {points_to = @ShortCircuits.list#3} : uint256
+    %ref.2, @ShortCircuits.list#3 = slithir.assign 1:uint256 {points_to = @ShortCircuits.list#3, results = [weak(@ShortCircuits.list#2)]} : uint256
     slithir.exit
   ^bb2 expression:
     %7 = slithir.convert %ternary_0 to uint256 : uint256
     slithir.call @Base.constructor(uint256)(%7)
   ssa:
     %7 = slithir.convert %ternary_0#1 to uint256 : uint256
-    @ShortCircuits.list#2 = slithir.call @Base.constructor(uint256)(%7) {results = [state(@ShortCircuits.list#1)]}
+    @Base.baseArg#3 = slithir.call @Base.constructor(uint256)(%7) {results = [state(@Base.baseArg#2, @Base.baseArg#1)]}
     slithir.br ^bb1
   ^bb3 if:
     %3 = slithir.gt block.number, 0:uint256 : bool
@@ -1157,7 +1157,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     slithir.var %short_circuit_0: bool
     slithir.var %ternary_1: uint8
     slithir.ssa_signature(%a#0, %x#0) -> ()
-  ^bb0(%a#0: bool, %x#0: uint256, @ShortCircuits.n#80: uint256, @ShortCircuits.list#5: uint256[], @ShortCircuits.map#1: mapping<uint256, uint256>) entry_point {entry_args = [[], [], [@ShortCircuits.n#0, @ShortCircuits.n#12, @ShortCircuits.n#15, @ShortCircuits.n#18, @ShortCircuits.n#2, @ShortCircuits.n#22, @ShortCircuits.n#28, @ShortCircuits.n#33, @ShortCircuits.n#34, @ShortCircuits.n#37, @ShortCircuits.n#4, @ShortCircuits.n#42, @ShortCircuits.n#52, @ShortCircuits.n#56, @ShortCircuits.n#6, @ShortCircuits.n#60, @ShortCircuits.n#63, @ShortCircuits.n#71, @ShortCircuits.n#77, @ShortCircuits.n#82, @ShortCircuits.n#86, @ShortCircuits.n#89, @ShortCircuits.n#9], [@ShortCircuits.list#0, @ShortCircuits.list#4, @ShortCircuits.list#5], [@ShortCircuits.map#0, @ShortCircuits.map#2]]}:
+  ^bb0(%a#0: bool, %x#0: uint256, @ShortCircuits.n#80: uint256, @ShortCircuits.list#4: uint256[], @ShortCircuits.map#1: mapping<uint256, uint256>) entry_point {entry_args = [[], [], [@ShortCircuits.n#0, @ShortCircuits.n#12, @ShortCircuits.n#15, @ShortCircuits.n#18, @ShortCircuits.n#2, @ShortCircuits.n#22, @ShortCircuits.n#28, @ShortCircuits.n#33, @ShortCircuits.n#34, @ShortCircuits.n#37, @ShortCircuits.n#4, @ShortCircuits.n#42, @ShortCircuits.n#52, @ShortCircuits.n#56, @ShortCircuits.n#6, @ShortCircuits.n#60, @ShortCircuits.n#63, @ShortCircuits.n#71, @ShortCircuits.n#77, @ShortCircuits.n#82, @ShortCircuits.n#86, @ShortCircuits.n#89, @ShortCircuits.n#9], [@ShortCircuits.list#0, @ShortCircuits.list#3, @ShortCircuits.list#4], [@ShortCircuits.map#0, @ShortCircuits.map#2]]}:
   ssa:
     slithir.br ^bb3
   ^bb1 expression:
@@ -1174,7 +1174,7 @@ slithir.contract @ShortCircuits {bases = [@Base]} {
     slithir.return %87
   ssa:
     %88 = slithir.convert %ternary_1#1 to uint256 : uint256
-    %ref.7 = slithir.index @ShortCircuits.list#5[%88] {points_to = @ShortCircuits.list#5} : uint256
+    %ref.7 = slithir.index @ShortCircuits.list#4[%88] {points_to = @ShortCircuits.list#4} : uint256
     %87 = slithir.add %ref.7, %operand_1#1 : uint256
     slithir.return %87
   ^bb3 expression:

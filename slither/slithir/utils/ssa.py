@@ -1,5 +1,5 @@
 from typing import Any, NamedTuple
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from slither.core.declarations import (
     Contract,
@@ -110,7 +110,44 @@ def add_ssa_ir_to_functions(
     functions: Sequence[FunctionContract | Modifier | FunctionTopLevel],
     all_state_variables_instances: dict[str, StateIRVariable],
 ) -> None:
-    """Add the SSA of the functions of a contract, in order.
+    """Add the SSA of functions, in order, given the state variables they see."""
+    states = list(all_state_variables_instances)
+    _build_ssa([(f, states) for f in functions], all_state_variables_instances, {})
+
+
+def add_ssa_ir_to_contracts(contracts: Sequence[Contract]) -> None:
+    """Add the SSA of every function and modifier declared in contracts, once per declaration.
+
+    The body of a declaration runs in every contract inheriting it, so its SSA sees the state
+    variables of all of them, and a call defines what the call may write in any of them (the
+    callees of its bindings). The versions of a state variable are numbered across the unit.
+    """
+    bindings: dict[Function, list[Function]] = {}
+    for contract in contracts:
+        for binding in [*contract.functions, *contract.modifiers]:
+            bindings.setdefault(binding.body_function, []).append(binding)
+    latest: dict[str, StateIRVariable] = {}
+    functions: list[tuple[Function, list[str]]] = []
+    for contract in contracts:
+        visible = contract.ssa_state_variables(contracts)
+        for variable in visible:
+            latest.setdefault(variable.canonical_name, StateIRVariable(variable))
+        declared = contract.functions_and_modifiers_with_body
+        for function in declared:
+            function.prepare_slithir_ssa()
+        if not contract.is_incorrectly_constructed:
+            states = [v.canonical_name for v in visible]
+            functions += [(function, states) for function in declared]
+    _build_ssa(functions, latest, bindings)
+
+
+def _build_ssa(
+    functions: Sequence[tuple[Function, list[str]]],
+    latest: dict[str, StateIRVariable],
+    bindings: Mapping[Function, Sequence[Function]],
+) -> None:
+    """Build the SSA of each function, given the state variables it sees, the latest version
+    of every state variable (updated in place) and the bindings of each function.
 
     A call defines the state variables the callee may write, through its own calls too: what
     each function writes is computed for all of them before any SSA is built.
@@ -118,10 +155,11 @@ def add_ssa_ir_to_functions(
     from slither.slithir.utils.ssa_builder import SSABuilder, state_write_summaries
 
     builders: dict[Function, SSABuilder] = {}
-    for function in functions:
+    for function, states in functions:
         is_implemented = function.is_implemented or function.is_constructor_variables
         if is_implemented and function.entry_point is not None:
-            builders[function] = SSABuilder(function, all_state_variables_instances)
+            own = bindings.get(function, [function])
+            builders[function] = SSABuilder(function, latest, own, states)
     for builder in builders.values():
         builder.analyze()
     summaries = state_write_summaries(builders)

@@ -14,6 +14,7 @@ from slither.core.declarations import (
     EnumContract,
     StructureContract,
 )
+from slither.core.declarations.bound import bind
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.function_contract import FunctionContract
@@ -178,6 +179,8 @@ class ContractSolc(CallerContextExpression):
 
         self._functions_parser: list[FunctionSolc] = []
         self._modifiers_parser: list[ModifierSolc] = []
+        self._functions_bound: list[FunctionSolc] = []
+        self._modifiers_bound: list[ModifierSolc] = []
         self._structures_parser: list[StructureContractSolc] = []
         self._custom_errors_parser: list[CustomErrorSolc] = []
 
@@ -239,6 +242,16 @@ class ContractSolc(CallerContextExpression):
     @property
     def modifiers_parser(self) -> list["ModifierSolc"]:
         return self._modifiers_parser
+
+    @property
+    def functions_bound(self) -> list["FunctionSolc"]:
+        """The parsers of the functions of the contract (its own, then the inherited ones)"""
+        return self._functions_bound
+
+    @property
+    def modifiers_bound(self) -> list["ModifierSolc"]:
+        """The parsers of the modifiers of the contract (its own, then the inherited ones)"""
+        return self._modifiers_bound
 
     ###################################################################################
     ###################################################################################
@@ -412,6 +425,7 @@ class ContractSolc(CallerContextExpression):
         self._contract.compilation_unit.add_modifier(modif)
         self._modifiers_no_params.append(modif_parser)
         self._modifiers_parser.append(modif_parser)
+        self._modifiers_bound.append(modif_parser)
 
         self._slither_parser.add_function_or_modifier_parser(modif_parser)
         self._slither_parser.declarations.register(modifier_data.id, modif)
@@ -431,6 +445,7 @@ class ContractSolc(CallerContextExpression):
         self._contract.compilation_unit.add_function(func)
         self._functions_no_params.append(func_parser)
         self._functions_parser.append(func_parser)
+        self._functions_bound.append(func_parser)
 
         self._slither_parser.add_function_or_modifier_parser(func_parser)
         self._slither_parser.declarations.register(function_data.id, func)
@@ -484,18 +499,12 @@ class ContractSolc(CallerContextExpression):
 
     def analyze_params_modifiers(self) -> None:
         try:
-            elements_no_params = self._modifiers_no_params
-            getter = lambda c: c.modifiers_parser
-            getter_available = lambda c: c.modifiers_declared
-            Cls = Modifier
-            Cls_parser = ModifierSolc
             modifiers = self._analyze_params_elements(
-                elements_no_params,
-                getter,
-                getter_available,
-                Cls,
-                Cls_parser,
-                self._modifiers_parser,
+                self._modifiers_no_params,
+                lambda c: c.modifiers_bound,
+                lambda c: c.modifiers_declared,
+                self._modifiers_bound,
+                Modifier,
             )
             self._contract.set_modifiers(modifiers)
         except (VariableNotFound, KeyError) as e:
@@ -504,95 +513,70 @@ class ContractSolc(CallerContextExpression):
 
     def analyze_params_functions(self) -> None:
         try:
-            elements_no_params = self._functions_no_params
-            getter = lambda c: c.functions_parser
-            getter_available = lambda c: c.functions_declared
-            Cls = FunctionContract
-            Cls_parser = FunctionSolc
             functions = self._analyze_params_elements(
-                elements_no_params,
-                getter,
-                getter_available,
-                Cls,
-                Cls_parser,
-                self._functions_parser,
+                self._functions_no_params,
+                lambda c: c.functions_bound,
+                lambda c: c.functions_declared,
+                self._functions_bound,
+                FunctionContract,
             )
             self._contract.set_functions(functions)
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing params {e}")
         self._functions_no_params = []
 
-    def _analyze_params_element(
+    def _bind_inherited(
         self,
-        Cls: type[_ElemT],
-        Cls_parser: type[_ElemParserT],
         element_parser: _ElemParserT,
-        explored_reference_id: set[int],
-        parser: list[_ElemParserT],
+        bound: list[_ElemParserT],
         all_elements: dict[str, _ElemT],
+        cls: type[_ElemT],
     ) -> None:
-        elem = Cls(self._contract.compilation_unit)
-        elem.set_contract(self._contract)
-        underlying_function = element_parser.underlying_function
+        """Bind the function or modifier of a base that element_parser parses in the contract
+        (once, though several bases inherit it)."""
+        if element_parser in bound:
+            return
+        bound.append(element_parser)
+        declaration = element_parser.underlying_function
         # TopLevel function are not analyzed here
-        assert isinstance(underlying_function, FunctionContract)
-        elem.set_contract_declarer(underlying_function.contract_declarer)
-        elem.set_offset(
-            element_parser.function_not_parsed.src,
-            self._contract.compilation_unit,
-        )
-
-        elem_parser = Cls_parser(
-            elem, element_parser.function_not_parsed, self, self.slither_parser
-        )
-        reference_id = element_parser.underlying_function.id
-        # A missing (or 0) id is never deduplicated
-        if reference_id is not None and reference_id != 0:
-            if reference_id in explored_reference_id:
-                # Already added from other fathers
-                return
-            explored_reference_id.add(reference_id)
-        elem_parser.analyze_params()
+        assert isinstance(declaration, FunctionContract)
+        elem = bind(declaration, self._contract)
+        assert isinstance(elem, cls)
+        element_parser.link_overrides(elem)
         if isinstance(elem, Modifier):
             self._contract.compilation_unit.add_modifier(elem)
         else:
             self._contract.compilation_unit.add_function(elem)
-
-        self._slither_parser.add_function_or_modifier_parser(elem_parser)
-
+        self._slither_parser.functions_by_id[elem.id].append(elem)
         all_elements[elem.canonical_name] = elem
-        parser.append(elem_parser)
 
     def _analyze_params_elements(
         self,
         elements_no_params: Sequence[_ElemParserT],
         getter: Callable[["ContractSolc"], Sequence[_ElemParserT]],
-        getter_available: Callable[[Contract], list[FunctionContract]],
-        Cls: type[_ElemT],
-        Cls_parser: type[_ElemParserT],
-        parser: list[_ElemParserT],
+        getter_available: Callable[[Contract], Sequence[FunctionContract]],
+        bound: list[_ElemParserT],
+        cls: type[_ElemT],
     ) -> dict[str, _ElemT]:
         """
-        Analyze the parameters of the given elements (Function or Modifier).
-        The function iterates over the inheritance to create an instance or inherited elements (Function or Modifier)
+        Analyze the parameters of the given elements (Function or Modifier), and bind the
+        elements of the bases in the contract: bound lists the parsers of the contract's own
+        elements, then of the inherited ones in the order they are bound.
         If the element is shadowed, set is_shadowed to True
 
-        :param elements_no_params: list of elements to analyzer
-        :param getter: fun x
-        :param getter_available: fun x
-        :param Cls: Class to create for collision
+        :param elements_no_params: the contract's own elements
+        :param getter: the parsers of the elements a base contract binds
+        :param getter_available: the elements a base contract declares
+        :param cls: the class of the elements
         :return:
         """
         all_elements: dict[str, _ElemT] = {}
 
-        explored_reference_id: set[int] = set()
         try:
             for father in self._contract.inheritance:
                 father_parser = self._slither_parser.underlying_contract_to_parser[father]
                 for element_parser in getter(father_parser):
-                    self._analyze_params_element(
-                        Cls, Cls_parser, element_parser, explored_reference_id, parser, all_elements
-                    )
+                    self._bind_inherited(element_parser, bound, all_elements, cls)
 
             accessible_elements = self._contract.available_elements_from_inheritances(
                 all_elements, getter_available
@@ -603,8 +587,7 @@ class ContractSolc(CallerContextExpression):
 
             for element_parser in elements_no_params:
                 element = element_parser.underlying_function
-                # The contract's own functions (modifiers) are FunctionContract (Modifier)
-                assert isinstance(element, Cls)
+                assert isinstance(element, cls)
                 accessible_elements[element.full_name] = element
                 all_elements[element.canonical_name] = element
 

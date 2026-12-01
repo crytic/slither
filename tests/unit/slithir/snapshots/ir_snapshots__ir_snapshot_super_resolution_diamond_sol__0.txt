@@ -67,13 +67,13 @@ slithir.contract @DiamondC {bases = [@DiamondA]} {
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows, overrides = [func @DiamondA.setValue(uint256), func @DiamondC::DiamondA.setValue(uint256)]} {
     slithir.ssa_signature(%_value#0) -> ()
-  ^bb0(%_value#0: uint256, @DiamondA.valueA#2: uint256) entry_point {entry_args = [[], [@DiamondA.valueA#0, @DiamondA.valueA#1, @DiamondA.valueA#3]]}:
+  ^bb0(%_value#0: uint256, @DiamondA.valueA#4: uint256, @DiamondB.valueB#2: uint256) entry_point {entry_args = [[], [@DiamondA.valueA#0, @DiamondA.valueA#1, @DiamondA.valueA#5], [@DiamondB.valueB#0]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression {dispatch = [@DiamondC::DiamondA.setValue(uint256) -> super @DiamondA.setValue(uint256) from @DiamondC]}:
     slithir.call @DiamondC::DiamondA.setValue(uint256)(%_value) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC}
   ssa:
-    @DiamondA.valueA#3 = slithir.call @DiamondC::DiamondA.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC, results = [state(@DiamondA.valueA#2, @DiamondA.valueA#1)]}
+    @DiamondA.valueA#5, @DiamondB.valueB#3 = slithir.call @DiamondC::DiamondA.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC, results = [state(@DiamondA.valueA#4, @DiamondA.valueA#1), state(@DiamondB.valueB#2)]}
     slithir.br ^bb2
   ^bb2 expression:
     %3 = slithir.mul %_value, 3:uint256 : uint256
@@ -90,69 +90,69 @@ slithir.contract @DiamondD {bases = [@DiamondB, @DiamondC], linearized = [@Diamo
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondC, overrides = [func @DiamondA.setValue(uint256), func @DiamondB::DiamondA.setValue(uint256), func @DiamondC::DiamondA.setValue(uint256)]} {
     slithir.local %"DiamondD.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
-  ^bb0(%_value#0: uint256, @DiamondB.valueB#1: uint256, @DiamondA.valueA#1: uint256) entry_point {entry_args = [[%"DiamondD.setValue(uint256)::_value"#0], [@DiamondB.valueB#0, @DiamondB.valueB#2, @DiamondB.valueB#3, @DiamondB.valueB#5], [@DiamondA.valueA#0, @DiamondA.valueA#2, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7]]}:
+  ^bb0(%_value#0: uint256, @DiamondA.valueA#4: uint256, @DiamondB.valueB#2: uint256) entry_point {entry_args = [[%"DiamondD.setValue(uint256)::_value"#0], [@DiamondA.valueA#0, @DiamondA.valueA#1, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7], [@DiamondB.valueB#0, @DiamondB.valueB#1, @DiamondB.valueB#3, @DiamondB.valueB#5]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression {dispatch = [@DiamondD::DiamondB.setValue(uint256) -> super @DiamondA.setValue(uint256) from @DiamondC]}:
-    slithir.call @DiamondD::DiamondB.setValue(uint256)(%_value) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC}
+  ^bb1 expression {dispatch = [@DiamondC::DiamondA.setValue(uint256) -> super @DiamondA.setValue(uint256) from @DiamondC]}:
+    slithir.call @DiamondC::DiamondA.setValue(uint256)(%_value) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC}
   ssa:
-    @DiamondB.valueB#2, @DiamondA.valueA#2 = slithir.call @DiamondD::DiamondB.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC, results = [state(@DiamondB.valueB#1, @DiamondB.valueB#3), state(@DiamondA.valueA#1, @DiamondA.valueA#5)]}
+    @DiamondA.valueA#5, @DiamondB.valueB#3 = slithir.call @DiamondC::DiamondA.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondC, results = [state(@DiamondA.valueA#4, @DiamondA.valueA#3), state(@DiamondB.valueB#2, @DiamondB.valueB#1)]}
     slithir.br ^bb2
   ^bb2 expression:
-    %5 = slithir.mul %_value, 3:uint256 : uint256
-    @DiamondC.valueC = slithir.assign %5 {rtype = "uint256"}
+    %3 = slithir.mul %_value, 3:uint256 : uint256
+    @DiamondC.valueC = slithir.assign %3 {rtype = "uint256"}
   ssa:
-    %5 = slithir.mul %_value#0, 3:uint256 : uint256
-    @DiamondC.valueC#1 = slithir.assign %5 {rtype = "uint256"}
+    %3 = slithir.mul %_value#0, 3:uint256 : uint256
+    @DiamondC.valueC#1 = slithir.assign %3 {rtype = "uint256"}
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondA} {
-    slithir.local %"DiamondD::DiamondB.setValue(uint256)::_value": uint256
+    slithir.local %"DiamondB.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
-  ^bb0(%_value#0: uint256) entry_point {entry_args = [[%"DiamondD::DiamondB.setValue(uint256)::_value"#0]]}:
+  ^bb0(%_value#0: uint256) entry_point {entry_args = [[%"DiamondB.setValue(uint256)::_value"#0]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression:
     @DiamondA.valueA = slithir.assign %_value {rtype = "uint256"}
   ssa:
-    @DiamondA.valueA#3 = slithir.assign %_value#0 {rtype = "uint256"}
+    @DiamondA.valueA#1 = slithir.assign %_value#0 {rtype = "uint256"}
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadowed, from = @DiamondB, overrides = [func @DiamondA.setValue(uint256), func @DiamondB::DiamondA.setValue(uint256), func @DiamondC::DiamondA.setValue(uint256), func @DiamondD::DiamondA.setValue(uint256)]} {
-    slithir.local %"DiamondD::DiamondC.setValue(uint256)::_value": uint256
+    slithir.local %"DiamondC.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
-  ^bb0(%_value#0: uint256, @DiamondA.valueA#4: uint256) entry_point {entry_args = [[%"DiamondD::DiamondC.setValue(uint256)::_value"#0], [@DiamondA.valueA#0, @DiamondA.valueA#2, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7]]}:
+  ^bb0(%_value#0: uint256, @DiamondA.valueA#2: uint256) entry_point {entry_args = [[%"DiamondC.setValue(uint256)::_value"#0], [@DiamondA.valueA#0, @DiamondA.valueA#1, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression {dispatch = [@DiamondD::DiamondA.setValue(uint256) -> super @DiamondA.setValue(uint256) from @DiamondB]}:
-    slithir.call @DiamondD::DiamondA.setValue(uint256)(%_value) {dispatch = super @DiamondA.setValue(uint256) from @DiamondB}
+  ^bb1 expression {dispatch = [@DiamondB::DiamondA.setValue(uint256) -> super @DiamondA.setValue(uint256) from @DiamondB]}:
+    slithir.call @DiamondB::DiamondA.setValue(uint256)(%_value) {dispatch = super @DiamondA.setValue(uint256) from @DiamondB}
   ssa:
-    @DiamondA.valueA#5 = slithir.call @DiamondD::DiamondA.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondB, results = [state(@DiamondA.valueA#4, @DiamondA.valueA#3)]}
+    @DiamondA.valueA#3 = slithir.call @DiamondB::DiamondA.setValue(uint256)(%_value#0) {dispatch = super @DiamondA.setValue(uint256) from @DiamondB, results = [state(@DiamondA.valueA#2, @DiamondA.valueA#1)]}
     slithir.br ^bb2
   ^bb2 expression:
-    %7 = slithir.mul %_value, 2:uint256 : uint256
-    @DiamondB.valueB = slithir.assign %7 {rtype = "uint256"}
+    %1 = slithir.mul %_value, 2:uint256 : uint256
+    @DiamondB.valueB = slithir.assign %1 {rtype = "uint256"}
   ssa:
-    %7 = slithir.mul %_value#0, 2:uint256 : uint256
-    @DiamondB.valueB#3 = slithir.assign %7 {rtype = "uint256"}
+    %1 = slithir.mul %_value#0, 2:uint256 : uint256
+    @DiamondB.valueB#1 = slithir.assign %1 {rtype = "uint256"}
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {shadows, overrides = [func @DiamondB.setValue(uint256), func @DiamondC.setValue(uint256), func @DiamondD::DiamondB.setValue(uint256), func @DiamondD::DiamondC.setValue(uint256)]} {
     slithir.ssa_signature(%_value#0) -> ()
-  ^bb0(%_value#0: uint256, @DiamondC.valueC#2: uint256, @DiamondB.valueB#4: uint256, @DiamondA.valueA#6: uint256) entry_point {entry_args = [[], [@DiamondC.valueC#0, @DiamondC.valueC#1, @DiamondC.valueC#3], [@DiamondB.valueB#0, @DiamondB.valueB#2, @DiamondB.valueB#3, @DiamondB.valueB#5], [@DiamondA.valueA#0, @DiamondA.valueA#2, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7]]}:
+  ^bb0(%_value#0: uint256, @DiamondC.valueC#2: uint256, @DiamondB.valueB#4: uint256, @DiamondA.valueA#6: uint256) entry_point {entry_args = [[], [@DiamondC.valueC#0, @DiamondC.valueC#1, @DiamondC.valueC#3], [@DiamondB.valueB#0, @DiamondB.valueB#1, @DiamondB.valueB#3, @DiamondB.valueB#5], [@DiamondA.valueA#0, @DiamondA.valueA#1, @DiamondA.valueA#3, @DiamondA.valueA#5, @DiamondA.valueA#7]]}:
   ssa:
     slithir.br ^bb1
   ^bb1 expression {dispatch = [@DiamondD::DiamondC.setValue(uint256) -> super @DiamondC.setValue(uint256) from @DiamondD]}:
     slithir.call @DiamondD::DiamondC.setValue(uint256)(%_value) {dispatch = super @DiamondC.setValue(uint256) from @DiamondD}
   ssa:
-    @DiamondC.valueC#3, @DiamondB.valueB#5, @DiamondA.valueA#7 = slithir.call @DiamondD::DiamondC.setValue(uint256)(%_value#0) {dispatch = super @DiamondC.setValue(uint256) from @DiamondD, results = [state(@DiamondC.valueC#2, @DiamondC.valueC#1), state(@DiamondB.valueB#4, @DiamondB.valueB#2), state(@DiamondA.valueA#6, @DiamondA.valueA#2)]}
+    @DiamondC.valueC#3, @DiamondB.valueB#5, @DiamondA.valueA#7 = slithir.call @DiamondD::DiamondC.setValue(uint256)(%_value#0) {dispatch = super @DiamondC.setValue(uint256) from @DiamondD, results = [state(@DiamondC.valueC#2, @DiamondC.valueC#1), state(@DiamondB.valueB#4, @DiamondB.valueB#3), state(@DiamondA.valueA#6, @DiamondA.valueA#5)]}
     slithir.br ^bb2
   ^bb2 expression:
-    %9 = slithir.mul %_value, 4:uint256 : uint256
-    @DiamondD.valueD = slithir.assign %9 {rtype = "uint256"}
+    %5 = slithir.mul %_value, 4:uint256 : uint256
+    @DiamondD.valueD = slithir.assign %5 {rtype = "uint256"}
   ssa:
-    %9 = slithir.mul %_value#0, 4:uint256 : uint256
-    @DiamondD.valueD#1 = slithir.assign %9 {rtype = "uint256"}
+    %5 = slithir.mul %_value#0, 4:uint256 : uint256
+    @DiamondD.valueD#1 = slithir.assign %5 {rtype = "uint256"}
     slithir.exit
   }
 }

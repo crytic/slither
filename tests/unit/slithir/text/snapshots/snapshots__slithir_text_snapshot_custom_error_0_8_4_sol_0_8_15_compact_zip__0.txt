@@ -99,22 +99,22 @@ slithir.contract @B {bases = [@A]} {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %11 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    %10 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
     slithir.exit
   }
   slithir.func public @g() {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 expression:
-    %12 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    %11 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
     slithir.exit
   }
   slithir.func public @h() -> (bytes4) {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 return:
-    %13 = slithir.assign "0x30b1b565":bytes4 : bytes4
-    slithir.return %13
+    %12 = slithir.assign "0x30b1b565":bytes4 : bytes4
+    slithir.return %12
   }
 }
 
@@ -132,13 +132,13 @@ slithir.contract @ContractArgCustomError {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 variable {dispatch = [@ContractArgCustomError.h() -> static @ContractArgCustomError.h() from @ContractArgCustomError], decl = %something}:
-    %15 = slithir.call @ContractArgCustomError.h()() {dispatch = static @ContractArgCustomError.h() from @ContractArgCustomError} : bool
-    %something = slithir.assign %15
+    %14 = slithir.call @ContractArgCustomError.h()() {dispatch = static @ContractArgCustomError.h() from @ContractArgCustomError} : bool
+    %something = slithir.assign %14
     slithir.br ^bb2
   ^bb2 if:
     slithir.cond_br %something, ^bb3, ^bb4
   ^bb3 expression:
-    %16 = slithir.revert_error @ContractArgCustomError.E(ContractArgCustomError)(this) : none
+    %15 = slithir.revert_error @ContractArgCustomError.E(ContractArgCustomError)(this) : none
     slithir.exit
   ^bb4 end_if:
     slithir.exit

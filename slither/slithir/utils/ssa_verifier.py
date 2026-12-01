@@ -262,7 +262,10 @@ class _FunctionVerifier:
             self._check_use(node, position, used, state)
 
     def _check_foreign_local(self, node: Node, variable: object) -> None:
-        if isinstance(variable, LocalIRVariable) and variable.function is not self._function:
+        if (
+            isinstance(variable, LocalIRVariable)
+            and variable.function is not self._function.body_function
+        ):
             self._report("foreign-local", node, f"{variable} belongs to {variable.function}")
 
     def _dominates(self, definition: tuple[Node, int], node: Node, position: int) -> bool:

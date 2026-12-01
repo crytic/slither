@@ -135,14 +135,12 @@ def test_unknown_slot_pointers_keep_their_own_body(slither_from_solidity_source)
         small, large = (unit.get_contract_from_name(n)[0] for n in ("Small", "Large"))
         for name in ("_storage", "initialize"):
             assert classes.key(_function(small, name)) == classes.key(_function(large, name))
-        # The SSA of the modifier gives the write through $ an ALIAS result for each state
-        # variable of the contract: Large's initializer does not run Small's body
+        # The bindings share the body's SSA: the write through $ in the modifier has an ALIAS
+        # result for each state variable of both contracts, and what the modifier may write
+        # is the STATE result of its invocation and an entry parameter of the body
         small_init, large_init = _function(small, "initialize"), _function(large, "initialize")
-        assert not classes.shares_body(small_init, large_init)
-        assert classes.body(large_init) is large_init
-        # initialize writes nothing through the pointer itself, but what the modifier may
-        # write is the STATE result of its invocation and an entry parameter of its own SSA
-        assert _state_facts(small_init) == set()
+        assert classes.shares_body(small_init, large_init)
+        assert _state_facts(small_init) == _state_facts(large_init)
         assert _state_facts(large_init) == {
             (("parameters", 0), "Large.b"),
             (("state", 0), "Large.b"),

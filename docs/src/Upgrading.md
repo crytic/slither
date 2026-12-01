@@ -116,6 +116,31 @@ The deprecated forms keep their tuple results and raise a `DeprecationWarning`.
 `function.internal_calls` and `function.library_calls` are views over `calls`: they list the
 operations in node and IR order, without duplicates as before.
 
+### One body per declaration
+
+An inherited function or modifier is no longer a copy with its own nodes and IR. It is parsed,
+lowered to SlithIR and put in SSA form once, as its declaration. The function a contract
+lists for an inherited declaration is a binding (`slither.core.declarations.bound`). It shares
+the declaration's nodes, variables, IR and SSA, and keeps what depends on the contract: its
+`contract`, its `calls` and `all_*` results, its `ssa_links`, `context`, `overrides`,
+`overridden_by`, `is_shadowed`, `shadows` and `reachable_from_functions`.
+`function.has_own_body` is False for a binding.
+
+| Before | Now |
+| --- | --- |
+| `node.function` is the copy the node belongs to | `node.function` is the declaration. Keep the binding you iterate (`contract.functions`) and pass it along |
+| `node.function.contract` is the inheriting contract | it is the declaring contract; take the contract from the binding |
+| `ir.function`, `ir.called_function` are resolved in the inheriting contract | they are resolved in the declaring contract; `call.target` gives what the binding reaches, including the getter of a public state variable that overrides the function `this.f()` names |
+| each copy has its own SSA, numbered per contract | each declaration has one SSA. The versions of a state variable are numbered across the compilation unit. A call defines the state variables that the callee of any binding may write, those of derived contracts included. `binding.ssa_links` holds what differs per binding (entry arguments, the sources of state results, storage pointer targets) |
+| `node.context`, and per-node state in your analyses, is per copy | it is shared by the bindings of a body: key it by `(binding, node)` |
+| `contract.convert_expression_to_slithir_ssa()` | `slither.slithir.utils.ssa.add_ssa_ir_to_contracts(contracts)`, which builds the SSA of the whole unit |
+| `function.add_reachable_from_node(node, ir)` | `function.add_reachable_from_node(node, ir, caller)`, where caller is the calling binding |
+| `copy_differences` (`slither.slithir.utils.dispatch_check`) | removed: there are no copies to compare |
+
+`compilation_unit.functions` and `compilation_unit.modifiers` still list every binding. To
+process each body once, use `contract.functions_and_modifiers_with_body`. In the IR text
+frontend that list also includes the inherited copies it reads.
+
 ### try/catch control flow
 
 - `NodeType.CATCH` is a deprecated alias of the new `NodeType.CATCH_ERROR`, and its value is

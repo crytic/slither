@@ -253,8 +253,9 @@ class VyperCompilationUnit:
     def build_ssa(self) -> None:
         """The SSA of every function, once all the IR is built (it looks at the storage the
         callees return)"""
-        for contract in self._compilation_unit.contracts:
-            contract.convert_expression_to_slithir_ssa()
+        from slither.slithir.utils.ssa import add_ssa_ir_to_contracts
+
+        add_ssa_ir_to_contracts(self._compilation_unit.contracts)
 
 
 __all__ = ["MIN_VYPER_VERSION", "VyperCompilationUnit"]

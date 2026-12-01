@@ -401,6 +401,10 @@ def _identifier_from_declaration(
     identifier.dispatch = site
     identifier.set_offset(node.src, caller_context.compilation_unit)
     _add_reference(var, identifier)
+    if site is not None:
+        assert identifier.source_mapping is not None
+        parser = caller_context.slither_parser
+        parser.add_dispatched_reference(site, var, identifier.source_mapping)
     return identifier
 
 

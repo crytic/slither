@@ -281,8 +281,14 @@ class FunctionSolc(CallerContextExpression):
             self._function.function_type = FunctionType.CONSTRUCTOR
         self._function.is_implicit_constructor = data.implicit
 
-    def _add_overrides(self, base_functions: list[int]) -> None:
-        function = self._function
+    def link_overrides(self, function: Function) -> None:
+        """Link function (the declaration parsed here, or a binding of it) to the functions of
+        the bases of its contract that it overrides."""
+        data = self._functionNotParsed
+        if isinstance(data, n.FunctionDefinition):
+            self._add_overrides(function, data.base_functions)
+
+    def _add_overrides(self, function: Function, base_functions: list[int]) -> None:
         if not base_functions or not isinstance(function, FunctionContract):
             return
         for f_id in base_functions:
@@ -297,9 +303,8 @@ class FunctionSolc(CallerContextExpression):
 
     def _analyze_overrides(self) -> None:
         """Link the functions this one overrides, which needs every function to exist."""
+        self.link_overrides(self._function)
         data = self._functionNotParsed
-        if isinstance(data, n.FunctionDefinition):
-            self._add_overrides(data.base_functions)
 
         # Attaches reference to override specifier e.g. X is referenced by "function a() override(X)"
         for override in data.overrides:

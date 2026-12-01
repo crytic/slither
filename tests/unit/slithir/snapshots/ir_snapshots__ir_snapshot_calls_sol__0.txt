@@ -405,11 +405,11 @@ slithir.contract @InheritedBodyDerived {bases = [@InheritedBodyBase]} {
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %33 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
-    slithir.return %33
+    %32 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %32
   ssa:
-    %33 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v#0) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
-    slithir.return %33
+    %32 = slithir.call.library contract @InheritedBodyLibA, "ping"(%v#0) {nargs = 0, target = func @InheritedBodyLibA.ping(uint256)} : uint256
+    slithir.return %32
   }
 }
 
@@ -420,11 +420,11 @@ slithir.library @EachBaseLibA {
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %34 = slithir.add %v, 1:uint256 : uint256
-    slithir.return %34
+    %33 = slithir.add %v, 1:uint256 : uint256
+    slithir.return %33
   ssa:
-    %34 = slithir.add %v#0, 1:uint256 : uint256
-    slithir.return %34
+    %33 = slithir.add %v#0, 1:uint256 : uint256
+    slithir.return %33
   }
 }
 
@@ -435,11 +435,11 @@ slithir.library @EachBaseLibB {
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %35 = slithir.add %v, 2:uint256 : uint256
-    slithir.return %35
+    %34 = slithir.add %v, 2:uint256 : uint256
+    slithir.return %34
   ssa:
-    %35 = slithir.add %v#0, 2:uint256 : uint256
-    slithir.return %35
+    %34 = slithir.add %v#0, 2:uint256 : uint256
+    slithir.return %34
   }
 }
 
@@ -450,11 +450,11 @@ slithir.contract @EachBaseA {abstract} {
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %36 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
-    slithir.return %36
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
   ssa:
-    %36 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
-    slithir.return %36
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
   }
 }
 
@@ -465,11 +465,11 @@ slithir.contract @EachBaseB {abstract} {
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %37 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
-    slithir.return %37
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
   ssa:
-    %37 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
-    slithir.return %37
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
   }
 }
 
@@ -480,11 +480,11 @@ slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized 
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %38 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
-    slithir.return %38
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
   ssa:
-    %38 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
-    slithir.return %38
+    %36 = slithir.call.library contract @EachBaseLibB, "pong"(%v#0) {nargs = 0, target = func @EachBaseLibB.pong(uint256)} : uint256
+    slithir.return %36
   }
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @EachBaseA} {
     slithir.ssa_signature(%v#0) -> ()
@@ -492,11 +492,11 @@ slithir.contract @EachBaseDerived {bases = [@EachBaseA, @EachBaseB], linearized 
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %39 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
-    slithir.return %39
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
   ssa:
-    %39 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
-    slithir.return %39
+    %35 = slithir.call.library contract @EachBaseLibA, "ping"(%v#0) {nargs = 0, target = func @EachBaseLibA.ping(uint256)} : uint256
+    slithir.return %35
   }
   slithir.func public @c(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()

@@ -69,11 +69,11 @@ slithir.contract @Derived {bases = [@BaseA, @BaseB], linearized = [@BaseB, @Base
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %4 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    slithir.return %4
+    %3 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %3
   ssa:
-    %4 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    slithir.return %4
+    %3 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    slithir.return %3
   }
   slithir.func public @a(%v: uint256) -> (uint256) attributes {view, pure, from = @BaseA} {
     slithir.ssa_signature(%v#0) -> ()
@@ -81,11 +81,11 @@ slithir.contract @Derived {bases = [@BaseA, @BaseB], linearized = [@BaseB, @Base
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %5 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    slithir.return %5
+    %2 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %2
   ssa:
-    %5 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    slithir.return %5
+    %2 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    slithir.return %2
   }
   slithir.func public @c(%v: uint256) -> (uint256) attributes {view, pure} {
     slithir.ssa_signature(%v#0) -> ()
@@ -93,14 +93,14 @@ slithir.contract @Derived {bases = [@BaseA, @BaseB], linearized = [@BaseB, @Base
   ssa:
     slithir.br ^bb1
   ^bb1 return:
-    %6 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    %7 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    %8 = slithir.add %7, %6 : uint256
-    slithir.return %8
+    %4 = slithir.call.library contract @LibB, "pong"(%v) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %5 = slithir.call.library contract @LibA, "ping"(%v) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %6 = slithir.add %5, %4 : uint256
+    slithir.return %6
   ssa:
-    %6 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
-    %7 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
-    %8 = slithir.add %7, %6 : uint256
-    slithir.return %8
+    %4 = slithir.call.library contract @LibB, "pong"(%v#0) {nargs = 0, target = func @LibB.pong(uint256)} : uint256
+    %5 = slithir.call.library contract @LibA, "ping"(%v#0) {nargs = 0, target = func @LibA.ping(uint256)} : uint256
+    %6 = slithir.add %5, %4 : uint256
+    slithir.return %6
   }
 }

@@ -280,7 +280,7 @@ class SlitherCompilationUnit(Context):
                     assert call is not None and call.kind is CallKind.INTERNAL
                     callee = call.inline_callee
                     assert callee is not None, f"Unresolved internal call {ir}"
-                    callee.add_reachable_from_node(node, ir)
+                    callee.add_reachable_from_node(node, ir, f)
 
     # endregion
     ###################################################################################

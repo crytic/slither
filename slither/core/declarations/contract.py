@@ -7,7 +7,7 @@ import warnings
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING, Union, Any
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from crytic_compile.platform import Type as PlatformType
 
@@ -765,6 +765,13 @@ class Contract(SourceMapping):
         return self.functions + self.modifiers
 
     @property
+    def functions_and_modifiers_with_body(self) -> list["FunctionContract"]:
+        """The functions and modifiers whose body the contract holds: those it declares (an
+        inherited one is a binding of the declaration's body, except in the IR text frontend,
+        which builds the body of each inherited copy it reads)."""
+        return [f for f in self.functions_and_modifiers if f.has_own_body]
+
+    @property
     def functions_and_modifiers_inherited(self) -> list["FunctionContract"]:
         """
         list(Function|Modifier): List of the inherited functions and modifiers
@@ -799,7 +806,7 @@ class Contract(SourceMapping):
     def available_elements_from_inheritances(
         self,
         elements: Mapping[str, "Function"],
-        getter_available: Callable[["Contract"], list["FunctionContract"]],
+        getter_available: Callable[["Contract"], Sequence["FunctionContract"]],
     ) -> dict[str, "Function"]:
         """
 
@@ -1433,7 +1440,7 @@ class Contract(SourceMapping):
     ###################################################################################
 
     def update_read_write_using_ssa(self) -> None:
-        for function in self.functions + list(self.modifiers):
+        for function in self.functions_and_modifiers_with_body:
             function.update_read_write_using_ssa()
 
     # endregion
@@ -1634,36 +1641,35 @@ class Contract(SourceMapping):
     ###################################################################################
     ###################################################################################
 
-    def convert_expression_to_slithir_ssa(self) -> None:
-        """
-        Assume generate_slithir_and_analyze was called on all functions
-
-        :return:
-        """
-        from slither.slithir.utils.ssa import add_ssa_ir_to_functions
+    def ssa_state_variables(self, contracts: Sequence["Contract"]) -> list["StateVariable"]:
+        """The state variables the SSA of the functions the contract declares sees: its own,
+        then those of the contracts among contracts inheriting it (with their bases), where these
+        functions also run. Keeps the initial SSA version of its own (link_ssa)."""
         from slither.slithir.variables import StateIRVariable
 
-        all_ssa_state_variables_instances = {}
-
+        own: dict[str, StateVariable] = {}
         for contract in self.inheritance:
             for v in contract.state_variables_declared:
-                new_var = StateIRVariable(v)
-                all_ssa_state_variables_instances[v.canonical_name] = new_var
-                self._initial_state_variables.append(new_var)
-
+                own[v.canonical_name] = v
         for v in self.variables:
             if v.contract == self:
-                new_var = StateIRVariable(v)
-                all_ssa_state_variables_instances[v.canonical_name] = new_var
-                self._initial_state_variables.append(new_var)
+                own[v.canonical_name] = v
+        self._initial_state_variables = [StateIRVariable(v) for v in own.values()]
+        visible = dict(own)
+        for contract in contracts:
+            if self not in contract.inheritance:
+                continue
+            # Its bases outside the inheritance of self too (diamonds)
+            for base in [*reversed(contract.inheritance), contract]:
+                for v in base.state_variables_declared:
+                    visible.setdefault(v.canonical_name, v)
+        return list(visible.values())
 
-        functions = self.functions + list(self.modifiers)
-        for func in functions:
-            func.prepare_slithir_ssa()
-        if not self.is_incorrectly_constructed:
-            add_ssa_ir_to_functions(functions, all_ssa_state_variables_instances)
-
-    def link_ssa(self) -> None:
+    def link_ssa(self, bindings_only: bool = False) -> None:
+        """Link the SSA of the functions and modifiers of the contract (Function.link_ssa), or
+        only of the bindings sharing a body when the bodies' links were read as written."""
+        if not self._initial_state_variables:
+            self.ssa_state_variables([])
         # What a state variable receives at the entry of any function of the contract
         entry_values: dict[str, list[StateIRVariable]] = {}
         last_state_variables_instances: dict[str, list[StateIRVariable]] = {}
@@ -1675,10 +1681,14 @@ class Contract(SourceMapping):
         for func in self.functions + list(self.modifiers):
             result = func.get_last_ssa_state_variables_instances()
             for variable_name, instances in result.items():
-                # TODO: investigate the next operation
-                last_state_variables_instances[variable_name] += list(instances)
+                # A shared body also has the versions of the variables of the other contracts
+                # running it
+                if variable_name in last_state_variables_instances:
+                    last_state_variables_instances[variable_name] += list(instances)
 
         for func in self.functions + list(self.modifiers):
+            if bindings_only and func.has_own_body:
+                continue
             func.link_ssa(
                 last_state_variables_instances, initial_state_variables_instances, entry_values
             )

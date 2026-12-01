@@ -46,10 +46,10 @@ slithir.contract @B {bases = [@A]} {
   slithir.func public @b() attributes {from = @A} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression {dispatch = [@B.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
-    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+  ^bb1 expression {dispatch = [@A.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
   ssa:
-    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
     slithir.exit
   }
   slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows, overrides = [func @A.a(uint256, uint256, uint256), func @B::A.a(uint256, uint256, uint256)]} {
@@ -68,18 +68,18 @@ slithir.contract @StructConstructorTest {
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 variable {decl = %p}:
-    %3 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
-    %p = slithir.assign %3
+    %2 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p = slithir.assign %2
   ssa:
-    %3 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
-    %p#1 = slithir.assign %3
+    %2 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p#1 = slithir.assign %2
     slithir.br ^bb2
   ^bb2 variable {decl = %q}:
-    %4 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
-    %q = slithir.assign %4
+    %3 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q = slithir.assign %3
   ssa:
-    %4 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
-    %q#1 = slithir.assign %4
+    %3 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q#1 = slithir.assign %3
     slithir.exit
   }
 }

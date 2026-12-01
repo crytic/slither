@@ -1004,6 +1004,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
+    def has_own_body(self) -> bool:
+        """Whether the nodes, variables and IR are this object's own, False for a binding
+        sharing the body of its declaration (slither.core.declarations.bound)."""
+        return True
+
+    @property
+    def body_function(self) -> "Function":
+        """The function holding the body this one runs: itself, or the declaration of a
+        binding. Its nodes, IR variables and locals name it (`node.function`)."""
+        return self if self.has_own_body else self.function
+
+    @property
     def function(self) -> "Function":
         """The declaration this binding runs (itself, unless it is an inherited copy)."""
         return self
@@ -1301,9 +1313,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._all_reachable_from_functions = functions
         return self._all_reachable_from_functions
 
-    def add_reachable_from_node(self, n: "Node", ir: "Operation") -> None:
+    def add_reachable_from_node(self, n: "Node", ir: "Operation", caller: "Function") -> None:
+        """Record that caller (a binding) reaches this function through ir at n."""
         self._reachable_from_nodes.add(ReacheableNode(n, ir))
-        self._reachable_from_functions.add(n.function)
+        self._reachable_from_functions.add(caller)
 
     # endregion
     ###################################################################################
@@ -2008,8 +2021,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 # The same for every function of the contract: computed once, shared
                 name = param.canonical_name
                 if name not in state_entry_values:
-                    values = [initial_state_variables_instances[name]]
-                    values += last_state_variables_instances[name]
+                    # A variable of another contract running the shared body is not in this
+                    # binding's contract: only its initial version reaches the entry
+                    initial = initial_state_variables_instances.get(name)
+                    values = [
+                        StateIRVariable(param.non_ssa_version) if initial is None else initial
+                    ]
+                    values += last_state_variables_instances.get(name, [])
                     state_entry_values[name] = _ordered_merge(values)
                 entry_args.append(state_entry_values[name])
             else:
@@ -2048,6 +2066,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
         from slither.slithir.variables import LocalIRVariable
 
         links = self.ssa_links
+        if links.entry is None:
+            # A binding of a shared body: the SSA is the declaration's
+            links.entry = self.function.ssa_links.entry
         # The end versions of each callee, computed once
         callee_ends: dict[Function, dict[str, set[StateIRVariable]]] = {}
         for node in self.nodes:
@@ -2094,7 +2115,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                     callee_ends[callee] = callee.get_last_ssa_state_variables_instances()
                 written = list(callee_ends[callee].get(name, set()))
             else:
-                written = last_state_variables_instances[name]
+                written = last_state_variables_instances.get(name, [])
             sources: list[IncomingValue] = [
                 v for v in _ordered_merge(written) if v is not result.previous
             ]

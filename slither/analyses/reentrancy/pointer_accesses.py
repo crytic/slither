@@ -12,6 +12,7 @@ taken from: a callee's accesses are those of the caller's table, which covers ev
 the caller runs, at the callee's nodes.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from slither.analyses.storage_pointer import node_state_variables_written_through_parameters
@@ -100,14 +101,24 @@ def pointer_accesses(
 
 def _node_accesses(binding: Function, node: Node) -> NodeAccesses:
     named = named_writes(node)
-    writes = tuple(v for v in node.state_variables_written if v not in named)
-    reads = frozenset(node.state_variables_read) - named_reads(node)
+    # The read and write sets of a shared node are those of every binding of its body: keep
+    # the state variables of the binding's contract
+    own = _contract_state(binding)
+    writes = tuple(v for v in node.state_variables_written if v not in named and own(v))
+    reads = frozenset(v for v in node.state_variables_read if own(v)) - named_reads(node)
     through = (
         node_state_variables_written_through_parameters(binding, node)
         if node.state_variables_written
         else frozenset()
     )
     return NodeAccesses(reads, writes, through)
+
+
+def _contract_state(binding: Function) -> Callable[[StateVariable], bool]:
+    if not isinstance(binding, FunctionContract):
+        return lambda _: True
+    variables = set(binding.contract.state_variables)
+    return lambda variable: variable in variables
 
 
 def named_writes(node: Node) -> list[StateVariable]:
