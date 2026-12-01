@@ -108,4 +108,4 @@ def are_variables_written(function: Function, variables_to_write: list[Variable]
     Returns:
         list(Variable): List of variable that are not written (sublist of variables_to_write)
     """
-    return list(set(_visit(function.entry_point, State(), set(), variables_to_write)))
+    return list(dict.fromkeys(_visit(function.entry_point, State(), set(), variables_to_write)))

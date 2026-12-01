@@ -40,7 +40,7 @@ class FindCalls(ExpressionVisitor):
 
     def result(self) -> list[CallExpression]:
         if self._result is None:
-            self._result = list(set(get(self.expression)))
+            self._result = list(dict.fromkeys(get(self.expression)))
         return self._result
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:

@@ -119,7 +119,7 @@ def compare(
         ]
         tainted_vars = [
             var
-            for var in set(new_modified_function_vars)
+            for var in dict.fromkeys(new_modified_function_vars)
             if var in function.all_state_variables_read() + function.all_state_variables_written()
             and not var.is_constant
             and not var.is_immutable

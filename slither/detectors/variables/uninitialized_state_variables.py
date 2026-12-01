@@ -97,7 +97,9 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
             if c.is_upgradeable_proxy:
                 variables_written_in_proxy += self._written_variables(c)
 
-        self._variables_written_in_proxy_cache = list({v.name for v in variables_written_in_proxy})
+        self._variables_written_in_proxy_cache = list(
+            dict.fromkeys(v.name for v in variables_written_in_proxy)
+        )
         return self._variables_written_in_proxy_cache
 
     def _written_variables_in_proxy(self, contract: Contract) -> list[StateVariable]:
@@ -111,7 +113,7 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
                     if v is not None
                 ]
                 variables += [v for v in variables_in_contract if v]
-        return list(set(variables))
+        return list(dict.fromkeys(variables))
 
     @staticmethod
     def _read_variables(contract: Contract) -> list[StateVariable]:
