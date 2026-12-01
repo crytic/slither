@@ -34,7 +34,8 @@ def deploy_contract(w3, anvil, contract_bin, contract_abi) -> Contract:
         anvil.eth_privkey,
     )
     tx_hash = w3.eth.send_raw_transaction(signed_txn.raw_transaction)
-    address = w3.eth.get_transaction_receipt(tx_hash)["contractAddress"]
+    # anvil mines on its own clock: a loaded box answers before the block exists
+    address = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)["contractAddress"]
     contract = w3.eth.contract(address, abi=contract_abi)
     return contract
 
