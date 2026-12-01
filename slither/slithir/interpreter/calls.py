@@ -245,11 +245,15 @@ def _message_call(
     """Send `data` (and the value of `ir`) to `destination` and decode what `ir` returns."""
     if interp.vyper and isinstance(ir, HighLevelCall):
         return _vyper_message_call(interp, frame, ir, destination, data)
-    if interp.world.code_at(destination) is None:
+    types = _return_types(ir)
+    # Since 0.8.10, solc checks that the callee has code only for a call that returns nothing:
+    # the decoder rejects the empty data that an account without code returns
+    checks_code = not types or interp.version < (0, 8, 10)
+    if checks_code and interp.world.code_at(destination) is None:
         raise Revert(b"", "call to an account without code")
     output = _returned_data(interp, frame, ir, destination, data)
     v1 = interp.coder_v1(frame.instance.contract)
-    return abi_decode(output, _return_types(ir), v1, allocates=not interp.vyper)
+    return abi_decode(output, types, v1, allocates=not interp.vyper)
 
 
 def _is_static(interp: "Interpreter", ir: HighLevelCall | InternalDynamicCall) -> bool:
