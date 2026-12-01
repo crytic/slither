@@ -64,6 +64,11 @@ ALL_TESTS = [
     Test(
         all_detectors.UninitializedFunctionPtrsConstructor,
         "uninitialized_function_ptr_constructor.sol",
+        "0.5.7",
+    ),
+    Test(
+        all_detectors.UninitializedFunctionPtrsConstructor,
+        "uninitialized_function_ptr_constructor.sol",
         "0.5.8",
     ),
     Test(

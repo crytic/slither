@@ -68,7 +68,7 @@ class UninitializedFunctionPtrsConstructor(AbstractDetector):
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#uninitialized-function-pointers-in-constructors"
     WIKI_TITLE = "Uninitialized function pointers in constructors"
-    WIKI_DESCRIPTION = "solc versions `0.4.5`-`0.4.26` and `0.5.0`-`0.5.8` contain a compiler bug leading to unexpected behavior when calling uninitialized function pointers in constructors."
+    WIKI_DESCRIPTION = "solc versions `0.4.5`-`0.4.25` and `0.5.0`-`0.5.7` contain a compiler bug leading to unexpected behavior when calling uninitialized function pointers in constructors."
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -90,7 +90,7 @@ The call to `a(10)` will lead to unexpected behavior because function pointer `a
         "Initialize function pointers before calling. Avoid function pointers if possible."
     )
 
-    VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 5, 25) + make_solc_versions(5, 0, 8)
+    VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 5, 25) + make_solc_versions(5, 0, 7)
 
     @staticmethod
     def _detect_uninitialized_function_ptr_in_constructor(
