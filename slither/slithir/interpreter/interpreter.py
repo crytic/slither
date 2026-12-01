@@ -427,7 +427,13 @@ class Interpreter:
             # An address collision fails the creation
             return False, b""
         snapshot = self.world.snapshot()
-        storage = VyperStorage() if self.vyper else Storage(whole_struct_slots=not self.legacy)
+        storage = (
+            VyperStorage()
+            if self.vyper
+            else Storage(
+                whole_struct_slots=not self.legacy, overlap_guard=self.version >= (0, 8, 39)
+            )
+        )
         instance = ContractInstance(contract, address, storage, deployed=False)
         self.world.instances[address] = instance
         self.world.nonces[address] = 1

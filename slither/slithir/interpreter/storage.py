@@ -8,14 +8,16 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import external_function_bytes, external_function_value
 from slither.slithir.interpreter.conversions import coerce
-from slither.slithir.interpreter.errors import Panic, PanicCodes, Unsupported
+from slither.slithir.interpreter.errors import Panic, PanicCodes, StackOverflow, Unsupported
 from slither.slithir.interpreter.integers import wrap
 from slither.slithir.interpreter.types import (
     bytes_n,
+    can_contain,
     element_location,
     fixed_length,
     int_info,
     is_bool,
+    is_cyclic,
     is_dynamic_bytes,
     is_string,
     is_value_type,
@@ -39,6 +41,9 @@ from slither.slithir.interpreter.values import (
 WORD_MASK = (1 << 256) - 1
 MAX_CLEARED_ELEMENTS = 4096
 MAX_STORED_BYTES = 1 << 20
+# Nested copy functions that surely overflow the 1024 words of the EVM stack: each frame holds
+# at least its return address and its two slots
+MAX_COPY_DEPTH = 1024 // 3
 
 
 def keccak_int(data: bytes) -> int:
@@ -107,10 +112,13 @@ def encoded_length(word: int) -> int:
 class Storage:
     """The storage words of one account; untouched words read as zero."""
 
-    def __init__(self, whole_struct_slots: bool = False) -> None:
+    def __init__(self, whole_struct_slots: bool = False, overlap_guard: bool = False) -> None:
         """`whole_struct_slots`: `delete` of a struct zeroes the slots it spans, the bits no
-        member uses included (via-IR); the legacy code generator zeroes each member."""
+        member uses included (via-IR); the legacy code generator zeroes each member.
+        `overlap_guard`: a storage copy of a recursive type snapshots its source when the
+        target contains it (solc >= 0.8.39), see assign."""
         self.whole_struct_slots = whole_struct_slots
+        self.overlap_guard = overlap_guard
         self.words: dict[int, int] = {}
         # The number of SSTORE and TSTORE, which a static call may not execute (even when they
         # write the value already stored)
@@ -286,6 +294,9 @@ class Storage:
         if isinstance(value, StorageRef):
             if value == ref:
                 return
+            if is_cyclic(ref.type) and not value.transient:
+                self._assign_cyclic(ref, value)
+                return
             value = self.to_memory(value)
         t = unalias(ref.type)
         if is_value_type(t):
@@ -298,6 +309,94 @@ class Storage:
             self._assign_struct(ref, value)
         else:
             raise Unsupported(f"cannot assign to storage {t}")
+
+    def _assign_cyclic(self, ref: StorageRef, source: StorageRef) -> None:
+        """solc copies a value of a recursive type between storage locations directly, slot by
+        slot from the live source; since 0.8.39 it first snapshots the source to memory when
+        the target contains it. When the source contains the target, the direct copy grows the
+        target as it reads it and never ends."""
+        if ref.slot == source.slot:
+            return
+        if self.overlap_guard and self.contains(ref, source):
+            self.assign(ref, self.to_memory(source))
+            return
+        self._copy_directly(ref, source, 0)
+
+    def contains(self, target: StorageRef, source: StorageRef) -> bool:
+        """solc's target_contains_source: whether `source` starts in the span of `target` or
+        in the data of a dynamic array below it, descending only into the members and
+        elements that can hold a value of the type of `source`. Spans wrap at 2**256."""
+        t = unalias(target.type)
+        if isinstance(t, ArrayType):
+            length = self.length(target)
+            data = target.slot
+            if fixed_length(t) is None:
+                data = keccak_int(target.slot.to_bytes(32, "big"))
+            stride = storage_slots(t.type)
+            if (source.slot - data) % 2**256 < (length * stride) % 2**256:
+                return True
+            for index in range(length):
+                if index >= MAX_CLEARED_ELEMENTS:
+                    raise Unsupported(f"overlap check over {length} storage elements")
+                if self.contains(target.at(t.type, data + index * stride), source):
+                    return True
+            return False
+        if (source.slot - target.slot) % 2**256 < storage_slots(t):
+            return True
+        struct = struct_of(t)
+        assert struct is not None
+        for name, member_type in struct_members(struct):
+            if can_contain(member_type, source.type):
+                if self.contains(self.member(target, name), source):
+                    return True
+        return False
+
+    def _copy_directly(self, ref: StorageRef, source: StorageRef, depth: int) -> None:
+        """solc's storage to storage copy without the overlap guard: a dynamic target is
+        resized first, then the elements or members are copied one by one."""
+        if not is_cyclic(ref.type):
+            self.assign(ref, self.to_memory(source))
+            return
+        if ref.slot == source.slot:
+            return
+        if depth > MAX_COPY_DEPTH:
+            raise StackOverflow()
+        t = unalias(ref.type)
+        if isinstance(t, ArrayType):
+            self._copy_array_directly(ref, t, source, depth)
+            return
+        struct = struct_of(t)
+        assert struct is not None
+        for name, member_type in struct_members(struct):
+            if not isinstance(member_type, MappingType):
+                self._copy_directly(self.member(ref, name), self.member(source, name), depth + 1)
+
+    def _copy_array_directly(
+        self, ref: StorageRef, t: ArrayType, source: StorageRef, depth: int
+    ) -> None:
+        length = self.length(source)
+        if length > MAX_CLEARED_ELEMENTS:
+            raise Unsupported(f"copying a storage array of {length} elements")
+        if fixed_length(t) is None:
+            self.set_length(ref, length)
+        source_type = unalias(source.type)
+        assert isinstance(source_type, ArrayType)
+        target_data, source_data = self._data_slot(ref, t), self._data_slot(source, source_type)
+        stride = storage_slots(t.type)
+        for index in range(length):
+            self._copy_directly(
+                ref.at(t.type, target_data + index * stride),
+                source.at(source_type.type, source_data + index * stride),
+                depth + 1,
+            )
+        for index in range(length, self.length(ref)):
+            self.clear(self.element(ref, index))
+
+    @staticmethod
+    def _data_slot(ref: StorageRef, t: ArrayType) -> int:
+        if fixed_length(t) is None:
+            return keccak_int(ref.slot.to_bytes(32, "big"))
+        return ref.slot
 
     def _assign_array(self, ref: StorageRef, t: ArrayType, value: Value) -> None:
         if not isinstance(value, ArrayValue):

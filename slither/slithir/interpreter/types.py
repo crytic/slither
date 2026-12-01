@@ -237,3 +237,49 @@ def struct_layout(struct: Structure) -> tuple[dict[str, tuple[int, int]], int]:
     if offset > 0:
         slot += 1
     return layout, max(slot, 1)
+
+
+def _components(t: Type) -> list[Type]:
+    """The types a value of `t` holds in storage (not through a mapping)."""
+    t = unalias(t)
+    if isinstance(t, ArrayType):
+        return [t.type]
+    struct = struct_of(t)
+    if struct is None:
+        return []
+    return [m for _, m in struct_members(struct) if not isinstance(m, MappingType)]
+
+
+def _type_key(t: Type) -> object:
+    t = unalias(t)
+    struct = struct_of(t)
+    if struct is not None:
+        return struct
+    if isinstance(t, ArrayType):
+        return (_type_key(t.type), fixed_length(t))
+    return str(t)
+
+
+def can_contain(t: Type, inner: Type) -> bool:
+    """Whether a value of `t` can hold a value of `inner` (solc's canContainValueOf)."""
+    wanted = _type_key(inner)
+    seen: set[int] = set()
+    pending = [t]
+    while pending:
+        current = pending.pop()
+        if _type_key(current) == wanted:
+            return True
+        struct = struct_of(unalias(current))
+        if struct is not None:
+            if id(struct) in seen:
+                continue
+            seen.add(id(struct))
+        pending.extend(_components(current))
+    return False
+
+
+def is_cyclic(t: Type) -> bool:
+    """solc's hasCyclicDefinition: whether a value of an array or struct type can hold a value
+    of the type itself (a recursive struct, or an array of one, but not a struct that merely
+    has a recursive member); through mappings excluded, which storage copies do not copy."""
+    return any(can_contain(component, t) for component in _components(t))
