@@ -244,3 +244,66 @@ def test_json_output_is_independent_of_addresses(
     }
     assert all(b'"success": true' in output for output in outputs)
     assert len(outputs) == 1
+
+
+# Every detector, registered in an order shuffled by the seed (0: by name), on the target;
+# prints each detector's results as JSON, keyed and sorted by detector name
+ALL_DETECTORS_SCRIPT = """
+import inspect, json, random, sys
+padding = [object() for _ in range({padding})]
+from slither import Slither
+from slither.detectors import all_detectors
+from slither.detectors.abstract_detector import AbstractDetector
+detectors = sorted(
+    (d for _, d in inspect.getmembers(all_detectors, inspect.isclass)
+     if issubclass(d, AbstractDetector)),
+    key=lambda d: d.ARGUMENT,
+)
+if {order}:
+    random.Random({order}).shuffle(detectors)
+slither = Slither({target!r}, solc={solc!r})
+for detector in detectors:
+    slither.register_detector(detector)
+results = dict(zip((d.ARGUMENT for d in slither.detectors), slither.run_detectors()))
+print(json.dumps({{k: results[k] for k in sorted(results)}}, sort_keys=True))
+"""
+
+
+def _run_all_detectors(
+    target: Path, solc: str, order: int, allocator: str = "", padding: int = 0
+) -> str:
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    if allocator:
+        env["PYTHONMALLOC"] = allocator
+    script = ALL_DETECTORS_SCRIPT.format(
+        padding=padding, order=order, target=str(target), solc=solc
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        cwd=target.parent,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return done.stdout
+
+
+@pytest.mark.parametrize(
+    "source",
+    [SOURCE, FLOWS, TIED_CALL_SITES],
+    ids=["vault", "flows", "tied-call-sites"],
+)
+def test_results_are_independent_of_detector_order(
+    tmp_path: Path, solc_binary_path, source: str
+) -> None:
+    """Every detector in one run: what an earlier detector computes (the analyses are lazy,
+    their caches shared) must not change a later one's results, whatever the order and the
+    addresses"""
+    target = tmp_path / "target.sol"
+    target.write_text(source)
+    solc = solc_binary_path("0.8.30")
+    runs = [(0, "", 0), (7, "malloc", 0), (13, "", 1001), (29, "pymalloc_debug", 100003)]
+    outputs = {_run_all_detectors(target, solc, *run) for run in runs}
+    assert len(outputs) == 1
+    assert '"timestamp": [' in next(iter(outputs))
