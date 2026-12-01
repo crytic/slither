@@ -424,9 +424,34 @@ def get_proxy_implementation_var(proxy: Contract) -> Variable | SolidityVariable
         try:
             delegate = next(var for var in dependencies if isinstance(var, StateVariable))
         except StopIteration:
-            # TODO: Handle case where get_dependencies does not return any state variables.
-            return delegate
+            # A local loaded from a hardcoded slot in assembly: the slot, as a state variable
+            loaded = _slot_loaded_into(delegate, proxy)
+            return loaded if loaded is not None else delegate
     return delegate
+
+
+def _slot_loaded_into(local: LocalVariable, proxy: Contract) -> StateVariable | None:
+    """A state variable standing for the hardcoded slot an assembly `local := sload(0x..)` (or
+    `let local := sload(0x..)`) loads in the proxy's fallback, if any."""
+    fallback = proxy.fallback_function
+    if fallback is None:
+        return None
+    for node in fallback.all_nodes():
+        expression = node.expression
+        if not isinstance(expression, AssignmentOperation):
+            continue
+        left = expression.expression_left
+        if not (isinstance(left, Identifier) and left.value is local):
+            continue
+        right = expression.expression_right
+        if isinstance(right, CallExpression) and "sload" in str(right.called) and right.arguments:
+            slot = right.arguments[0]
+            if isinstance(slot, Literal) and isinstance(slot.value, str) and len(slot.value) == 66:
+                # Named as in the source (the Yul local's name is made unique)
+                source = local.source_mapping
+                name = (source.content if source is not None else None) or local.name
+                return create_state_variable_from_slot(slot.value, name=name)
+    return None
 
 
 def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | None:
@@ -460,6 +485,10 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
             dest = _delegatecall_destination(node.expression)
             if isinstance(dest, Identifier):
                 delegate = dest.value if isinstance(dest.value, Variable) else None
+                break
+            if isinstance(dest, Literal) and str(dest.value).isnumeric():
+                # sload of a slot number: the state variable stored there
+                delegate = _state_variable_at_slot(proxy, int(str(dest.value)))
                 break
             if (
                 isinstance(dest, Literal) and isinstance(dest.value, str) and len(dest.value) == 66
@@ -521,14 +550,7 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
             return create_state_variable_from_slot(dest)
         if dest.isnumeric():
             slot_idx = int(dest)
-            return next(
-                (
-                    v
-                    for v in contract.state_variables_ordered
-                    if SlitherReadStorage.get_variable_info(contract, v)[0] == slot_idx
-                ),
-                None,
-            )
+            return _state_variable_at_slot(contract, slot_idx)
         for v in node.function.variables_read_or_written:
             if v.name == dest:
                 if isinstance(v, LocalVariable) and v.expression is not None:
@@ -584,17 +606,22 @@ def find_delegate_from_name(
                         return create_state_variable_from_slot(slot, name=dest)
                     try:
                         slot_idx = int(slot)
-                        return next(
-                            (
-                                v
-                                for v in contract.state_variables_ordered
-                                if SlitherReadStorage.get_variable_info(contract, v)[0] == slot_idx
-                            ),
-                            None,
-                        )
+                        return _state_variable_at_slot(contract, slot_idx)
                     except TypeError:
                         continue
     return None
+
+
+def _state_variable_at_slot(contract: Contract, index: int) -> StateVariable | None:
+    """The state variable of contract laid out at the start of slot index."""
+    return next(
+        (
+            v
+            for v in contract.state_variables_ordered
+            if SlitherReadStorage.get_variable_info(contract, v)[0] == index
+        ),
+        None,
+    )
 
 
 def create_state_variable_from_slot(slot: str, name: str | None = None) -> StateVariable | None:
