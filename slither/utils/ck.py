@@ -34,7 +34,7 @@ These are also included in the output:
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from slither.utils.colors import bold
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
 from slither.utils.martin import MartinContractMetrics, MartinMetrics
 from slither.slithir.operations.high_level_call import HighLevelCall
@@ -61,16 +61,18 @@ def compute_dit(contract: Contract, depth: int = 0) -> int:
     return max_dit
 
 
-def has_auth(func) -> bool:
+def has_auth(func: Function) -> bool:
     """
-    Check if a function has no auth or only_owner modifiers
+    Check if a function has an auth or only_owner modifier, ignoring case and underscores
+    (onlyOwner, requiresAuth)
     Args:
         func(core.declarations.function.Function): function to check
     Returns:
         bool True if it does have auth or only_owner modifiers
     """
     for modifier in func.modifiers:
-        if "auth" in modifier.name or "only_owner" in modifier.name:
+        name = modifier.name.lower().replace("_", "")
+        if "auth" in name or "onlyowner" in name:
             return True
     return False
 
