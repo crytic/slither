@@ -145,9 +145,42 @@ def _is_gas_capped(ir: Call) -> bool:
     return isinstance(gas, Constant) and isinstance(gas.value, int) and gas.value <= _GAS_STIPEND
 
 
+# Yul calls that can run another contract's code and change state, with the position of
+# their value argument (None: delegatecall sends none). staticcall cannot change state, as
+# the view calls of Solidity
+_YUL_CALLS: dict[str, int | None] = {
+    "call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)": 2,
+    "callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)": 2,
+    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)": None,
+}
+
+
+def is_yul_call(ir: Operation) -> bool:
+    return isinstance(ir, SolidityCall) and ir.function.name in _YUL_CALLS
+
+
+def yul_call_value(ir: SolidityCall) -> object | None:
+    """The value argument of a Yul call, None for a delegatecall."""
+    position = _YUL_CALLS.get(ir.function.name)
+    return None if position is None else ir.arguments[position]
+
+
+def _yul_call_flags(ir: SolidityCall) -> CallFlags | None:
+    if ir.function.name not in _YUL_CALLS:
+        return None
+    value = yul_call_value(ir)
+    sends_eth = value is not None and not (isinstance(value, Constant) and value.value == 0)
+    gas = ir.arguments[0]
+    if isinstance(gas, Constant) and isinstance(gas.value, int) and gas.value <= _GAS_STIPEND:
+        return CallFlags(callback=False, limited_gas=True, sends_eth=sends_eth)
+    return CallFlags(callback=True, limited_gas=False, sends_eth=sends_eth)
+
+
 def classify_call(ir: Operation) -> CallFlags | None:
     """Flags of an external call, or None if the operation cannot leave the contract."""
-    if isinstance(ir, (InternalCall, LibraryCall, SolidityCall, EventCall)):
+    if isinstance(ir, SolidityCall):
+        return _yul_call_flags(ir)
+    if isinstance(ir, (InternalCall, LibraryCall, EventCall)):
         return None
     if not isinstance(ir, (HighLevelCall, LowLevelCall, NewContract, Transfer, Send)):
         return None
@@ -831,7 +864,7 @@ class NodeTransfer:
     def _pays_fixed_recipient(self, ir: Operation) -> bool:
         """The recipient is a parameter or a constant: whoever sends the transaction, the
         same address is paid."""
-        destination = getattr(ir, "destination", None)
+        destination = _call_destination(ir)
         value = self.value(destination)
         if isinstance(value, Const):
             return True
@@ -1013,7 +1046,7 @@ class NodeTransfer:
             self.internal_call(ir, ir.function, self.frame)
         elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
             self.internal_call(ir, ir.called_function, replace(self.frame, principal=THIS))
-        elif isinstance(ir, SolidityCall):
+        elif isinstance(ir, SolidityCall) and not is_yul_call(ir):
             self.solidity_call(ir)
         elif isinstance(ir, EventCall):
             self.reads(ir)
@@ -1045,6 +1078,8 @@ class NodeTransfer:
             during, result = self.remote_accesses(ir)
         elif isinstance(ir, LowLevelCall):
             during = self._encoded_move(ir)
+        elif is_yul_call(ir) and isinstance(ir, SolidityCall):
+            during = self._yul_encoded_move(ir)
         if flags is not None and self._trusted_callee(ir):
             flags = replace(flags, callback=False) if flags.sends_eth else None
         if (
@@ -1068,7 +1103,7 @@ class NodeTransfer:
                     self._consider(self.value(variable))
             self.state.add_call((ir,), flags, self._dependencies(ir), inverse, during)
             if isinstance(ir, OperationWithLValue):
-                success = isinstance(ir, (LowLevelCall, Send))
+                success = isinstance(ir, (LowLevelCall, Send)) or is_yul_call(ir)
                 # What the call returns it read during the call (a balanceOf compiled as
                 # CALL before solc 0.5), after the calls back it made
                 returned = _read_now(result, frozenset(self.state.active))
@@ -1202,7 +1237,10 @@ class NodeTransfer:
 
     def _sends_nothing(self, ir: Operation) -> bool:
         """`target.call{value: value}(data)` with value zero (Address.functionCall)."""
-        value = getattr(ir, "call_value", None)
+        if isinstance(ir, SolidityCall):
+            value = yul_call_value(ir)
+        else:
+            value = getattr(ir, "call_value", None)
         return value is not None and self.value(value) == Const(0)
 
     def _encoded_move(self, ir: LowLevelCall) -> frozenset[AccessPath]:
@@ -1214,6 +1252,17 @@ class NodeTransfer:
         if not isinstance(data, TokenMove):
             return frozenset()
         return self._move(self.value(ir.destination), data.holders)
+
+    def _yul_encoded_move(self, ir: SolidityCall) -> frozenset[AccessPath]:
+        """`call(gas(), token, 0, add(data, 0x20), mload(data), ..)` with data encoding a
+        transfer (SafeERC20 from OpenZeppelin 5.1): the transfer itself."""
+        if yul_call_value(ir) is None:
+            return frozenset()
+        data = _bytes_body_of(self.node, ir.arguments[3])
+        moved = TOP if data is None else self.value(data)
+        if not isinstance(moved, TokenMove):
+            return frozenset()
+        return self._move(self.value(ir.arguments[1]), moved.holders)
 
     def _encoded_call(self, ir: SolidityCall) -> SymValue:
         """abi.encodeCall, encodeWithSelector or encodeWithSignature of a call moving
@@ -1401,6 +1450,25 @@ def _read_now(value: SymValue, epoch: frozenset[CallSiteId]) -> SymValue:
     if isinstance(value, Derived):
         return Derived(frozenset(Stored(s.path, epoch) for s in value.sources), value.inverse)
     return value
+
+
+def _bytes_body_of(node: Node, pointer: object) -> object | None:
+    """The bytes array whose content pointer is `add(array, 0x20)` in the node."""
+    for ir in node.irs_of(Binary):
+        if ir.lvalue is not pointer or ir.type is not BinaryType.ADDITION:
+            continue
+        operands = (ir.variable_left, ir.variable_right)
+        for array, offset in (operands, operands[::-1]):
+            if isinstance(offset, Constant) and offset.value == 32:
+                return array
+    return None
+
+
+def _call_destination(ir: Operation) -> object:
+    """The address a call goes to (the second argument of a Yul call)."""
+    if isinstance(ir, SolidityCall):
+        return ir.arguments[1] if is_yul_call(ir) else None
+    return getattr(ir, "destination", None)
 
 
 def _is_balance_of(ir: HighLevelCall) -> bool:

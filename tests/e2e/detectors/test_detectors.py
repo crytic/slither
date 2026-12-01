@@ -2538,6 +2538,9 @@ ALL_TESTS = [
         options=UNTRUSTED_FIXED,
     ),
     Test(all_detectors.ReentrancyReadBeforeWritten, "token_balance_delta.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "yul_calls.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "yul_calls.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyBenign, "yul_calls.sol", "0.8.28"),
     Test(all_detectors.ReentrancyReadBeforeWritten, "non_reentrant_array.sol", "0.8.28"),
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
