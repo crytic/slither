@@ -4,6 +4,8 @@ Variable module
 
 from typing import Optional, TYPE_CHECKING, Union
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.string_enum import member_of
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.elementary_type import ElementaryType
@@ -33,7 +35,7 @@ class Variable(SourceMapping):
         self._initial_expression: Expression | None = None
         self._type: Type | None = None
         self._initialized: bool | None = None
-        self._visibility: str | None = None
+        self._visibility: Visibility | None = None
         self._is_constant = False
         self._is_immutable: bool = False
         self._is_reentrant: bool = True
@@ -135,15 +137,13 @@ class Variable(SourceMapping):
         self._write_protection = write_protection
 
     @property
-    def visibility(self) -> str | None:
-        """
-        str: variable visibility
-        """
+    def visibility(self) -> Visibility | None:
         return self._visibility
 
     @visibility.setter
-    def visibility(self, v: str) -> None:
-        self._visibility = v
+    def visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
     def set_type(self, t: Type | None) -> None:
         assert isinstance(t, Type) or t is None, f"{self} cannot have type {t!r}"

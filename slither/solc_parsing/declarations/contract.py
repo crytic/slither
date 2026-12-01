@@ -5,6 +5,7 @@ import re
 from typing import TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
 
+from slither.core.declarations.visibility import ContractKind
 from slither.core.declarations import (
     Modifier,
     EventContract,
@@ -255,7 +256,7 @@ class ContractSolc(CallerContextExpression):
         if data.contract_kind == "library":
             self._contract.is_library = True
         if data.contract_kind is not None:
-            self._contract.contract_kind = data.contract_kind
+            self._contract.contract_kind = ContractKind(data.contract_kind)
 
         self._contract.is_fully_implemented = data.fully_implemented
         self._linearized_base_contracts = data.linearized_base_contracts

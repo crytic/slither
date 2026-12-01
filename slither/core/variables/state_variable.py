@@ -1,7 +1,8 @@
 from typing import Optional, TYPE_CHECKING
 
 from slither.core.declarations.contract_level import ContractLevel
-from slither.core.variables.data_location import DataLocation, as_data_location
+from slither.core.string_enum import member_of
+from slither.core.variables.data_location import DataLocation
 from slither.core.variables.variable import Variable
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ class StateVariable(ContractLevel, Variable):
 
     def set_location(self, loc: DataLocation | str) -> None:
         """A string location is deprecated: pass a DataLocation"""
-        self._location = as_data_location(loc)
+        self._location = member_of(DataLocation, loc)
 
     @property
     def non_ssa_version(self) -> "StateVariable":

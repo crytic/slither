@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping
 
 from crytic_compile.platform import Type as PlatformType
 
+from slither.core.declarations.visibility import ContractKind, Visibility
+from slither.core.string_enum import member_of
 from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.source_mapping.source_mapping import SourceMapping
@@ -98,7 +100,7 @@ class Contract(SourceMapping):
         # The only str is "*"
         self._using_for: USING_FOR = {}
         self._using_for_complete: USING_FOR | None = None
-        self._kind: str | None = None
+        self._kind: ContractKind | None = None
         self._is_interface: bool = False
         self._is_library: bool = False
         self._is_fully_implemented: bool = False
@@ -159,16 +161,14 @@ class Contract(SourceMapping):
         self._id = new_id
 
     @property
-    def contract_kind(self) -> str | None:
-        """
-        contract_kind can be None if the legacy ast format is used
-        :return:
-        """
+    def contract_kind(self) -> ContractKind | None:
+        """None if the legacy AST format is used"""
         return self._kind
 
     @contract_kind.setter
-    def contract_kind(self, kind: str) -> None:
-        self._kind = kind
+    def contract_kind(self, kind: ContractKind | str) -> None:
+        """A string kind is deprecated: pass a ContractKind"""
+        self._kind = member_of(ContractKind, kind)
 
     @property
     def is_interface(self) -> bool:
@@ -1503,7 +1503,7 @@ class Contract(SourceMapping):
                     constructor_variable.set_function_type(FunctionType.CONSTRUCTOR_VARIABLES)
                     constructor_variable.set_contract(self)
                     constructor_variable.set_contract_declarer(self)
-                    constructor_variable.set_visibility("internal")
+                    constructor_variable.set_visibility(Visibility.INTERNAL)
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
                     constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)
@@ -1534,7 +1534,7 @@ class Contract(SourceMapping):
                     )
                     constructor_variable.set_contract(self)
                     constructor_variable.set_contract_declarer(self)
-                    constructor_variable.set_visibility("internal")
+                    constructor_variable.set_visibility(Visibility.INTERNAL)
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
                     constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)

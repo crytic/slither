@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from slither.core.declarations.visibility import Visibility
 from slither.core.declarations.function import FunctionType, ModifierStatements
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
@@ -114,9 +115,9 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
         function = self._function
         in_interface = not self.module.is_module
         if "external" in names or "deploy" in names or in_interface:
-            function.visibility = "external"
+            function.visibility = Visibility.EXTERNAL
         else:
-            function.visibility = "internal"
+            function.visibility = Visibility.INTERNAL
         mutability = next((n for n in names if n in _MUTABILITIES), None)
         if mutability is None and in_interface:
             mutability = _interface_mutability(self._definition)
@@ -211,7 +212,7 @@ class FunctionVyper:  # pylint: disable=too-many-instance-attributes
         compilation_unit = contract.compilation_unit
         lock = Modifier(compilation_unit)
         lock.name = NONREENTRANT_LOCK
-        lock.visibility = "internal"
+        lock.visibility = Visibility.INTERNAL
         lock.set_offset(self._definition.src, compilation_unit)
         lock.set_contract(contract)
         lock.set_contract_declarer(contract)

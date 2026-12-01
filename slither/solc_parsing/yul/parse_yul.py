@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
+from slither.core.declarations.visibility import Visibility
 from slither.core.variables.data_location import DataLocation
 from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import NodeType, Node, link_nodes
@@ -289,7 +290,7 @@ class YulFunction(YulScope):
         # start initializing the underlying function
 
         func.name = ast["name"]
-        func.set_visibility("private")
+        func.set_visibility(Visibility.PRIVATE)
         func.set_offset(ast["src"], root.compilation_unit)
         if isinstance(func, FunctionContract):
             # yul functions are FunctionContract only within a contract's function

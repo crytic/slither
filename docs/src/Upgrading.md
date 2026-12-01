@@ -137,6 +137,11 @@ It is a `StrEnum`, so `v.location == "memory"` and `f"{v.location}"` behave as b
 `v.location is DataLocation.MEMORY`. `set_location("memory")` still works but emits a
 `DeprecationWarning`; pass `DataLocation.MEMORY`.
 
+`Function.visibility` and `Variable.visibility` are a `Visibility` (`PUBLIC`, `EXTERNAL`,
+`INTERNAL`, `PRIVATE`, `DEFAULT`), and `Contract.contract_kind` a `ContractKind` (`CONTRACT`,
+`INTERFACE`, `LIBRARY`), both in `slither.core.declarations.visibility`. They are `StrEnum`s
+too: setting a string still works, with a `DeprecationWarning`.
+
 A parameter or return value of a value type (`uint256`, `address`, a contract, an enum, a
 function type) has the location `DEFAULT`, as a value type local does: it was `"memory"`. Only a
 reference type parameter written without a location (before solc 0.5) is placed in `MEMORY`.

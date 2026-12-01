@@ -1,6 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
+from slither.core.declarations.visibility import Visibility
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
@@ -261,7 +262,7 @@ class FunctionSolc(CallerContextExpression):
         data = self._functionNotParsed
         if isinstance(data, n.FunctionDefinition):
             self._analyze_function_attributes(data)
-        self._function.visibility = data.visibility
+        self._function.visibility = Visibility(data.visibility)
         self._function.is_virtual = data.virtual
 
     def _analyze_function_attributes(self, data: n.FunctionDefinition) -> None:

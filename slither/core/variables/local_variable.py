@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
-from slither.core.variables.data_location import DataLocation, as_data_location
+from slither.core.string_enum import member_of
+from slither.core.variables.data_location import DataLocation
 from slither.core.variables.variable import Variable
 from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.solidity_types.mapping_type import MappingType
@@ -29,7 +30,7 @@ class LocalVariable(Variable):
 
     def set_location(self, loc: DataLocation | str) -> None:
         """A string location is deprecated: pass a DataLocation"""
-        self._location = as_data_location(loc)
+        self._location = member_of(DataLocation, loc)
 
     @property
     def location(self) -> DataLocation | None:

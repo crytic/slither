@@ -12,6 +12,7 @@ from pathlib import Path
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
+from slither.core.declarations.visibility import ContractKind, Visibility
 from slither.core.variables.data_location import DataLocation
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract, Modifier
@@ -136,7 +137,7 @@ class CompilationUnitBuilder:
             contract = Contract(self.compilation_unit, self.file_scope)
             contract.name = syntax.real_name or syntax.name
             contract.id = index
-            contract.contract_kind = syntax.kind
+            contract.contract_kind = ContractKind(syntax.kind)
             contract.is_interface = syntax.kind == "interface"
             contract.is_library = syntax.kind == "library"
             contract.is_abstract = syntax.abstract
@@ -379,7 +380,7 @@ class CompilationUnitBuilder:
             variable.name = declaration.name
             variable.set_contract(contract)
             variable.set_type(self.symbols.solidity_type(declaration.type))
-            variable.visibility = declaration.visibility
+            variable.visibility = Visibility(declaration.visibility)
             variable.is_constant = "constant" in declaration.flags
             if declaration.value is not None:
                 variable.expression = Literal(str(declaration.value), ElementaryType("uint256"))
@@ -404,7 +405,7 @@ class CompilationUnitBuilder:
     def _function_signature(self, function: Function, syntax: FunctionSyntax) -> None:
         function.name = syntax.name
         if syntax.visibility is not None:
-            function.set_visibility(syntax.visibility)
+            function.set_visibility(Visibility(syntax.visibility))
         function.view = "view" in syntax.flags
         function.pure = "pure" in syntax.flags
         function.payable = "payable" in syntax.flags

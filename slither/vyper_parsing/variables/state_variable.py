@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from slither.core.declarations.visibility import Visibility
 from slither.core.variables.data_location import DataLocation
 from slither.core.variables.state_variable import StateVariable
 from slither.vyper_parsing.ast.types import ASTNode, Call, VariableDecl
@@ -22,7 +23,7 @@ class StateVariableVyper:
         variable.name = declaration.target.id
         variable.is_constant = declaration.is_constant
         variable.is_immutable = declaration.is_immutable
-        variable.visibility = "public" if declaration.is_public else "internal"
+        variable.visibility = Visibility.PUBLIC if declaration.is_public else Visibility.INTERNAL
         if declaration.is_transient:
             variable.set_location(DataLocation.TRANSIENT)
         variable.initialized = declaration.value is not None

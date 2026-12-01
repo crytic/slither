@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from eth_utils.crypto import keccak
 
+from slither.core.declarations.visibility import Visibility
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
@@ -1096,7 +1097,7 @@ def top_level_initializer(var: TopLevelVariable) -> tuple[Node, LocalVariable]:
     compilation_unit = source.compilation_unit
     function = FunctionTopLevel(compilation_unit, var.file_scope)
     function.set_function_type(FunctionType.CONSTRUCTOR_CONSTANT_VARIABLES)
-    function.set_visibility("internal")
+    function.set_visibility(Visibility.INTERNAL)
     function.set_offset(source, compilation_unit)
     node = function.new_node(NodeType.OTHER_ENTRYPOINT, source, function)
     function.entry_point = node
