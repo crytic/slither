@@ -42,7 +42,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.operations import Operation, SSAResult
-from slither.slithir.utils.ssa_form import SSALinks
+from slither.slithir.utils.ssa_form import SSALinks, pointer_targets
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -134,7 +134,7 @@ def _describe_variable(variable: Variable) -> Description:
     if isinstance(variable, ReferenceVariable) and variable.points_to is not None:
         description["points_to"] = _shallow_key(variable.points_to)
     if isinstance(variable, LocalIRVariable):
-        description["refers_to"] = sorted(_shallow_key(v) for v in variable.refers_to)
+        description["refers_to"] = sorted(_shallow_key(v) for v in pointer_targets(variable))
         description["non_ssa"] = _variable_key(variable.non_ssa_version)
     non_ssa = getattr(variable, "_non_ssa_version", None)
     if isinstance(non_ssa, Variable):

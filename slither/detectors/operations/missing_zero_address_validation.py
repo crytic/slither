@@ -78,7 +78,7 @@ class _Sinks:
         found: list[Sink] = []
         for node in function.nodes:
             for ir in node.irs_ssa:
-                for value, proof, inner in self._values(node, ir):
+                for value, proof, inner in self._values(function, node, ir):
                     if isinstance(value, Constant) or not isinstance(value, Variable):
                         continue
                     if _proven_nonzero(proof):
@@ -90,21 +90,22 @@ class _Sinks:
         return found
 
     def _values(
-        self, node: Node, ir: Operation
+        self, function: Function, node: Node, ir: Operation
     ) -> list[tuple[object, AbstractValue | None, tuple[Node, ...]]]:
         driver = self._driver
         if isinstance(ir, Assignment) and isinstance(ir.lvalue, StateIRVariable):
             if not _address_like(ir.lvalue.type):
                 return []
-            return [(ir.lvalue, driver.value_after(node, ir, ir.lvalue), ())]
+            return [(ir.lvalue, driver.value_after(function, node, ir, ir.lvalue), ())]
         if isinstance(ir, (Send, Transfer, LowLevelCall)):
-            return [(ir.destination, driver.value_before(node, ir, ir.destination), ())]
+            value = driver.value_before(function, node, ir, ir.destination)
+            return [(ir.destination, value, ())]
         if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
             if _reported_on_its_own(ir.function):
                 return []
             arguments = ir.arguments
             return [
-                (arguments[index], driver.value_before(node, ir, arguments[index]), inner)
+                (arguments[index], driver.value_before(function, node, ir, arguments[index]), inner)
                 for index, inner in sorted(self.parameters(ir.function).items())
                 if index < len(arguments)
             ]

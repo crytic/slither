@@ -39,13 +39,13 @@ def test_shared_library_writes_only_the_callers_state(libraries: Slither) -> Non
 def test_call_site_api(libraries: Slither) -> None:
     via_return = find_function(find_contract(libraries, "A"), "viaReturn(bool)")
     pick = [ir for ir in via_return.slithir_operations if isinstance(ir, LibraryCall)][0]
-    assert call_site_state_writes(pick) == frozenset()
-    assert _names(call_site_state_reads(pick)) == set()
+    assert call_site_state_writes(via_return, pick) == frozenset()
+    assert _names(call_site_state_reads(via_return, pick)) == set()
 
     via_using = find_function(find_contract(libraries, "A"), "viaUsing(uint256)")
     set_a = [ir for ir in via_using.slithir_operations if isinstance(ir, LibraryCall)][0]
-    assert _names(call_site_state_writes(set_a)) == {"A.sa"}
+    assert _names(call_site_state_writes(via_using, set_a)) == {"A.sa"}
 
     via_recursion = find_function(find_contract(libraries, "A"), "viaRecursion(uint256)")
     walk = [ir for ir in via_recursion.slithir_operations if isinstance(ir, InternalCall)][0]
-    assert _names(call_site_state_writes(walk)) == {"A.tail"}
+    assert _names(call_site_state_writes(via_recursion, walk)) == {"A.tail"}

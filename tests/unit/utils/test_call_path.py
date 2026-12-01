@@ -32,7 +32,7 @@ def test_paths_name_the_loop_and_each_call_site(slither_from_solidity_source) ->
         contract = slither.get_contract_from_name("D")[0]
         paths = {
             path.entry_point.name: path
-            for _, path in operations_in_loops(contract, _is_external_call)
+            for _, _, path in operations_in_loops(contract, _is_external_call)
         }
     assert sorted(paths) == ["direct", "doWhile", "nested"]
     # The outer loop's condition, not the nested for's
