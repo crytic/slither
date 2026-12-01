@@ -20,7 +20,7 @@ from slither.core.declarations.enum import Enum
 from slither.core.declarations.event import Event
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.structure import Structure
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.variables.state_variable import StateVariable
 from slither.exceptions import SlitherException
 from slither.vyper_parsing.ast.ast import parse_module

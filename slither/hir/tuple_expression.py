@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 
 if TYPE_CHECKING:
     from slither.core.solidity_types.array_type import ArrayType

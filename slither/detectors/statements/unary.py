@@ -2,9 +2,9 @@
 Module detecting the incorrect use of unary expressions
 """
 
-from slither.core.expressions.assignment_operation import AssignmentOperation
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.unary_operation import UnaryOperationType, UnaryOperation
+from slither.hir.assignment_operation import AssignmentOperation
+from slither.hir.expression import Expression
+from slither.hir.unary_operation import UnaryOperationType, UnaryOperation
 from slither.core.declarations import Contract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (

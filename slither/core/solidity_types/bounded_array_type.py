@@ -1,7 +1,7 @@
 import math
 from typing import Any
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.type import Type
 

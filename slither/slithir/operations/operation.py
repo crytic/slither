@@ -3,7 +3,7 @@ import functools
 from collections.abc import Sequence
 from typing import Any, TYPE_CHECKING, TypeVar
 from slither.core.context.context import Context
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.origin import Origin

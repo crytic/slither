@@ -1,4 +1,4 @@
-from slither.core.expressions.identifier import Identifier
+from slither.hir.identifier import Identifier
 
 
 class SelfIdentifier(Identifier):

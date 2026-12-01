@@ -15,7 +15,7 @@ from slither.core.declarations import (
 from slither.core.declarations.function import FunctionLanguage
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.core.expressions import (
+from slither.hir import (
     Literal,
     AssignmentOperation,
     AssignmentOperationType,
@@ -27,7 +27,7 @@ from slither.core.expressions import (
     UnaryOperation,
     TypeConversion,
 )
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import ElementaryType
 from slither.core.solidity_types.type import Type

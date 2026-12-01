@@ -17,7 +17,7 @@ from weakref import WeakKeyDictionary
 
 from Crypto.Hash import keccak
 
-from slither.core.expressions import (
+from slither.hir import (
     AssignmentOperation,
     BinaryOperation,
     BinaryOperationType,
@@ -38,8 +38,8 @@ from slither.core.expressions import (
     UnaryOperationType,
     as_any_expression,
 )
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.tuple_expression import unparenthesized
+from slither.hir.expression import Expression
+from slither.hir.tuple_expression import unparenthesized
 from slither.core.solidity_types.elementary_type import Byte, ElementaryType, Int, Uint
 from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable

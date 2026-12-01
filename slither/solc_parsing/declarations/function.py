@@ -16,7 +16,7 @@ from slither.core.declarations.function import (
 )
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
-from slither.core.expressions import Identifier
+from slither.hir import Identifier
 from slither.core.source_mapping.source_mapping import Source, _convert_source_mapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple

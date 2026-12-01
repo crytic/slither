@@ -16,8 +16,8 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityFunction,
 )
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.expression import Expression
+from slither.hir.call_expression import CallExpression
+from slither.hir.expression import Expression
 from slither.core.solidity_types import ElementaryType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable

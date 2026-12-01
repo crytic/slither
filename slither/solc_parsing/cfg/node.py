@@ -2,12 +2,12 @@ from typing import Union, TYPE_CHECKING
 
 from slither.core.cfg.node import Node
 from slither.core.cfg.node import NodeType
-from slither.core.expressions.assignment_operation import (
+from slither.hir.assignment_operation import (
     AssignmentOperation,
     AssignmentOperationType,
 )
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
 from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n

@@ -3,7 +3,7 @@ import warnings
 import pytest
 
 from slither.core.declarations import SolidityFunction
-from slither.core.expressions.identifier import Identifier
+from slither.hir.identifier import Identifier
 
 
 def test_vyper_external_calls_classification(slither_from_vyper_source):

@@ -22,8 +22,8 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
 )
-from slither.core.expressions import Identifier, Literal, VyperCall
-from slither.core.expressions.expression import Expression
+from slither.hir import Identifier, Literal, VyperCall
+from slither.hir.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,

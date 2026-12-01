@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 from slither.core.declarations import Contract
 from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.member_access import MemberAccess
+from slither.hir.call_expression import CallExpression
+from slither.hir.identifier import Identifier
+from slither.hir.member_access import MemberAccess
 
 ExternalIdentifierPredicate = Callable[[Identifier], bool]
 

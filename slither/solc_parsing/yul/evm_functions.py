@@ -1,6 +1,6 @@
 from slither.core.declarations.solidity_variables import SOLIDITY_FUNCTIONS, SolidityFunction
 from slither.core.solidity_types.elementary_type import ElementaryType
-from slither.core.expressions import BinaryOperationType, UnaryOperationType
+from slither.hir import BinaryOperationType, UnaryOperationType
 
 # taken from https://github.com/ethereum/solidity/blob/e11b9ed9f2c254bc894d844c0a64a0eb76bbb4fd/libevmasm/Instruction.cpp#L184
 evm_opcodes = [

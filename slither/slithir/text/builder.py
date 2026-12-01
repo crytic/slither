@@ -34,9 +34,9 @@ from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
+from slither.hir.expression import Expression
+from slither.hir.literal import Literal
+from slither.hir.type_conversion import TypeConversion as TypeConversionExpression
 from slither.core.solidity_types import ElementaryType, UserDefinedType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel

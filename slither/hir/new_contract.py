@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 
 if TYPE_CHECKING:
     from slither.core.solidity_types.user_defined_type import UserDefinedType

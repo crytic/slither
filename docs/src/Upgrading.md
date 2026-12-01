@@ -294,9 +294,16 @@ fails. It stays in `slither.detectors.examples.backdoor` as an example: register
 
 ### Expressions
 
-The expression tree on nodes and variables (`slither.core.expressions`) is the input of the IR
-lowering. Read the IR for facts about the code. Each operation now carries what used to be taken
-from its expression:
+The expression tree on nodes and variables moved from `slither.core.expressions` to `slither.hir`
+(a typed high-level IR, built by the Solidity, Yul and Vyper parsers). It is the input of the IR
+lowering. `slither.core.expressions` and its submodules still import, and are the same modules
+as `slither.hir` and its submodules (`slither.core.expressions.literal.Literal` is
+`slither.hir.literal.Literal`); import `slither.hir` in new code. Inside Slither, only the
+parsers, the lowering, the pre-IR constant evaluation and three syntax detectors import it
+(`tests/unit/hir/test_import_allowlist.py`).
+
+Read the IR for facts about the code. Each operation now carries what used to be taken from its
+expression:
 
 | Before | Now |
 | --- | --- |

@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, assert_never
 
-from slither.core import expressions
+from slither import hir
 from slither.core.declarations import (
     Function,
     SolidityVariable,
@@ -15,7 +15,7 @@ from slither.core.declarations import (
 )
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.expressions import (
+from slither.hir import (
     AssignmentOperation,
     AssignmentOperationType,
     UnaryOperationType,
@@ -29,16 +29,16 @@ from slither.core.expressions import (
     VyperCall,
     as_any_expression,
 )
-from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
-from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.index_range_access import IndexRangeAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.new_array import NewArray
-from slither.core.expressions.new_contract import NewContract
-from slither.core.expressions.tuple_expression import TupleExpression, unparenthesized
-from slither.core.expressions.unary_operation import UnaryOperation
+from slither.hir.type_conversion import TypeConversion as TypeConversionExpression
+from slither.hir.binary_operation import BinaryOperation
+from slither.hir.expression import Expression
+from slither.hir.index_access import IndexAccess
+from slither.hir.index_range_access import IndexRangeAccess
+from slither.hir.literal import Literal
+from slither.hir.new_array import NewArray
+from slither.hir.new_contract import NewContract
+from slither.hir.tuple_expression import TupleExpression, unparenthesized
+from slither.hir.unary_operation import UnaryOperation
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
@@ -1388,7 +1388,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             val = all_expressions
         set_val(expression, val)
 
-    def _post_type_conversion(self, expression: expressions.TypeConversion) -> None:
+    def _post_type_conversion(self, expression: hir.TypeConversion) -> None:
         assert expression.expression
         expr = get(expression.expression)
         val = TemporaryVariable(self._node)

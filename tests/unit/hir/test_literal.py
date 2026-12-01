@@ -1,6 +1,6 @@
-"""Tests for slither/core/expressions/literal.py"""
+"""Tests for slither/hir/literal.py"""
 
-from slither.core.expressions.literal import Literal, _NUMERIC_TYPES
+from slither.hir.literal import Literal, _NUMERIC_TYPES
 from slither.core.solidity_types.elementary_type import ElementaryType
 
 

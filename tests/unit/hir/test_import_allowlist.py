@@ -6,7 +6,7 @@ from pathlib import Path
 
 import slither
 
-TIER = ("slither.core.expressions", "slither.visitors.expression")
+TIER = ("slither.hir", "slither.core.expressions", "slither.visitors.expression")
 PACKAGE = Path(slither.__file__).parent
 
 ALLOWED = frozenset(

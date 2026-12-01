@@ -1598,7 +1598,7 @@ class Contract(SourceMapping):
         self, func: Function, counter: int, variable: "Variable", scope: Scope | Function
     ) -> "Node":
         from slither.core.cfg.node import NodeType
-        from slither.core.expressions import (
+        from slither.hir import (
             AssignmentOperationType,
             AssignmentOperation,
             Identifier,

@@ -11,8 +11,8 @@ from slither.core.declarations.enum import Enum
 from slither.core.declarations.structure import Structure
 from slither.core.declarations.structure_contract import StructureContract
 from slither.core.variables.structure_variable import StructureVariable
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.literal import Literal
+from slither.hir.expression import Expression
+from slither.hir.literal import Literal
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType, ElementaryTypeName

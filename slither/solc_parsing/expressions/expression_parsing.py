@@ -15,7 +15,7 @@ from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES_COMPOSED,
     SolidityVariableComposed,
 )
-from slither.core.expressions import (
+from slither.hir import (
     CallExpression,
     CallOptions,
     ConditionalExpression,
@@ -35,15 +35,15 @@ from slither.core.expressions import (
     UnaryOperation,
     UnaryOperationType,
 )
-from slither.core.expressions.assignment_operation import (
+from slither.hir.assignment_operation import (
     AssignmentOperation,
     AssignmentOperationType,
 )
-from slither.core.expressions.binary_operation import (
+from slither.hir.binary_operation import (
     BinaryOperation,
     BinaryOperationType,
 )
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,

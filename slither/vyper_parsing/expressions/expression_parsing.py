@@ -22,18 +22,18 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariableComposed,
 )
 from slither.core.declarations.structure import Structure
-from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.conditional_expression import ConditionalExpression
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.self_identifier import SelfIdentifier
-from slither.core.expressions.tuple_expression import TupleExpression
-from slither.core.expressions.type_conversion import TypeConversion
-from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
+from slither.hir.binary_operation import BinaryOperation, BinaryOperationType
+from slither.hir.call_expression import CallExpression
+from slither.hir.conditional_expression import ConditionalExpression
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
+from slither.hir.index_access import IndexAccess
+from slither.hir.literal import Literal
+from slither.hir.member_access import MemberAccess
+from slither.hir.self_identifier import SelfIdentifier
+from slither.hir.tuple_expression import TupleExpression
+from slither.hir.type_conversion import TypeConversion
+from slither.hir.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
