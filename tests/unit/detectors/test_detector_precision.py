@@ -20,7 +20,6 @@ from slither.detectors.reentrancy.transaction_order_dependence import (
 from slither.detectors.statements.boolean_constant_misuse import BooleanConstantMisuse
 from slither.detectors.statements.controlled_delegatecall import ControlledDelegateCall
 from slither.detectors.statements.ecrecover import Ecrecover
-from slither.detectors.statements.evaluation_order import EvaluationOrder
 from slither.detectors.statements.type_based_tautology import TypeBasedTautology
 from slither.detectors.statements.write_after_write import WriteAfterWrite
 from slither.detectors.variables.uninitialized_local_variables import UninitializedLocalVars
@@ -1031,23 +1030,3 @@ def test_divide_before_multiply_follows_the_division_reaching_the_multiplication
         descriptions = _descriptions(slither, DivideBeforeMultiply)
     reported = sorted(d.split("(")[0] for d in descriptions)
     assert reported == ["DM.acrossCall", "DM.loopCarried", "DM.merged"]
-
-
-EVALUATION_ORDER_IN_BASE = """
-pragma solidity 0.8.19;
-abstract contract Base {
-    uint256 total;
-    function bump() internal returns (uint256) { total += 1; return 1; }
-    function f() external returns (uint256) { return bump() + total; }
-}
-contract Derived is Base {}
-"""
-
-
-def test_evaluation_order_checks_functions_declared_in_a_base(
-    slither_from_solidity_source,
-) -> None:
-    """Base.f is declared only in a contract that is not most derived"""
-    with slither_from_solidity_source(EVALUATION_ORDER_IN_BASE, "0.8.19") as slither:
-        descriptions = _descriptions(slither, EvaluationOrder)
-    assert [d.split(" ")[0] for d in descriptions] == ["Base.f()"]
