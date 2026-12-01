@@ -34,7 +34,7 @@ class RequireOrAssert(AbstractPrinter):
 
         all_tables = []
         all_txt = ""
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             txt = f"\nContract {contract.name}"
             table = MyPrettyTable(["Function", "require or assert"])
             for function in contract.functions:
