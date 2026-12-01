@@ -62,6 +62,9 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
                 ["Function", "State variables written", "Conditions on msg.sender", "Protected"]
             )
             for function in contract.functions:
+                # The functions initializing state variables are no source functions (crytic/slither#865)
+                if function.is_constructor_variables:
+                    continue
                 state_variables_written = [
                     v.name
                     for v in function.all_state_variables_written()

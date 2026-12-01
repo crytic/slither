@@ -38,6 +38,9 @@ class RequireOrAssert(AbstractPrinter):
             txt = f"\nContract {contract.name}"
             table = MyPrettyTable(["Function", "require or assert"])
             for function in contract.functions:
+                # The functions initializing state variables are no source functions (crytic/slither#865)
+                if function.is_constructor_variables:
+                    continue
                 require = [
                     ir.node
                     for ir in function.all_solidity_calls()

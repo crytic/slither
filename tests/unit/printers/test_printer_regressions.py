@@ -3,6 +3,7 @@
 from slither.printers.functions.authorization import PrinterWrittenVariablesAndAuthorization
 from slither.printers.summary.data_depenency import DataDependency
 from slither.printers.summary.declaration import Declaration
+from slither.printers.summary.modifier_calls import Modifiers
 from slither.printers.summary.require_calls import RequireOrAssert
 from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
 
@@ -190,3 +191,43 @@ def test_require_printer_prints_the_condition_as_written(slither_from_solidity_s
         output = _run_printer(slither, RequireOrAssert)
         rows = {row[0]: row[1] for row in output.elements[0]["name"]["content"]["rows"]}
         assert rows["f"] == 'require(bool,string)(msg.sender == owner && check(a),"no")'
+
+
+TABLES = """
+contract Tables {
+    uint public total = 1;
+    modifier positive(uint x) { require(x > 0); _; }
+    function zeta(uint x) external positive(x) { total = x; }
+    function alpha(uint x) external positive(x) { total = x + 1; }
+    function mid() external {}
+}
+"""
+
+
+def _rows(slither, printer_class) -> list[list]:
+    slither.register_printer(printer_class)
+    output = slither.run_printers()[-1]
+    return output["elements"][0]["name"]["content"]["rows"]
+
+
+def test_printer_filter_keeps_matching_rows(slither_from_solidity_source) -> None:
+    # crytic/slither#2233: --printer-filter keeps the table rows a cell of which matches
+    with slither_from_solidity_source(TABLES) as slither:
+        slither.printer_filter = "^(alpha|zeta)$"
+        rows = _rows(slither, Modifiers)
+        assert sorted(row[0] for row in rows) == ["alpha", "zeta"]
+
+
+def test_printer_sort_orders_rows(slither_from_solidity_source) -> None:
+    # crytic/slither#941: --printer-sort sorts the table rows
+    with slither_from_solidity_source(TABLES) as slither:
+        slither.printer_sort = True
+        names = [row[0] for row in _rows(slither, Modifiers)]
+        assert names == sorted(names)
+
+
+def test_printers_skip_state_initializers(slither_from_solidity_source) -> None:
+    # crytic/slither#865: the function initializing `total` is no function of the source
+    with slither_from_solidity_source(TABLES) as slither:
+        names = [row[0] for row in _rows(slither, RequireOrAssert)]
+        assert "slitherConstructorVariables" not in names

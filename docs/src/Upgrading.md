@@ -279,6 +279,11 @@ fails. It stays in `slither.detectors.examples.backdoor` as an example: register
   is higher. `human-summary` flags more contracts
   as complex code, and the complexity of `function-summary` changes.
 
+- `--printer-filter REGEX` keeps the table rows of the printers with a cell matching REGEX, and
+  `--printer-sort` sorts them (`Slither(printer_filter=..., printer_sort=...)`), in the text and
+  the JSON output alike. `modifiers`, `require` and `vars-and-auth` no longer list the functions
+  initializing state variables (`slitherConstructorVariables`).
+
 ### Expressions
 
 The expression tree on nodes and variables (`slither.core.expressions`) is the input of the IR

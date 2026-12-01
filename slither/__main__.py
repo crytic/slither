@@ -484,6 +484,23 @@ def parse_args(
     )
 
     group_printer.add_argument(
+        "--printer-filter",
+        help="Keep only the table rows of the printers with a cell matching this regex "
+        "(for example a contract or function name)",
+        action="store",
+        dest="printer_filter",
+        default=None,
+    )
+
+    group_printer.add_argument(
+        "--printer-sort",
+        help="Sort the table rows of the printers",
+        action="store_true",
+        dest="printer_sort",
+        default=False,
+    )
+
+    group_printer.add_argument(
         "--include-interfaces",
         help="Include interfaces from inheritance-graph printer",
         action="store_true",
