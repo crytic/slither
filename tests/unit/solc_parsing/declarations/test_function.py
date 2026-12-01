@@ -4,17 +4,10 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 
 from slither import Slither
-from slither.core.declarations import Contract, Function
+from tests.utils import find_function
 
 
 SlitherFromSource = Callable[..., AbstractContextManager[Slither]]
-
-
-def _function(slither: Slither, name: str) -> Function:
-    contract: Contract = slither.get_contract_from_name("C")[0]
-    function = contract.get_function_from_signature(name)
-    assert function is not None
-    return function
 
 
 def test_documentation_flag(slither_from_solidity_source: SlitherFromSource) -> None:
@@ -26,5 +19,5 @@ def test_documentation_flag(slither_from_solidity_source: SlitherFromSource) -> 
     }
     """
     with slither_from_solidity_source(source, "0.6.12") as slither:
-        assert _function(slither, "f()").has_documentation
-        assert not _function(slither, "g()").has_documentation
+        assert find_function(slither, "f()").has_documentation
+        assert not find_function(slither, "g()").has_documentation

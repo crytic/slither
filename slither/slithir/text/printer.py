@@ -7,7 +7,7 @@ original (see slither.slithir.text.compare).
 """
 
 import json
-from typing import Any
+from typing import Any, assert_never
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 
@@ -47,6 +47,9 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.solidity_type import SolidityType, as_solidity_type
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
 from slither.core.variables.local_variable import LocalVariable
@@ -89,7 +92,9 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.operations.codesize import CodeSize
+from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.text.lexer import is_plain_identifier, quote_name
+from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -192,7 +197,7 @@ def _alias_name(alias: TypeAlias) -> str:
 
 
 def format_type(t: object) -> str:
-    """Format a variable type: a Type, a tuple of types (list), None or a function."""
+    """Format a type: a Type, a list of types formatted as a tuple, None or a function."""
     if t is None:
         return "none"
     if isinstance(t, str):
@@ -203,7 +208,7 @@ def format_type(t: object) -> str:
     if isinstance(t, Function):
         return "func " + function_ref(t)
     if isinstance(t, Type):
-        return _format_solidity_type(t)
+        return _format_solidity_type(as_solidity_type(t))
     raise IRTextPrintError(f"Unsupported type {t!r} ({type(t).__name__})")
 
 
@@ -218,20 +223,6 @@ def _format_function_type(t: FunctionType) -> str:
     return text
 
 
-def _format_composite_type(t: Type) -> str | None:
-    """Arrays, mappings and function types, or None for other types."""
-    if isinstance(t, BoundedArrayType):
-        return f"{format_type(t.type)}[max {t.max_length}]"
-    if isinstance(t, ArrayType):
-        length = "" if t.length_value is None else str(t.length_value)
-        return f"{format_type(t.type)}[{length}]"
-    if isinstance(t, MappingType):
-        return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
-    if isinstance(t, FunctionType):
-        return _format_function_type(t)
-    return None
-
-
 def _format_type_information(t: TypeInformation) -> str:
     inner = t.type
     if isinstance(inner, ElementaryType):
@@ -239,19 +230,31 @@ def _format_type_information(t: TypeInformation) -> str:
     return f"type<{_user_defined_name(inner)}>"
 
 
-def _format_solidity_type(t: Type) -> str:
-    if isinstance(t, ElementaryType):
-        return str(t)
-    composite = _format_composite_type(t)
-    if composite is not None:
-        return composite
-    if isinstance(t, UserDefinedType):
-        return _user_defined_name(t.type)
-    if isinstance(t, TypeAlias):
-        return _alias_name(t)
-    if isinstance(t, TypeInformation):
-        return _format_type_information(t)
-    raise IRTextPrintError(f"Unsupported type {t} ({type(t).__name__})")
+def _format_solidity_type(t: SolidityType) -> str:
+    match t:
+        case ElementaryType():
+            return str(t)
+        case BoundedArrayType():
+            return f"{format_type(t.type)}[max {t.max_length}]"
+        case ArrayType():
+            length = "" if t.length_value is None else str(t.length_value)
+            return f"{format_type(t.type)}[{length}]"
+        case MappingType():
+            return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
+        case FunctionType():
+            return _format_function_type(t)
+        case UserDefinedType():
+            return _user_defined_name(t.type)
+        case TypeAlias():
+            return _alias_name(t)
+        case TypeInformation():
+            return _format_type_information(t)
+        case TupleType():
+            return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
+        case FunctionRefType():
+            return "func " + function_ref(t.function)
+        case _:
+            assert_never(t)
 
 
 def _parameter_types(parameters: Sequence[Variable]) -> str:
@@ -288,18 +291,17 @@ def _error_ref(error: CustomError) -> str:
     return "@" + prefix + error.name + _parameter_types(error.parameters)
 
 
-def implied_location(variable_type: object, role: str, language: str) -> str | None:
+def implied_location(variable_type: object, language: str) -> str | None:
     """The location a declaration has when the text does not write one.
 
-    In Solidity functions, value type parameters and return values are in memory and value
-    type locals in the default location; reference types always write their location. The
-    variables of Vyper functions are in memory.
+    In Solidity functions, value types are in the default location (they have none); reference
+    types always write their location. The variables of Vyper functions are in memory.
     """
     if language == "vyper":
         return "memory"
     if language != "solidity" or is_reference_type(variable_type):
         return None
-    return "memory" if role in ("parameter", "return") else "default"
+    return "default"
 
 
 # endregion
@@ -518,11 +520,22 @@ def _format_binary(op: Binary) -> Formatted:
     return f"{BINARY_MNEMONICS[op.type.value]} {left}, {right}", []
 
 
+def format_dispatch(site: DispatchSite) -> str:
+    """kind @Target.f(types) from @Declarer"""
+    declarer = contract_text_name(site.declarer)
+    return f"{site.kind.value} {function_ref(site.target)} from @{declarer}"
+
+
+def _dispatch_attribute(site: DispatchSite | None) -> list[str]:
+    return [] if site is None else [f"dispatch = {format_dispatch(site)}"]
+
+
 def _format_internal_call(op: InternalCall) -> Formatted:
     if op.function is None:
         raise IRTextPrintError(f"Unresolved internal call {op.function_name}")
     text = f"call {function_ref(op.function)}{_format_arguments(op.arguments)}"
-    return text, _nargs(op.nbr_arguments, op.arguments) + _attributes(op, ["names"])
+    attributes = _nargs(op.nbr_arguments, op.arguments) + _attributes(op, ["names"])
+    return text, attributes + _dispatch_attribute(op.dispatch)
 
 
 def _format_high_level_call(op: HighLevelCall) -> Formatted:
@@ -535,6 +548,7 @@ def _format_high_level_call(op: HighLevelCall) -> Formatted:
     attributes += _attributes(op, ["call_value", "call_gas", "call_default", "call_id", "names"])
     if op.skip_contract_check:
         attributes.append("skip_contract_check")
+    attributes += _dispatch_attribute(op.dispatch)
     return text + _format_arguments(op.arguments), attributes
 
 
@@ -593,11 +607,11 @@ def _value_list(values: list[Any]) -> str:
     return "[" + ", ".join(sorted(_incoming_operand(v) for v in values)) + "]"
 
 
-def _format_result(result: SSAResult) -> str:
+def _format_result(result: SSAResult, links: SSALinks) -> str:
     """kind(previous, sources...): the sources come from sets, they are sorted"""
     values = [
         format_operand(result.previous),
-        *sorted(_incoming_operand(v) for v in result.sources),
+        *sorted(_incoming_operand(v) for v in links.sources(result)),
     ]
     return f"{result.kind.value}({', '.join(values)})"
 
@@ -674,7 +688,8 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., Formatted]] = {
 }
 
 
-def format_operation(op: Operation) -> str:
+def format_operation(op: Operation, links: SSALinks) -> str:
+    """The text of op; links: those of the binding printed, for the sources of its results"""
     formatter = _OPERATION_FORMATTERS.get(type(op))
     if formatter is None:
         raise IRTextPrintError(f"Unsupported operation {type(op).__name__}: {op}")
@@ -689,7 +704,8 @@ def format_operation(op: Operation) -> str:
         if isinstance(lvalue, ReferenceVariable) and points_to is not None:
             attributes.append(f"points_to = {format_operand(points_to)}")
     if results:
-        attributes.append("results = [" + ", ".join(_format_result(r) for r in results) + "]")
+        formatted = ", ".join(_format_result(r, links) for r in results)
+        attributes.append(f"results = [{formatted}]")
     text += attribute_dict(attributes)
     if names:
         text = f"{', '.join(names)} = {text}"
@@ -746,16 +762,18 @@ def _folds_condition(node: Node, operations: Sequence[Operation]) -> bool:
     )
 
 
-def terminator(node: Node, operations: Sequence[Operation], ssa: bool) -> list[str]:
+def terminator(
+    node: Node, operations: Sequence[Operation], ssa: bool, links: SSALinks
+) -> list[str]:
     """The lines ending the block of node, given the operations of its last printed section."""
     successors = [_successor(node, son, ssa) for son in node.sons]
     if _folds_condition(node, operations):
         condition = operations[-1]
         assert isinstance(condition, Condition)
-        lines = [format_operation(op) for op in operations[:-1]]
+        lines = [format_operation(op, links) for op in operations[:-1]]
         value = format_operand(condition.value)
         return [*lines, f"{DIALECT}cond_br {value}, " + ", ".join(successors)]
-    lines = [format_operation(op) for op in operations]
+    lines = [format_operation(op, links) for op in operations]
     if successors:
         return [*lines, f"{DIALECT}br " + ", ".join(successors)]
     if operations and isinstance(operations[-1], Return):
@@ -783,16 +801,18 @@ def _clause(node: Node) -> list[str]:
     return [f"clause = {clause.kind.name.lower()}({params})"]
 
 
-def _block_label(node: Node, ssa: bool) -> str:
+def _block_label(node: Node, ssa: bool, links: SSALinks) -> str:
     text = block_name(node)
     if ssa and node.ssa_block_params:
         params = [f"{format_operand(p)}: {format_type(p.type)}" for p in node.ssa_block_params]
         text += "(" + ", ".join(params) + ")"
     attributes = _scope_attributes(node)
-    entry_args = node.ssa_entry_args if ssa else None
-    if entry_args is not None and len(entry_args) > 0:
-        values = ", ".join(_value_list(values) for values in entry_args)
+    if ssa and node is links.entry and len(links.entry_args) > 0:
+        values = ", ".join(_value_list(values) for values in links.entry_args)
         attributes.append(f"entry_args = [{values}]")
+    values = _dispatch_values(node)
+    if values:
+        attributes.append(f"dispatch = [{', '.join(values)}]")
     if node.variable_declaration is not None:
         attributes.append(f"decl = {format_operand(node.variable_declaration)}")
     if node.inline_asm is not None:
@@ -801,6 +821,15 @@ def _block_label(node: Node, ssa: bool) -> str:
         attributes.append(f"asm = {json.dumps(node.inline_asm)}")
     attributes += _clause(node)
     return f"{text} {NODE_KINDS[node.type]}{attribute_dict(attributes)}:"
+
+
+def _dispatch_values(node: Node) -> list[str]:
+    """@F.f(types) -> site of each function value the IR refers to, sorted"""
+    values = [
+        f"{function_ref(value)} -> {'several' if site is None else format_dispatch(site)}"
+        for value, site in node.dispatch_sites.items()
+    ]
+    return sorted(values)
 
 
 def _modifier_statement(
@@ -825,7 +854,7 @@ def _language(function: Function) -> str:
     return function.function_language.name.lower()
 
 
-def format_variable_declaration(variable: Variable, role: str = "", language: str = "") -> str:
+def format_variable_declaration(variable: Variable, language: str = "") -> str:
     """[%name: ]type [location] [{attributes}]; the location is left out when implied."""
     text = ""
     names = _LOCAL_NAMES.get()
@@ -837,7 +866,7 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
         text = "%" + quote_name(name) + ": "
     text += format_type(variable.type)
     location = getattr(variable, "location", None)
-    if location != implied_location(variable.type, role, language):
+    if location != implied_location(variable.type, language):
         text += f" {location or 'none'}"
     attributes = []
     if isinstance(variable, LocalVariableInitFromTuple):
@@ -848,8 +877,8 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
     return text + attribute_dict(attributes)
 
 
-def _format_parameters(variables: Sequence[Variable], role: str, language: str) -> str:
-    declarations = (format_variable_declaration(v, role, language) for v in variables)
+def _format_parameters(variables: Sequence[Variable], language: str) -> str:
+    declarations = (format_variable_declaration(v, language) for v in variables)
     return "(" + ", ".join(declarations) + ")"
 
 
@@ -899,9 +928,9 @@ def _function_header(function: Function, unlisted: bool) -> str:
     visibility = function._visibility
     header = DIALECT + keyword + ("" if visibility is None else " " + visibility)
     header += f" @{quote_name(function.name)}"
-    header += _format_parameters(function.parameters, "parameter", language)
+    header += _format_parameters(function.parameters, language)
     if function.returns:
-        header += " -> " + _format_parameters(function.returns, "return", language)
+        header += " -> " + _format_parameters(function.returns, language)
     attributes = _function_attributes(function) + (["unlisted"] if unlisted else [])
     if attributes:
         header += " attributes" + attribute_dict(attributes)
@@ -932,15 +961,15 @@ class IRPrinter:
             sections.append(list(node.irs_ssa))
         return sections
 
-    def _block(self, node: Node, indent: str) -> list[str]:
-        lines: list[str] = [indent + _block_label(node, self.ssa)]
+    def _block(self, node: Node, indent: str, links: SSALinks) -> list[str]:
+        lines: list[str] = [indent + _block_label(node, self.ssa, links)]
         sections = self._sections(node)
         last: list[Operation] = sections.pop() if sections else []
         for section in sections:
-            lines += [indent + INDENT + format_operation(op) for op in section]
+            lines += [indent + INDENT + format_operation(op, links) for op in section]
         if self.irs and self.ssa and _has_ssa(node):
             lines.append(indent + "ssa:")
-        lines += [indent + INDENT + line for line in terminator(node, last, self.ssa)]
+        lines += [indent + INDENT + line for line in terminator(node, last, self.ssa, links)]
         return lines
 
     def _declaration_lines(self, function: Function) -> list[str]:
@@ -948,13 +977,12 @@ class IRPrinter:
         language = _language(function)
         declared = {id(v) for v in function.parameters + function.returns}
         lines = [
-            f"{DIALECT}var " + format_variable_declaration(v, "local", language)
+            f"{DIALECT}var " + format_variable_declaration(v, language)
             for v in function.variables
             if id(v) not in declared
         ]
         lines += [
-            f"{DIALECT}local " + format_variable_declaration(v, "local", language)
-            for v in self._unlisted
+            f"{DIALECT}local " + format_variable_declaration(v, language) for v in self._unlisted
         ]
         lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
@@ -980,7 +1008,7 @@ class IRPrinter:
         try:
             body = [prefix + INDENT + line for line in self._declaration_lines(function)]
             for node in function.nodes:
-                body += self._block(node, prefix)
+                body += self._block(node, prefix, function.ssa_links)
         finally:
             _LOCAL_NAMES.reset(token)
         if not body:
@@ -1055,12 +1083,13 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     functions follow the function's own, ordered by their text name (_local_text_names).
     """
     found: dict[int, LocalVariable] = {}
+    links = function.ssa_links
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
             _locals_in([value for _, value in op.attributes()], found)
-        if ssa:
-            _locals_in(node.ssa_entry_args or [], found)
+        if ssa and node is links.entry:
+            _locals_in(links.entry_args, found)
     listed = function.variables + function.parameters + function.returns
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]
@@ -1176,7 +1205,7 @@ def _event(event: Event) -> str:
 
 
 def _error(error: CustomError) -> str:
-    params = _format_parameters(error.parameters, "parameter", "solidity")
+    params = _format_parameters(error.parameters, "solidity")
     return f"{DIALECT}error @{quote_name(error.name)}{params}"
 
 

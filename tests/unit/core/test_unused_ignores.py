@@ -1,5 +1,3 @@
-import os
-import tempfile
 from pathlib import Path
 
 from slither import Slither
@@ -47,7 +45,7 @@ def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
     )
 
     # Check that _all_ignore_comments is populated
-    all_comments = slither._all_ignore_comments
+    all_comments = slither.result_filter.ignore_comments.comments
     assert len(all_comments) > 0, "Expected ignore comments to be tracked"
 
     # Find the test file in the comments
@@ -60,17 +58,15 @@ def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
             assert len(comments) >= 4, "Expected at least 4 ignore comments in test file"
 
             # Check comment types
-            comment_types = set(c[1] for c in comments)
+            comment_types = {c.kind for c in comments}
             assert "next-line" in comment_types, "Expected next-line comments"
             assert "start" in comment_types, "Expected start comments"
 
     assert test_file_found, "Test file not found in ignore comments"
 
 
-def test_whitespace_in_detector_list_handled(solc_binary_path) -> None:
+def test_whitespace_in_detector_list_handled(slither_from_solidity_source) -> None:
     """Test that whitespace in detector lists is properly stripped."""
-    solc_path = solc_binary_path("0.8.10")
-
     # Create a test with whitespace in detector list
     test_content = """
 // SPDX-License-Identifier: MIT
@@ -82,12 +78,7 @@ contract WhitespaceTest {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "whitespace_test.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         slither.warn_unused_ignores = True
 
         slither.register_detector(NamingConvention)
@@ -102,10 +93,8 @@ contract WhitespaceTest {
             )
 
 
-def test_all_keyword_used(solc_binary_path) -> None:
+def test_all_keyword_used(slither_from_solidity_source) -> None:
     """Test that the 'all' keyword properly marks comments as used."""
-    solc_path = solc_binary_path("0.8.10")
-
     # Create a test with 'all' keyword
     test_content = """
 // SPDX-License-Identifier: MIT
@@ -117,12 +106,7 @@ contract AllKeyword {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "all_keyword.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         slither.warn_unused_ignores = True
 
         slither.register_detector(NamingConvention)

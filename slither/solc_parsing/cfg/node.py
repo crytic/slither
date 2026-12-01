@@ -70,8 +70,6 @@ def assignment_to_variable(
 ) -> AssignmentOperation:
     """`variable = value`, for the node declaring variable with value as initial value"""
     variable_type = variable.type
-    # Solidity variables are typed by parse_type
-    assert variable_type is None or isinstance(variable_type, Type)
     assignment = AssignmentOperation(
         Identifier(variable), value, AssignmentOperationType.ASSIGN, variable_type
     )

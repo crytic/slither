@@ -1,0 +1,8 @@
+Reentrancy in HookVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_delta.sol#82-86):
+	External calls:
+	- token.transferFrom(msg.sender,address(this),amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_delta.sol#84) [token call]
+	State variables written after the call(s):
+	- credit[msg.sender] += token.balanceOf(address(this)) - start (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_delta.sol#85)
+	HookVault.credit (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_delta.sol#76) can be used in cross function reentrancies:
+	- HookVault.deposit(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/token_balance_delta.sol#82-86)
+

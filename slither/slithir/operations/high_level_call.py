@@ -10,7 +10,9 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
 from typing import TYPE_CHECKING
+import warnings
 from weakref import WeakKeyDictionary
 
 if TYPE_CHECKING:
@@ -119,7 +121,16 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     def destination_contract(self) -> Contract | None:
         """The contract the call targets: the library of a library call, the calling contract
         for `this`, or the contract type of the destination. None when the destination is not
-        a contract (for example `this` in a top level function)."""
+        a contract (for example `this` in a top level function).
+
+        Deprecated: use `Call.target_contract` (slither.core.declarations.binding), which takes
+        `this` from the binding the call runs in, not from the node's function."""
+        warnings.warn(
+            "HighLevelCall.destination_contract is deprecated: use Call.target_contract "
+            "(slither.core.declarations.binding)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         destination = self._destination
         if isinstance(destination, Contract):
             return destination
@@ -170,7 +181,7 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     ###################################################################################
     def is_static_call(self) -> bool:
         # If solidity >0.5, STATICCALL is used
-        if self.compilation_unit.solc_version and self.compilation_unit.solc_version >= "0.5.0":
+        if self.compilation_unit.solc_version and self.compilation_unit.solc_at_least(0, 5):
             function = self.called_function
             if function is not None and (function.view or function.pure):
                 return True
@@ -190,10 +201,16 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
             return False
         if self.destination == SolidityVariable("this"):
             return self._this_call_can_reenter(callstack)
-        if isinstance(self.destination, Variable):
-            if not self.destination.is_reentrant:
+        destination = self.destination
+        if isinstance(destination, ReferenceVariable):
+            # An element or member of an annotated variable (`_tokens[i].f()`, #1800)
+            origin = destination.points_to_origin
+            if isinstance(origin, Variable) and not origin.is_reentrant:
                 return False
-            if _is_cheatcode_address(self.destination):
+        if isinstance(destination, Variable):
+            if not destination.is_reentrant:
+                return False
+            if _is_cheatcode_address(destination):
                 return False
 
         return True
@@ -240,8 +257,6 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
         txt = "{}HIGH_LEVEL_CALL, dest:{}({}), function:{}, arguments:{} {} {}"
         if not self.lvalue:
             lvalue = ""
-        elif isinstance(self.lvalue.type, (list,)):
-            lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         destination = self.destination

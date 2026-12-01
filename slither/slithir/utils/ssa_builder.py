@@ -8,7 +8,7 @@ There are no phi operations. Every CFG node is a block:
   edge (Node.ssa_jump_args);
 - the parameters of the entry node are the function's parameters (always version 0) and
   the state variables live at entry. What they receive from outside the function
-  (Node.ssa_entry_args) is bound by Function.link_ssa once every function has its SSA: the
+  (SSALinks.entry_args, the binding's) is bound by Function.link_ssa once every function has its SSA: the
   arguments of the internal call sites for a parameter, and the initial version and the
   versions at the end of every function of the contract for a state variable (the state a
   transaction starts from);
@@ -63,10 +63,12 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import cast
 from dataclasses import dataclass
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
 from slither.core.dominators.utils import compute_dominance, reverse_postorder
 from slither.core.cfg.scope import Scope
+from slither.core.declarations.binding import CallKind, call_of
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
@@ -97,6 +99,7 @@ from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
 from slither.slithir.utils.ssa_form import (
     BlockParameter,
     IncomingValue,
+    SSALinks,
     SSAStep,
     ssa_sequence,
 )
@@ -155,8 +158,7 @@ def declaration_resets(node: Node) -> bool:
     scope = node.scope
     if not unit.is_solidity or (isinstance(scope, Scope) and scope.is_yul):
         return True
-    major, minor = (int(part) for part in unit.solc_version.split(".")[:2])
-    return (major, minor) >= (0, 5)
+    return unit.solc_at_least(0, 5)
 
 
 def is_store(ir: Operation) -> bool:
@@ -200,11 +202,13 @@ def may_modify_state(ir: Operation) -> bool:
     return isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall))
 
 
-def _call_target(ir: Operation) -> Function | None:
-    """The function an internal call runs; None for the other calls, which may reenter"""
-    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-        return ir.function
-    return None
+def _call_target(binding: Function, ir: Operation) -> Function | None:
+    """The function an internal call of binding runs; None for the other calls, which may
+    reenter (a library call among them)"""
+    call = call_of(binding, ir)
+    if call is None or call.kind is not CallKind.INTERNAL:
+        return None
+    return call.inline_callee
 
 
 @dataclass(frozen=True)
@@ -353,7 +357,7 @@ class SSABuilder:
         self._compute_liveness()
         self._place_parameters()
         self._rename()
-        propagate_storage_references(self._graph.nodes)
+        propagate_storage_references(self._graph.nodes, self._function.ssa_links)
 
     def direct_state_writes(self) -> frozenset[str]:
         """The state variables the operations of the function write (not its callees)"""
@@ -430,7 +434,7 @@ class SSABuilder:
             if ssa.is_storage:
                 placeholder = LocalIRVariable(variable)
                 placeholder.name = storage_key(variable)[1]
-                placeholder.set_location("reference_to_storage")
+                placeholder.set_location(DataLocation.REFERENCE_TO_STORAGE)
                 ssa.refers_to = {placeholder}
                 self._initial[storage_key(variable)] = placeholder
                 self._register(storage_key(variable))
@@ -580,7 +584,7 @@ class SSABuilder:
             events += self._definition_events(node, position, ir, aliases)
             if may_modify_state(ir):
                 events.append(("call", "", position))
-                self._call_targets[(node, position)] = _call_target(ir)
+                self._call_targets[(node, position)] = _call_target(self._function, ir)
             self._alias_transfer(ir, aliases, (node, position))
         if node.type is NodeType.PLACEHOLDER:
             # The body of the modified function runs here and may write any state variable
@@ -787,7 +791,7 @@ class SSABuilder:
                 raise SlithIRError(f"the entry of {self._function.canonical_name} is a join")
             params = self._entry_params(locals_, states)
             # The callers' values are bound once every function has its SSA (Function.link_ssa)
-            node.set_ssa_entry_args([[] for _ in params])
+            self._function.ssa_links = SSALinks(node, [[] for _ in params])
         node.set_ssa_block_params(params)
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
@@ -976,9 +980,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     return {value}
 
 
-def _pointer_sources(ir: SSAStep) -> list[object] | None:
+def _pointer_sources(ir: SSAStep, links: SSALinks) -> list[object] | None:
     if isinstance(ir, (BlockParameter, SSAResult)):
-        return list(ir.read)
+        return list(links.read(ir))
     if isinstance(ir, Assignment):
         return [ir.rvalue]
     if deletes_through_pointer(ir):
@@ -987,14 +991,16 @@ def _pointer_sources(ir: SSAStep) -> list[object] | None:
     return None
 
 
-def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
+def _storage_pointer_definitions(
+    nodes: list[Node], links: SSALinks
+) -> list[tuple[LocalIRVariable, list[object]]]:
     definitions: list[tuple[LocalIRVariable, list[object]]] = []
     for node in nodes:
-        for ir in ssa_sequence(node):
+        for ir in ssa_sequence(node, links):
             if not isinstance(ir, (OperationWithLValue, BlockParameter, SSAResult)):
                 continue
             lvalue = ir.lvalue
-            sources = _pointer_sources(ir)
+            sources = _pointer_sources(ir, links)
             if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage and sources is not None:
                 definitions.append((lvalue, sources))
     return definitions
@@ -1021,9 +1027,9 @@ def _replace_reads(ir: Operation, old: object, new: object) -> None:
             setattr(ir, name, [new if item is old else item for item in value])
 
 
-def propagate_storage_references(nodes: list[Node]) -> None:
+def propagate_storage_references(nodes: list[Node], links: SSALinks) -> None:
     """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
-    definitions = _storage_pointer_definitions(nodes)
+    definitions = _storage_pointer_definitions(nodes, links)
     for fallback in (False, True):
         changed = True
         while changed:

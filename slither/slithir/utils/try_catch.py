@@ -66,7 +66,7 @@ def _define_result(parameter: LocalVariable, result: Variable, index: int) -> Un
     if isinstance(result, TupleVariable) and isinstance(parameter, LocalVariableInitFromTuple):
         return Unpack(parameter, result, index)
     variable_type = parameter.type
-    if isinstance(result, TemporaryVariable) and isinstance(variable_type, Type):
+    if isinstance(result, TemporaryVariable) and variable_type is not None:
         return Assignment(parameter, result, variable_type)
     raise SlithIRError(f"Cannot assign the try call result {result} to {parameter}")
 

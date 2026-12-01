@@ -1,6 +1,7 @@
 """The command line entry point."""
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,25 @@ def test_compilation_error_is_reported_once(tmp_path: Path, solc_binary_path) ->
     assert "Compilation failed: solc reported the errors above" in output
 
 
+def test_unused_ignores_survive_deduplication(tmp_path: Path, solc_binary_path) -> None:
+    """--warn-unused-ignores crashed with KeyError: 'id' when deduplicating results across
+    compilation units, as the unused-directive result had no id"""
+    source = tmp_path / "c.sol"
+    source.write_text(
+        "pragma solidity ^0.8.0;\ncontract C {\n"
+        "    // slither-disable-next-line timestamp\n"
+        "    function f() external {}\n}\n"
+    )
+    command = [sys.executable, "-m", "slither", source.name, "--solc", solc_binary_path("0.8.19")]
+    command += ["--compile-force-framework", "solc", "--detect", "timestamp"]
+    command += ["--warn-unused-ignores", "--json", "out.json"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    assert "Traceback" not in result.stdout + result.stderr
+    detectors = json.loads((tmp_path / "out.json").read_text())["results"]["detectors"]
+    assert [d["check"] for d in detectors] == ["unused-ignore-directive"]
+
+
 def test_vyper_option_selects_the_compiler(tmp_path: Path) -> None:
     """--vyper names the Vyper compiler, as vyper= does in the Python API"""
     source = tmp_path / "c.vy"
@@ -80,3 +100,29 @@ def test_unsupported_json_reports_why(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "Traceback" not in output
     assert "Compilation failed: ast.json is not the expected format" in output
+
+
+def _choose(detectors_to_run: str) -> list:
+    from slither.__main__ import choose_detectors, get_detectors_and_printers
+
+    detectors, _ = get_detectors_and_printers()
+    args = argparse.Namespace(
+        detectors_to_run=detectors_to_run,
+        exclude_high=False,
+        exclude_medium=False,
+        exclude_low=False,
+        exclude_informational=False,
+        exclude_optimization=False,
+        detectors_to_exclude=None,
+        detectors_to_include=None,
+    )
+    return choose_detectors(args, detectors)
+
+
+@pytest.mark.parametrize("detectors_to_run", ["all", "naming-convention,reentrancy-eth,timestamp"])
+def test_detectors_run_by_impact(detectors_to_run: str) -> None:
+    """Results are listed from high to low impact, whether all detectors run or a list of them
+    (crytic/slither#2497; 900fda77c fixed the first and broke the second)"""
+    impacts = [d.IMPACT for d in _choose(detectors_to_run)]
+    assert impacts == sorted(impacts)
+    assert len(impacts) > 1

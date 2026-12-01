@@ -11,7 +11,8 @@ Checks of the dispatch sites of the IR (slither.core.declarations.dispatch).
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from slither.core.declarations.dispatch import DispatchSite, declaration_of, resolve
+from slither.core.declarations.dispatch import DispatchSite, declaration_of
+from slither.core.declarations.dispatch import _resolve as resolve_site
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations import HighLevelCall, InternalCall, Operation
 
@@ -73,8 +74,8 @@ def _check_operation(function: FunctionContract, node: "Node", ir: Operation) ->
         if site is None:
             if called.contract is not called.contract_declarer:
                 problems.append(f"{where}: the call to a copy has no dispatch site")
-        elif resolve(site, _resolution_contract(function, site)) is not called:
-            resolved = resolve(site, _resolution_contract(function, site))
+        elif resolve_site(site, _resolution_contract(function, site)) is not called:
+            resolved = resolve_site(site, _resolution_contract(function, site))
             problems.append(f"{where}: the site resolves to {resolved.contract.name}::{resolved}")
     for value in function_operands(ir):
         if value not in node.dispatch_sites:
@@ -84,7 +85,7 @@ def _check_operation(function: FunctionContract, node: "Node", ir: Operation) ->
         site = node.dispatch_sites[value]
         if site is None:
             problems.append(f"{where}: {value} is referred to by different sites")
-        elif resolve(site, _resolution_contract(function, site)) is not value:
+        elif resolve_site(site, _resolution_contract(function, site)) is not value:
             problems.append(f"{where}: the site of the value {value} resolves elsewhere")
     return problems
 

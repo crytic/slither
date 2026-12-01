@@ -112,7 +112,11 @@ class MartinMetrics:
             external_calls = []
             for func in contract.functions:
                 new_external_calls = [
-                    called.name for called, _ in func.high_level_calls if called is not contract
+                    call.target_contract.name
+                    for call in func.calls
+                    if call.is_high_level
+                    and call.target_contract is not None
+                    and call.target_contract is not contract
                 ]
                 external_calls.extend(new_external_calls)
             dependencies[contract.name] = set(external_calls)

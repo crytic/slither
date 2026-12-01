@@ -1,0 +1,7 @@
+Transaction order dependence in JoinWallet.pay(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_modifier.sol#56-58):
+	Ether transfers:
+	- to.transfer(limit) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_modifier.sol#57)
+	depend on state variables that other users can write first:
+	- limit, written by:
+		- JoinWallet.setLimit(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_modifier.sol#52-54)
+

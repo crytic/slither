@@ -45,8 +45,7 @@ Ensure that the underlying ERC20 token correctly implements a permit function.
 
         arbitrary_sends = ArbitrarySendErc20(self.compilation_unit)
         arbitrary_sends.detect()
-        for node in arbitrary_sends.permit_results:
-            func = node.function
+        for func, node in arbitrary_sends.permit_results:
             info: DETECTOR_INFO = [
                 func,
                 " uses arbitrary from in transferFrom in combination with permit: ",

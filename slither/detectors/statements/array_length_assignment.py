@@ -3,7 +3,6 @@ Module detecting assignment of array length
 """
 
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
-from slither.core.variables import Variable
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -17,8 +16,9 @@ from slither.slithir.variables.reference import ReferenceVariable
 from slither.slithir.operations.binary import Binary
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
-from slither.core.declarations.contract import Contract
-from slither.utils.output import Output, SupportedOutput, flow_description, flow_element
+from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
+from slither.utils.output import JsonDict, Output, SupportedOutput, add_flow
 
 
 def _length_flow(node: Node) -> Flow | None:
@@ -34,48 +34,47 @@ def _length_flow(node: Node) -> Flow | None:
     return None
 
 
-def detect_array_length_assignment(contract: Contract) -> set[Node]:
+def detect_array_length_assignment(function: FunctionContract) -> set[Node]:
     """
     Detects and returns all nodes which assign array length.
-    :param contract: Contract to detect assignment within.
+    :param function: Function or modifier to detect assignment within.
     :return: A list of tuples with (Variable, node) where Variable references an array whose length was set by node.
     """
 
     # Create our result set.
     results = set()
 
-    # Loop for each function and modifier.
+    # Define a set of reference variables which refer to array length.
+    array_length_refs = set()
 
-    for function in contract.functions_and_modifiers_declared:
-        # Define a set of reference variables which refer to array length.
-        array_length_refs = set()
+    # Loop for every node in this function, looking for expressions where array length
+    # references are made,
+    # and subsequent expressions where array length references are assigned to.
+    for node in function.nodes:
+        if node.type == NodeType.EXPRESSION:
+            for ir in node.irs:
+                # First we look for the member access for 'length', for which a reference is
+                # created.
+                # We add the reference to our list of array length references.
+                if isinstance(ir, Length):
+                    array_length_refs.add(ir.lvalue)
 
-        # Loop for every node in this function, looking for expressions where array length references are made,
-        # and subsequent expressions where array length references are assigned to.
-        for node in function.nodes:
-            if node.type == NodeType.EXPRESSION:
-                for ir in node.irs:
-                    # First we look for the member access for 'length', for which a reference is created.
-                    # We add the reference to our list of array length references.
-                    if isinstance(ir, Length):  # a
-                        #                            if ir.variable_right == "length":
-                        array_length_refs.add(ir.lvalue)
-
-                    # If we have an assignment/binary operation, verify the left side refers to a reference variable
-                    # which is in our list or array length references. (Array length is being assigned to).
-                    elif isinstance(ir, (Assignment, Binary)):
-                        if isinstance(ir.lvalue, ReferenceVariable):
-                            if ir.lvalue in array_length_refs and any(
-                                is_tainted(v, contract) for v in ir.read_variables
-                            ):
-                                # the taint is not precise enough yet
-                                # as a result, REF_0 = REF_0 + 1
-                                # where REF_0 points to a LENGTH operation
-                                # is considered as tainted
-                                if ir.lvalue in ir.read:
-                                    continue
-                                results.add(node)
-                                break
+                # If we have an assignment/binary operation, verify the left side refers to a
+                # reference variable which is in our list or array length references. (Array
+                # length is being assigned to).
+                elif isinstance(ir, (Assignment, Binary)):
+                    if isinstance(ir.lvalue, ReferenceVariable):
+                        if ir.lvalue in array_length_refs and any(
+                            is_tainted(v, function.contract_declarer) for v in ir.read_variables
+                        ):
+                            # the taint is not precise enough yet
+                            # as a result, REF_0 = REF_0 + 1
+                            # where REF_0 points to a LENGTH operation
+                            # is considered as tainted
+                            if ir.lvalue in ir.read:
+                                continue
+                            results.add(node)
+                            break
 
     # Return the resulting set of nodes which set array length.
     return results
@@ -87,7 +86,7 @@ class ArrayLengthAssignment(AbstractDetector):
     """
 
     ANALYSES = (DATA_DEPENDENCY,)
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
 
     ARGUMENT = "controlled-array-length"
     HELP = "Tainted array length assignment"
@@ -131,15 +130,17 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04 + ALL_SOLC_VERSIONS_05
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect array length assignments
         """
+        # FUNCTION_DECLARATIONS visits the declarations of contracts
+        assert isinstance(function, FunctionContract)
         results: list[Output] = []
-        array_length_assignments = detect_array_length_assignment(contract)
+        array_length_assignments = detect_array_length_assignment(function)
         if array_length_assignments:
             contract_info: list[str | SupportedOutput] = [
-                contract,
+                function.contract_declarer,
                 " contract sets array length with a user-controlled value:\n",
             ]
             for node in array_length_assignments:
@@ -148,11 +149,8 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
                     node,
                     "\n",
                 ]
-                flow = _length_flow(node)
-                additional_fields = None
-                if flow is not None:
-                    node_info += [flow_description(flow)]
-                    additional_fields = {"flow": [flow_element(flow, node)]}
-                res = self.generate_result(node_info, additional_fields)
+                flows: list[JsonDict] = []
+                add_flow(node_info, flows, _length_flow(node), node)
+                res = self.generate_result(node_info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

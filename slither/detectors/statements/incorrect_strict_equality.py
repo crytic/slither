@@ -42,7 +42,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations.operation import Operation
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import JsonDict, Output, add_flow
 from slither.utils.type import is_underlying_type_address
 
 
@@ -275,12 +275,9 @@ contract Crowdsale{
                 # Call sites of several functions: sorted by source location
                 for site in sorted(set(sites), key=lambda x: (str(x.source_mapping), x.node_id)):
                     node_info += ["\t\t- tainted argument passed at ", site, "\n"]
-                flow = self._flow(node, f, taints, sites)
-                additional_fields = None
-                if flow is not None:
-                    node_info += [flow_description(flow)]
-                    additional_fields = {"flow": [flow_element(flow, node)]}
+                flows: list[JsonDict] = []
+                add_flow(node_info, flows, self._flow(node, f, taints, sites), node)
 
-                res = self.generate_result(node_info, additional_fields)
+                res = self.generate_result(node_info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

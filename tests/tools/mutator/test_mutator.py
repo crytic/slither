@@ -21,6 +21,12 @@ TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
 foundry_available = shutil.which("forge") is not None
 project_ready = Path(TEST_DATA_DIR, "test_source_unit/lib/forge-std").exists()
+COUNTER = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
+
+
+@pytest.fixture(name="counter", scope="module")
+def fixture_counter(solc_binary_path) -> Slither:
+    return Slither(COUNTER, solc=solc_binary_path("0.8.15"), compile_force_framework="solc")
 
 
 @contextmanager
@@ -68,17 +74,14 @@ def test_mutator(mock_args, solc_binary_path):
         main()
 
 
-def test_backup_source_file(solc_binary_path):
-    solc_path = solc_binary_path("0.8.15")
-
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+def test_backup_source_file(counter):
+    sl = counter
 
     with tempfile.TemporaryDirectory() as directory:
         files_dict = backup_source_file(sl.source_code, Path(directory))
 
         assert len(files_dict) == 1
-        assert Path(files_dict[file_path]).exists()
+        assert Path(files_dict[COUNTER]).exists()
 
 
 @pytest.mark.skipif(
@@ -169,11 +172,9 @@ def test_parse_target_selectors_whitespace():
     assert len(selectors) == 2
 
 
-def test_should_mutate_function_no_filter(solc_binary_path):
+def test_should_mutate_function_no_filter(counter):
     """When target_selectors is None, all functions should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
 
@@ -197,11 +198,9 @@ def test_should_mutate_function_no_filter(solc_binary_path):
             assert mutator.should_mutate_function(func) is True
 
 
-def test_should_mutate_function_matching_selector(solc_binary_path):
+def test_should_mutate_function_matching_selector(counter):
     """Function matching target selector should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
     increment_selector = get_function_id("increment()")
@@ -228,11 +227,9 @@ def test_should_mutate_function_matching_selector(solc_binary_path):
                 assert mutator.should_mutate_function(func) is False
 
 
-def test_should_mutate_function_no_match(solc_binary_path):
+def test_should_mutate_function_no_match(counter):
     """Function not matching any selector should not be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
 
@@ -256,11 +253,9 @@ def test_should_mutate_function_no_match(solc_binary_path):
             assert mutator.should_mutate_function(func) is False
 
 
-def test_should_mutate_function_includes_modifier(solc_binary_path):
+def test_should_mutate_function_includes_modifier(counter):
     """Modifier used by target function should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
     restricted_selector = get_function_id("restrictedIncrement()")

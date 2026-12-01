@@ -13,6 +13,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
 class ProtectedVariables(AbstractDetector):
@@ -66,7 +67,9 @@ contract Buggy{
                         self.logger.error(f"{function_sig} not found")
                         continue
                     if function_protection not in [
-                        ir.function for ir in function.all_internal_calls()
+                        call.target
+                        for call in function.all_calls()
+                        if call.kind is CallKind.INTERNAL
                     ]:
                         info: DETECTOR_INFO = [
                             function,

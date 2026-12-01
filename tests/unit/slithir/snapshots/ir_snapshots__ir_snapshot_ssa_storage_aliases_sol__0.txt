@@ -40,7 +40,7 @@ slithir.contract @StorageAliases {
   }
   slithir.func internal @pick(%c: bool) -> (StorageAliases.S storage) attributes {view} {
     slithir.var %ternary_0: StorageAliases.S storage
-    slithir.local %"StorageAliases.returned(bool)::c": bool memory
+    slithir.local %"StorageAliases.returned(bool)::c": bool
     slithir.ssa_signature(%c#0) -> ()
   ^bb0(%c#0: bool, @StorageAliases.first#2: StorageAliases.S, @StorageAliases.second#2: StorageAliases.S) entry_point {entry_args = [[%"StorageAliases.returned(bool)::c"#0], [@StorageAliases.first#0, @StorageAliases.first#4], [@StorageAliases.second#0, @StorageAliases.second#4, @StorageAliases.second#6]]}:
   ssa:
@@ -74,11 +74,11 @@ slithir.contract @StorageAliases {
     slithir.br ^bb1
   ^bb1 variable {decl = %y}:
     slithir.br ^bb2
-  ^bb2 expression:
-    %tuple.0 = slithir.call @StorageAliases.pair()() : (StorageAliases.S, StorageAliases.S)
+  ^bb2 expression {dispatch = [@StorageAliases.pair() -> virtual @StorageAliases.pair() from @StorageAliases]}:
+    %tuple.0 = slithir.call @StorageAliases.pair()() {dispatch = virtual @StorageAliases.pair() from @StorageAliases} : (StorageAliases.S, StorageAliases.S)
     %y = slithir.unpack %tuple.0[1]
   ssa:
-    %tuple.0 = slithir.call @StorageAliases.pair()() : (StorageAliases.S, StorageAliases.S)
+    %tuple.0 = slithir.call @StorageAliases.pair()() {dispatch = virtual @StorageAliases.pair() from @StorageAliases} : (StorageAliases.S, StorageAliases.S)
     %y#1{@StorageAliases.second#3} = slithir.unpack %tuple.0[1]
     slithir.br ^bb3
   ^bb3 expression:
@@ -94,12 +94,12 @@ slithir.contract @StorageAliases {
   ^bb0(%c#0: bool, @StorageAliases.first#3: StorageAliases.S, @StorageAliases.second#5: StorageAliases.S) entry_point {entry_args = [[], [@StorageAliases.first#0, @StorageAliases.first#4], [@StorageAliases.second#0, @StorageAliases.second#4, @StorageAliases.second#6]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
-    %0 = slithir.call @StorageAliases.pick(bool)(%c) : StorageAliases.S
+  ^bb1 expression {dispatch = [@StorageAliases.pick(bool) -> virtual @StorageAliases.pick(bool) from @StorageAliases]}:
+    %0 = slithir.call @StorageAliases.pick(bool)(%c) {dispatch = virtual @StorageAliases.pick(bool) from @StorageAliases} : StorageAliases.S
     %ref.1 = slithir.member %0, "v":string {points_to = %0} : uint256
     %ref.1 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %0} : uint256
   ssa:
-    %0 = slithir.call @StorageAliases.pick(bool)(%c#0) : StorageAliases.S
+    %0 = slithir.call @StorageAliases.pick(bool)(%c#0) {dispatch = virtual @StorageAliases.pick(bool) from @StorageAliases} : StorageAliases.S
     %ref.1 = slithir.member %0, "v":string {points_to = %0} : uint256
     %ref.1, @StorageAliases.first#4, @StorageAliases.second#6 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %0, results = [alias(@StorageAliases.first#3, %0: StorageAliases.S), alias(@StorageAliases.second#5, %0: StorageAliases.S)]} : uint256
     slithir.exit

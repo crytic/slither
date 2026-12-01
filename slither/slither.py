@@ -5,13 +5,15 @@ from crytic_compile import CryticCompile, InvalidCompilation
 from crytic_compile.compilation_unit import CompilationUnit
 
 
+from slither.core.filtering import changed_lines
+from slither.solc_parsing.compiler_output import solc_json_platform_for
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.slither_core import SlitherCore
 from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
-from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 from slither.utils.output import JsonDict
@@ -62,7 +64,14 @@ class Slither(SlitherCore):
             disable_solc_warnings (bool): True to disable solc warnings (default false)
             solc_args (str): solc arguments (default '')
             ast_format (str): ast format (default '--ast-compact-json')
-            filter_paths (list(str)): list of path to filter (default [])
+            filter_paths (list(str)): regular expressions of the files whose results are
+                dropped (default []; see slither.core.filtering)
+            include_paths (list(str)): regular expressions of the files whose results are
+                kept, all others dropped; overrides filter_paths (default [])
+            diff (str): a git revision; keep only the results with an element on a line changed
+                since it (default None; set result_filter.diff_lines for other line ranges)
+            show_ignored_findings (bool): keep the results that slither-disable comments, the
+                triage database or exclude_dependencies drop (default false)
             triage_mode (bool): if true, switch to triage mode (default false)
             exclude_dependencies (bool): if true, exclude results that are only related to dependencies
             generate_patches (bool): if true, patches are generated (json output only)
@@ -76,7 +85,7 @@ class Slither(SlitherCore):
 
         self._disallow_partial: bool = kwargs.get("disallow_partial", False)
         self._skip_assembly: bool = kwargs.get("skip_assembly", False)
-        self._show_ignored_findings: bool = kwargs.get("show_ignored_findings", False)
+        self.result_filter.show_ignored_findings = kwargs.get("show_ignored_findings", False)
 
         self.line_prefix = kwargs.get("change_line_prefix", "#")
 
@@ -91,7 +100,7 @@ class Slither(SlitherCore):
 
         self.no_fail = kwargs.get("no_fail", False)
 
-        self._parsers: list[SlitherCompilationUnitSolc | VyperCompilationUnit] = []
+        self._parsers: list[SolidityCompilationUnit | VyperCompilationUnit] = []
         if isinstance(target, str) and target.endswith(SLITHIR_EXTENSION):
             # SlithIR text: no compilation, the IR is loaded as it is written
             self.filename = target
@@ -107,15 +116,13 @@ class Slither(SlitherCore):
         self._detectors: list[AbstractDetector] = []
         self._printers: list[AbstractPrinter] = []
 
-        filter_paths = kwargs.get("filter_paths", [])
-        for p in filter_paths:
-            self.add_path_to_filter(p)
-
-        include_paths = kwargs.get("include_paths", [])
-        for p in include_paths:
-            self.add_path_to_include(p)
-
-        self._exclude_dependencies = kwargs.get("exclude_dependencies", False)
+        for path in kwargs.get("filter_paths") or []:
+            self.add_path_to_filter(path)
+        for path in kwargs.get("include_paths") or []:
+            self.add_path_to_include(path)
+        self.result_filter.exclude_dependencies = kwargs.get("exclude_dependencies", False)
+        if kwargs.get("diff"):
+            self.result_filter.diff_lines = changed_lines(kwargs["diff"])
 
         triage_mode: bool = bool(kwargs.get("triage_mode", False))
         triage_database = kwargs.get("triage_database", "slither.db.json")
@@ -124,6 +131,9 @@ class Slither(SlitherCore):
 
         self.context_insensitive_data_dependency = kwargs.get(
             "context_insensitive_data_dependency", False
+        )
+        self.reentrancy_untrusted_fixed_callees = kwargs.get(
+            "reentrancy_untrusted_fixed_callees", False
         )
 
         # Used in inheritance-graph printer
@@ -139,7 +149,7 @@ class Slither(SlitherCore):
             "no_fail": self.no_fail,
             "verify": kwargs.get("verify_ir", False),
         }
-        solidity = [p for p in self._parsers if isinstance(p, SlitherCompilationUnitSolc)]
+        solidity = [p for p in self._parsers if isinstance(p, SolidityCompilationUnit)]
         run_pipeline(SOLIDITY_PIPELINE, solidity, **options)
         vyper = [p for p in self._parsers if isinstance(p, VyperCompilationUnit)]
         run_pipeline(VYPER_PIPELINE, vyper, **options)
@@ -150,9 +160,13 @@ class Slither(SlitherCore):
                 crytic_compile = target
             else:
                 crytic_compile = CryticCompile(
-                    vyper_platform_for(target, kwargs) or target, **kwargs
+                    vyper_platform_for(target, kwargs)
+                    or solc_json_platform_for(target, kwargs)
+                    or target,
+                    **kwargs,
                 )
             self._crytic_compile = crytic_compile
+            self.result_filter.crytic_compile = crytic_compile
         except InvalidCompilation as e:
             raise SlitherError(f"Invalid compilation: \n{e!s}")
         for compilation_unit in crytic_compile.compilation_units.values():
@@ -169,7 +183,7 @@ class Slither(SlitherCore):
             if compilation_unit_slither.is_vyper:
                 self._parsers.append(VyperCompilationUnit(compilation_unit_slither))
             else:
-                self._parsers.append(SlitherCompilationUnitSolc(compilation_unit_slither))
+                self._parsers.append(SolidityCompilationUnit(compilation_unit_slither))
 
     @property
     def detectors(self) -> list[AbstractDetector]:

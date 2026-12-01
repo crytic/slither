@@ -1,9 +1,11 @@
 """The typed IR views (Node.irs_of, Node.irs_ssa_of, Function.irs_of) select exactly what an
-isinstance filter of the IR selects, in order, and HighLevelCall.destination_contract is the
-contract that Node.high_level_calls pairs with each call"""
+isinstance filter of the IR selects, in order, and the target contract of each high level call
+is the contract the deprecated Function.high_level_calls pairs with it"""
 
 import inspect
 from typing import assert_type
+
+import pytest
 
 import slither.slithir.operations as operations
 from slither.core.cfg.node import Node
@@ -76,17 +78,21 @@ def test_views_follow_replaced_ir(slither_from_solidity_source) -> None:
         assert node.irs_ssa_of(Return) == [ret]
 
 
-def test_destination_contract(slither_from_solidity_source) -> None:
+def test_target_contract(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as sl:
         c = sl.get_contract_from_name("C")[0]
         f = c.get_function_from_signature("f(uint256,address)")
-        destinations = [ir.destination_contract for ir in f.irs_of(HighLevelCall)]
-        names = [d.name if d else None for d in destinations]
-        paired = [(contract, ir.destination_contract) for contract, ir in f.high_level_calls]
-        ssa = [ir.destination_contract for n in f.nodes for ir in n.irs_ssa_of(HighLevelCall)]
+        calls = [call for call in f.calls if call.is_high_level]
+        assert [call.operation for call in calls] == f.irs_of(HighLevelCall)
+        names = [d.name if d else None for d in (call.target_contract for call in calls)]
+        targets = {call.operation: call.target_contract for call in calls}
+        with pytest.deprecated_call():
+            paired = f.high_level_calls
+        with pytest.deprecated_call():
+            ssa = [ir.destination_contract for n in f.nodes for ir in n.irs_ssa_of(HighLevelCall)]
     assert names == ["C", "L", "I"]
-    assert all(contract is destination for contract, destination in paired)
-    assert ssa == destinations
+    assert all(contract is targets[ir] for contract, ir in paired)
+    assert ssa == [call.target_contract for call in calls]
 
 
 def _static_types(node: Node, function: Function) -> None:

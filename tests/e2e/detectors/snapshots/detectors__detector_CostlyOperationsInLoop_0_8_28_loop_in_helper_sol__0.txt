@@ -1,10 +1,12 @@
-LoopInHelper._accumulate(uint256) (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#12-16) has costly operations inside a loop:
-	- total += i (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#14)
-	Calls stack containing the loop:
-		LoopInHelper.bad()
-
 LoopInHelper._bump() (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#26-28) has costly operations inside a loop:
 	- count += 1 (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#27)
-	Calls stack containing the loop:
-		LoopInHelper.bad2(uint256)
+	call path from LoopInHelper.bad2(uint256):
+		loop: i < n (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#21)
+		call: _bump() (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#22)
+
+LoopInHelper._accumulate(uint256) (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#12-16) has costly operations inside a loop:
+	- total += i (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#14)
+	call path from LoopInHelper.bad():
+		call: _accumulate(10) (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#9)
+		loop: i < n (tests/e2e/detectors/test_data/costly-loop/0.8.28/loop_in_helper.sol#13)
 

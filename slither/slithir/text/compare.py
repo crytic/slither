@@ -6,6 +6,7 @@ going through the text printer, so it catches information the printer would drop
 
 from collections.abc import Mapping, Sequence
 from enum import Enum as PyEnum
+from typing import assert_never
 
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -22,13 +23,26 @@ from slither.core.declarations import (
 from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.custom_error import CustomError
 from slither.core.declarations.function import ModifierStatements
-from slither.core.solidity_types import ArrayType, FunctionType, MappingType
+from slither.core.solidity_types import (
+    ArrayType,
+    ElementaryType,
+    FunctionType,
+    MappingType,
+    TypeAlias,
+    TypeInformation,
+    UserDefinedType,
+)
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.solidity_type import SolidityType, as_solidity_type
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.operations import Operation, SSAResult
+from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -44,16 +58,12 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
-# dispatch is how the solc frontend bound the call target in an inherited body
-# (slither.core.declarations.dispatch); the text format keeps the target only
 _SKIPPED_ATTRIBUTES = {
     "_node",
     "_expression",
     "_context",
     "_type_call",
     "_ssa_results",
-    "_dispatch",
-    "dispatch",
 }
 
 
@@ -64,25 +74,32 @@ def _type_key(t: object) -> str:
         return "(" + ",".join(_type_key(x) for x in t) + ")"
     if isinstance(t, Function):
         return "function:" + _function_key(t)
-    composite = _composite_type_key(t)
-    if composite is not None:
-        return composite
+    if isinstance(t, Type):
+        return _solidity_type_key(as_solidity_type(t))
     return f"{type(t).__name__}:{t}"
 
 
-def _composite_type_key(t: object) -> str | None:
-    """Key of the types whose str() leaves out part of them (bounds, visibility)."""
-    if isinstance(t, BoundedArrayType):
-        return f"{_type_key(t.type)}[max {t.max_length}]"
-    if isinstance(t, ArrayType):
-        return f"{_type_key(t.type)}[{'' if t.length_value is None else t.length_value}]"
-    if isinstance(t, MappingType):
-        return f"mapping({_type_key(t.type_from)}=>{_type_key(t.type_to)})"
-    if isinstance(t, FunctionType):
-        params = ",".join(_type_key(p.type) for p in t.params)
-        returns = ",".join(_type_key(r.type) for r in t.return_values)
-        return f"function({params}) {t.visibility} {t.state_mutability} returns({returns})"
-    return None
+def _solidity_type_key(t: SolidityType) -> str:
+    """The key of a type: its str(), with what str() leaves out (bounds, visibility)."""
+    match t:
+        case BoundedArrayType():
+            return f"{_type_key(t.type)}[max {t.max_length}]"
+        case ArrayType():
+            return f"{_type_key(t.type)}[{'' if t.length_value is None else t.length_value}]"
+        case MappingType():
+            return f"mapping({_type_key(t.type_from)}=>{_type_key(t.type_to)})"
+        case FunctionType():
+            params = ",".join(_type_key(p.type) for p in t.params)
+            returns = ",".join(_type_key(r.type) for r in t.return_values)
+            return f"function({params}) {t.visibility} {t.state_mutability} returns({returns})"
+        case TupleType():
+            return "(" + ",".join(_type_key(x) for x in t.elements) + ")"
+        case FunctionRefType():
+            return "function:" + _function_key(t.function)
+        case ElementaryType() | UserDefinedType() | TypeAlias() | TypeInformation():
+            return f"{type(t).__name__}:{t}"
+        case _:
+            assert_never(t)
 
 
 def _function_key(function: Function) -> str:
@@ -172,7 +189,13 @@ def _describe_ir_value(value: object) -> Description:
     return None
 
 
+def _describe_dispatch(site: DispatchSite) -> Description:
+    return [site.kind.value, _function_key(site.target), site.declarer.name]
+
+
 def _describe_value(value: object) -> Description:
+    if isinstance(value, DispatchSite):
+        return _describe_dispatch(value)
     if value is None or isinstance(value, (bool, int, str, list, tuple, set, PyEnum)):
         return _describe_container(value)
     described = _describe_ir_value(value)
@@ -185,7 +208,7 @@ def _describe_value(value: object) -> Description:
     return f"unknown:{type(value).__name__}"
 
 
-def describe_operation(op: Operation) -> Description:
+def describe_operation(op: Operation, links: SSALinks) -> Description:
     description: dict[str, Description] = {"class": type(op).__name__}
     for name, value in sorted(op.attributes()):
         if name in _SKIPPED_ATTRIBUTES:
@@ -193,21 +216,21 @@ def describe_operation(op: Operation) -> Description:
         described = _describe_value(value)
         description[name] = described
     if op.ssa_results:
-        description["ssa_results"] = [_describe_result(r) for r in op.ssa_results]
+        description["ssa_results"] = [_describe_result(r, links) for r in op.ssa_results]
     return description
 
 
-def _describe_result(result: SSAResult) -> Description:
+def _describe_result(result: SSAResult, links: SSALinks) -> Description:
     """The sources come from sets: their order is not meaningful"""
     return [
         result.kind.value,
         _describe_value(result.lvalue),
         _describe_value(result.previous),
-        sorted(str(_describe_value(v)) for v in result.sources),
+        sorted(str(_describe_value(v)) for v in links.sources(result)),
     ]
 
 
-def _describe_node(node: Node, ssa: bool) -> Description:
+def _describe_node(node: Node, ssa: bool, links: SSALinks) -> Description:
     scope = node.scope
     return {
         "id": node.node_id,
@@ -219,21 +242,24 @@ def _describe_node(node: Node, ssa: bool) -> Description:
         "reachable": node.is_reachable,
         "declaration": _shallow_key(node.variable_declaration),
         "asm": str(node.inline_asm) if node.inline_asm is not None else None,
-        "irs": [describe_operation(op) for op in node.irs],
-        "irs_ssa": [describe_operation(op) for op in node.irs_ssa] if ssa else None,
+        "irs": [describe_operation(op, links) for op in node.irs],
+        "irs_ssa": [describe_operation(op, links) for op in node.irs_ssa] if ssa else None,
         "clause": _describe_clause(node),
         "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
         "jump_args": _describe_jump_args(node) if ssa else None,
-        "entry_args": _describe_entry_args(node) if ssa else None,
+        "entry_args": _describe_entry_args(node, links) if ssa else None,
+        "dispatch": sorted(
+            [_function_key(value), None if site is None else _describe_dispatch(site)]
+            for value, site in node.dispatch_sites.items()
+        ),
     }
 
 
-def _describe_entry_args(node: Node) -> Description:
+def _describe_entry_args(node: Node, links: SSALinks) -> Description:
     """The values of each entry parameter come from sets: their order is not meaningful"""
-    entry_args = node.ssa_entry_args
-    if entry_args is None:
+    if node is not links.entry:
         return None
-    return [sorted(str(_describe_value(v)) for v in values) for values in entry_args]
+    return [sorted(str(_describe_value(v)) for v in values) for values in links.entry_args]
 
 
 def _describe_clause(node: Node) -> Description:
@@ -304,7 +330,7 @@ def describe_function(function: Function, ssa: bool = True) -> Description:
             for m in function.explicit_base_constructor_calls_statements
         ],
         "entry": entry,
-        "nodes": [_describe_node(node, ssa) for node in function.nodes],
+        "nodes": [_describe_node(node, ssa, function.ssa_links) for node in function.nodes],
     }
 
 

@@ -7,6 +7,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
 def _reads_msg_sender(node: Node) -> bool:
@@ -21,7 +22,11 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
 
     @staticmethod
     def get_msg_sender_checks(function: Function) -> list[str]:
-        callees = [ir.function for ir in function.all_internal_calls() if ir.function is not None]
+        callees = [
+            call.target
+            for call in function.all_calls()
+            if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
+        ]
         all_functions = list(dict.fromkeys([*callees, function]))
 
         all_nodes = [node for f in all_functions for node in f.nodes]

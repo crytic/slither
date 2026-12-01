@@ -3,10 +3,13 @@ body runs in has a dispatch site (slither.core.declarations.dispatch); each site
 copy's target, and the IR of each inherited copy is its declaration's once references are
 replaced by their sites."""
 
-from slither.core.declarations.dispatch import Dispatch, declaration_of, resolve
+from slither.core.declarations.dispatch import Dispatch, declaration_of
+from slither.core.declarations.dispatch import _resolve as resolve_site
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations import HighLevelCall, InternalCall
 from slither.slithir.utils.dispatch_check import check_dispatch, copy_differences
+from tests.utils import find_function
+
 
 SOURCE = """
 pragma solidity 0.8.19;
@@ -57,10 +60,6 @@ contract Diamond is Left, Right {
 """
 
 
-def _function(contract, name):
-    return next(f for f in contract.functions if f.name == name)
-
-
 def _calls(function):
     return [ir for node in function.nodes for ir in node.irs if isinstance(ir, InternalCall)]
 
@@ -73,7 +72,7 @@ def test_dispatch_sites(slither_from_solidity_source):
         mid = unit.get_contract_from_name("Mid")[0]
         root = unit.get_contract_from_name("Root")[0]
 
-        f = _function(leaf, "f")
+        f = find_function(leaf, "f")
         assert copy_differences(declaration_of(f), f) == []
         targets = {ir.function.name: ir for ir in _calls(f)}
         # virtual call and modifier: Mid's overrides
@@ -95,10 +94,11 @@ def test_dispatch_sites(slither_from_solidity_source):
         assert all(n.dispatch_sites[v].target.contract_declarer is root for n, v in values)
         # this.v(): Mid's override
         self_calls = [ir for node in f.nodes for ir in node.irs if type(ir) is HighLevelCall]
-        assert [ir.called_function.contract_declarer for ir in self_calls] == [mid]
+        called = [ir.called_function for ir in self_calls]
+        assert [c.contract_declarer for c in called if isinstance(c, FunctionContract)] == [mid]
 
         # Root.m and Root.g name Root's declarations, whatever the contract
-        q = _function(leaf, "q")
+        q = find_function(leaf, "q")
         assert {(ir.function.name, ir.function.contract_declarer) for ir in _calls(q)} == {
             ("m", root),
             ("g", root),
@@ -117,4 +117,4 @@ def test_dispatch_sites(slither_from_solidity_source):
         assert super_call.dispatch.kind is Dispatch.SUPER
         assert super_call.function.contract_declarer is left
         assert super_call.dispatch.target.contract_declarer is top
-        assert resolve(super_call.dispatch, right) is super_call.dispatch.target
+        assert resolve_site(super_call.dispatch, right) is super_call.dispatch.target

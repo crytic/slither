@@ -178,8 +178,9 @@ class UnusedImport(AbstractDetector):
 
     def _unused_imports(
         self, unit: SlitherCompilationUnit, filename: Filename, current_scope: FileScope
-    ) -> list[str]:
-        unused_list = []
+    ) -> list[tuple[str, Import]]:
+        """The unused imports of the file, as they are reported, with their directives"""
+        unused_list: list[tuple[str, Import]] = []
         direct = 0
         for i in current_scope.imports:
             # `scope.imports` contains all transitive imports so we need to filter out imports not explicitly imported in the file.
@@ -200,15 +201,15 @@ class UnusedImport(AbstractDetector):
 
             source_mapping = i.source_mapping
             if source_mapping is None:
-                unused_list.append(i.filename)
+                unused_list.append((i.filename, i))
             else:
-                unused_list.append(f"{source_mapping.content} ({source_mapping})")
+                unused_list.append((f"{source_mapping.content} ({source_mapping})", i))
         # A file using none of its imports gathers them for its importers (solady's Milady.sol
         # imports the whole library next to a few constants)
         if len(unused_list) == direct:
             return []
         # scope.imports is a set: sort for a deterministic report
-        return sorted(unused_list)
+        return sorted(unused_list, key=lambda unused: unused[0])
 
     def _detect(self) -> list[Output]:
         results: list[Output] = []
@@ -229,8 +230,14 @@ class UnusedImport(AbstractDetector):
                     continue
 
                 info = [f"The following unused import(s) in {filename.used} should be removed:"]
-                for unused in unused_list:
-                    info += ["\n\t-", unused, "\n"]
-                results.append(self.generate_result(info))
+                for text, _ in unused_list:
+                    info += ["\n\t-", text, "\n"]
+                result = self.generate_result(info)
+                # The directives are the elements, so that path filters and slither-disable
+                # comments apply; the description and id are those of the text
+                for _, directive in unused_list:
+                    if directive.source_mapping is not None:
+                        result.add_import(directive)
+                results.append(result)
 
         return results

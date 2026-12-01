@@ -5,7 +5,9 @@ import re
 from typing import TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
 
+from slither.core.declarations.visibility import ContractKind
 from slither.core.declarations import (
+    Function,
     Modifier,
     EventContract,
     EnumContract,
@@ -29,6 +31,7 @@ from slither.solc_parsing.exceptions import ParsingError, VariableNotFound
 from slither.solc_parsing.solidity_types.type_parsing import parse_type
 from slither.solc_parsing.variables.state_variable import StateVariableSolc
 from slither.solc_parsing.expressions.expression_parsing import parse_expression
+from slither.core.declarations.using_for_contract import UsingForContract
 from slither.utils.using_for import USING_FOR_KEY
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
@@ -40,7 +43,7 @@ _ElemT = TypeVar("_ElemT", bound=FunctionContract)
 _ElemParserT = TypeVar("_ElemParserT", bound=FunctionSolc)
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -153,7 +156,7 @@ def _add_base_constructor_calls(
 class ContractSolc(CallerContextExpression):
     def __init__(
         self,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
         contract: Contract,
         data: n.ContractDefinition,
     ) -> None:
@@ -224,7 +227,7 @@ class ContractSolc(CallerContextExpression):
         return self._contract.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property
@@ -255,7 +258,7 @@ class ContractSolc(CallerContextExpression):
         if data.contract_kind == "library":
             self._contract.is_library = True
         if data.contract_kind is not None:
-            self._contract.contract_kind = data.contract_kind
+            self._contract.contract_kind = ContractKind(data.contract_kind)
 
         self._contract.is_fully_implemented = data.fully_implemented
         self._linearized_base_contracts = data.linearized_base_contracts
@@ -641,8 +644,7 @@ class ContractSolc(CallerContextExpression):
         version = self.compilation_unit.solc_version
         if not version:
             return False
-        major, minor = (int(part) for part in version.split(".")[:2])
-        return (major, minor) < (0, 7)
+        return not self.compilation_unit.solc_at_least(0, 7)
 
     def _inherit_using_for(self) -> None:
         using_for = self._contract.using_for
@@ -656,32 +658,35 @@ class ContractSolc(CallerContextExpression):
             if self._inherits_using_for():
                 self._inherit_using_for()
             for using_for in self._usingForNotParsed:
+                directive = UsingForContract()
+                directive.set_contract(self._contract)
+                directive.set_offset(using_for.src, self._contract.compilation_unit)
+                self._contract.using_for_directives.append(directive)
                 type_name: USING_FOR_KEY = "*"
                 if using_for.type_name is not None:
                     type_name = parse_type(using_for.type_name, self)
                 if type_name not in self._contract.using_for:
                     self._contract.using_for[type_name] = []
+                attached = directive.using_for.setdefault(type_name, [])
 
                 if using_for.library_name is not None:
                     library = parse_type(using_for.library_name, self)
                     # A library name always resolves to the library's contract type
                     assert isinstance(library, UserDefinedType)
                     self._contract.using_for[type_name].append(library)
+                    attached.append(library)
                 else:
                     # We have a list of functions. A function can be topLevel or a library function
-                    self._analyze_function_list(using_for.function_list, type_name)
+                    functions = self._analyze_function_list(using_for.function_list)
+                    self._contract.using_for[type_name].extend(functions)
+                    attached.extend(functions)
             self._usingForNotParsed = []
         except (VariableNotFound, KeyError) as e:
             self.log_incorrect_parsing(f"Missing using for {e}")
 
-    def _analyze_function_list(
-        self, function_list: list[n.UsingForFunction], type_name: USING_FOR_KEY
-    ) -> None:
-        for f in function_list:
-            # User defined operators can only be attached by file level using for directives
-            if f.function is not None:
-                function = bind_function(f.function, self)
-                self._contract.using_for[type_name].append(function)
+    def _analyze_function_list(self, function_list: list[n.UsingForFunction]) -> list[Function]:
+        # User defined operators can only be attached by file level using for directives
+        return [bind_function(f.function, self) for f in function_list if f.function is not None]
 
     def analyze_enums(self) -> None:
         try:

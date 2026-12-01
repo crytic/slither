@@ -18,6 +18,7 @@ assembly reads or assigns denotes, as in solc:
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from slither.analyses.manager import Analysis
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.function import Function
@@ -228,20 +229,20 @@ def _write_raw(frame: Frame, var: object, value: Value) -> None:
         frame.variables[var] = value
 
 
-_YUL_VARIABLES: dict[Function, set[object]] = {}
+# The variables the Yul code of each function declares, filled as the functions run
+_YUL_VARIABLES: Analysis[dict[Function, set[object]]] = Analysis("yul-variables", lambda _: {})
 
 
 def _yul_variables(function: Function) -> set[object]:
     """The variables that Yul code of `function` declares."""
-    variables = _YUL_VARIABLES.get(function)
-    if variables is None:
-        variables: set[object] = {
+    cache = function.compilation_unit.analyses.get(_YUL_VARIABLES)
+    if function not in cache:
+        cache[function] = {
             node.variable_declaration
             for node in function.nodes
             if node.type is NodeType.VARIABLE and is_yul(node)
         }
-        _YUL_VARIABLES[function] = variables
-    return variables
+    return cache[function]
 
 
 def write_word(interp: "Interpreter", frame: Frame, var: object, word: int) -> None:

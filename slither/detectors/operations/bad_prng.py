@@ -17,7 +17,7 @@ from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import BinaryType, Binary
 from slither.slithir.operations import SolidityCall
-from slither.utils.output import AllSupportedOutput, Output, flow_description, flow_element
+from slither.utils.output import AllSupportedOutput, JsonDict, Output, add_flow
 
 
 def collect_return_values_of_bad_PRNG_functions(f: Function) -> list[Variable]:
@@ -148,11 +148,8 @@ As a result, Eve wins the game."""
         for func, nodes in values:
             for node in nodes:
                 info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
-                flow = _modulo_flow(node, sources)
-                additional_fields = None
-                if flow is not None:
-                    info += [flow_description(flow)]
-                    additional_fields = {"flow": [flow_element(flow, node)]}
-                res = self.generate_result(info, additional_fields)
+                flows: list[JsonDict] = []
+                add_flow(info, flows, _modulo_flow(node, sources), node)
+                res = self.generate_result(info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

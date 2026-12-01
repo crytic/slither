@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
@@ -17,6 +18,8 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.dispatch import Dispatch, DispatchSite
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function import ModifierStatements
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES,
@@ -33,6 +36,8 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
+from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -84,6 +89,7 @@ from slither.slithir.text.syntax import (
     BuiltinVariable,
     ConstantSyntax,
     DeclarationRef,
+    DispatchSyntax,
     FunctionOperand,
     FunctionSyntax,
     ListOperand,
@@ -157,7 +163,7 @@ class FunctionBodyBuilder:
             raise IRTextBuildError(f"unknown local variable %{ref.name}", ref.line)
         placeholder = LocalIRVariable(base)
         placeholder.name = STORAGE_PREFIX + (base.name or "")
-        placeholder.set_location("reference_to_storage")
+        placeholder.set_location(DataLocation.REFERENCE_TO_STORAGE)
         return placeholder
 
     def _ssa_local(self, ref: VariableRef, index: int) -> LocalIRVariable:
@@ -429,7 +435,13 @@ class FunctionBodyBuilder:
             raise IRTextBuildError(
                 f"the {kind} result {version} needs its previous version", values.line
             )
-        return SSAResult(ResultKind(kind), version, previous, incoming[1:])
+        result_kind = ResultKind(kind)
+        if result_kind is not ResultKind.STATE:
+            return SSAResult(result_kind, version, previous, incoming[1:])
+        # The sources of a state result are those of the function's binding
+        result = SSAResult(result_kind, version, previous)
+        self.function.ssa_links.state_sources[result] = incoming[1:]
+        return result
 
     # endregion
     ###############################################################################
@@ -480,6 +492,23 @@ class FunctionBodyBuilder:
             node.add_inline_asm(syntax.inline_asm)
         if syntax.clause_kind is not None:
             node.set_try_catch_clause(self._clause(syntax))
+        for value_ref, site_syntax in syntax.dispatch_values:
+            value = self.symbols.function(value_ref)
+            site = None if site_syntax is None else self.dispatch_site(site_syntax)
+            node.set_dispatch_site(value, site)
+
+    def dispatch_site(self, syntax: DispatchSyntax) -> DispatchSite:
+        target = self.symbols.function(syntax.target)
+        if not isinstance(target, FunctionContract):
+            raise IRTextBuildError(f"the dispatch target {target} is not a contract's", syntax.line)
+        declarer = self.symbols.contract(syntax.declarer, syntax.line)
+        return DispatchSite(target, Dispatch(syntax.kind), declarer)
+
+    def _set_dispatch(self, ir: Operation, op: OperationSyntax) -> None:
+        assert op.dispatch is not None
+        if not isinstance(ir, (InternalCall, HighLevelCall)):
+            raise IRTextBuildError(f"{op.opcode} has no dispatch site", op.line)
+        ir.dispatch = self.dispatch_site(op.dispatch)
 
     def _clause(self, syntax: NodeSyntax) -> TryCatchClause:
         kind_name = (syntax.clause_kind or "").upper()
@@ -512,7 +541,9 @@ class FunctionBodyBuilder:
             if len(entry_args) != len(params):
                 message = f"{len(params)} entry parameters, {len(entry_args)} entry_args"
                 raise IRTextBuildError(message, syntax.line)
-            node.set_ssa_entry_args(entry_args)
+            links = self.function.ssa_links
+            links.entry = node
+            links.entry_args = entry_args
         elif syntax.entry_args is not None:
             raise IRTextBuildError("entry_args outside of the entry block", syntax.line)
 
@@ -585,6 +616,8 @@ class FunctionBodyBuilder:
             for op in operations:
                 ir = self.build_operation(op)
                 ir.set_node(node)
+                if op.dispatch is not None:
+                    self._set_dispatch(ir, op)
                 irs.append(ir)
         if ssa:
             self._jump_args()
@@ -608,9 +641,9 @@ def set_variable_type(variable: Variable, variable_type: VariableType) -> None:
     if isinstance(variable_type, Type) or variable_type is None:
         variable.set_type(variable_type)
     elif isinstance(variable_type, list):
-        variable.set_type([_tuple_element_type(variable, t) for t in variable_type])
+        variable.set_type(TupleType([_tuple_element_type(variable, t) for t in variable_type]))
     elif isinstance(variable_type, Function) and isinstance(variable, ReferenceVariable):
-        variable.set_type(variable_type)
+        variable.set_type(FunctionRefType(variable_type))
     else:
         raise IRTextBuildError(f"{variable} cannot have type {variable_type}")
 

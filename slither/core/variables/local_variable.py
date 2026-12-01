@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING
 
+from slither.core.string_enum import member_of
+from slither.core.variables.data_location import DataLocation
 from slither.core.variables.variable import Variable
 from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.solidity_types.mapping_type import MappingType
@@ -15,7 +17,7 @@ class LocalVariable(Variable):
 
     def __init__(self) -> None:
         super().__init__()
-        self._location: str | None = None
+        self._location: DataLocation | None = None
         self._function: Function | None = None
 
     def set_function(self, function: "Function") -> None:
@@ -26,17 +28,13 @@ class LocalVariable(Variable):
         assert self._function
         return self._function
 
-    def set_location(self, loc: str) -> None:
-        self._location = loc
+    def set_location(self, loc: DataLocation | str) -> None:
+        """A string location is deprecated: pass a DataLocation"""
+        self._location = member_of(DataLocation, loc)
 
     @property
-    def location(self) -> str | None:
-        """
-            Variable Location
-            Can be storage/memory or default
-        Returns:
-            (str)
-        """
+    def location(self) -> DataLocation | None:
+        """The data location written in the declaration, or DataLocation.DEFAULT"""
         return self._location
 
     @property
@@ -62,14 +60,13 @@ class LocalVariable(Variable):
 
         from slither.core.solidity_types.array_type import ArrayType
 
-        if self.location == "memory":
-            return False
-        if self.location == "calldata":
+        location = self._location
+        if location in (DataLocation.MEMORY, DataLocation.CALLDATA):
             return False
         # Use by slithIR SSA
-        if self.location == "reference_to_storage":
+        if location is DataLocation.REFERENCE_TO_STORAGE:
             return False
-        if self.location == "storage":
+        if location is DataLocation.STORAGE:
             return True
 
         if isinstance(self.type, (ArrayType, MappingType)):

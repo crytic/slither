@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING, Optional
 
+from slither.analyses.storage_pointer.propagation import is_reference_type
+from slither.core.variables.data_location import DataLocation
 from slither.core.declarations.custom_error import CustomError
 from slither.core.variables.local_variable import LocalVariable
 from slither.solc_parsing.ast import nodes as n
@@ -9,7 +11,7 @@ from slither.solc_parsing.variables.local_variable import LocalVariableSolc
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 # Part of the code was copied from the function parsing
@@ -22,9 +24,9 @@ class CustomErrorSolc(CallerContextExpression):
         custom_error: CustomError,
         custom_error_data: n.ErrorDefinition,
         contract_parser: Optional["ContractSolc"],
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
-        self._slither_parser: SlitherCompilationUnitSolc = slither_parser
+        self._slither_parser: SolidityCompilationUnit = slither_parser
         self._custom_error = custom_error
         custom_error.name = custom_error_data.name
         self._contract_parser = contract_parser
@@ -59,9 +61,11 @@ class CustomErrorSolc(CallerContextExpression):
         local_var_parser = LocalVariableSolc(local_var, param)
         local_var_parser.analyze(self)
 
-        # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        # Before solc 0.5, a reference type parameter without a location is in memory
+        # (https://docs.soliditylang.org/en/v0.4.24/types.html#data-location). A value type
+        # has no location.
+        if local_var.location is DataLocation.DEFAULT and is_reference_type(local_var.type):
+            local_var.set_location(DataLocation.MEMORY)
 
         return local_var_parser
 
@@ -70,7 +74,7 @@ class CustomErrorSolc(CallerContextExpression):
         return self._custom_error
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

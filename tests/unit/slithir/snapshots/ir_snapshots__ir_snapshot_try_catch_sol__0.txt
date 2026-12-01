@@ -20,7 +20,7 @@ slithir.contract @T {
     slithir.var %a: uint256 {from_tuple = 0}
     slithir.var %b: bool {from_tuple = 1}
     slithir.var %reason: string memory
-    slithir.var %code: uint256 memory
+    slithir.var %code: uint256
     slithir.var %data: bytes memory
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%i#0) -> (%r#0)
@@ -116,7 +116,7 @@ slithir.contract @T {
     slithir.br ^bb15(%ternary_0#3)
   }
   slithir.func external @bare(%i: I) -> (%v: uint256) {
-    slithir.var %x: uint256 memory
+    slithir.var %x: uint256
     slithir.ssa_signature(%i#0) -> (%v#0)
   ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
   ssa:
@@ -155,7 +155,7 @@ slithir.contract @T {
     slithir.return %v#3
   }
   slithir.func external @creation() {
-    slithir.var %d: D memory
+    slithir.var %d: D
   ^bb0 entry_point:
     slithir.br ^bb1
   ^bb1 try:
@@ -196,8 +196,8 @@ slithir.contract @T {
     slithir.exit
   }
   slithir.func external @nested(%i: I) -> (%v: uint256) {
-    slithir.var %x: uint256 memory
-    slithir.var %y: uint256 memory
+    slithir.var %x: uint256
+    slithir.var %y: uint256
     slithir.ssa_signature(%i#0) -> (%v#0)
   ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
   ssa:
@@ -259,7 +259,7 @@ slithir.contract @T {
     slithir.return %v#5
   }
   slithir.func external @allReturn(%i: I) -> (uint256) {
-    slithir.var %x: uint256 memory
+    slithir.var %x: uint256
     slithir.ssa_signature(%i#0) -> ()
   ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
   ssa:
@@ -289,7 +289,7 @@ slithir.contract @T {
     slithir.return 0:uint256
   }
   slithir.func external @ternary(%i: I, %c: bool) -> (%v: uint256) {
-    slithir.var %x: uint256 memory
+    slithir.var %x: uint256
     slithir.var %ternary_0: uint8
     slithir.ssa_signature(%i#0, %c#0) -> (%v#0)
   ^bb0(%i#0: I, %c#0: bool) entry_point {entry_args = [[], []]}:
@@ -346,7 +346,7 @@ slithir.contract @T {
     slithir.br ^bb9(%ternary_0#3)
   }
   slithir.func external @stateRead(%i: I) -> (%v: uint256) {
-    slithir.var %x: uint256 memory
+    slithir.var %x: uint256
     slithir.ssa_signature(%i#0) -> (%v#0)
   ^bb0(%i#0: I) entry_point {entry_args = [[]]}:
   ssa:

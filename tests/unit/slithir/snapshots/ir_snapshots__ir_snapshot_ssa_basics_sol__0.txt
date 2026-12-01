@@ -144,21 +144,21 @@ slithir.contract @CallsSsaCalls {
   ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
+  ^bb1 return {dispatch = [@CallsSsaCalls._helper(uint256) -> virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls]}:
     %11 = slithir.mul %x, 2:uint256 : uint256
-    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) : uint256
-    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x) : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
     %14 = slithir.add %13, %12 : uint256
     slithir.return %14
   ssa:
     %11 = slithir.mul %x#0, 2:uint256 : uint256
-    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) : uint256
-    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x#0) : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x#0) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
     %14 = slithir.add %13, %12 : uint256
     slithir.return %14
   }
   slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
-    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256 memory
+    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256
     slithir.ssa_signature(%val#0) -> ()
   ^bb0(%val#0: uint256) entry_point {entry_args = [[%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256]]}:
   ssa:
@@ -295,12 +295,12 @@ slithir.contract @ComplexTypesSsa {
     slithir.br ^bb2
   ^bb2 variable {decl = %b}:
     slithir.br ^bb3
-  ^bb3 expression:
-    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() : (uint256, uint256)
+  ^bb3 expression {dispatch = [@ComplexTypesSsa._returnTuple() -> virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa]}:
+    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() {dispatch = virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa} : (uint256, uint256)
     %a = slithir.unpack %tuple.0[0]
     %b = slithir.unpack %tuple.0[1]
   ssa:
-    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() : (uint256, uint256)
+    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() {dispatch = virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa} : (uint256, uint256)
     %a#1 = slithir.unpack %tuple.0[0]
     %b#1 = slithir.unpack %tuple.0[1]
     slithir.br ^bb4

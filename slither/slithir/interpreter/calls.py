@@ -11,6 +11,7 @@ from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -143,7 +144,7 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
     if not isinstance(pointer, FunctionValue):
         raise Unsupported(f"call through {pointer!r}")
     if ir.function_type.is_external:
-        params = [p.type for p in ir.function_type.params if isinstance(p.type, Type)]
+        params = [p.type for p in ir.function_type.params if p.type is not None]
         args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
         data = (pointer.selector or bytes(4)) + abi_encode(args, params)
         results = _message_call(interp, frame, ir, pointer.address or 0, data)
@@ -338,10 +339,11 @@ def _vyper_raw_call_results(
     lvalue = ir.lvalue
     if isinstance(lvalue, TupleVariable):
         types = lvalue.type
-        bound = _bytes_bound(types[1]) if isinstance(types, list) and len(types) == 2 else None
+        two_values = isinstance(types, TupleType) and len(types.elements) == 2
+        bound = _bytes_bound(types.elements[1]) if two_values else None
         interp.write(frame, lvalue, (success, BytesValue(output[:bound])))
         return
-    if isinstance(lvalue.type, Type) and is_bool(lvalue.type):
+    if lvalue.type is not None and is_bool(lvalue.type):
         interp.write(frame, lvalue, success)
         return
     if not success:

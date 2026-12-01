@@ -37,14 +37,18 @@ class PythUnchecked(AbstractDetector):
 
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for target_contract, ir in contract.all_high_level_calls:
+        for call in contract.all_calls():
+            ir = call.operation
+            target_contract = call.target_contract
+            if not isinstance(ir, HighLevelCall) or target_contract is None:
+                continue
             if target_contract.name != "IPyth" or ir.function_name not in self.PYTH_FUNCTIONS:
                 continue
             if self._is_checked(ir):
                 continue
             info: DETECTOR_INFO = [
                 f"Pyth price {self.PYTH_FIELD} field is not checked in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",

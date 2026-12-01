@@ -1,0 +1,7 @@
+Transaction order dependence in OpenResult.payout() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_oracle_callback.sol#36-38):
+	Ether transfers:
+	- address(address(uint160(winner))).transfer(1000000000000000000) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_oracle_callback.sol#37)
+	depend on state variables that other users can write first:
+	- winner, written by:
+		- OpenResult.callback(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_oracle_callback.sol#32-34)
+

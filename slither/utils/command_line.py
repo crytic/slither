@@ -63,11 +63,13 @@ defaults_flag_in_config = {
     "json-types": ",".join(DEFAULT_JSON_OUTPUT_TYPES),
     "disable_color": False,
     "filter_paths": None,
+    "diff": None,
     "include_paths": None,
     "generate_patches": False,
     # debug command
     "skip_assembly": False,
     "context_insensitive_data_dependency": False,
+    "reentrancy_untrusted_fixed_callees": False,
     "legacy_ast": False,
     "zip": None,
     "zip_type": "lzma",

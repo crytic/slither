@@ -6,6 +6,7 @@ Reentrancy detection: events emitted after an external call that can reenter
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.detectors.abstract_detector import DetectorClassification
 from slither.detectors.reentrancy.after_call import AfterCallReentrancy, Selection
+from slither.detectors.reentrancy.hazard_output import TRUSTED_CALLEES
 
 
 class ReentrancyEvent(AfterCallReentrancy):
@@ -21,8 +22,11 @@ class ReentrancyEvent(AfterCallReentrancy):
     WIKI_TITLE = "Reentrancy vulnerabilities"
 
     # region wiki_description
-    WIKI_DESCRIPTION = """
+    WIKI_DESCRIPTION = (
+        """
 Detects [reentrancies](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy) that allow manipulation of the order or value of events."""
+        + TRUSTED_CALLEES
+    )
     # endregion wiki_description
 
     # region wiki_exploit_scenario

@@ -228,10 +228,10 @@ slithir.contract @Issue434 {
   ^bb0(@Issue434.a#1: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5, @Issue434.a#7]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @Issue434.g()()
+  ^bb1 expression {dispatch = [@Issue434.g() -> virtual @Issue434.g() from @Issue434]}:
+    slithir.call @Issue434.g()() {dispatch = virtual @Issue434.g() from @Issue434}
   ssa:
-    @Issue434.a#2 = slithir.call @Issue434.g()() {results = [state(@Issue434.a#1, @Issue434.a#7)]}
+    @Issue434.a#2 = slithir.call @Issue434.g()() {dispatch = virtual @Issue434.g() from @Issue434, results = [state(@Issue434.a#1, @Issue434.a#7)]}
     slithir.br ^bb2
   ^bb2 expression:
     @Issue434.a = slithir.add @Issue434.a, 1:int256
@@ -253,10 +253,10 @@ slithir.contract @Issue434 {
   ^bb0(@Issue434.a#6: int256) entry_point {entry_args = [[@Issue434.a#0, @Issue434.a#3, @Issue434.a#5, @Issue434.a#7]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @Issue434.e()()
+  ^bb1 expression {dispatch = [@Issue434.e() -> virtual @Issue434.e() from @Issue434]}:
+    slithir.call @Issue434.e()() {dispatch = virtual @Issue434.e() from @Issue434}
   ssa:
-    @Issue434.a#7 = slithir.call @Issue434.e()() {results = [state(@Issue434.a#6, @Issue434.a#5)]}
+    @Issue434.a#7 = slithir.call @Issue434.e()() {dispatch = virtual @Issue434.e() from @Issue434, results = [state(@Issue434.a#6, @Issue434.a#5)]}
     slithir.exit
   }
 }

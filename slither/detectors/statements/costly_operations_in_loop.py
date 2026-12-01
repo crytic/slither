@@ -6,7 +6,8 @@ from slither.detectors.abstract_detector import (
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract
-from slither.utils.loops import calls_stack_info, operations_in_loops
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 from slither.utils.output import Output
 from slither.slithir.operations import Operation
 from slither.core.variables.state_variable import StateVariable
@@ -83,15 +84,14 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
         # A write in a helper may run on each iteration of the caller's loop: only a node in
         # the loop of its own function is known to run once
         values = [
-            (node, calls_stack)
-            for node, calls_stack in operations_in_loops(contract, _writes_state)
-            if calls_stack or _runs_again(node)
+            (node, path)
+            for node, path in operations_in_loops(contract, _writes_state)
+            if path.through_calls or _runs_again(node)
         ]
-        for node, calls_stack in values:
+        for node, path in values:
             func = node.function
             info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
             info += ["\t- ", node, "\n"]
-
-            info += calls_stack_info(calls_stack)
-            results.append(self.generate_result(info))
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

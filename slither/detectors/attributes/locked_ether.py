@@ -64,14 +64,9 @@ def _sends_ether(function: Function) -> bool:
     return any(_can_send_ether(ir) for node in function.nodes for ir in node.irs)
 
 
-def _followed_callees(function: Function) -> list[Function | Variable | None]:
+def _followed_callees(function: Function) -> list[Function]:
     """Internal and library callees, to follow library code too."""
-    return [
-        ir.function
-        for node in function.nodes
-        for ir in node.irs
-        if isinstance(ir, (InternalCall, LibraryCall))
-    ]
+    return [call.inline_callee for call in function.calls if call.inline_callee is not None]
 
 
 class LockedEther(AbstractDetector):

@@ -46,6 +46,10 @@ contract Chained {
     function addCredit(uint256 amount) external {
         credit[msg.sender] += amount;
     }
+
+    function buy() external payable {
+        tokens[msg.sender] += msg.value;
+    }
 }
 
 // A value a callee reads from storage carries the caller's calls made before it:

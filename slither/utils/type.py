@@ -6,6 +6,7 @@ from slither.core.solidity_types import (
     MappingType,
     ElementaryType,
     ContractType,
+    EnumType,
     StructureType,
     UserDefinedType,
     TypeAlias,
@@ -27,7 +28,7 @@ def variable_solidity_type(variable: Variable) -> Type:
     (state variables, parameters, return values, structure fields, ...)
     """
     variable_type = variable.type
-    if not isinstance(variable_type, Type):
+    if variable_type is None:
         raise SlitherException(f"Variable {variable} has no Solidity type: {variable_type!r}")
     return variable_type
 
@@ -51,24 +52,25 @@ def _enum_signature_type(enum: "Enum") -> ElementaryType:
 
 def _signature_string(t: Type, ancestors: frozenset[Type]) -> str:
     """The signature of t, nested in the structures ancestors"""
-
-    if isinstance(t, ArrayType):
-        element = _signature_string(t.type, ancestors)
-        if t.length is None:
-            return element + "[]"
-        return element + f"[{t.length_value}]"
-    if isinstance(t, StructureType):
-        if t in ancestors:
+    match t:
+        case ArrayType():
+            element = _signature_string(t.type, ancestors)
+            if t.length is None:
+                return element + "[]"
+            return element + f"[{t.length_value}]"
+        case StructureType() if t in ancestors:
             # A recursive structure, which cannot be a parameter of a public function
             return str(t)
-        nested = ancestors | {t}
-        fields = [
-            _signature_string(variable_solidity_type(x), nested) for x in t.type.elems_ordered
-        ]
-        return "(" + ",".join(fields) + ")"
-    converted = convert_type_for_solidity_signature(t)
-    assert isinstance(converted, Type)
-    return str(converted)
+        case StructureType():
+            nested = ancestors | {t}
+            fields = [
+                _signature_string(variable_solidity_type(x), nested) for x in t.type.elems_ordered
+            ]
+            return "(" + ",".join(fields) + ")"
+        case _:
+            converted = convert_type_for_solidity_signature(t)
+            assert isinstance(converted, Type)
+            return str(converted)
 
 
 def convert_type_for_solidity_signature_to_string(t: Type) -> str:
@@ -91,24 +93,21 @@ def convert_type_for_solidity_signature(
     A structure is not unrolled inside itself, which would never terminate. Sibling fields of the
     same type are each unrolled.
     """
-    from slither.core.declarations import Contract, Enum
-
-    if isinstance(t, TypeAlias):
-        return t.type
-    if not isinstance(t, UserDefinedType):
-        return t
-    underlying_type = t.type
-    if isinstance(underlying_type, Contract):
-        return ElementaryType("address")
-    if isinstance(underlying_type, Enum):
-        return _enum_signature_type(underlying_type)
-    if t in ancestors:
-        return t
-    nested = ancestors | {t}
-    return [
-        convert_type_for_solidity_signature(variable_solidity_type(x), nested)
-        for x in underlying_type.elems_ordered
-    ]
+    match t:
+        case TypeAlias():
+            return t.type
+        case ContractType():
+            return ElementaryType("address")
+        case EnumType():
+            return _enum_signature_type(t.type)
+        case StructureType() if t not in ancestors:
+            nested = ancestors | {t}
+            return [
+                convert_type_for_solidity_signature(variable_solidity_type(x), nested)
+                for x in t.type.elems_ordered
+            ]
+        case _:
+            return t
 
 
 def _export_nested_types_from_variable(current_type: Type, ret: list[Type]) -> None:
@@ -117,17 +116,14 @@ def _export_nested_types_from_variable(current_type: Type, ret: list[Type]) -> N
     :param variable:
     :return: list(Type)
     """
-    if isinstance(current_type, MappingType):
-        underlying_type = convert_type_for_solidity_signature(current_type.type_from)
-        ret.extend(_flatten_signature_type(underlying_type))
-        next_type = current_type.type_to
-
-    elif isinstance(current_type, ArrayType):
-        ret.append(ElementaryType("uint256"))
-        next_type = current_type.type
-    else:
-        return
-    _export_nested_types_from_variable(next_type, ret)
+    match current_type:
+        case MappingType():
+            underlying_type = convert_type_for_solidity_signature(current_type.type_from)
+            ret.extend(_flatten_signature_type(underlying_type))
+            _export_nested_types_from_variable(current_type.type_to, ret)
+        case ArrayType():
+            ret.append(ElementaryType("uint256"))
+            _export_nested_types_from_variable(current_type.type, ret)
 
 
 def export_nested_types_from_variable(variable: Variable) -> list[Type]:
@@ -138,30 +134,24 @@ def export_nested_types_from_variable(variable: Variable) -> list[Type]:
     """
     l: list[Type] = []
     variable_type = variable.type
-    if isinstance(variable_type, Type):
+    if variable_type is not None:
         _export_nested_types_from_variable(variable_type, l)
     return l
 
 
 def _export_return_type_from_variable(underlying_type: Type, all_types: bool) -> list[Type]:
-    if isinstance(underlying_type, MappingType):
-        if not all_types:
-            return []
-        return export_return_type_from_variable(underlying_type.type_to)
-
-    if isinstance(underlying_type, ArrayType):
-        if not all_types:
-            return []
-        return export_return_type_from_variable(underlying_type.type)
-
-    if isinstance(underlying_type, StructureType):
-        ret: list[Type] = []
-        for r in underlying_type.type.elems_ordered:
-            ret += export_return_type_from_variable(r, all_types=False)
-
-        return ret
-
-    return [underlying_type]
+    match underlying_type:
+        case MappingType():
+            return export_return_type_from_variable(underlying_type.type_to) if all_types else []
+        case ArrayType():
+            return export_return_type_from_variable(underlying_type.type) if all_types else []
+        case StructureType():
+            ret: list[Type] = []
+            for r in underlying_type.type.elems_ordered:
+                ret += export_return_type_from_variable(r, all_types=False)
+            return ret
+        case _:
+            return [underlying_type]
 
 
 def export_return_type_from_variable(

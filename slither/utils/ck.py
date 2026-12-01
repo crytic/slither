@@ -34,7 +34,7 @@ These are also included in the output:
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from slither.utils.colors import bold
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
 from slither.utils.martin import MartinContractMetrics, MartinMetrics
 from slither.slithir.operations.high_level_call import HighLevelCall
@@ -61,16 +61,18 @@ def compute_dit(contract: Contract, depth: int = 0) -> int:
     return max_dit
 
 
-def has_auth(func) -> bool:
+def has_auth(func: Function) -> bool:
     """
-    Check if a function has no auth or only_owner modifiers
+    Check if a function has an auth or only_owner modifier, ignoring case and underscores
+    (onlyOwner, requiresAuth)
     Args:
         func(core.declarations.function.Function): function to check
     Returns:
         bool True if it does have auth or only_owner modifiers
     """
     for modifier in func.modifiers:
-        if "auth" in modifier.name or "only_owner" in modifier.name:
+        name = modifier.name.lower().replace("_", "")
+        if "auth" in name or "onlyowner" in name:
             return True
     return False
 
@@ -122,7 +124,7 @@ class CKContractMetrics:
 
     def calculate_metrics(self) -> None:
         """Calculate the metrics for a contract"""
-        rfc = self.public  # initialize with public getter count
+        rfc = self.rfc  # the public getters, counted by count_variables
         for func in self.contract.functions:
             if func.name == "constructor":
                 continue
@@ -141,9 +143,11 @@ class CKContractMetrics:
 
             # A call to the contract itself (`this.f()`) is one of its own methods, counted above
             external_calls = [
-                f"{call.function_name}{called.name}"
-                for called, call in func.high_level_calls
-                if called is not self.contract
+                f"{call.operation.function_name}{call.target_contract.name}"
+                for call in func.calls
+                if isinstance(call.operation, HighLevelCall)
+                and call.target_contract is not None
+                and call.target_contract is not self.contract
             ]
             rfc += len(set(external_calls))
 
@@ -176,7 +180,7 @@ class CKContractMetrics:
                 immutable_count += 1
             else:
                 state_variable_count += 1
-            if variable.visibility == "Public":
+            if variable.visibility == "public":
                 public_getter_count += 1
         self.state_variables = state_variable_count
         self.constants = constant_count

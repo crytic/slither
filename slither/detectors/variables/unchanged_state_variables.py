@@ -2,7 +2,6 @@
 Module detecting state variables that could be declared as constant
 """
 
-from packaging import version
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
@@ -127,10 +126,9 @@ class UnchangedStateVariables:
                         self.constant_candidates.append(v)
 
                     elif (
-                        isinstance(v.type, Type)
+                        v.type is not None
                         and not v.type.is_dynamic
-                        and version.parse(self.compilation_unit.solc_version)
-                        >= version.parse("0.6.5")
+                        and self.compilation_unit.solc_at_least(0, 6, 5)
                         and (v in constructor_variables_written or v in variables_initialized)
                     ):
                         self.immutable_candidates.append(v)

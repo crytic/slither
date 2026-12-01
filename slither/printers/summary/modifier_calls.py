@@ -6,6 +6,7 @@ from slither.core.declarations import Function
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.output import Output
 from slither.utils.myprettytable import MyPrettyTable
+from slither.core.declarations.binding import CallKind
 
 
 class Modifiers(AbstractPrinter):
@@ -29,12 +30,11 @@ class Modifiers(AbstractPrinter):
             table = MyPrettyTable(["Function", "Modifiers"])
             for function in contract.functions:
                 modifiers = function.modifiers
-                for ir in function.all_internal_calls():
-                    if isinstance(ir.function, Function):
-                        modifiers += ir.function.modifiers
-                for ir in function.all_library_calls():
-                    if isinstance(ir.function, Function):
-                        modifiers += ir.function.modifiers
+                for call in function.all_calls():
+                    target = call.target
+                    inline = call.kind is CallKind.INTERNAL or call.kind is CallKind.LIBRARY
+                    if inline and isinstance(target, Function):
+                        modifiers += target.modifiers
                 table.add_row([function.name, sorted([m.name for m in set(modifiers)])])
             txt += "\n" + str(table)
             self.info(txt)

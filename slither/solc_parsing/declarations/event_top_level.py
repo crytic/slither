@@ -12,7 +12,7 @@ from slither.solc_parsing.declarations.caller_context import CallerContextExpres
 from slither.solc_parsing.variables.event_variable import EventVariableSolc
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 class EventTopLevelSolc(CallerContextExpression):
@@ -24,7 +24,7 @@ class EventTopLevelSolc(CallerContextExpression):
         self,
         event: EventTopLevel,
         event_data: n.EventDefinition,
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
         self._event = event
         self._slither_parser = slither_parser
@@ -48,7 +48,7 @@ class EventTopLevelSolc(CallerContextExpression):
         return self._slither_parser.compilation_unit
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

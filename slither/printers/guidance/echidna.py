@@ -33,6 +33,10 @@ from slither.slithir.variables import Constant, ReferenceVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 from slither.utils.output import Output
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.core.declarations.binding import CallKind
+
+
+_LOW_LEVEL = (CallKind.LOW_LEVEL, CallKind.DELEGATE)
 
 
 def _get_name(f: Function | Variable) -> str:
@@ -215,7 +219,7 @@ def _extract_constant_variable(
     else:
         value_type = var_read.type
     # A constant variable always has an initial expression and a single Type
-    if var_read.expression is not None and isinstance(value_type, Type):
+    if var_read.expression is not None and value_type is not None:
         try:
             value = ConstantFolding(var_read.expression, value_type).result()
             all_cst_used.append(ConstantValue(str(value), str(value_type)))
@@ -269,7 +273,7 @@ def _extract_folded_binary(ir: Binary, all_cst_used: list[ConstantValue]) -> Non
     if ir.expression is None:
         return
     type_ = ir.lvalue.type
-    if not isinstance(type_, Type):
+    if type_ is None:
         return
     try:
         cst = ConstantFolding(ir.expression, type_).result()
@@ -372,7 +376,7 @@ def _extract_function_relations(
     return ret
 
 
-def _is_external_call(ir: HighLevelCall) -> bool:
+def _is_external_call(ir: Operation) -> bool:
     """False for a call to an internal library function, whose code runs in the caller"""
     if not isinstance(ir, LibraryCall) or ir.called_function is None:
         return True
@@ -388,8 +392,11 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     ret: dict[str, list[str]] = defaultdict(list)
     for contract in contracts:
         for function in contract.functions_entry_points:
-            if function.all_low_level_calls() or any(
-                _is_external_call(ir) for _, ir in function.all_high_level_calls()
+            calls = function.all_calls()
+            if any(
+                call.kind in _LOW_LEVEL
+                or (call.is_high_level and _is_external_call(call.operation))
+                for call in calls
             ):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:

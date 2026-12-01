@@ -78,10 +78,12 @@ The `bad` function gets the price from Chronicle by calling the read function ho
 
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for target_contract, ir in sorted(
-            contract.all_high_level_calls,
-            key=lambda x: (x[1].node.node_id, x[1].node.function.full_name),
-        ):
+        calls = [call for call in contract.all_calls() if call.is_high_level]
+        for call in sorted(calls, key=lambda c: (c.node.node_id, c.caller.full_name)):
+            ir = call.operation
+            target_contract = call.target_contract
+            if not isinstance(ir, HighLevelCall) or target_contract is None:
+                continue
             if target_contract.name not in ("IScribe", "IChronicle"):
                 continue
             if ir.function_name not in _ORACLE_READ_FUNCTIONS:
@@ -90,7 +92,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 continue
             info: DETECTOR_INFO = [
                 "Chronicle price is not checked to be valid in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",
