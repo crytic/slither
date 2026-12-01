@@ -13,6 +13,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -532,10 +533,10 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         location = _contract_member(interp, frame, left, name)
     else:
         base = interp.read(frame, left)
-        function = ir.lvalue.type
-        if isinstance(function, Function) and isinstance(base, int):
+        reference_type = ir.lvalue.type
+        if isinstance(reference_type, FunctionRefType) and isinstance(base, int):
             # this.f, c.f: an external function pointer
-            location = ValueLocation(external_pointer(base, function))
+            location = ValueLocation(external_pointer(base, reference_type.function))
         elif isinstance(base, StructValue):
             location = MemoryLocation(frame.storage, base, name, frame.vyper)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:

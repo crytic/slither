@@ -11,6 +11,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomRevert,
 )
 from slither.core.declarations.function import Function
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.abi import (
@@ -205,9 +206,9 @@ def _abi_encode_call(
         types = [type_of(p) for p in pointer.function.parameters]
     else:
         declared = getattr(ir.arguments[0], "type", None)
-        if isinstance(declared, Function):
+        if isinstance(declared, FunctionRefType):
             # `this.f` or `c.f`
-            types = [type_of(p) for p in declared.parameters]
+            types = [type_of(p) for p in declared.function.parameters]
         elif isinstance(declared, FunctionType):
             types = [p.type for p in declared.params if isinstance(p.type, Type)]
         else:

@@ -124,6 +124,7 @@ the same text in SlithIR:
 | Before | Now |
 | --- | --- |
 | a `list[Type]` for a tuple (the lvalue of a call returning several values, a `TupleVariable`) | `TupleType`, whose `elements` are the types: `isinstance(v.type, TupleType)` and `v.type.elements[i]` |
+| the `Function` for a reference to a declared function (`this.f`, `C.f`) | `FunctionRefType`, whose `function` is the `Function` |
 
 ### Solidity parser
 

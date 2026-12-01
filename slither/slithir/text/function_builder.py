@@ -33,6 +33,7 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -611,7 +612,7 @@ def set_variable_type(variable: Variable, variable_type: VariableType) -> None:
     elif isinstance(variable_type, list):
         variable.set_type(TupleType([_tuple_element_type(variable, t) for t in variable_type]))
     elif isinstance(variable_type, Function) and isinstance(variable, ReferenceVariable):
-        variable.set_type(variable_type)
+        variable.set_type(FunctionRefType(variable_type))
     else:
         raise IRTextBuildError(f"{variable} cannot have type {variable_type}")
 

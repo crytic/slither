@@ -47,6 +47,7 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
@@ -205,6 +206,8 @@ def format_type(t: object) -> str:
         return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
     if isinstance(t, Function):
         return "func " + function_ref(t)
+    if isinstance(t, FunctionRefType):
+        return "func " + function_ref(t.function)
     if isinstance(t, Type):
         return _format_solidity_type(t)
     raise IRTextPrintError(f"Unsupported type {t!r} ({type(t).__name__})")
