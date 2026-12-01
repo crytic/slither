@@ -1259,6 +1259,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.CostlyOperationsInLoop,
+        "loop_in_helper.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.FunctionInitializedState,
         "function_init_state_variables.sol",
         "0.4.25",

@@ -1,4 +1,3 @@
-from slither.core.cfg.node import Node
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -6,55 +5,14 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.core.declarations import Contract
-from slither.utils.loops import calls_stack_info, loop_depth_change
+from slither.utils.loops import calls_stack_info, operations_in_loops
 from slither.utils.output import Output
-from slither.slithir.operations import InternalCall
+from slither.slithir.operations import Operation
 from slither.core.variables.state_variable import StateVariable
 
-Result = list[tuple[Node, list[str]]]
-
-
-def detect_costly_operations_in_loop(contract: Contract) -> Result:
-    ret: Result = []
-    for f in contract.functions_entry_points:
-        if f.is_implemented:
-            costly_operations_in_loop(f.entry_point, 0, [], [], ret)
-
-    return ret
-
-
-def costly_operations_in_loop(
-    node: Node | None,
-    in_loop_counter: int,
-    visited: list[Node],
-    calls_stack: list[str],
-    ret: Result,
-) -> None:
-    if node is None:
-        return
-
-    if node in visited:
-        return
-    # shared visited
-    visited.append(node)
-
-    in_loop_counter += loop_depth_change(node)
-
-    if in_loop_counter > 0:
-        for ir in node.irs:
-            # Ignore Array/Mapping/Struct types for now
-            if isinstance(ir.lvalue, StateVariable):
-                ret.append((ir.node, calls_stack.copy()))
-                break
-            if isinstance(ir, (InternalCall)) and ir.function:
-                calls_stack.append(node.function.canonical_name)
-                costly_operations_in_loop(
-                    ir.function.entry_point, in_loop_counter, visited, calls_stack, ret
-                )
-                calls_stack.pop()
-
-    for son in node.sons:
-        costly_operations_in_loop(son, in_loop_counter, visited, calls_stack, ret)
+def _writes_state(ir: Operation) -> bool:
+    # Ignore Array/Mapping/Struct types for now
+    return isinstance(ir.lvalue, StateVariable)
 
 
 class CostlyOperationsInLoop(AbstractDetector):
@@ -105,7 +63,7 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        values = detect_costly_operations_in_loop(contract)
+        values = operations_in_loops(contract, _writes_state)
         for node, calls_stack in values:
             func = node.function
             info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
