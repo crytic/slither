@@ -37,34 +37,37 @@ def _detect_tautology_or_contradiction(low: int, high: int, cval: int, op: Binar
     :param op:
     :return:
     """
-    if op == BinaryType.LESS:
+    if op is BinaryType.LESS:
         # a < cval
         # its a tautology if
         # high(a) < cval
         # its a contradiction if
         # low(a) >= cval
         return high < cval or low >= cval
-    if op == BinaryType.GREATER:
+    if op is BinaryType.GREATER:
         # a > cval
         # its a tautology if
         # low(a) > cval
         # its a contradiction if
         # high(a) <= cval
         return low > cval or high <= cval
-    if op == BinaryType.LESS_EQUAL:
+    if op is BinaryType.LESS_EQUAL:
         # a <= cval
         # its a tautology if
         # high(a) <= cval
         # its a contradiction if
         # low(a) > cval
         return (high <= cval) or (low > cval)
-    if op == BinaryType.GREATER_EQUAL:
+    if op is BinaryType.GREATER_EQUAL:
         # a >= cval
         # its a tautology if
         # low(a) >= cval
         # its a contradiction if
         # high(a) < cval
         return (low >= cval) or (high < cval)
+    if op in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
+        # a == cval is a contradiction, and a != cval a tautology, if cval is out of [low high]
+        return cval < low or cval > high
     return False
 
 
@@ -129,6 +132,8 @@ contract A {
         BinaryType.GREATER_EQUAL: BinaryType.LESS_EQUAL,
         BinaryType.LESS: BinaryType.GREATER,
         BinaryType.LESS_EQUAL: BinaryType.GREATER_EQUAL,
+        BinaryType.EQUAL: BinaryType.EQUAL,
+        BinaryType.NOT_EQUAL: BinaryType.NOT_EQUAL,
     }
 
     def _is_tautology(self, ir: Binary, node: Node) -> bool:
