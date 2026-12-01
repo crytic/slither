@@ -301,8 +301,7 @@ a `Type` subclass that is none of them, such as one a plugin defines.
 - solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
   (see [Usage](./Usage.md#solc-json)).
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`,
-  `ecrecover-malleable`, `arithmetic-before-widening`, `loop-index-overflow`,
-  `memory-safe-comment`.
+  `ecrecover-malleable`, `memory-safe-comment`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
