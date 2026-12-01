@@ -106,21 +106,39 @@ analysis, which is faster and less precise. See [Data dependency](./api/Data-dep
 
 ### Path filtering
 
-`--filter-paths path1` will exclude all the results that are only related to `path1`. The path specified can be a path directory or a filename. Direct string comparison and [Python regular expression](https://docs.python.org/3/library/re.html) are used.
+`--filter-paths regex1,regex2` drops every result that has an element (a contract, function,
+variable or statement it reports) in a file whose absolute path matches one of the
+[Python regular expressions](https://docs.python.org/3/library/re.html). Leading `./`, `../`
+and `/` are stripped from each expression; a trailing `/` is kept, so `test/` matches a
+directory named `test` and not `test_utils/`.
+
+`--include-paths regex1,regex2` does the opposite: it keeps only the results with an element in
+a matching file. When both are given, `--include-paths` wins and `--filter-paths` is ignored.
+
+`--exclude-dependencies` drops the results all of whose elements are in dependencies (as
+crytic-compile classifies files, e.g. `lib/` with Foundry or `node_modules/`).
 
 Examples:
 
 ```sh
-slither . --filter-paths "openzepellin"
+slither . --filter-paths "openzeppelin"
 ```
 
-Filter all the results only related to openzepellin.
+Drop the results related to openzeppelin.
 
 ```bash
 slither . --filter-paths "SafeMath.sol|ConvertLib.sol"
 ```
 
-Filter all the results only related to the file `SafeMath.sol` or `ConvertLib.sol`.
+Drop the results related to the file `SafeMath.sol` or `ConvertLib.sol`.
+
+A result reported in a contract that inherits the code (for example an unused state variable of
+`src/Vault.sol`, reported "in `VaultTest`" of `test/VaultTest.sol`) has an element in both
+files, so `--filter-paths test/` drops it.
+
+In Python, `Slither(target, filter_paths=[...], include_paths=[...], exclude_dependencies=True)`
+sets the same filters, and `slither.result_filter.drop_reason(result)` says why a result is
+dropped (`slither.core.filtering`).
 
 ### Suppressing findings
 

@@ -128,6 +128,23 @@ tells the JSON flavors apart.
 unchanged. Importing the old name still works but raises a `DeprecationWarning`, and it will be
 removed in a later release.
 
+### Result filtering
+
+Detector results go through one filtering stage, `slither.result_filter`
+(`slither.core.filtering.ResultFilter`), whose `drop_reason(result)` says why a result is
+dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_to_include` and
+`get_unused_ignore_comments` still work and use it. Two behaviors changed:
+
+- A trailing `/` of a `--filter-paths` or `--include-paths` expression is kept: `test/` no
+  longer matches `test_utils/A.sol` or `/home/me/test_project/src/A.sol`. Only the leading
+  `./`, `../` and `/` are stripped.
+- An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
+  instead of logging an error for every result and being ignored.
+
+The private attributes `_paths_to_filter`, `_paths_to_include`, `_exclude_dependencies`,
+`_ignore_ranges`, `_all_ignore_comments`, `_used_ignore_comments` and
+`_previous_results_ids` are gone; their data is in `slither.result_filter`.
+
 ### Data dependency
 
 The data dependency is context- and field-sensitive by default, so `is_dependent`,

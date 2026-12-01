@@ -62,7 +62,12 @@ class Slither(SlitherCore):
             disable_solc_warnings (bool): True to disable solc warnings (default false)
             solc_args (str): solc arguments (default '')
             ast_format (str): ast format (default '--ast-compact-json')
-            filter_paths (list(str)): list of path to filter (default [])
+            filter_paths (list(str)): regular expressions of the files whose results are
+                dropped (default []; see slither.core.filtering)
+            include_paths (list(str)): regular expressions of the files whose results are
+                kept, all others dropped; overrides filter_paths (default [])
+            show_ignored_findings (bool): keep the results that slither-disable comments, the
+                triage database or exclude_dependencies drop (default false)
             triage_mode (bool): if true, switch to triage mode (default false)
             exclude_dependencies (bool): if true, exclude results that are only related to dependencies
             generate_patches (bool): if true, patches are generated (json output only)
@@ -76,7 +81,7 @@ class Slither(SlitherCore):
 
         self._disallow_partial: bool = kwargs.get("disallow_partial", False)
         self._skip_assembly: bool = kwargs.get("skip_assembly", False)
-        self._show_ignored_findings: bool = kwargs.get("show_ignored_findings", False)
+        self.result_filter.show_ignored_findings = kwargs.get("show_ignored_findings", False)
 
         self.line_prefix = kwargs.get("change_line_prefix", "#")
 
@@ -107,15 +112,11 @@ class Slither(SlitherCore):
         self._detectors: list[AbstractDetector] = []
         self._printers: list[AbstractPrinter] = []
 
-        filter_paths = kwargs.get("filter_paths", [])
-        for p in filter_paths:
-            self.add_path_to_filter(p)
-
-        include_paths = kwargs.get("include_paths", [])
-        for p in include_paths:
-            self.add_path_to_include(p)
-
-        self._exclude_dependencies = kwargs.get("exclude_dependencies", False)
+        for path in kwargs.get("filter_paths") or []:
+            self.add_path_to_filter(path)
+        for path in kwargs.get("include_paths") or []:
+            self.add_path_to_include(path)
+        self.result_filter.exclude_dependencies = kwargs.get("exclude_dependencies", False)
 
         triage_mode: bool = bool(kwargs.get("triage_mode", False))
         triage_database = kwargs.get("triage_database", "slither.db.json")
@@ -153,6 +154,7 @@ class Slither(SlitherCore):
                     vyper_platform_for(target, kwargs) or target, **kwargs
                 )
             self._crytic_compile = crytic_compile
+            self.result_filter.crytic_compile = crytic_compile
         except InvalidCompilation as e:
             raise SlitherError(f"Invalid compilation: \n{e!s}")
         for compilation_unit in crytic_compile.compilation_units.values():
