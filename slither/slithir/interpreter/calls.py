@@ -167,8 +167,26 @@ def _library_call(interp: "Interpreter", frame: Frame, ir: LibraryCall) -> None:
             arg if param.is_storage else copy_memory(interp.materialize(frame.storage, arg))
             for param, arg in zip(function.parameters, args, strict=True)
         ]
-    results = interp.call(function, args, frame.instance, frame.message)
+    if _is_try_call(frame, ir):
+        results = _try_library_call(interp, frame, function, args)
+    else:
+        results = interp.call(function, args, frame.instance, frame.message)
     write_results(interp, frame, ir.lvalue, results)
+
+
+def _try_library_call(
+    interp: "Interpreter", frame: Frame, function: Function, args: list[Value]
+) -> list[Value]:
+    """The DELEGATECALL of a public library function that a `try` statement guards: a revert
+    undoes its changes and is caught."""
+    snapshot = interp.world.snapshot()
+    try:
+        return interp.call(function, args, frame.instance, frame.message)
+    except (Revert, Panic) as error:
+        interp.world.restore(snapshot)
+        output = interp.revert_data(error)
+        interp.returned(output)
+        raise CalleeReverted(output) from error
 
 
 # External calls ------------------------------------------------------------------------------

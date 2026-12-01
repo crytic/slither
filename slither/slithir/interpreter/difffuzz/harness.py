@@ -73,15 +73,26 @@ class ProgramReport:
     reason: str = ""
 
 
-def contract_bytecode(contract: Contract) -> bytes | None:
-    """Creation bytecode of `contract`, or None if it is abstract or needs linking."""
+def contract_bytecode(contract: Contract, libraries: dict[str, int] | None = None) -> bytes | None:
+    """Creation bytecode of `contract` linked to `libraries`, or None if it is abstract or
+    needs other libraries."""
     unit = contract.compilation_unit.crytic_compile_compilation_unit
     for source_unit in unit.source_units.values():
         if contract.name in source_unit.contracts_names:
-            code = source_unit.bytecode_init(contract.name)
+            code = source_unit.bytecode_init(contract.name, libraries)
             if code and "__" not in code:
                 return bytes.fromhex(code)
     return None
+
+
+def _linked_libraries(contract: Contract) -> list[Contract]:
+    """The libraries whose address the creation code of `contract` needs."""
+    unit = contract.compilation_unit.crytic_compile_compilation_unit
+    names: set[str] = set()
+    for source_unit in unit.source_units.values():
+        if contract.name in source_unit.contracts_names:
+            names.update(source_unit.libraries_names(contract.name))
+    return [c for c in contract.compilation_unit.contracts if c.name in names]
 
 
 # Random ABI values ---------------------------------------------------------------------------
@@ -401,6 +412,19 @@ def _deploy_and_run(
         _run_transactions(run, rng, report, count, every)
 
 
+def _deploy_libraries(run: DifferentialRun, libraries: list[Contract]) -> dict[str, int]:
+    """Deploy `libraries` (which link no library) in every engine: their addresses."""
+    addresses: dict[str, int] = {}
+    for library in libraries:
+        code = contract_bytecode(library)
+        if code is None:
+            continue
+        evm_outcome, _, address = run.create(library, code, b"", SENDERS[0])
+        if evm_outcome.result.success:
+            addresses[library.name] = address
+    return addresses
+
+
 def run_contract(
     contract: Contract,
     rng: random.Random,
@@ -416,12 +440,16 @@ def run_contract(
     public function is called once before the random transactions.
     """
     report = ProgramReport(contract.name)
-    code = contract_bytecode(contract)
-    if code is None:
+    libraries = _linked_libraries(contract)
+    if contract_bytecode(contract) is None and not libraries:
         report.status, report.reason = "skipped", "no linkable bytecode"
         return report
     try:
         run = DifferentialRun(contract, trace, (IR_MODE, SSA_MODE) if ssa else (IR_MODE,))
+        code = contract_bytecode(contract, _deploy_libraries(run, libraries))
+        if code is None:
+            report.status, report.reason = "skipped", "no linkable bytecode"
+            return report
         _deploy_and_run(run, code, rng, report, transactions, every)
     except Unsupported as error:
         report.status, report.reason = "unsupported", str(error)
