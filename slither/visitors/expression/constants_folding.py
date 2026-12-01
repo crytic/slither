@@ -87,6 +87,14 @@ def _to_int(value: Operand) -> int:
     raise NotConstant
 
 
+def _modulo(left: int | Fraction, right: int | Fraction) -> int | Fraction:
+    """Solidity's `%` on rationals: the sign of the dividend (truncated division), not Python's
+    floored one (`-5.2 % 3` is -2.2)"""
+    if right == 0:
+        raise NotConstant
+    return left - right * int(Fraction(left) / Fraction(right))
+
+
 def _divide(left: int | Fraction, right: int | Fraction) -> int | Fraction:
     # Integer division when the divisor is an int (the result of a shift or bitwise operation)
     return left // right if isinstance(right, int) else left / right
@@ -98,7 +106,7 @@ _RATIONAL_OPERATIONS: dict[
     BinaryOperationType.POWER: operator.pow,
     BinaryOperationType.MULTIPLICATION: operator.mul,
     BinaryOperationType.DIVISION: _divide,
-    BinaryOperationType.MODULO: operator.mod,
+    BinaryOperationType.MODULO: _modulo,
     BinaryOperationType.ADDITION: operator.add,
     BinaryOperationType.SUBTRACTION: operator.sub,
 }
@@ -319,18 +327,21 @@ class ConstantFolding(ExpressionVisitor):
 
     def _post_unary_operation(self, expression: UnaryOperation) -> None:
         # Case of uint a = -7; uint[-a] arr;
-        if expression.type == UnaryOperationType.MINUS_PRE:
-            expr = expression.expression
-            # Everything outside of literal
-            if isinstance(
-                expr, (BinaryOperation, UnaryOperation, Identifier, TupleExpression, TypeConversion)
-            ):
-                cf = ConstantFolding(expr, self._type)
-                expr = cf.result()
-            assert isinstance(expr, Literal)
-            set_val(expression, -convert_string_to_fraction(expr.converted_value))
-        else:
+        if expression.type not in (UnaryOperationType.MINUS_PRE, UnaryOperationType.TILD):
             raise NotConstant
+        # The operand's exact value: folding it apart would truncate a rational (-(-5.2 % 3))
+        operand = get_val(expression.expression)
+        if isinstance(operand, bool) or not isinstance(operand, (int, Fraction)):
+            raise NotConstant
+        value = Fraction(operand)
+        if expression.type is UnaryOperationType.MINUS_PRE:
+            set_val(expression, -value)
+        elif value.denominator != 1:
+            # ~ is defined on integers only
+            raise NotConstant
+        else:
+            # The bitwise negation of a rational integer constant (two's complement)
+            set_val(expression, -(value + 1))
 
     def _post_literal(self, expression: Literal) -> None:
         if str(expression.type) == "bool":
@@ -475,10 +486,8 @@ class ConstantFolding(ExpressionVisitor):
                     ),
                 ):
                     raise NotConstant
-                cf = ConstantFolding(first_expr, self._type)
-                expr = cf.result()
-                assert isinstance(expr, Literal)
-                set_val(expression, convert_string_to_fraction(expr.converted_value))
+                # `(e)` is e, exactly: folding it apart would truncate a rational
+                set_val(expression, get_val(first_expr))
                 return
         raise NotConstant
 

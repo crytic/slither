@@ -185,15 +185,17 @@ def convert_assignment(
     return operation
 
 
-# Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
-# the constant folder uses Python's floored modulo while Solidity truncates.
+# Literal-only arithmetic is evaluated by solc on rationals, as a whole (`-5.2 % 3` is -2.2)
 _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.ADDITION,
     BinaryOperationType.SUBTRACTION,
     BinaryOperationType.MULTIPLICATION,
     BinaryOperationType.DIVISION,
+    BinaryOperationType.MODULO,
     BinaryOperationType.POWER,
 )
+
+_FOLDED_LITERAL_UNARY = (UnaryOperationType.MINUS_PRE, UnaryOperationType.TILD)
 
 
 def _foldable_operands(expression: Expression) -> list[Expression | None] | None:
@@ -201,7 +203,7 @@ def _foldable_operands(expression: Expression) -> list[Expression | None] | None
     node = as_any_expression(expression)
     match node:
         case UnaryOperation():
-            is_folded = node.type is UnaryOperationType.MINUS_PRE
+            is_folded = node.type in _FOLDED_LITERAL_UNARY
             return [node.expression] if is_folded else None
         case BinaryOperation():
             is_folded = node.type in _FOLDED_LITERAL_OPERATIONS
@@ -245,13 +247,30 @@ def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> No
 
 def _is_literal_expression(expression: Expression) -> bool:
     """True for a Solidity rational constant: number literals combined only by the folded
-    operations (an operand such as `-5 % 3` or `~5` is computed by the IR instead)."""
+    operations (arithmetic, `%`, unary `-` and `~`), as solc evaluates them on rationals."""
     if isinstance(expression, Literal):
         return str(expression.type) not in ("bool", "string")
     operands = _foldable_operands(expression)
     return operands is not None and all(
         operand is not None and _is_literal_expression(operand) for operand in operands
     )
+
+
+def _is_negated_constant(expression: Expression) -> bool:
+    """`-5`, `-(1 + 2)`: a negated literal-only expression without `~` (a bitwise negation is on
+    words outside Solidity)"""
+    if not (
+        isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.MINUS_PRE
+    ):
+        return False
+    return not _has_bitwise_negation(expression)
+
+
+def _has_bitwise_negation(expression: Expression) -> bool:
+    if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.TILD:
+        return True
+    operands = _foldable_operands(expression) or []
+    return any(o is not None and _has_bitwise_negation(o) for o in operands)
 
 
 def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
@@ -612,7 +631,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         language, arithmetic on literals only in Solidity outside assembly."""
         if not _is_literal_expression(expression):
             return False
-        return isinstance(expression, UnaryOperation) or self._folds_literal_arithmetic
+        return self._folds_literal_arithmetic or _is_negated_constant(expression)
 
     def _visit_unary_operation(self, expression: UnaryOperation) -> None:
         if not self._folds(expression):
