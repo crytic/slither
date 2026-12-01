@@ -34,6 +34,24 @@ To run Slither from a Solidity file:
 slither file.sol
 ```
 
+### solc JSON
+
+A `.json` target that solc reads or writes is analyzed directly:
+
+- standard JSON input (`solc --standard-json` input, with `language` and `sources`) is compiled
+  with it, in the current directory; its output selection must include `evm.bytecode` and
+  `evm.deployedBytecode`;
+- solc's output is loaded without compiling: standard JSON output (only the `ast` selection is
+  needed), `solc --combined-json ast,...` output, or a Hardhat/Foundry build-info. The sources
+  must be readable at the paths the ASTs name, relative to the JSON file's directory
+  (`--solc-working-dir` otherwise). The solc version is the build-info's, the combined JSON's or
+  a contract's metadata's, else `--solc`'s.
+
+```sh
+slither out.json
+slither-read-storage out.json --contract-name A
+```
+
 ### Etherscan
 
 To run Slither from a contract hosted on Etherscan, run

@@ -6,6 +6,7 @@ from crytic_compile.compilation_unit import CompilationUnit
 
 
 from slither.core.filtering import changed_lines
+from slither.solc_parsing.compiler_output import solc_json_platform_for
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.slither_core import SlitherCore
 from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
@@ -156,7 +157,10 @@ class Slither(SlitherCore):
                 crytic_compile = target
             else:
                 crytic_compile = CryticCompile(
-                    vyper_platform_for(target, kwargs) or target, **kwargs
+                    vyper_platform_for(target, kwargs)
+                    or solc_json_platform_for(target, kwargs)
+                    or target,
+                    **kwargs,
                 )
             self._crytic_compile = crytic_compile
             self.result_filter.crytic_compile = crytic_compile

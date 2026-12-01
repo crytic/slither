@@ -203,6 +203,8 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
 ## New features
 
+- solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
+  (see [Usage](./Usage.md#solc-json)).
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`, `ecrecover-malleable`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.

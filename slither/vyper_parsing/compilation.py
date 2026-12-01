@@ -122,7 +122,9 @@ def compile_targets(target: str, kwargs: dict[str, Any]) -> list[CryticCompile]:
     """
     from crytic_compile import CryticCompile as CryticCompileClass, compile_all
 
-    platform = vyper_platform_for(target, kwargs)
+    from slither.solc_parsing.compiler_output import solc_json_platform_for
+
+    platform = vyper_platform_for(target, kwargs) or solc_json_platform_for(target, kwargs)
     if platform is not None:
         return [CryticCompileClass(platform, **kwargs)]
     vyper_files = _vyper_files_of_directory(target, kwargs)
