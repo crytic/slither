@@ -126,7 +126,7 @@ class Contract(SourceMapping):
         self._is_incorrectly_parsed: bool = False
 
         self._available_functions_as_dict: dict[str, Function] | None = None
-        # What each dispatch site reaches in this contract (dispatch.resolve)
+        # What each dispatch site reaches in this contract (dispatch.resolve_bound)
         self.dispatch_targets: dict[DispatchSite, FunctionContract] = {}
         self._all_functions_called: list[Function] | None = None
 
