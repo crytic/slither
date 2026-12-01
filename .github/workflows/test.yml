@@ -58,14 +58,16 @@ jobs:
           cache: 'npm'
           cache-dependency-path: '**/package-lock.json'
 
+      - name: Install Foundry
+        # anvil is the local node of the slither-read-storage tests
+        if: ${{ matrix.type == 'tool' }}
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf  # v1.9.2
+
       - name: Install test dependencies
         env:
           TEST_TYPE: ${{ matrix.type }}
         run: |
-          if [ "$TEST_TYPE" = "tool" ]; then
-            # Setup Ganache for slither-read-storage tests.
-            npm install --global ganache
-          elif [ "$TEST_TYPE" = "integration" ]; then
+          if [ "$TEST_TYPE" = "integration" ]; then
             # Setup Hardhat for compilation tests.
             pushd tests/e2e/compilation/test_data/test_node_modules/ || exit
             npm install hardhat
