@@ -9,6 +9,8 @@ from crytic_compile import CryticCompile
 from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.summary.function_ids import FunctionIds
 from slither.printers.call.call_graph import PrinterCallGraph
 from slither.printers.functions.cfg import CFG
 from slither.printers.functions.pdg import PDG
@@ -336,3 +338,29 @@ def test_echidna_printer_storage_parameters(solc_binary_path) -> None:
     constant = json.loads(output.data["description"])["constant_functions"]
     assert "peek()" in constant["StorageParameters"]
     assert "bump()" not in constant["StorageParameters"]
+
+
+# Printers whose output covers their compilation unit only: Slither runs one instance per unit
+PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [FunctionIds]
+
+
+def _descriptions(slither: Slither, printer: type[AbstractPrinter]) -> str:
+    slither.register_printer(printer)
+    return "".join(output["description"] for output in slither.run_printers())
+
+
+@pytest.mark.parametrize("printer", PER_UNIT_PRINTERS, ids=lambda p: p.ARGUMENT)
+def test_printer_prints_each_unit_once(printer, solc_binary_path, tmp_path, monkeypatch) -> None:
+    """With two compilation units, the instance of each unit printed both units"""
+    solc_path = solc_binary_path("0.8.0")
+    for name in ("A.sol", "B.sol"):
+        shutil.copy(Path(TEST_DATA_DIR, "test_printer_units", name), tmp_path)
+    monkeypatch.chdir(tmp_path)
+    two_units = CryticCompile("A.sol", solc=solc_path)
+    second = CryticCompile("B.sol", solc=solc_path)
+    for name, unit in second.compilation_units.items():
+        two_units.compilation_units[f"{name}-B"] = unit
+    alone = _descriptions(Slither(second), printer)
+    together = _descriptions(Slither(two_units), printer)
+    assert alone.count("UnitB") > 0
+    assert together.count("UnitB") == alone.count("UnitB")
