@@ -308,6 +308,10 @@ def _naming_mode(mode: str) -> Generator[None]:
         raise type(error)(f"{mode}: {error}") from error
 
 
+# The most slots of one variable that compare_storage checks even when neither side wrote them
+_MAX_DECLARED_SLOTS = 1 << 12
+
+
 def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set[int]:
     """Every slot statically occupied by the state variables of the instance."""
     if interpreter.vyper:
@@ -315,7 +319,11 @@ def _declared_slots(interpreter: Interpreter, instance: ContractInstance) -> set
     slots: set[int] = set()
     for var in instance.contract.storage_variables_ordered:
         ref = interpreter.state_ref(instance, var)
-        slots.update(range(ref.slot, ref.slot + storage_slots(ref.type)))
+        count = storage_slots(ref.type)
+        # A larger variable (`uint8[erc7201("x")]` spans 2**251 slots) is compared on the slots
+        # either side wrote: its slots would not fit in memory
+        if count <= _MAX_DECLARED_SLOTS:
+            slots.update(range(ref.slot, ref.slot + count))
     return slots
 
 
