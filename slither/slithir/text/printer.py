@@ -834,13 +834,16 @@ def _dispatch_values(node: Node) -> list[str]:
 
 
 def _modifier_statement(
-    keyword: str, statement: ModifierStatements[Function] | ModifierStatements[Contract]
+    keyword: str,
+    statement: ModifierStatements[Function] | ModifierStatements[Contract],
+    invoked: Function | Contract,
 ) -> str:
+    """invoked: the modifier the statement runs in the binding, or the base contract"""
     nodes = ", ".join(block_name(n) for n in statement.nodes)
     attributes = [f"entry = {block_name(statement.entry_point)}", f"nodes = [{nodes}]"]
     if statement.in_inheritance_list:
         attributes.append("inheritance_list")
-    return f"{DIALECT}{keyword} {format_operand(statement.modifier)}{attribute_dict(attributes)}"
+    return f"{DIALECT}{keyword} {format_operand(invoked)}{attribute_dict(attributes)}"
 
 
 # endregion
@@ -985,9 +988,12 @@ class IRPrinter:
         lines += [
             f"{DIALECT}local " + format_variable_declaration(v, language) for v in self._unlisted
         ]
-        lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
-            _modifier_statement("base_constructor_call", s)
+            _modifier_statement("modifier_call", s, function.modifier_of(s))
+            for s in function.modifiers_statements
+        ]
+        lines += [
+            _modifier_statement("base_constructor_call", s, s.modifier)
             for s in function.explicit_base_constructor_calls_statements
         ]
         if self.ssa and (function.parameters_ssa or function.returns_ssa):

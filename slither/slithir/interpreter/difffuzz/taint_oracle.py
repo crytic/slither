@@ -278,11 +278,12 @@ def _shadow_storage(storage: Storage) -> ShadowStorage:
 
 
 def _owner(label: Source) -> Function | None:
-    """The function a label is local to; None for state and Solidity variables."""
+    """The declaration of the function a label is local to; None for state and Solidity
+    variables."""
     if isinstance(label, LocalVariable):
-        return label.function
+        return label.function.function
     if isinstance(label, TemporaryVariable):
-        return label.node.function
+        return label.node.function.function
     return None
 
 
@@ -676,7 +677,7 @@ class TaintOracle(Interpreter):
             # The parameter of a call that returned: its value is the caller's argument,
             # whose own flows the value carries too
             return contexts
-        if self._own(frame, flow) and _owner(flow.source) in (None, function):
+        if self._own(frame, flow) and _owner(flow.source) in (None, function.function):
             contexts.append(function)
         contract = _contract_of(function)
         if contract is not None:

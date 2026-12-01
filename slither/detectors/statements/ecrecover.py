@@ -576,11 +576,11 @@ class _Malleability:
             for ir in node.irs_ssa:
                 if _is_ecrecover(ir) and isinstance(ir, SolidityCall) and len(ir.arguments) == 4:
                     checks.append((node, ir, [ir.arguments[3]]))
-                elif isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
-                    ir.function, Function
+                elif (callee := inline_callee(function, ir)) is not None and isinstance(
+                    ir, (InternalCall, LibraryCall)
                 ):
                     args = list(ir.arguments)
-                    indices = sorted(i for i in self.parameters(ir.function) if i < len(args))
+                    indices = sorted(i for i in self.parameters(callee) if i < len(args))
                     if indices:
                         checks.append((node, ir, [args[i] for i in indices]))
         return checks

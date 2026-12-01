@@ -420,7 +420,7 @@ def _events_named(ins: EventCall) -> list[Event]:
     function = ins.node.function
     events: list[Event] = list(function.compilation_unit.events_top_level)
     if isinstance(function, FunctionContract):
-        events += function.contract.events
+        events += function.contract_declarer.events
     return [event for event in events if event.name == ins.name]
 
 
@@ -476,9 +476,11 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
     Propagate the types variables and convert tmp call to real call operation
     """
     pending = _PendingArguments()
-    # If the node.function is a FunctionTopLevel, then it does not have a contract
+    # A body resolves names where it is written: a top level function has no contract
     node_function = node.function
-    contract = node_function.contract if isinstance(node_function, FunctionContract) else None
+    contract = (
+        node_function.contract_declarer if isinstance(node_function, FunctionContract) else None
+    )
 
     # The results of the calls found to return nothing
     voided: list[Variable] = []
@@ -925,7 +927,7 @@ def _convert_using_for_call(
         _is_address(t)
         and ir.destination.name == "this"
         and isinstance(node_function, FunctionContract)
-        and UserDefinedType(node_function.contract) in using_for
+        and UserDefinedType(node_function.contract_declarer) in using_for
     ):
         return convert_to_library_or_top_level(ir, node, using_for)
     return None
@@ -1097,14 +1099,14 @@ def _type_member(ir: Member, lvalue: ReferenceVariable) -> None:
     if (
         left == SolidityVariable("this")
         and isinstance(ir_func, FunctionContract)
-        and str(ir.variable_right) in [x.name for x in ir_func.contract.functions]
+        and str(ir.variable_right) in [x.name for x in ir_func.contract_declarer.functions]
     ):
         # Assumption that this.function_name can only compile if
         # And the contract does not have two functions starting with function_name
         # Otherwise solc raises:
         # Error: Member "f" not unique after argument-dependent lookup in contract
         targeted_function = next(
-            x for x in ir_func.contract.functions if x.name == str(ir.variable_right)
+            x for x in ir_func.contract_declarer.functions if x.name == str(ir.variable_right)
         )
         lvalue.set_type(FunctionRefType(targeted_function))
         return
@@ -2021,10 +2023,10 @@ def convert_to_library_or_top_level(
         and t.name == "address"
         and destination.name == "this"
         and isinstance(node_function, FunctionContract)
-        and UserDefinedType(node_function.contract) in using_for
+        and UserDefinedType(node_function.contract_declarer) in using_for
     ):
         new_ir = look_for_library_or_top_level(
-            ir, using_for, UserDefinedType(node_function.contract)
+            ir, using_for, UserDefinedType(node_function.contract_declarer)
         )
         if new_ir:
             return new_ir

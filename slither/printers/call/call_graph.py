@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 
 from slither.core.declarations import Contract, FunctionContract
-from slither.core.declarations.binding import Call
+from slither.core.declarations.binding import Call, CallTarget
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.slithir.operations import HighLevelCall, InternalCall, SolidityCall
@@ -62,7 +62,7 @@ def _node(node: str, label: str | None = None) -> str:
 def _process_internal_call(
     contract: Contract | None,
     function: Function,
-    internal_call: InternalCall | SolidityCall,
+    target: CallTarget | None,
     contract_calls: dict[Contract, set[str]],
     solidity_functions: set[str],
     solidity_calls: set[str],
@@ -76,33 +76,18 @@ def _process_internal_call(
     else:
         caller_node = _function_node(contract, function)
 
-    if isinstance(internal_call.function, FunctionTopLevel):
+    if isinstance(target, FunctionTopLevel):
         # Call to a top-level function
         toplevel_functions.add(
-            _node(
-                _toplevel_function_node(internal_call.function),
-                internal_call.function.full_name,
-            ),
+            _node(_toplevel_function_node(target), target.full_name),
         )
-        toplevel_calls.add(_edge(caller_node, _toplevel_function_node(internal_call.function)))
-    elif isinstance(internal_call.function, FunctionContract) and contract is not None:
+        toplevel_calls.add(_edge(caller_node, _toplevel_function_node(target)))
+    elif isinstance(target, FunctionContract) and contract is not None:
         # Call to a contract function
-        contract_calls[contract].add(
-            _edge(
-                caller_node,
-                _function_node(contract, internal_call.function),
-            )
-        )
-    elif isinstance(internal_call.function, SolidityFunction):
-        solidity_functions.add(
-            _node(_solidity_function_node(internal_call.function)),
-        )
-        solidity_calls.add(
-            _edge(
-                caller_node,
-                _solidity_function_node(internal_call.function),
-            )
-        )
+        contract_calls[contract].add(_edge(caller_node, _function_node(contract, target)))
+    elif isinstance(target, SolidityFunction):
+        solidity_functions.add(_node(_solidity_function_node(target)))
+        solidity_calls.add(_edge(caller_node, _solidity_function_node(target)))
 
 
 def _render_external_calls(external_calls: set[str]) -> str:
@@ -210,11 +195,14 @@ def _process_function(
             _node(_function_node(contract, function), function.full_name),
         )
 
-    for internal_call in [*function.internal_calls, *function.solidity_calls]:
+    # Internal calls first, then builtins, in IR order
+    internal = [c.target for c in function.calls if isinstance(c.operation, InternalCall)]
+    builtins = [c.target for c in function.calls if isinstance(c.operation, SolidityCall)]
+    for target in [*internal, *builtins]:
         _process_internal_call(
             contract,
             function,
-            internal_call,
+            target,
             contract_calls,
             solidity_functions,
             solidity_calls,

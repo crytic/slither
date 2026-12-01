@@ -35,7 +35,7 @@ from slither.slithir.operations.binary import Binary
 from slither.slithir.variables import Constant, ReferenceVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 from slither.utils.output import Output
-from slither.core.declarations.binding import CallKind
+from slither.core.declarations.binding import Call, CallKind
 
 
 _LOW_LEVEL = (CallKind.LOW_LEVEL, CallKind.DELEGATE)
@@ -97,10 +97,12 @@ def _extract_solidity_variable_usage(
     return ret
 
 
-def _is_constant_high_level_call(ir: HighLevelCall, f: Function) -> bool:
+def _is_constant_high_level_call(call: Call, f: Function) -> bool:
     """Whether an external call keeps f constant: a getter, view or pure function call"""
-    called = ir.called_function
-    if ir.called_getter is None and (called is None or not (called.view or called.pure)):
+    called = call.target
+    if isinstance(called, Function) and not (called.view or called.pure):
+        return False
+    if called is None:
         return False
     # External call to constant functions are ensured to be constant only for solidity >= 0.5
     return not f.compilation_unit.solc_version.startswith("0.4")
@@ -138,9 +140,8 @@ def _is_constant(f: Function) -> bool:
             SolidityFunction("suicide(address)"),
         ]:
             return False
-        if isinstance(ir, HighLevelCall) and not _is_constant_high_level_call(ir, f):
-            return False
-    return True
+    high_level = [call for call in f.all_calls() if call.is_high_level]
+    return all(_is_constant_high_level_call(call, f) for call in high_level)
 
 
 def _extract_constant_functions(contracts: list[Contract]) -> dict[str, list[str]]:

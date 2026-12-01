@@ -288,9 +288,11 @@ def _describe_jump_args(node: Node) -> Description:
 
 def _describe_modifier_statement(
     statement: ModifierStatements[Function] | ModifierStatements[Contract],
+    invoked: Function | Contract,
 ) -> Description:
+    """invoked: the modifier the statement runs in the binding, or the base contract"""
     return [
-        _describe_value(statement.modifier),
+        _describe_value(invoked),
         statement.entry_point.node_id,
         [n.node_id for n in statement.nodes],
         statement.in_inheritance_list,
@@ -332,9 +334,12 @@ def describe_function(function: Function, ssa: bool = True) -> Description:
         },
         "parameters_ssa": [_shallow_key(v) for v in function.parameters_ssa] if ssa else None,
         "returns_ssa": [_shallow_key(v) for v in function.returns_ssa] if ssa else None,
-        "modifiers": [_describe_modifier_statement(m) for m in function.modifiers_statements],
+        "modifiers": [
+            _describe_modifier_statement(m, function.modifier_of(m))
+            for m in function.modifiers_statements
+        ],
         "base_constructors": [
-            _describe_modifier_statement(m)
+            _describe_modifier_statement(m, m.modifier)
             for m in function.explicit_base_constructor_calls_statements
         ],
         "entry": entry,

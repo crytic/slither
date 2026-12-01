@@ -31,12 +31,14 @@ def _get_initialize_functions(contract):
     ]
 
 
-def _get_all_internal_calls(function):
-    all_ir = function.all_slithir_operations()
+def _get_all_internal_calls(function: Function) -> list[Function]:
+    """The `initialize` functions function reaches through internal calls, in its contract"""
     return [
-        i.function
-        for i in all_ir
-        if isinstance(i, InternalCall) and i.function_name == "initialize"
+        call.target
+        for call in function.all_calls()
+        if isinstance(call.operation, InternalCall)
+        and call.operation.function_name == "initialize"
+        and isinstance(call.target, Function)
     ]
 
 

@@ -143,15 +143,13 @@ def _declaration(function: Function) -> Function:
 def _resolutions(function: Function) -> Iterable[Resolution]:
     """The dispatch sites of function's body and the declarations they reach in function's
     contract."""
+    for call in function.calls:
+        ir = call.operation
+        site = ir.dispatch if isinstance(ir, (InternalCall, HighLevelCall)) else None
+        target = call.target
+        if site is not None and isinstance(target, FunctionContract):
+            yield site, target.function
     for node in function.nodes:
-        for ir in node.irs:
-            if isinstance(ir, InternalCall) and isinstance(ir.function, FunctionContract):
-                if ir.dispatch is not None:
-                    yield ir.dispatch, ir.function.function
-            elif isinstance(ir, HighLevelCall) and ir.dispatch is not None:
-                target = ir.called_function
-                if isinstance(target, FunctionContract):
-                    yield ir.dispatch, target.function
         for value, site in node.dispatch_sites.items():
             if site is not None and isinstance(value, FunctionContract):
                 yield site, value.function
@@ -213,15 +211,8 @@ def _closure(roots: Iterable[Function]) -> list[Function]:
 
 def targets(function: Function) -> list[Function]:
     """Functions the analysis of function looks into, in order: modifiers, then calls."""
-    result: list[Function] = [m.modifier for m in function.modifiers_statements]
-    for node in function.nodes:
-        for ir in node.irs:
-            if isinstance(ir, HighLevelCall):
-                target = ir.called_function
-            else:
-                target = getattr(ir, "function", None)
-            if isinstance(target, Function):
-                result.append(target)
+    result: list[Function] = [function.modifier_of(m) for m in function.modifiers_statements]
+    result += [call.target for call in function.calls if isinstance(call.target, Function)]
     return result
 
 
