@@ -2,7 +2,6 @@ from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function, FunctionContract, Contract
-from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.variables.variable import Variable
@@ -56,25 +55,14 @@ class ExternalFunction(AbstractDetector):
     )
 
     @staticmethod
-    def detect_functions_called(contract: Contract) -> list[Function | SolidityFunction]:
-        """Returns a list of InternallCall, SolidityCall
-            calls made in a function
-
-        Returns:
-            (list): List of all InternallCall, SolidityCall
-        """
-        result: list[Function | SolidityFunction] = []
-
-        # Obtain all functions reachable by this contract.
-        for func in contract.all_functions_called:
-            # Loop through all internal and solidity calls in the function, add them to a list.
-            for internal_call in func.internal_calls:
-                if internal_call.function is not None:
-                    result.append(internal_call.function)
-            for solidity_call in func.solidity_calls:
-                result.append(solidity_call.function)
-
-        return result
+    def detect_functions_called(contract: Contract) -> list[Function]:
+        """The functions called internally by the functions reachable in contract"""
+        return [
+            internal_call.function
+            for func in contract.all_functions_called
+            for internal_call in func.internal_calls
+            if internal_call.function is not None
+        ]
 
     @staticmethod
     def _contains_internal_dynamic_call(contract: Contract) -> bool:
