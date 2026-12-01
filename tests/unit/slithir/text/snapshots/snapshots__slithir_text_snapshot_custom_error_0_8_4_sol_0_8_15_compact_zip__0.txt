@@ -6,7 +6,7 @@ slithir.error @ErrorSimple()
 slithir.error @ErrorWithArgs(uint256, uint256)
 slithir.error @ErrorWithStruct(%s: St memory)
 slithir.error @ErrorWithConst(uint256[5] memory)
-slithir.const @MAX : uint256
+slithir.const @MAX : uint256 {value = 5}
 
 slithir.interface @I {
   slithir.enum @SomeEnum(ONE, TWO, THREE)

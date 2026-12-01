@@ -1030,7 +1030,16 @@ class Parser:
         name = self._symbol()
         self._expect(":")
         declaration = VariableDeclaration(name, self.parse_type(), None, line)
-        declaration.real_name = self._real_name("constant")
+
+        def attribute(key: str) -> None:
+            if key == "name":
+                declaration.real_name = self._expect_string("the constant's name")
+            elif key == "value":
+                declaration.value = self._expect_int()
+            else:
+                raise self._unknown(key, "constant")
+
+        self._attributes(attribute)
         self._end_of_line()
         return declaration
 
