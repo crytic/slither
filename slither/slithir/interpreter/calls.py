@@ -144,7 +144,7 @@ def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -
     if not isinstance(pointer, FunctionValue):
         raise Unsupported(f"call through {pointer!r}")
     if ir.function_type.is_external:
-        params = [p.type for p in ir.function_type.params if isinstance(p.type, Type)]
+        params = [p.type for p in ir.function_type.params if p.type is not None]
         args = [interp.materialize(frame.storage, arg) for arg in _arguments(interp, frame, ir)]
         data = (pointer.selector or bytes(4)) + abi_encode(args, params)
         results = _message_call(interp, frame, ir, pointer.address or 0, data)
@@ -343,7 +343,7 @@ def _vyper_raw_call_results(
         bound = _bytes_bound(types.elements[1]) if two_values else None
         interp.write(frame, lvalue, (success, BytesValue(output[:bound])))
         return
-    if isinstance(lvalue.type, Type) and is_bool(lvalue.type):
+    if lvalue.type is not None and is_bool(lvalue.type):
         interp.write(frame, lvalue, success)
         return
     if not success:

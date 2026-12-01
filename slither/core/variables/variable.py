@@ -145,11 +145,8 @@ class Variable(SourceMapping):
     def visibility(self, v: str) -> None:
         self._visibility = v
 
-    def set_type(self, t: Type | str | None) -> None:
-        if isinstance(t, str):
-            self._type = ElementaryType(t)
-            return
-        assert isinstance(t, Type) or t is None
+    def set_type(self, t: Type | None) -> None:
+        assert isinstance(t, Type) or t is None, f"{self} cannot have type {t!r}"
         self._type = t
 
     @property

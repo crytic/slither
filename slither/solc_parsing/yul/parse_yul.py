@@ -991,7 +991,7 @@ def parse_yul_typed_name(root: YulScope, _node: YulNode, ast: dict[str, Any]) ->
     i = Identifier(var.underlying)
     var_type = var.underlying.type
     # yul local variables are always typed with an ElementaryType
-    assert isinstance(var_type, Type)
+    assert var_type is not None, f"{var.underlying} is untyped"
     i.type = var_type
     return i
 

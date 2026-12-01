@@ -121,7 +121,7 @@ def _variable_type(variable: "Variable") -> Type:
     Type of a parameter/return variable, which is always a solidity Type once parsed
     """
     t = variable.type
-    if not isinstance(t, Type):
+    if t is None:
         raise SlitherException(f"Unexpected type {t!r} for variable {variable}")
     return t
 

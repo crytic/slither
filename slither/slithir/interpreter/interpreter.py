@@ -63,6 +63,7 @@ from slither.slithir.interpreter.vyper.entry import (
 )
 from slither.slithir.interpreter.vyper.storage import VyperStorage
 from slither.slithir.interpreter.types import (
+    value_type,
     bytes_n,
     DECIMAL_SCALE,
     int_info,
@@ -883,9 +884,9 @@ class Interpreter:
 
     def local_value(self, frame: Frame, var: Variable, value: Value) -> Value:
         """The value `var` holds after `var = value` (copy or alias, by data location)."""
-        t = var.type
-        if not isinstance(t, Type) or is_value_type(t):
-            return coerce(value, t if isinstance(t, Type) else None)
+        t = value_type(var.type)
+        if t is None or is_value_type(t):
+            return coerce(value, t)
         if var.is_storage_pointer:
             if not isinstance(value, StorageRef):
                 raise InterpreterError(f"storage pointer {var.name} assigned a memory value")
@@ -914,7 +915,7 @@ class Interpreter:
 
     def constant_value(self, constant: Constant) -> Value:
         value = constant.value
-        constant_type = constant.type if isinstance(constant.type, Type) else None
+        constant_type = constant.type
         if isinstance(value, bool):
             return value
         if isinstance(value, int):
@@ -1099,7 +1100,7 @@ def top_level_initializer(var: TopLevelVariable) -> tuple[Node, LocalVariable]:
     function.set_offset(source, compilation_unit)
     node = function.new_node(NodeType.OTHER_ENTRYPOINT, source, function)
     function.entry_point = node
-    var_type = var.type if isinstance(var.type, Type) else None
+    var_type = var.type
     target = LocalVariable()
     target.name = var.name or "constant"
     target.set_type(var_type)

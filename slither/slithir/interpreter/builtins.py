@@ -210,7 +210,7 @@ def _abi_encode_call(
             # `this.f` or `c.f`
             types = [type_of(p) for p in declared.function.parameters]
         elif isinstance(declared, FunctionType):
-            types = [p.type for p in declared.params if isinstance(p.type, Type)]
+            types = [p.type for p in declared.params if p.type is not None]
         else:
             raise Unsupported(f"abi.encodeCall of {pointer!r}")
         values = [coerce(v, t) for v, t in zip(values, types, strict=True)]

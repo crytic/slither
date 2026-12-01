@@ -118,13 +118,15 @@ Detectors and scripts that match IR patterns may see different operations:
 
 ### Variable types
 
-`Variable.type` no longer holds values that are not `Type` objects. Their replacements print
-the same text in SlithIR:
+`Variable.type` is a `Type` or `None`: it no longer holds values that are not `Type` objects,
+so `v.type is not None` replaces `isinstance(v.type, Type)`. The replacements print the same
+text in SlithIR:
 
 | Before | Now |
 | --- | --- |
 | a `list[Type]` for a tuple (the lvalue of a call returning several values, a `TupleVariable`) | `TupleType`, whose `elements` are the types: `isinstance(v.type, TupleType)` and `v.type.elements[i]` |
 | the `Function` for a reference to a declared function (`this.f`, `C.f`) | `FunctionRefType`, whose `function` is the `Function` |
+| `set_type("uint256")`, which made an `ElementaryType` | `set_type(ElementaryType("uint256"))` |
 
 ### Solidity parser
 

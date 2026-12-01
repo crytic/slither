@@ -848,8 +848,7 @@ def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
         first_value = ir.init_values[0]
         assert isinstance(first_value, (Variable, SolidityVariable))
         element_type = first_value.type
-        # ArrayType requires a Type
-        assert isinstance(element_type, Type)
+        assert element_type is not None, f"{first_value} is untyped"
         lvalue.set_type(ArrayType(element_type, len(ir.init_values)))
     elif isinstance(ir, NewArray):
         lvalue.set_type(ir.array_type)
@@ -1986,7 +1985,7 @@ def convert_to_library_or_top_level(
     # Only library calls have a contract as destination
     assert not isinstance(destination, Contract)
     t = destination.type
-    if isinstance(t, Type) and _type_in_using_for(t, using_for):
+    if t is not None and _type_in_using_for(t, using_for):
         new_ir = look_for_library_or_top_level(ir, using_for, t)
         if new_ir:
             return new_ir
@@ -2108,8 +2107,7 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
         ret: list[Type] = []
         for v in return_type.type.elems_ordered:
             elem_type = v.type
-            # The members of a structure have a type
-            assert isinstance(elem_type, Type)
+            assert elem_type is not None, f"{v} is untyped"
             ret += _convert_to_structure_to_list(elem_type)
         return ret
     # Mapping and arrays are not included in external call

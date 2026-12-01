@@ -184,9 +184,7 @@ def variables_at_slot(contract: Contract, slot: int) -> list[StateVariable]:
             start, _ = unit.storage_layout_of(contract, variable)
         except KeyError:
             return []
-        size, new_slot = (
-            variable.type.storage_size if isinstance(variable.type, Type) else (32, True)
-        )
+        size, new_slot = variable.type.storage_size if variable.type is not None else (32, True)
         end = start + max(1, -(-size // 32)) if new_slot else start + 1
         if start <= slot < end:
             found.append(variable)

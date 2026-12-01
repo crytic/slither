@@ -114,7 +114,7 @@ def _arguments(
 
 
 def _returns_string(function: Function) -> str:
-    return type_string([r.type for r in function.returns if isinstance(r.type, Type)])
+    return type_string([r.type for r in function.returns if r.type is not None])
 
 
 # region Internal and external calls

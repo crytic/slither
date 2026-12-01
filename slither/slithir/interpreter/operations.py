@@ -43,6 +43,7 @@ from slither.slithir.interpreter.frame import (
 from slither.slithir.interpreter.machine import BlockEnv
 from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
 from slither.slithir.interpreter.types import (
+    value_type,
     fixed_length,
     flag_limit,
     int_info,
@@ -191,8 +192,10 @@ def static_type(var: object, value: Value) -> Type:
     """The Solidity type of an IR argument, inferred from its value if SlithIR lost it."""
     from slither.core.solidity_types.elementary_type import ElementaryType
 
-    if isinstance(var, Variable | Constant | SolidityVariable) and isinstance(var.type, Type):
-        return var.type
+    if isinstance(var, Variable | Constant | SolidityVariable):
+        declared = value_type(var.type)
+        if declared is not None:
+            return declared
     if isinstance(value, bool):
         return ElementaryType("bool")
     if isinstance(value, bytes):
@@ -290,9 +293,7 @@ def _int_kind(*candidates: Type | None) -> tuple[int, bool]:
 
 
 def _var_type(var: object) -> Type | None:
-    if isinstance(var, Variable | Constant) and isinstance(var.type, Type):
-        return var.type
-    return None
+    return value_type(var.type) if isinstance(var, Variable) else None
 
 
 def _compare(op: str, a: Value, b: Value) -> bool:

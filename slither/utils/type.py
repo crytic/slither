@@ -27,7 +27,7 @@ def variable_solidity_type(variable: Variable) -> Type:
     (state variables, parameters, return values, structure fields, ...)
     """
     variable_type = variable.type
-    if not isinstance(variable_type, Type):
+    if variable_type is None:
         raise SlitherException(f"Variable {variable} has no Solidity type: {variable_type!r}")
     return variable_type
 
@@ -138,7 +138,7 @@ def export_nested_types_from_variable(variable: Variable) -> list[Type]:
     """
     l: list[Type] = []
     variable_type = variable.type
-    if isinstance(variable_type, Type):
+    if variable_type is not None:
         _export_nested_types_from_variable(variable_type, l)
     return l
 

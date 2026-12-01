@@ -1580,8 +1580,6 @@ class Contract(SourceMapping):
             func.entry_point = node
         assert variable.expression
         variable_type = variable.type
-        # A state variable's type is always a solidity Type
-        assert variable_type is None or isinstance(variable_type, Type)
         expression = AssignmentOperation(
             Identifier(variable),
             variable.expression,

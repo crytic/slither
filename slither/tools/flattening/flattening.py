@@ -331,7 +331,7 @@ class Flattening:
         for s in contract.structures:
             for elem in s.elems.values():
                 elem_type = elem.type
-                if isinstance(elem_type, Type):
+                if elem_type is not None:
                     self._export_from_type(
                         elem_type, contract, exported, list_contract, list_top_level
                     )
