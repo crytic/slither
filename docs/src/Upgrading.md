@@ -109,6 +109,8 @@ every function and modifier of a contract). Each is a `Call`
 | `HighLevelCall.destination_contract` (deprecated) | `Call.target_contract`, which takes `this` from the binding, not from `node.function` |
 | `ir.called_function if isinstance(ir, HighLevelCall) else ir.function` | `call.target` |
 | `slither.core.declarations.dispatch.resolve` (now private) | `call.target` |
+| `statement.modifier` of `function.modifiers_statements` | `function.modifier_of(statement)`: the modifier the binding runs there (`function.modifiers` lists them) |
+| `operations_in_loops(contract, is_match)` with `is_match(ir)` (`slither.utils.loops`) | `is_match(binding, ir)`: the binding running ir |
 
 The deprecated forms keep their tuple results and raise a `DeprecationWarning`.
 `function.internal_calls` and `function.library_calls` are views over `calls`: they list the

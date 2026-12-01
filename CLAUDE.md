@@ -145,7 +145,9 @@ CONTRIBUTING.md "Traversal scopes"): set `SCOPE` and implement its visit method.
   `slither.core.declarations.binding`). `call.target` is what the call reaches in the binding's
   contract (`super.f()` and virtual calls included), `call.kind` (`CallKind`) says how,
   `call.inline_callee` is the body an internal or library call runs, `call.target_contract` the
-  contract whose code runs, `call.caller` the binding making it
+  contract whose code runs, `call.caller` the binding making it. A function value (`f` used as
+  a value) reaches `function_value(binding, node, f)`, a modifier statement
+  `binding.modifier_of(statement)`
 - Carry the binding through walks: `binding.all_bound_nodes()` pairs each node with the binding
   it runs in, `binding.operations_at(node)` lists a node's operations and those of its internal
   callees, and binding-dependent queries take it explicitly (`explain_tainted(var, binding,

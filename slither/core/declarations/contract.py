@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     )
     from slither.slithir.operations import HighLevelCall, LibraryCall, Operation
     from slither.core.declarations.binding import Call
+    from slither.core.declarations.dispatch import DispatchSite
     from slither.slithir.variables import (
         ReferenceVariable,
         StateIRVariable,
@@ -125,6 +126,8 @@ class Contract(SourceMapping):
         self._is_incorrectly_parsed: bool = False
 
         self._available_functions_as_dict: dict[str, Function] | None = None
+        # What each dispatch site reaches in this contract (dispatch.resolve_bound)
+        self.dispatch_targets: dict[DispatchSite, FunctionContract] = {}
         self._all_functions_called: list[Function] | None = None
 
         self.compilation_unit: SlitherCompilationUnit = compilation_unit
@@ -554,10 +557,10 @@ class Contract(SourceMapping):
             reentrant_functions = [f for f in self.functions_entry_points if f.is_reentrant]
             variables_used: dict[StateVariable, set[StateVariable | Function]] = defaultdict(set)
             for function in reentrant_functions:
-                for ir in function.all_slithir_operations():
-                    state_variables = [v for v in ir.used if isinstance(v, StateVariable)]
-                    for state_variable in state_variables:
-                        variables_used[state_variable].add(ir.node.function)
+                for binding, node in function.all_bound_nodes():
+                    for ir in node.irs:
+                        for state_variable in [v for v in ir.used if isinstance(v, StateVariable)]:
+                            variables_used[state_variable].add(binding)
             for variable in [v for v in self.state_variables if v.visibility == "public"]:
                 variables_used[variable].add(variable)
             self._state_variables_used_in_reentrant_targets = variables_used

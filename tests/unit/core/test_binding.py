@@ -3,7 +3,7 @@ target contract, and the binding's declaration"""
 
 import pytest
 
-from slither.core.declarations.binding import CallKind
+from slither.core.declarations.binding import CallKind, call_of, function_value
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.solidity_variables import SolidityFunction
@@ -136,3 +136,31 @@ def test_deprecated_forms_warn(slither_from_solidity_source) -> None:
         node = next(call.node for call in run.calls if call.is_high_level)
         with pytest.deprecated_call():
             node.high_level_calls
+
+
+def test_targets_of_a_shared_body(slither_from_solidity_source) -> None:
+    """The calls of the declaration's IR, made by a binding in another contract, reach what
+    they reach in that contract: the targets come from the dispatch sites, not the IR."""
+    with slither_from_solidity_source(SOURCE, "0.8.28") as sl:
+        base_run, derived_run = _run(sl, "Base"), _run(sl, "Derived")
+        derived = sl.get_contract_from_name("Derived")[0]
+        operations = [ir for node in base_run.nodes for ir in node.irs]
+        calls = [call for ir in operations if (call := call_of(derived_run, ir)) is not None]
+        internal = next(c for c in calls if c.kind is CallKind.INTERNAL)
+        assert internal.target is derived.get_function_from_signature("hook()")
+        assert internal.target_contract is derived
+
+
+def test_function_values_of_a_shared_body(slither_from_solidity_source) -> None:
+    """A function value of the declaration's body reaches, in a binding of another contract,
+    the function of that contract."""
+    with slither_from_solidity_source(SOURCE, "0.8.28") as sl:
+        base_run, derived_run = _run(sl, "Base"), _run(sl, "Derived")
+        derived = sl.get_contract_from_name("Derived")[0]
+        node, value = next(
+            (node, value) for node in base_run.nodes for value in node.dispatch_sites
+        )
+        assert isinstance(value, FunctionContract) and value.contract.name == "Base"
+        reached = function_value(derived_run, node, value)
+        assert reached is derived.get_function_from_signature("id(uint256)")
+        assert function_value(base_run, node, value) is value

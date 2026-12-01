@@ -35,9 +35,10 @@ def detect_assert_state_change(
             or
             # Detect changes to state via function calls
             any(
-                ir
-                for ir in ir_call.node.irs_of(InternalCall)
-                if ir.function and ir.function.all_state_variables_written()
+                callee.all_state_variables_written()
+                for call in function.calls_at(ir_call.node)
+                if isinstance(call.operation, InternalCall)
+                and (callee := call.inline_callee) is not None
             )
         ):
             results.append((function, ir_call.node))

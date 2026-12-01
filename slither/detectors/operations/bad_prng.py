@@ -63,7 +63,7 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
     return list(ret)
 
 
-def _modulo_flow(node: Node, sources: list[object]) -> Flow | None:
+def _modulo_flow(binding: Function, node: Node, sources: list[object]) -> Flow | None:
     """How the dividend of node's modulo came to depend on the block values, in the
     contract-level tables the decision used."""
     rules = FlowRules(expand_parameters=True)
@@ -71,7 +71,7 @@ def _modulo_flow(node: Node, sources: list[object]) -> Flow | None:
         if ir.type is BinaryType.MODULO:
             dividend = ir.variable_left
             if isinstance(dividend, (Variable, SolidityVariable)):
-                flow = explain(dividend, sources, node.function, rules)
+                flow = explain(dividend, sources, binding, rules)
                 if flow is not None:
                     return flow
     return None
@@ -149,7 +149,7 @@ As a result, Eve wins the game."""
             for node in nodes:
                 info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
                 flows: list[JsonDict] = []
-                add_flow(info, flows, _modulo_flow(node, sources), node)
+                add_flow(info, flows, _modulo_flow(func, node, sources), node)
                 res = self.generate_result(info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

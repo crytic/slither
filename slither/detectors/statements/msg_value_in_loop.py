@@ -1,6 +1,6 @@
 from functools import partial
 
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -23,7 +23,7 @@ def _reads_msg_value(ir: Operation) -> bool:
     return _MSG_VALUE in ir.read
 
 
-def _is_msg_value_compared_to_zero(driver: ValueDriver, ir: Operation) -> bool:
+def _is_msg_value_compared_to_zero(driver: ValueDriver, binding: Function, ir: Operation) -> bool:
     """ir, in a condition, reads msg.value with a value the analysis proves to be 0 (`if
     (msg.value == 0)`, a local or a constant holding 0)."""
     node = ir.node
@@ -38,15 +38,15 @@ def _is_msg_value_compared_to_zero(driver: ValueDriver, ir: Operation) -> bool:
     others = [value for value in ssa.read if value != _MSG_VALUE]
     if len(others) != 1:
         return False
-    value = driver.value_before(node.function, node, ssa, others[0])
+    value = driver.value_before(binding, node, ssa, others[0])
     return value is not None and value.constants == frozenset({0})
 
 
-def _is_reportable_msg_value_use(driver: ValueDriver, ir: Operation) -> bool:
+def _is_reportable_msg_value_use(driver: ValueDriver, binding: Function, ir: Operation) -> bool:
     if not _reads_msg_value(ir):
         return False
     # If we find a conditional expression with msg.value and is compared to 0 we don't report it
-    return not _is_msg_value_compared_to_zero(driver, ir)
+    return not _is_msg_value_compared_to_zero(driver, binding, ir)
 
 
 class MsgValueInLoop(AbstractDetector):

@@ -16,8 +16,10 @@ an assembly pointer to an unknown slot may alias any state variable of the contr
 first is not part of the code: a summary takes it from its entry
 (slither.analyses.reentrancy.pointer_accesses), and the members of a class share a body.
 The second is: the SSA gives a write through such a pointer an ALIAS result for each state
-variable it may alias, so the bindings of a class whose SSA differs there do not share a body
-(BindingClasses.body).
+variable it may alias. The state variables a call may change (its STATE results) and those a
+body receives at entry (its entry parameters) are, likewise, pruned from the state of the
+contract by what the body and its callees read and write. The bindings of a class whose SSA
+differs in any of these do not share a body (BindingClasses.body).
 
 The key does not name the copies: it stays the same when a binding is a pair (contract,
 declaration) instead of a copy. Recursion is handled by computing the keys of a recursive
@@ -38,9 +40,12 @@ from slither.slithir.variables import StateIRVariable
 
 # A dispatch site, and the declaration it reaches in the binding's contract
 Resolution = tuple[DispatchSite, Function]
-# A node of a declaration, and the variables its writes through storage pointers to unknown
-# storage may alias in the binding's contract (the ALIAS results of its SSA, by name)
-AliasFact = tuple[Function, int, frozenset[str]]
+# A node of a declaration, a place in it, and the state variables its SSA names there in the
+# binding's contract, by name: the ALIAS results of its operations ("alias"), the STATE
+# results of its operation at a position ("state", position) and its block parameters
+# ("parameters")
+SSAPlace = tuple[str, int]
+SSAFact = tuple[Function, int, SSAPlace, frozenset[str]]
 
 
 @dataclass(frozen=True)
@@ -54,13 +59,13 @@ class BindingKey:
 
 class BindingClasses:
     """The key of each function of a compilation unit, the functions of each key, and the
-    ALIAS facts of each function, which decide which members share a body."""
+    SSA facts of each function, which decide which members share a body."""
 
     def __init__(
-        self, keys: dict[Function, BindingKey], aliases: dict[Function, frozenset[AliasFact]]
+        self, keys: dict[Function, BindingKey], facts: dict[Function, frozenset[SSAFact]]
     ) -> None:
         self._keys = keys
-        self._aliases = aliases
+        self._facts = facts
         self._bodies: dict[Function, Function] = {}
         self._members: dict[BindingKey, list[Function]] = {}
         for function, key in keys.items():
@@ -79,11 +84,11 @@ class BindingClasses:
 
     def shares_body(self, function: Function, other: Function) -> bool:
         """Whether an analysis may summarize function by the body of other: the same key, and
-        the same SSA where writes through pointers to unknown storage alias the state of the
-        contract (whose variables differ between contracts)."""
+        the same SSA where it names the state of the contract (whose variables differ between
+        contracts): ALIAS and STATE results, and block parameters."""
         if self.key(function) != self.key(other):
             return False
-        return self._alias_facts(function) == self._alias_facts(other)
+        return self._ssa_facts(function) == self._ssa_facts(other)
 
     def body(self, function: Function) -> Function:
         """The function whose body an analysis summarizes for function: the first member of
@@ -95,18 +100,18 @@ class BindingClasses:
             self._bodies[function] = body
         return body
 
-    def _alias_facts(self, function: Function) -> frozenset[AliasFact]:
-        facts = self._aliases.get(function)
-        return frozenset(_own_alias_facts(function)) if facts is None else facts
+    def _ssa_facts(self, function: Function) -> frozenset[SSAFact]:
+        facts = self._facts.get(function)
+        return frozenset(_own_ssa_facts(function)) if facts is None else facts
 
 
 def binding_classes(compilation_unit: SlitherCompilationUnit) -> BindingClasses:
     functions = unit_functions(compilation_unit)
     callees = {f: targets(f) for f in functions}
     resolutions = _transitive(functions, callees, _resolutions)
-    aliases = _transitive(functions, callees, _own_alias_facts)
+    facts = _transitive(functions, callees, _own_ssa_facts)
     keys = {f: BindingKey(_declaration(f), resolutions[f]) for f in functions}
-    return BindingClasses(keys, aliases)
+    return BindingClasses(keys, facts)
 
 
 def _transitive[T](
@@ -152,21 +157,32 @@ def _resolutions(function: Function) -> Iterable[Resolution]:
                 yield site, value.function
 
 
-def _own_alias_facts(function: Function) -> Iterable[AliasFact]:
-    """The ALIAS results of function's SSA, by node, as the names of the variables aliased."""
+def _own_ssa_facts(function: Function) -> Iterable[SSAFact]:
+    """Where function's SSA names state variables of its contract, by node: the variables of
+    its ALIAS results, of the STATE results of each operation, and of its block parameters."""
     declaration = _declaration(function)
     for node in function.nodes:
-        aliased = frozenset(
-            _alias_name(result.lvalue)
-            for ir in node.irs_ssa
-            for result in ir.ssa_results
-            if result.kind is ResultKind.ALIAS
-        )
+        node_id = node.node_id
+        aliased: set[str] = set()
+        for position, ir in enumerate(node.irs_ssa):
+            changed: set[str] = set()
+            for result in ir.ssa_results:
+                if result.kind is ResultKind.ALIAS:
+                    aliased.add(_state_name(result.lvalue))
+                elif result.kind is ResultKind.STATE:
+                    changed.add(_state_name(result.lvalue))
+            if changed:
+                yield declaration, node_id, ("state", position), frozenset(changed)
         if aliased:
-            yield declaration, node.node_id, aliased
+            yield declaration, node_id, ("alias", 0), frozenset(aliased)
+        parameters = frozenset(
+            p.canonical_name for p in node.ssa_block_params if isinstance(p, StateIRVariable)
+        )
+        if parameters:
+            yield declaration, node_id, ("parameters", 0), parameters
 
 
-def _alias_name(variable: object) -> str:
+def _state_name(variable: object) -> str:
     if isinstance(variable, StateIRVariable):
         return variable.canonical_name
     return str(getattr(variable, "name", variable))

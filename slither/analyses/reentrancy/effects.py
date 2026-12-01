@@ -561,7 +561,11 @@ class EffectSummaries:
     def _compute_modifiers(
         self, function: Function, entry: EffectEntry, facts: Facts
     ) -> EffectState:
-        modifiers = [m for m in function.modifiers_statements if m.modifier.entry_point is not None]
+        modifiers = [
+            m
+            for m in function.modifiers_statements
+            if function.modifier_of(m).entry_point is not None
+        ]
         params = function.parameters
         env: dict[Variable, SymValue] = {
             p: v for p, v in zip(params, entry.values, strict=False) if v is not None
@@ -573,8 +577,7 @@ class EffectSummaries:
             start = EffectState(reachable=True, facts=facts, env=env, refs=pointers)
             return self._run(function, function, entry.frame, start, None, entry.pointers)
         statement = modifiers[entry.stage]
-        modifier = statement.modifier
-        assert isinstance(modifier, Function)
+        modifier = function.modifier_of(statement)
         modifier_env = self._modifier_bindings(modifier, statement.nodes, env, entry.frame)
 
         def placeholder(state: EffectState) -> None:

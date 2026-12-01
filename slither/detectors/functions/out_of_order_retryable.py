@@ -79,12 +79,9 @@ Bob calls `doStuffOnL2` but the first retryable ticket calling `claim_rewards` f
     WIKI_RECOMMENDATION = "Do not rely on the order or successful execution of retryable tickets."
 
     @staticmethod
-    def _tickets(node: Node) -> int:
-        """The retryable tickets node creates, itself or in the functions it calls"""
-        operations = list(node.irs)
-        for ir in node.internal_calls:
-            if isinstance(ir.function, Function):
-                operations += ir.function.all_slithir_operations()
+    def _tickets(binding: Function, node: Node) -> int:
+        """The retryable tickets node of binding creates, itself or in the functions it calls"""
+        operations = binding.operations_at(node)
         return sum(
             1
             for ir in operations
@@ -108,7 +105,7 @@ Bob calls `doStuffOnL2` but the first retryable ticket calling `claim_rewards` f
             if (node, tickets) in seen:
                 continue
             seen.add((node, tickets))
-            created = OutOfOrderRetryable._tickets(node)
+            created = OutOfOrderRetryable._tickets(function, node)
             if len(tickets) + created > 1:
                 path = tuple(dict.fromkeys(tickets + (node,) * min(created, 1)))
                 if path not in found:

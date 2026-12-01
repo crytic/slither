@@ -499,10 +499,9 @@ def _keys_or_stores(
     bases = {non_ssa(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
     signers = {
         non_ssa(ir.lvalue)
-        for node in function.all_nodes()
+        for binding, node in function.all_bound_nodes()
         for ir in node.irs_ssa
-        if ir.lvalue is not None
-        and (_is_ecrecover(ir) or recovered._wrapper_call(node.function, ir))
+        if ir.lvalue is not None and (_is_ecrecover(ir) or recovered._wrapper_call(binding, ir))
     }
 
     def from_values(value: object) -> bool:

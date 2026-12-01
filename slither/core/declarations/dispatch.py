@@ -52,6 +52,20 @@ class DispatchSite:
     declarer: "Contract"
 
 
+def resolve_bound(site: DispatchSite, contract: "Contract | None") -> "FunctionContract":
+    """The function or modifier site reaches when its body runs in contract, once every
+    contract has its functions (memoized by the contract; Call.target). The parser resolves
+    with _resolve, as the copies it looks up do not all exist yet."""
+    if contract is None:
+        return site.target
+    targets = contract.dispatch_targets
+    target = targets.get(site)
+    if target is None:
+        target = _resolve(site, contract)
+        targets[site] = target
+    return target
+
+
 def _resolve(site: DispatchSite, contract: "Contract | None") -> "FunctionContract":
     """The function or modifier site reaches when its body runs in contract."""
     from slither.core.declarations.function_contract import FunctionContract

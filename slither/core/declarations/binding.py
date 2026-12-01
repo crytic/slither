@@ -26,6 +26,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.dispatch import DispatchSite, resolve_bound
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.solidity_variables import SolidityFunction, SolidityVariable
@@ -83,8 +84,12 @@ class Call:
         ir = self.operation
         if isinstance(ir, HighLevelCall):
             called = ir.called_function
-            return ir.called_getter if called is None else called
-        if isinstance(ir, (InternalCall, SolidityCall)):
+            if called is None:
+                return ir.called_getter
+            return called if ir.dispatch is None else _resolve_in(self.caller, ir.dispatch)
+        if isinstance(ir, InternalCall):
+            return ir.function if ir.dispatch is None else _resolve_in(self.caller, ir.dispatch)
+        if isinstance(ir, SolidityCall):
             return ir.function
         return None
 
@@ -106,9 +111,27 @@ class Call:
         if isinstance(ir, HighLevelCall):
             return destination_contract(self.caller, ir)
         if isinstance(ir, InternalCall):
-            target = ir.function
+            target = self.target
             return target.contract if isinstance(target, FunctionContract) else None
         return None
+
+
+def _resolve_in(caller: Function, site: DispatchSite) -> FunctionContract:
+    """What site reaches when caller (a binding) runs it. The generated functions
+    initializing state variables (slitherConstructorVariables, ...) run the initializers of
+    the inherited variables as they are bound in the contract declaring each variable."""
+    if not isinstance(caller, FunctionContract):
+        return resolve_bound(site, None)
+    if caller.is_constructor_variables:
+        return resolve_bound(site, site.declarer)
+    return resolve_bound(site, caller.contract)
+
+
+def function_value(caller: Function, node: "Node", value: Function) -> Function:
+    """The function a function value of the body of caller (a binding) at node reaches in
+    caller: what its dispatch site resolves to, value itself without a site."""
+    site = node.dispatch_sites.get(value)
+    return value if site is None else _resolve_in(caller, site)
 
 
 def destination_contract(caller: Function, ir: HighLevelCall) -> Contract | None:

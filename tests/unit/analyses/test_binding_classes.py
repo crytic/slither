@@ -3,7 +3,7 @@ declarations through every dispatch site they may reach (slither.analyses.bindin
 and the members of a class share a body unless their SSA differs."""
 
 from slither.analyses.access_path import StateRoot
-from slither.analyses.binding_classes import BINDING_CLASSES
+from slither.analyses.binding_classes import BINDING_CLASSES, _own_ssa_facts
 from slither.analyses.reentrancy.effects import OUTER, EffectSummaries
 from slither.analyses.reentrancy.state import Access, AccessKind
 
@@ -118,6 +118,16 @@ def _accessed(summaries, function, kind):
     }
 
 
+def _state_facts(function):
+    """The state variables function's own SSA names, by place (ALIAS results aside)."""
+    return {
+        (place, name)
+        for _, _, place, names in _own_ssa_facts(function)
+        if place[0] != "alias"
+        for name in names
+    }
+
+
 def test_unknown_slot_pointers_keep_their_own_body(slither_from_solidity_source):
     with slither_from_solidity_source(UNKNOWN_SLOT, "0.8.19") as slither:
         unit = slither.compilation_units[0]
@@ -130,6 +140,13 @@ def test_unknown_slot_pointers_keep_their_own_body(slither_from_solidity_source)
         small_init, large_init = _function(small, "initialize"), _function(large, "initialize")
         assert not classes.shares_body(small_init, large_init)
         assert classes.body(large_init) is large_init
+        # initialize writes nothing through the pointer itself, but what the modifier may
+        # write is the STATE result of its invocation and an entry parameter of its own SSA
+        assert _state_facts(small_init) == set()
+        assert _state_facts(large_init) == {
+            (("parameters", 0), "Large.b"),
+            (("state", 0), "Large.b"),
+        }
         summaries = EffectSummaries()
         assert _accessed(summaries, large_init, AccessKind.WRITE) == {"a", "b"}
         assert _accessed(summaries, small_init, AccessKind.WRITE) == {"a"}

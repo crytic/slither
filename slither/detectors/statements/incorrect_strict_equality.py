@@ -13,6 +13,7 @@ from slither.analyses.data_dependency.data_dependency import (
     dependency_in_function,
 )
 from slither.core.declarations import Function
+from slither.core.declarations.binding import CallKind
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -120,9 +121,10 @@ def _reached_by_state_changes(functions: list[Function]) -> set[Function]:
     changing = [f for f in functions if not (f.view or f.pure)]
     reached: set[Function] = set(changing)
     for function in changing:
-        for ir in [*function.all_internal_calls(), *function.all_library_calls()]:
-            if isinstance(ir.function, Function):
-                reached.add(ir.function)
+        for call in function.all_calls():
+            inline = call.kind is CallKind.INTERNAL or call.kind is CallKind.LIBRARY
+            if inline and isinstance(call.target, Function):
+                reached.add(call.target)
     return reached
 
 
