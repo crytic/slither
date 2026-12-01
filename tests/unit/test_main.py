@@ -1,6 +1,7 @@
 """The command line entry point."""
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,25 @@ def test_compilation_error_is_reported_once(tmp_path: Path, solc_binary_path) ->
     assert "Traceback" not in output
     assert output.count("Expected ';' but got '}'") == 1
     assert "Compilation failed: solc reported the errors above" in output
+
+
+def test_unused_ignores_survive_deduplication(tmp_path: Path, solc_binary_path) -> None:
+    """--warn-unused-ignores crashed with KeyError: 'id' when deduplicating results across
+    compilation units, as the unused-directive result had no id"""
+    source = tmp_path / "c.sol"
+    source.write_text(
+        "pragma solidity ^0.8.0;\ncontract C {\n"
+        "    // slither-disable-next-line timestamp\n"
+        "    function f() external {}\n}\n"
+    )
+    command = [sys.executable, "-m", "slither", source.name, "--solc", solc_binary_path("0.8.19")]
+    command += ["--compile-force-framework", "solc", "--detect", "timestamp"]
+    command += ["--warn-unused-ignores", "--json", "out.json"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    assert "Traceback" not in result.stdout + result.stderr
+    detectors = json.loads((tmp_path / "out.json").read_text())["results"]["detectors"]
+    assert [d["check"] for d in detectors] == ["unused-ignore-directive"]
 
 
 def test_vyper_option_selects_the_compiler(tmp_path: Path) -> None:
