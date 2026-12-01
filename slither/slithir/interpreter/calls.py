@@ -426,13 +426,18 @@ def _new_contract(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 
 def _find_event(frame: Frame, ir: EventCall, args: list[Value]) -> Event:
-    name = str(ir.name).split(".")[-1]
+    *qualifiers, name = str(ir.name).split(".")
     candidates: list[Event] = []
     function = frame.function
     if isinstance(function, FunctionContract):
         candidates += function.contract.events
     candidates += frame.instance.contract.events
     candidates += list(function.compilation_unit.events_top_level)
+    if qualifiers:
+        # `emit C.E()`: an event of another contract, interface or library
+        for contract in function.compilation_unit.contracts:
+            if contract.name == qualifiers[-1]:
+                candidates += contract.events
     if function.compilation_unit.is_vyper:
         # Vyper logs the events of interfaces and modules (`log IERC20.Transfer(...)`)
         for contract in function.compilation_unit.contracts:
