@@ -25,7 +25,7 @@ from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
 from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
 from slither.utils.source_mapping import source_of
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.analyses.constant_value import fold_initializer
 
 
 class TaintedExternalContract:
@@ -388,13 +388,12 @@ def _constant_slot_info(slot_variable: StateVariable) -> SlotInfo | None:
     Slot of the implementation address held by a bytes32 constant, folding a computed slot
     such as bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1).
     """
-    expression = slot_variable.expression
-    if expression is None or slot_variable.name is None:
+    if slot_variable.name is None:
         return None
-    try:
-        slot = coerce_int(ConstantFolding(expression, "bytes32").result().value)
-    except NotConstant:
+    folded = fold_initializer(slot_variable, "bytes32")
+    if folded is None:
         return None
+    slot = coerce_int(folded.value)
     return SlotInfo(name=slot_variable.name, type_string="address", slot=slot, size=160, offset=0)
 
 

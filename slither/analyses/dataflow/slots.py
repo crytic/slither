@@ -18,7 +18,7 @@ from slither.core.solidity_types import (
     StructureType,
 )
 from slither.analyses.access_path import HashInput
-from slither.analyses.storage_pointer.propagation import folded_constant
+from slither.analyses.constant_value import folded_constant
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import (
     Assignment,

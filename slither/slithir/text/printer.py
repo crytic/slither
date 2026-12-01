@@ -1185,7 +1185,7 @@ def _state_variable(variable: StateVariable) -> str:
     attributes = [f"visibility = {variable.visibility}"]
     if variable.is_constant:
         attributes.append("constant")
-        from slither.analyses.storage_pointer.propagation import folded_constant
+        from slither.analyses.constant_value import folded_constant
 
         # The value of an integer constant, which analyses fold (storage slots of assembly)
         value = folded_constant(variable)

@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
+from slither.analyses.constant_value import folded_constant
 from slither.analyses.storage_pointer.propagation import (
-    folded_constant,
     holds_pointer,
     is_reference_type,
     is_storage_pointer,

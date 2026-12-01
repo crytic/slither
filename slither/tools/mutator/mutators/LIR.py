@@ -1,4 +1,3 @@
-from slither.core.expressions import Literal
 from slither.core.variables.variable import Variable
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
 from slither.utils.source_mapping import source_of
@@ -44,7 +43,7 @@ class LIR(AbstractMutator):
                 if variable.is_constant:
                     continue
 
-                if isinstance(variable.expression, Literal):
+                if variable.initializer_is_literal:
                     literal_replacements = _literal_replacements(variable)
                     # Get the string
                     start = source_of(variable).start
@@ -73,7 +72,7 @@ class LIR(AbstractMutator):
             if not self.should_mutate_function(function):
                 continue
             for variable in function.local_variables:
-                if variable.initialized is True and isinstance(variable.expression, Literal):
+                if variable.initialized is True and variable.initializer_is_literal:
                     literal_replacements = _literal_replacements(variable)
                     start = source_of(variable).start
                     stop = start + source_of(variable).length

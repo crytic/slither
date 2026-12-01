@@ -27,7 +27,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityVariableComposed,
 )
-from slither.core.expressions.literal import Literal
+from slither.analyses.constant_value import literal_initializer
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.binary import BinaryType
@@ -211,12 +211,12 @@ def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymVa
 
 def literal_value(variable: StateVariable) -> SymValue:
     """Value of a constant state variable initialized with a literal."""
-    expression = variable.expression
-    if not isinstance(expression, Literal):
+    literal = literal_initializer(variable)
+    if literal is None:
         return TOP
-    if isinstance(expression.type, ElementaryType) and expression.type.name == "bool":
-        return Const(expression.value == "true")
-    value = expression.converted_value
+    if isinstance(literal.type, ElementaryType) and literal.type.name == "bool":
+        return Const(literal.value == "true")
+    value = literal.converted_value
     if isinstance(value, bytes):
         return TOP
     try:

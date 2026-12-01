@@ -4,6 +4,7 @@ Each migrated site computes the old, expression-derived answer next to the new o
 on a difference. This module is deleted once the stage is proven.
 """
 
+import json
 import os
 from collections.abc import Iterable
 from typing import Any, TYPE_CHECKING
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from slither.slithir.operations import Operation
 
 ENABLED = os.environ.get("SLITHER_SHADOW") == "1"
+# Where report() appends the differences of sites whose old answer has known quirks
+LOG = os.environ.get("SLITHER_SHADOW_LOG")
 
 
 class ShadowMismatch(AssertionError):
@@ -24,6 +27,24 @@ def check(site: str, new: Any, old: Any, context: object) -> None:
     same = new is old if not isinstance(old, (str, int, bool)) else new == old
     if not same:
         raise ShadowMismatch(f"{site}: new {new!r} != old {old!r} ({context})")
+
+
+def report(site: str, new: Any, old: Any, context: Any) -> None:
+    """Record a difference (a JSON line in LOG; raise without LOG)"""
+    if new == old:
+        return
+    source = getattr(context, "source_mapping", None)
+    entry = {
+        "site": site,
+        "new": repr(new),
+        "old": repr(old),
+        "context": str(context),
+        "source": "" if source is None else source.to_detailed_str(),
+    }
+    if LOG is None:
+        raise ShadowMismatch(json.dumps(entry))
+    with open(LOG, "a", encoding="utf8") as log:
+        log.write(json.dumps(entry) + "\n")
 
 
 def old_is_pop_lowering(ir: "Operation") -> bool:
@@ -87,3 +108,63 @@ def check_compilation_units(compilation_units: Iterable["SlitherCompilationUnit"
             for node in function.nodes:
                 for ir in [*node.irs, *(node._irs_ssa or [])]:
                     check_operation(ir)
+
+
+def old_deprecations(detector: Any, expression: Any) -> list[tuple[str, str, str]]:
+    """deprecated-standards on an expression, through ExportValues"""
+    from slither.core.declarations.solidity_variables import (
+        SolidityFunction,
+        SolidityVariableComposed,
+    )
+    from slither.visitors.expression.export_values import ExportValues
+
+    if not expression:
+        return []
+    values = ExportValues(expression).result()
+    results: list[tuple[str, str, str]] = []
+    for dep_var in detector.DEPRECATED_SOLIDITY_VARIABLE:
+        if SolidityVariableComposed(dep_var[0]) in values:
+            results.append(dep_var)
+    for dep_func in detector.DEPRECATED_SOLIDITY_FUNCTIONS:
+        if SolidityFunction(dep_func[0]) in values:
+            results.append(dep_func)
+    return results
+
+
+def old_constant_initial_expression(v: Any) -> bool:
+    """unchanged-state's constant check on the initial expression, through ExportValues"""
+    from slither.core.expressions import CallExpression, NewContract
+    from slither.detectors.variables.unchanged_state_variables import (
+        _is_constant_var,
+        valid_solidity_function,
+    )
+    from slither.core.variables.variable import Variable
+    from slither.visitors.expression.export_values import ExportValues
+
+    if not v.expression:
+        return True
+    if isinstance(v.expression, CallExpression) and isinstance(v.expression.called, NewContract):
+        return False
+    values = ExportValues(v.expression).result()
+    if not values:
+        return True
+    return all(
+        val in valid_solidity_function or (isinstance(val, Variable) and _is_constant_var(val))
+        for val in values
+    )
+
+
+def old_function_init(state_variable: Any) -> bool:
+    """function-init-state on the initial expression, through ExportValues"""
+    from slither.core.declarations.function import Function
+    from slither.core.variables.state_variable import StateVariable
+    from slither.visitors.expression.export_values import ExportValues
+
+    if not state_variable.expression:
+        return False
+    for value in ExportValues(state_variable.expression).result():
+        if (isinstance(value, StateVariable) and not value.is_constant) or (
+            isinstance(value, Function) and not value.pure
+        ):
+            return True
+    return False

@@ -1,0 +1,96 @@
+"""Constant values of initializers and operations, folded at compile time.
+
+Backed by constant folding over the source expressions: callers get plain values, not
+expressions.
+"""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from slither.core.expressions import Literal, TypeConversion
+from slither.core.expressions.expression import Expression
+from slither.core.solidity_types.type import Type
+from slither.core.variables.variable import Variable
+from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+
+if TYPE_CHECKING:
+    from slither.slithir.operations import Operation
+
+
+@dataclass(frozen=True, slots=True)
+class FoldedConstant:
+    """A folded value: value as written, converted_value with any subdenomination applied (1
+    ether is 10**18), text as Slither prints the literal"""
+
+    _literal: Literal
+
+    @property
+    def value(self) -> int | str | bytes:
+        return self._literal.value
+
+    @property
+    def converted_value(self) -> int | str | bytes:
+        return self._literal.converted_value
+
+    @property
+    def text(self) -> str:
+        return str(self._literal)
+
+    @property
+    def type(self) -> Type | str:
+        return self._literal.type
+
+
+def _constant(literal: Literal) -> FoldedConstant:
+    return FoldedConstant(literal)
+
+
+def _fold(expression: Expression | None, to_type: str | Type) -> FoldedConstant | None:
+    if expression is None:
+        return None
+    try:
+        return _constant(ConstantFolding(expression, to_type).result())
+    except NotConstant:
+        return None
+
+
+def fold_initializer(variable: Variable, to_type: str | Type) -> FoldedConstant | None:
+    """The initial value of variable converted to to_type, if it folds to a constant"""
+    return _fold(variable.expression, to_type)
+
+
+def fold_operation(ir: "Operation", to_type: str | Type) -> FoldedConstant | None:
+    """The value of the construct ir was lowered from, if it folds to a constant"""
+    return _fold(ir.expression, to_type)
+
+
+def literal_initializer(variable: Variable) -> FoldedConstant | None:
+    """The initial value of variable when it is a literal (`uint x = 1 ether;`, not `1 + 1`)"""
+    expression = variable.expression
+    return _constant(expression) if isinstance(expression, Literal) else None
+
+
+def folded_constant(variable: Variable) -> int | None:
+    """The integer value of a constant state variable, if it folds: integers as uint256, and
+    bytes up to 32 long (bytes32(uint256(2)), keccak256 namespaces) as big-endian integers"""
+    if not variable.is_constant or variable.expression is None:
+        return None
+    try:
+        folded = fold_initializer(variable, "uint256")
+        if folded is None:
+            return None
+        value = folded.converted_value
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if isinstance(value, bytes) and len(value) <= 32:
+        return int.from_bytes(value, "big")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def converted_literal_initializer(variable: Variable) -> FoldedConstant | None:
+    """The literal of an initializer converting one, `IFoo(0x42...)` (conversions of other
+    expressions, even constant ones, give None)"""
+    expression = variable.expression
+    if isinstance(expression, TypeConversion) and isinstance(expression.expression, Literal):
+        return _constant(expression.expression)
+    return None

@@ -26,6 +26,7 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations import InternalCall, LibraryCall
 
+from slither.utils import shadow
 from slither.utils.output import Output
 
 
@@ -126,11 +127,15 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
         written_variables = self._written_variables(contract)
         written_variables += self._written_variables_in_proxy(contract)
         read_variables = self._read_variables(contract)
+        if shadow.ENABLED:
+            for variable in contract.state_variables:
+                old = not variable.expression
+                shadow.check("initialized", variable.initialized is not True, old, variable)
         return [
             (variable, contract.get_functions_reading_from_variable(variable))
             for variable in contract.state_variables
             if variable not in written_variables
-            and not variable.expression
+            and variable.initialized is not True
             and variable in read_variables
         ]
 
