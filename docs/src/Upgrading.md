@@ -219,6 +219,9 @@ a `Type` subclass that is none of them, such as one a plugin defines.
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
 - `Variable.is_dynamic`: whether the variable's type has a dynamic size. A constant state
   variable is not dynamic: it is not stored (`bytes constant b = hex"00"`).
+- `Contract.using_for_directives`: the contract's own `using ... for ...` directives as
+  `UsingForContract` objects, each with its source mapping and what it attaches
+  (`directive.using_for`). `Contract.using_for` still merges them with the inherited ones.
 
 ## Development
 

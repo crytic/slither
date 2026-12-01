@@ -34,6 +34,7 @@ from slither.utils.tests_pattern import is_test_contract
 
 
 if TYPE_CHECKING:
+    from slither.core.declarations.using_for_contract import UsingForContract
     from slither.core.declarations import (
         Enum,
         Event,
@@ -100,6 +101,7 @@ class Contract(SourceMapping):
         # The only str is "*"
         self._using_for: USING_FOR = {}
         self._using_for_complete: USING_FOR | None = None
+        self._using_for_directives: list[UsingForContract] = []
         self._kind: ContractKind | None = None
         self._is_interface: bool = False
         self._is_library: bool = False
@@ -357,6 +359,11 @@ class Contract(SourceMapping):
     @property
     def using_for(self) -> USING_FOR:
         return self._using_for
+
+    @property
+    def using_for_directives(self) -> list["UsingForContract"]:
+        """The `using for` directives the contract declares, not the inherited ones"""
+        return self._using_for_directives
 
     @property
     def using_for_complete(self) -> USING_FOR:
