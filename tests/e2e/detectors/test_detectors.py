@@ -1331,6 +1331,11 @@ ALL_TESTS = [
     Test(
         all_detectors.StorageSignedIntegerArray,
         "storage_signed_integer_array.sol",
+        "0.5.9",
+    ),
+    Test(
+        all_detectors.StorageSignedIntegerArray,
+        "storage_signed_integer_array.sol",
         "0.5.10",
     ),
     Test(
