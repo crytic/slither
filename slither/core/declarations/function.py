@@ -25,6 +25,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.utils.type import convert_type_for_solidity_signature_to_string
 from slither.utils.utils import unroll
+from slither.utils.deprecation import warn_deprecated
 from slither.exceptions import SlitherException
 
 
@@ -75,6 +76,11 @@ ReacheableNode = namedtuple("ReacheableNode", ["node", "ir"])
 _ModifierT = TypeVar("_ModifierT", "Contract", "Function")
 _T = TypeVar("_T")
 _IRVarT = TypeVar("_IRVarT", "StateIRVariable", "LocalIRVariable")
+
+
+def _distinct_by_text(expressions: list["Expression"]) -> list["Expression"]:
+    """One expression per text, the first of each in sorted order"""
+    return [next(group) for _, group in groupby(sorted(expressions, key=str), str)]
 
 
 class _ExpressionVisitorWithResult(Protocol):
@@ -226,7 +232,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
         self._external_calls_as_expressions: list[CallExpression] = []
-        self._expression_vars_read: list[Expression] = []
+        # None: computed from the nodes when first read (see _expression_aggregates)
+        self._expression_vars_read: list[Expression] | None = None
         self._expression_vars_written: list[Expression] = []
         self._expression_calls: list[CallExpression] = []
         self._modifiers: list[ModifierStatements[Function]] = []
@@ -959,11 +966,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def variables_read_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_read
+        """Deprecated: the expressions of the variables read (read variables_read)"""
+        warn_deprecated("Function.variables_read_as_expression", "variables_read")
+        return self._expression_aggregates()[0]
 
     @property
     def variables_written_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_written
+        """Deprecated: the expressions of the variables written (read variables_written)"""
+        warn_deprecated("Function.variables_written_as_expression", "variables_written")
+        return self._expression_aggregates()[1]
 
     @property
     def slithir_variables(self) -> list["NonSSAIRVariable"]:
@@ -1005,6 +1016,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def calls_at(self, node: "Node") -> list["Call"]:
         """The calls of this binding at node, in IR order."""
         return list(self._calls_by_node().get(node, ()))
+
+    def operations_at(self, node: "Node") -> list["Operation"]:
+        """The operations of node (of this binding's body) and of the functions its internal
+        calls reach in this binding, recursively (all_slithir_operations)."""
+        from slither.core.declarations.binding import CallKind
+
+        operations = list(node.irs)
+        for call in self.calls_at(node):
+            callee = call.inline_callee
+            if call.kind is CallKind.INTERNAL and callee is not None:
+                operations += callee.all_slithir_operations()
+        return operations
 
     def all_calls(self) -> list["Call"]:
         """The calls of this binding and of the functions it reaches through internal and
@@ -1059,9 +1082,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @property
     def external_calls_as_expressions(self) -> list["CallExpression"]:
         """
-        list(ExpressionCall): List of message calls (that creates a transaction)
+        Deprecated: list(ExpressionCall): List of message calls (that creates a transaction)
         """
-        return list(self._external_calls_as_expressions)
+        warn_deprecated("Function.external_calls_as_expressions", "high_level_calls")
+        return list(self._expression_aggregates()[3])
 
     # endregion
     ###################################################################################
@@ -1072,7 +1096,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def calls_as_expressions(self) -> list["CallExpression"]:
-        return self._expression_calls
+        """Deprecated: the call expressions (read the call operations)"""
+        warn_deprecated("Function.calls_as_expressions", "slithir_operations")
+        return self._expression_aggregates()[2]
 
     @property
     def expressions(self) -> list["Expression"]:
@@ -1764,33 +1790,36 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
+    def _expression_aggregates(
+        self,
+    ) -> tuple[
+        list["Expression"], list["Expression"], list["CallExpression"], list["CallExpression"]
+    ]:
+        """The deprecated *_as_expression(s) views of the nodes: the variables read and
+        written, the calls and the external calls, computed when first read"""
+        if self._expression_vars_read is None:
+            uses = [node._expression_uses() for node in self.nodes]
+            self._expression_vars_written = _distinct_by_text(
+                list(dict.fromkeys(e for node_uses in uses for e in node_uses[1]))
+            )
+            self._expression_vars_read = _distinct_by_text([e for u in uses for e in u[0]])
+            self._expression_calls = list(dict.fromkeys(e for u in uses for e in u[2]))
+            self._external_calls_as_expressions = list(dict.fromkeys(e for u in uses for e in u[4]))
+        return (
+            self._expression_vars_read,
+            self._expression_vars_written,
+            self._expression_calls,
+            self._external_calls_as_expressions,
+        )
+
     def _analyze_read_write(self) -> None:
         """Compute variables read/written/..."""
-        write_var = [x.variables_written_as_expression for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(dict.fromkeys(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_written = write_var
+        self._expression_vars_read = None
 
         # Distinct variables can share a name (a storage parameter "arr" and the state
         # variable "arr" it refers to), so deduplicate by identity rather than by name
         written = {v for node in self.nodes for v in node.variables_written}
         self._vars_written = sorted(written, key=str)
-
-        read_var = [x.variables_read_as_expression for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_read = read_var
 
         read = {v for node in self.nodes for v in node.variables_read}
         self._vars_read = sorted(read, key=str)
@@ -1810,11 +1839,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._slithir_variables = [item for sublist in slithir_variables for item in sublist]
 
     def _analyze_calls(self) -> None:
-        calls = [x.calls_as_expression for x in self.nodes]
-        calls = [x for x in calls if x]
-        calls = [item for sublist in calls for item in sublist]
-        self._expression_calls = list(dict.fromkeys(calls))
-
+        self._expression_vars_read = None
         self._calls = None
         self._solidity_calls = list({ir: None for node in self.nodes for ir in node.solidity_calls})
 
@@ -1827,13 +1852,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         high_level_calls = [x for x in high_level_calls if x]
         high_level_calls = [item for sublist in high_level_calls for item in sublist]
         self._high_level_calls = list(dict.fromkeys(high_level_calls))
-
-        external_calls_as_expressions = [x.external_calls_as_expressions for x in self.nodes]
-        external_calls_as_expressions = [x for x in external_calls_as_expressions if x]
-        external_calls_as_expressions = [
-            item for sublist in external_calls_as_expressions for item in sublist
-        ]
-        self._external_calls_as_expressions = list(dict.fromkeys(external_calls_as_expressions))
 
     # endregion
     ###################################################################################

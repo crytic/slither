@@ -29,6 +29,7 @@ from slither.core.declarations.dispatch import (
     Dispatch,
     DispatchSite,
     _resolve as resolve_site,
+    bound_in,
     super_target,
 )
 from slither.core.declarations.function_contract import FunctionContract
@@ -227,7 +228,8 @@ def bind_super(full_name: str, caller_context: CallerContextExpression) -> Funct
     assert isinstance(caller_context, FunctionSolc)
     function = caller_context.underlying_function
     assert isinstance(function, FunctionContract)
-    return super_target(full_name, function.contract, function.contract_declarer)
+    target = super_target(full_name, function.contract, function.contract_declarer)
+    return None if target is None else bound_in(function.contract, target)
 
 
 def _describe(caller_context: CallerContextExpression) -> str:

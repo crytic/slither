@@ -58,9 +58,17 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
+# The source span, text and origin of an operation, and a Binary's common type and compound
+# assignment operator, describe the source it was lowered from, which the text format does not
+# keep
 _SKIPPED_ATTRIBUTES = {
     "_node",
     "_expression",
+    "_source",
+    "_source_text",
+    "_origin",
+    "common_type",
+    "assignment_operator",
     "_context",
     "_type_call",
     "_ssa_results",

@@ -48,7 +48,6 @@ from slither.utils.expression_effects import (
     may_revert_or_have_effects,
     ordered_operands,
 )
-from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.visitors.slithir.evaluation_order import assigns_variables, has_side_effects
 
 _SHORT_CIRCUITS = (BinaryOperationType.ANDAND, BinaryOperationType.OROR)
@@ -147,7 +146,7 @@ class _Lowering:
         unit = function.compilation_unit
         self.legacy = unit.legacy_codegen
         self.vyper = unit.is_vyper
-        self.checked_version = self.vyper or _version(unit.solc_version) >= (0, 8, 0)
+        self.checked_version = self.vyper or unit.solc_at_least(0, 8)
         self.effects: dict[int, bool] = {}
         self.statement: Node | None = None
         self.origin = ExpressionControlFlow()
@@ -203,7 +202,7 @@ class _Lowering:
         node = self.function.new_node(node_type, statement.source_mapping, statement.scope)
         if expression is not None:
             node.add_expression(expression)
-            analyze_node_expression(node)
+            node.track_expression_uses()
         node.set_is_reachable(statement.is_reachable)
         node.expression_control_flow = self.origin
         self.created.append(node)
@@ -262,7 +261,7 @@ class _Lowering:
         lowered = self._value(expression, cursor)
         cursor.link_to(node)
         node.add_expression(lowered, bypass_verif_empty=True)
-        analyze_node_expression(node)
+        node.track_expression_uses()
         node.expression_control_flow = self.origin
         self._move_entry(node)
 
@@ -565,7 +564,3 @@ def _location(type_string: str | None) -> str:
         if f" {location}" in type_string:
             return location
     return "default"
-
-
-def _version(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("+")[0].split(".")[:3])

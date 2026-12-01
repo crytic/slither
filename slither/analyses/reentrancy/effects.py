@@ -224,7 +224,7 @@ class _CodeFacts:
     """What the summaries derive from the code alone, whichever variables they assume
     trusted: the instances deciding trust (see EffectSummaries.is_trusted) share it."""
 
-    relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
+    relative: dict[tuple[Function, Node], RelativeUpdates] = field(default_factory=dict)
     components: dict["SlitherCompilationUnit", dict[Function, frozenset[Function]]] = field(
         default_factory=dict
     )
@@ -399,10 +399,11 @@ class EffectSummaries:
 
     # endregion
 
-    def relative_updates(self, node: Node) -> RelativeUpdates:
-        if node not in self._relative:
-            self._relative[node] = relative_updates(node)
-        return self._relative[node]
+    def relative_updates(self, binding: Function, node: Node) -> RelativeUpdates:
+        key = (binding, node)
+        if key not in self._relative:
+            self._relative[key] = relative_updates(binding, node)
+        return self._relative[key]
 
     def is_trusted(self, variable: StateVariable) -> bool:
         """A variable no attacker can set: immutable, written only by constructors, or by
@@ -1003,7 +1004,9 @@ class NodeTransfer:
     # Accesses
 
     def read_kind(self, ir: Operation, variable: object) -> AccessKind:
-        if (id(ir), id(variable)) in self.summaries.relative_updates(self.node).update_reads:
+        if (id(ir), id(variable)) in self.summaries.relative_updates(
+            self.binding, self.node
+        ).update_reads:
             return AccessKind.READ_UPDATE
         if not isinstance(ir, Binary):
             return AccessKind.READ
@@ -1169,7 +1172,9 @@ class NodeTransfer:
             return
         if not isinstance(ir, OperationWithLValue):
             return
-        kind = self.summaries.relative_updates(self.node).writes.get(ir, AccessKind.WRITE)
+        kind = self.summaries.relative_updates(self.binding, self.node).writes.get(
+            ir, AccessKind.WRITE
+        )
         if isinstance(ir, Assignment):
             self.define(ir.lvalue, self.value(ir.rvalue), kind)
         elif isinstance(ir, Binary):

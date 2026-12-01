@@ -66,6 +66,7 @@ from slither.slithir.interpreter.values import (
     default_value,
 )
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -353,14 +354,7 @@ def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _is_pop_lowering(ir: Binary) -> bool:
     """`arr.pop()` is lowered to `length - 1`; on an empty array solc panics with 0x31."""
-    from slither.core.expressions.call_expression import CallExpression
-    from slither.core.expressions.member_access import MemberAccess
-
-    expression = ir.expression
-    if not isinstance(expression, CallExpression):
-        return False
-    called = expression.called
-    return isinstance(called, MemberAccess) and called.member_name == "pop"
+    return ir.origin is Origin.POP
 
 
 def _integer_binary(interp: "Interpreter", frame: Frame, ir: Binary, a: int, b: int) -> int:

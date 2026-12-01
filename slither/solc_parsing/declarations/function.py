@@ -33,7 +33,6 @@ from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
 from slither.solc_parsing.ast.nodes import JsonDict
 from slither.solc_parsing.ast.yul_nodes import as_json
 from slither.solc_parsing.yul.text import parse_assembly
-from slither.visitors.expression.export_values import ExportValues
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -744,6 +743,7 @@ class FunctionSolc(CallerContextExpression):
             link_underlying_nodes(node, entrypoint)
             end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement.src, scope)
             link_underlying_nodes(exitpoint, end_assembly)
+            yul_object.end_halting_paths()
             return end_assembly
 
         asm_node = self._new_node(NodeType.ASSEMBLY, statement.src, scope)
@@ -958,7 +958,9 @@ class FunctionSolc(CallerContextExpression):
 
         # What the invocation names: a modifier or a base contract. Its arguments can name
         # other contracts (`m(Lib.f())`), which are not base constructor calls
-        for value in ExportValues(m.called).result():
+        called = m.called
+        values = [called.value] if isinstance(called, Identifier) else []
+        for value in values:
             if isinstance(value, Modifier):
                 self._function.add_modifier(
                     self._modifier_statements(modifier, value, self._function.modifiers_statements)
@@ -989,10 +991,12 @@ class FunctionSolc(CallerContextExpression):
                 link_underlying_nodes(node_solc, return_node)
 
         for _, yul_block in self._node_to_yulobject.items():
+            halts = {halt.underlying_node for halt in yul_block.halts}
             for yul_node in yul_block.nodes:
                 node = yul_node.underlying_node
                 if len(node.sons) == 0 and node.type not in [NodeType.RETURN, NodeType.THROW]:
-                    link_underlying_nodes(yul_node, return_node)
+                    if node not in halts:
+                        link_underlying_nodes(yul_node, return_node)
 
         return_node.add_unparsed_expression(self._implicit_return_value(return_params))
         return_node.analyze_expressions(self)

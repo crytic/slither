@@ -54,7 +54,9 @@ from slither.core.variables.local_variable_init_from_tuple import (
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
+
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -96,7 +98,6 @@ from slither.visitors.expression.expression import ExpressionVisitor
 from slither.slithir.utils.utils import RVALUE, is_valid_rvalue
 
 if TYPE_CHECKING:
-    from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.node import Node
 
 logger = logging.getLogger("VISTIOR:ExpressionToSlithIR")
@@ -153,36 +154,33 @@ _signed_to_unsigned = {
 }
 
 
+_compound_to_binary = {
+    AssignmentOperationType.ASSIGN_OR: BinaryType.OR,
+    AssignmentOperationType.ASSIGN_CARET: BinaryType.CARET,
+    AssignmentOperationType.ASSIGN_AND: BinaryType.AND,
+    AssignmentOperationType.ASSIGN_LEFT_SHIFT: BinaryType.LEFT_SHIFT,
+    AssignmentOperationType.ASSIGN_RIGHT_SHIFT: BinaryType.RIGHT_SHIFT,
+    AssignmentOperationType.ASSIGN_ADDITION: BinaryType.ADDITION,
+    AssignmentOperationType.ASSIGN_SUBTRACTION: BinaryType.SUBTRACTION,
+    AssignmentOperationType.ASSIGN_MULTIPLICATION: BinaryType.MULTIPLICATION,
+    AssignmentOperationType.ASSIGN_DIVISION: BinaryType.DIVISION,
+    AssignmentOperationType.ASSIGN_MODULO: BinaryType.MODULO,
+}
+
+
 def convert_assignment(
     left: LocalVariable | StateVariable | ReferenceVariable,
     right: LocalVariable | StateVariable | ReferenceVariable,
     t: AssignmentOperationType | None,
     return_type: Type | list[Type] | Function | str | None,
 ) -> Binary | Assignment:
-    if t == AssignmentOperationType.ASSIGN:
+    if t is AssignmentOperationType.ASSIGN:
         return Assignment(left, right, return_type)
-    if t == AssignmentOperationType.ASSIGN_OR:
-        return Binary(left, left, right, BinaryType.OR)
-    if t == AssignmentOperationType.ASSIGN_CARET:
-        return Binary(left, left, right, BinaryType.CARET)
-    if t == AssignmentOperationType.ASSIGN_AND:
-        return Binary(left, left, right, BinaryType.AND)
-    if t == AssignmentOperationType.ASSIGN_LEFT_SHIFT:
-        return Binary(left, left, right, BinaryType.LEFT_SHIFT)
-    if t == AssignmentOperationType.ASSIGN_RIGHT_SHIFT:
-        return Binary(left, left, right, BinaryType.RIGHT_SHIFT)
-    if t == AssignmentOperationType.ASSIGN_ADDITION:
-        return Binary(left, left, right, BinaryType.ADDITION)
-    if t == AssignmentOperationType.ASSIGN_SUBTRACTION:
-        return Binary(left, left, right, BinaryType.SUBTRACTION)
-    if t == AssignmentOperationType.ASSIGN_MULTIPLICATION:
-        return Binary(left, left, right, BinaryType.MULTIPLICATION)
-    if t == AssignmentOperationType.ASSIGN_DIVISION:
-        return Binary(left, left, right, BinaryType.DIVISION)
-    if t == AssignmentOperationType.ASSIGN_MODULO:
-        return Binary(left, left, right, BinaryType.MODULO)
-
-    raise SlithIRError("Missing type during assignment conversion")
+    if t is None or t not in _compound_to_binary:
+        raise SlithIRError("Missing type during assignment conversion")
+    operation = Binary(left, left, right, _compound_to_binary[t])
+    operation.assignment_operator = str(t)
+    return operation
 
 
 # Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
@@ -285,11 +283,6 @@ def _may_change(value: Any, assignments: bool) -> bool:
     return _is_value_type(value.type)
 
 
-def _solc_version(compilation_unit: "SlitherCompilationUnit") -> tuple[int, ...]:
-    version = compilation_unit.solc_version
-    return tuple(int(part) for part in version.split("+")[0].split(".")[:3])
-
-
 def _location(target: Any) -> Any:
     return target.points_to_origin if isinstance(target, ReferenceVariable) else target
 
@@ -299,6 +292,25 @@ def _targets_may_alias(targets: list[Any]) -> bool:
     or references into the same variable."""
     locations = [_location(target) for target in targets if target is not None]
     return any(a is b for i, a in enumerate(locations) for b in locations[i + 1 :])
+
+
+def _is_storage_reference(value: Any) -> bool:
+    """Whether value is a storage array, struct, bytes or string, read through a storage
+    pointer when it is assigned: its components are copied then, not when evaluated"""
+    if not isinstance(value, Variable) or value.type is None or _is_value_type(value.type):
+        return False
+    location = _location(value)
+    if isinstance(location, StateVariable):
+        return not (location.is_constant or location.is_immutable)
+    return isinstance(location, LocalVariable) and location.is_storage
+
+
+def _stored_right_to_left(targets: list[Any]) -> bool:
+    """Whether the store order of a tuple assignment shows. solc stores the components right
+    to left: it shows when two targets may alias (`(y, y) = (1, 2)` leaves y = 1), and when a
+    storage target is copied from a storage reference another component writes (after
+    `(xs, ys) = (ys, xs)` on storage arrays, both hold the old xs)"""
+    return _targets_may_alias(targets) or any(_is_storage_reference(t) for t in targets)
 
 
 def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
@@ -406,7 +418,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         scope = node.scope
         self._checked = (
             compilation_unit.is_solidity
-            and _solc_version(compilation_unit) >= (0, 8, 0)
+            and compilation_unit.solc_at_least(0, 8)
             and (not isinstance(scope, Scope) or scope.is_checked)
         )
         self._effects: dict[int, bool] = {}
@@ -621,6 +633,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
             expression, self._copy(value, expression) if _may_change(value, assignments) else value
         )
 
+    def _store_order_shows(self, targets: list[Any]) -> bool:
+        """Whether a tuple assignment is stored right to left (Vyper copies its operands, so
+        only aliasing targets show the order)"""
+        if self._copies_operands:
+            return _targets_may_alias(targets)
+        return _stored_right_to_left(targets)
+
     def _snapshot_tuple_components(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation
     ) -> list[Any]:
@@ -632,6 +651,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
         values = list(right)
         for idx in range(1, len(values)):
             value = values[idx]
+            # A storage reference is a pointer: solc copies through it when it assigns
+            if _is_storage_reference(value) and not self._copies_operands:
+                continue
             if _may_be_overwritten(value, left[:idx]):
                 snapshot = TemporaryVariable(self._node)
                 operation = Assignment(snapshot, value, value.type)
@@ -684,7 +706,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         `(y, y) = (1, 2)`, y is 1.
         """
         left, right = self._component_pairs(left, right, expression)
-        if _targets_may_alias(left):
+        if self._store_order_shows(left):
             left, right = left[::-1], right[::-1]
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
@@ -754,7 +776,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
     ) -> None:
         # Stored right to left (see _convert_unbox_assignment)
         indices = list(range(len(left)))
-        if _targets_may_alias(left):
+        if self._store_order_shows(left):
             indices.reverse()
         for index in indices:
             if left[index] is not None:
@@ -815,6 +837,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
             new_final = TemporaryVariable(self._node)
             operation = Binary(new_final, new_left, new_right, _signed_to_unsigned[expression.type])
+            operation.common_type = expression.common_type
             operation.set_expression(expression)
             self._result.append(operation)
 
@@ -824,6 +847,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._result.append(conv_final)
         else:
             operation = Binary(val, left, right, _binary_to_binary[expression.type])
+            operation.common_type = expression.common_type
             _type_from_common_type(operation, expression)
             if self._in_yul and not BinaryType.return_bool(operation.type):
                 # A Yul value is a word, whatever its operands denote: add(arr, 0x20) is an
@@ -1264,29 +1288,35 @@ class ExpressionToSlithIR(ExpressionVisitor):
         elif expression.type in [UnaryOperationType.PLUSPLUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.ADDITION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
         elif expression.type in [UnaryOperationType.MINUSMINUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
         elif expression.type in [UnaryOperationType.PLUSPLUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             operation = Binary(value, value, Constant("1", value.type), BinaryType.ADDITION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.MINUSMINUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             operation = Binary(value, value, Constant("1", value.type), BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
@@ -1296,5 +1326,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.UNARY_MINUS)
             self._result.append(operation)
             set_val(expression, lvalue)

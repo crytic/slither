@@ -9,7 +9,8 @@ the same in all of them; what differs is the function or modifier some reference
 - STATIC: a private function, or a qualified `A.f` / `A.m`, reaches that declaration itself,
   bound to the contract the body runs in;
 - SUPER: `super.f` reaches the next `f` after D in the linearization of the contract the body
-  runs in (it differs from D's own view under diamond inheritance).
+  runs in (it differs from D's own view under diamond inheritance), bound to that contract:
+  its body runs on the contract's state, and its own dispatch sites resolve there.
 
 A `DispatchSite` records such a reference in a form that is the same for every contract
 inheriting the body: what solc binds the name to (seen from D), the kind of dispatch, and D.
@@ -59,7 +60,7 @@ def _resolve(site: DispatchSite, contract: "Contract | None") -> "FunctionContra
         return site.target
     if site.kind is Dispatch.SUPER:
         found = super_target(site.target.full_name, contract, site.declarer)
-        return site.target if found is None else found
+        return site.target if found is None else bound_in(contract, found)
     target = site.target
     if site.kind is Dispatch.STATIC:
         return bound_in(contract, target)

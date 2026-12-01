@@ -5,7 +5,7 @@ This printer prints the usage of cheatcode in the code.
 """
 
 from slither.core.declarations import Contract, FunctionContract
-from slither.core.expressions import Literal
+from slither.analyses.constant_value import literal_initializer
 from slither.core.variables.variable import Variable
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.source_mapping import source_of
@@ -16,9 +16,10 @@ from slither.utils import output
 def _is_foundry_test(contract: Contract) -> bool:
     """Check that the IS_TEST variable is set. (Only works for Foundry)"""
     is_test_var = contract.variables_as_dict.get("IS_TEST", None)
-    return isinstance(is_test_var, Variable) and (
-        isinstance(is_test_var.expression, Literal) and is_test_var.expression.value == "true"
-    )
+    if not isinstance(is_test_var, Variable):
+        return False
+    literal = literal_initializer(is_test_var)
+    return literal is not None and literal.value == "true"
 
 
 class CheatcodePrinter(AbstractPrinter):
@@ -49,7 +50,7 @@ class CheatcodePrinter(AbstractPrinter):
                 function_info = f"\t{func}\n"
                 found_function: bool = False
                 for node in func.nodes:
-                    for op in node.all_slithir_operations():
+                    for op in func.operations_at(node):
                         # A cheatcode is an external function of the vm (a getter is public)
                         called = op.called_function if isinstance(op, HighLevelCall) else None
                         if (

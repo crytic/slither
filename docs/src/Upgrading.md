@@ -264,6 +264,31 @@ format of the taint flows. The JSON has it in `additional_fields.call_path` (`so
 point; `steps`, node elements with a `flow_kind`; `sink`), built with
 `slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
 
+### Expressions
+
+The expression tree on nodes and variables (`slither.core.expressions`) is the input of the IR
+lowering. Read the IR for facts about the code. Each operation now carries what used to be taken
+from its expression:
+
+| Before | Now |
+| --- | --- |
+| `ir.expression.source_mapping` | `ir.source` |
+| `str(ir.expression)` | `ir.source_text` |
+| `ir.expression` is a `pop()` or `push()` call, `type(C).creationCode`, `x++`, `-x` | `ir.origin` (`slither.slithir.operations.Origin`) |
+| `ir.expression.common_type` | `Binary.common_type` |
+| `ir.expression.type` of `a += b` | `Binary.assignment_operator` (`"+="`) |
+| `ConstantFolding(variable.expression, t).result()` | `slither.analyses.constant_value.fold_initializer(variable, t)` |
+| `isinstance(variable.expression, Literal)` | `variable.initializer_is_literal`, `literal_initializer(variable)` |
+| `ExportValues(state_variable.expression)` | the operations of `state_variable.initializer_irs` |
+| `slither.analyses.storage_pointer.propagation.folded_constant` | `slither.analyses.constant_value.folded_constant` |
+
+`slither.visitors.expression.expression_printer.ExpressionPrinter`, which nothing used, is
+removed.
+
+`slither-read-storage` finds the type stored in an unstructured storage slot from the IR: the
+`sload`/`sstore` builtins and the StorageSlot getters called with the slot, and locals whose
+initial value folds to the slot (before, only locals initialized with the same text counted).
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
@@ -280,6 +305,19 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 `TypeInformation`, `TupleType` and `FunctionRefType`. `match as_solidity_type(t)` with a final
 `case _: assert_never(t)` is checked exhaustive by a type checker. `as_solidity_type` raises for
 a `Type` subclass that is none of them, such as one a plugin defines.
+
+## Deprecations
+
+These still work and emit a `DeprecationWarning`. They are computed from the expression of a
+node when first read:
+
+| Deprecated | Use |
+| --- | --- |
+| `Node.variables_read_as_expression`, `Function.variables_read_as_expression` | `variables_read` |
+| `Node.variables_written_as_expression`, `Function.variables_written_as_expression` | `variables_written` |
+| `Node.calls_as_expression`, `Function.calls_as_expressions` | the call operations of `irs` |
+| `Node.internal_calls_as_expressions` | `internal_calls`, `solidity_calls`, `library_calls` |
+| `Node.external_calls_as_expressions`, `Function.external_calls_as_expressions` | `high_level_calls`, `low_level_calls` |
 
 ## New features
 
