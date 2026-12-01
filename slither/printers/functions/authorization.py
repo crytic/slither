@@ -3,9 +3,14 @@ Module printing summary of the contract
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.output import Output
+
+
+def _reads_msg_sender(node: Node) -> bool:
+    return "msg.sender" in [v.name for v in node.solidity_variables_read]
 
 
 class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
@@ -21,14 +26,20 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
 
         all_nodes = [node for f in all_functions for node in f.nodes]
 
+        # A condition lowered into several nodes (`require(msg.sender == owner && ...)`) reads
+        # msg.sender in a node of its statement before the one deciding
+        reads_sender = {n for n in all_nodes if _reads_msg_sender(n)}
+        groups = {n.expression_control_flow for n in reads_sender} - {None}
         all_conditional_nodes = [
             n for n in all_nodes if n.contains_if() or n.contains_require_or_assert()
         ]
-        all_conditional_nodes_on_msg_sender = [
-            n.source_text
-            for n in all_conditional_nodes
-            if "msg.sender" in [v.name for v in n.solidity_variables_read]
-        ]
+        all_conditional_nodes_on_msg_sender = list(
+            dict.fromkeys(
+                n.source_text
+                for n in all_conditional_nodes
+                if n in reads_sender or n.expression_control_flow in groups
+            )
+        )
         return all_conditional_nodes_on_msg_sender
 
     def output(self, filename: str) -> Output:

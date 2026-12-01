@@ -88,6 +88,15 @@ contract Owned {
     function open(uint v) external {
         value = v;
     }
+
+    function _allowed(uint v) internal view returns (bool) {
+        return v > value;
+    }
+
+    function both(uint v) external {
+        require(msg.sender == owner && _allowed(v));
+        value = v;
+    }
 }
 """
 
@@ -146,3 +155,12 @@ def test_vars_and_auth_protected_column(slither_from_solidity_source) -> None:
         assert rows["set"][2] == "yes"
         assert rows["open"][2] == "no"
         assert rows["_msgSender"][1] == "[]"
+
+
+def test_vars_and_auth_short_circuit_condition(slither_from_solidity_source) -> None:
+    # `&&` whose right operand is a call is lowered to control flow: the require node no
+    # longer reads msg.sender, the node computing the left operand does
+    with slither_from_solidity_source(MSG_SENDER_HELPER) as slither:
+        output = _run_printer(slither, PrinterWrittenVariablesAndAuthorization)
+        rows = {row[0]: row[1:] for row in output.elements[0]["name"]["content"]["rows"]}
+        assert rows["both"][1] == str(["require(bool)(msg.sender == owner && _allowed(v))"])
