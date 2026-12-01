@@ -20,6 +20,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
+from slither.slithir.interpreter.calldata import in_calldata
 from slither.slithir.interpreter.conversions import convert
 from slither.slithir.interpreter.errors import (
     InterpreterError,
@@ -452,7 +453,11 @@ def index_location(frame: Frame, base: Value, key: Value) -> Location:
     index = _as_index(key)
     if isinstance(base, ArrayValue):
         check_index(index, len(base.items))
-        return MemoryLocation(storage, base, index, frame.vyper)
+        location = MemoryLocation(storage, base, index, frame.vyper)
+        if in_calldata(base):
+            # solc checks a calldata item where it is accessed, even if it is not used
+            location.load()
+        return location
     if isinstance(base, BytesValue):
         check_index(index, len(base.data))
         return ByteLocation(base, index)
@@ -535,6 +540,8 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
             location = ValueLocation(external_pointer(base, reference_type.function))
         elif isinstance(base, StructValue):
             location = MemoryLocation(frame.storage, base, name, frame.vyper)
+            if in_calldata(base):
+                location.load()
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:
             location = StorageLocation(frame.storage, frame.storage.member(base, name))
         elif isinstance(base, FunctionValue) and base.is_external and name in _FUNCTION_PARTS:
