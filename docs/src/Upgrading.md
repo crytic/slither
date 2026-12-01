@@ -354,6 +354,9 @@ node when first read:
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
   and `@nonreentrant` as a lock.
+- `natspec` on contracts, functions, modifiers, events, errors and state variables: the tags of
+  their NatSpec comment (`slither.core.declarations.natspec.NatSpec`: notice, dev, params,
+  returns, custom tags, ...), None without comment.
 - A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and
   an interprocedural storage pointer analysis (see [Architecture](./api/Architecture.md)).
 - `verify_function_ssa`, an SSA verifier.
