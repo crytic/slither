@@ -140,6 +140,9 @@ dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_t
   `./`, `../` and `/` are stripped.
 - An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
   instead of logging an error for every result and being ignored.
+- `unused-import` results have the unused directives as elements (type `import`), so path
+  filters and `slither-disable` comments apply to them; they had no elements before, and no
+  filter dropped them. Their descriptions and ids are unchanged.
 
 The private attributes `_paths_to_filter`, `_paths_to_include`, `_exclude_dependencies`,
 `_ignore_ranges`, `_all_ignore_comments`, `_used_ignore_comments` and

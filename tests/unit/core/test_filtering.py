@@ -9,6 +9,7 @@ import pytest
 
 from slither import Slither
 from slither.core.filtering import Drop, PathFilter, ResultFilter
+from slither.detectors.statements.unused_import import UnusedImport
 from slither.detectors.variables.unused_state_variables import UnusedStateVars
 from slither.exceptions import SlitherError
 
@@ -143,8 +144,12 @@ contract Lib {
     function g() external view returns (uint) { return used; }
 }
 """,
+    "lib/Unused.sol": """
+contract Unused {}
+""",
     "test/VaultTest.sol": """
 import "../src/Vault.sol";
+import "../lib/Unused.sol";
 contract VaultTest {
     Vault vault = new Vault();
     uint unusedTest;
@@ -219,3 +224,31 @@ def test_unused_ignore_comments_after_filtering(project: Path, solc_binary_path)
     slither.register_detector(UnusedStateVars)
     slither.run_detectors()
     assert slither.get_unused_ignore_comments() == []
+
+
+def _unused_imports(project: Path, solc: str, **kwargs: Any) -> list[dict[str, Any]]:
+    slither = Slither((project / "test" / "VaultTest.sol").as_posix(), solc=solc, **kwargs)
+    slither.register_detector(UnusedImport)
+    return slither.run_detectors()[0]
+
+
+def test_unused_imports_are_path_filtered(project: Path, solc_binary_path) -> None:
+    """unused-import results used to have no elements, so no filter applied to them"""
+    solc = solc_binary_path("0.8.20")
+    [result] = _unused_imports(project, solc)
+    assert [(e["type"], Path(e["name"]).name) for e in result["elements"]] == [
+        ("import", "Unused.sol")
+    ]
+    assert _unused_imports(project, solc, filter_paths=["test/"]) == []
+    assert _unused_imports(project, solc, include_paths=["src/"]) == []
+
+
+def test_unused_imports_honor_ignore_comments(project: Path, solc_binary_path) -> None:
+    test_file = project / "test" / "VaultTest.sol"
+    test_file.write_text(
+        test_file.read_text().replace(
+            'import "../lib/Unused.sol";',
+            '// slither-disable-next-line unused-import\nimport "../lib/Unused.sol";',
+        )
+    )
+    assert _unused_imports(project, solc_binary_path("0.8.20")) == []

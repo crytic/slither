@@ -20,6 +20,7 @@ from slither.core.declarations import (
     FunctionContract,
     CustomError,
 )
+from slither.core.declarations.import_directive import Import
 from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable
@@ -752,6 +753,23 @@ class Output:
             source_of(pragma).to_json(),
             type_specific_fields,
             additional_fields,
+        )
+        self._data["elements"].append(element)
+
+    # endregion
+    ###################################################################################
+    ###################################################################################
+    # region Import
+    ###################################################################################
+    ###################################################################################
+
+    def add_import(self, directive: Import, additional_fields: JsonDict | None = None) -> None:
+        element = _create_base_element(
+            "import",
+            directive.filename,
+            source_of(directive).to_json(),
+            {},
+            additional_fields or {},
         )
         self._data["elements"].append(element)
 
