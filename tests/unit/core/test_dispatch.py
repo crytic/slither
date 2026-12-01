@@ -121,3 +121,44 @@ def test_dispatch_sites(slither_from_solidity_source):
         in_right = resolve_site(super_call.dispatch, right)
         assert in_right.contract_declarer is top
         assert in_right.contract is right
+
+
+# solc's semanticTests functionCall/inheritance/super_skip_unimplemented_in_{abstract_contract,
+# interface}: super skips a declaration without a body
+SUPER_SKIPS_UNIMPLEMENTED = """
+pragma solidity 0.8.19;
+
+contract A {
+    function f() public virtual returns (uint) { return 42; }
+}
+
+interface I {
+    function f() external returns (uint);
+}
+
+abstract contract J {
+    function f() external virtual returns (uint);
+}
+
+contract C is A, I {
+    function f() public override(A, I) returns (uint) { return super.f() + 1; }
+}
+
+contract D is A, J {
+    function f() public override(A, J) returns (uint) { return super.f() + 1; }
+}
+"""
+
+
+def test_super_skips_unimplemented_declarations(slither_from_solidity_source):
+    with slither_from_solidity_source(SUPER_SKIPS_UNIMPLEMENTED, "0.8.19") as slither:
+        unit = slither.compilation_units[0]
+        a = unit.get_contract_from_name("A")[0]
+        for name in ("C", "D"):
+            contract = unit.get_contract_from_name(name)[0]
+            f = next(
+                g for g in contract.functions if g.name == "f" and g.contract_declarer is contract
+            )
+            (super_call,) = _calls(f)
+            assert super_call.function.contract_declarer is a
+            assert super_call.function.is_implemented

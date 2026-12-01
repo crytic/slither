@@ -92,12 +92,13 @@ def super_target(
     full_name: str, contract: "Contract", declarer: "Contract"
 ) -> "FunctionContract | None":
     """The function or modifier `super.<full_name>` reaches from a body declared in declarer,
-    running in contract."""
+    running in contract: the next implementation after declarer in its linearization (solc
+    skips the declarations without a body, of interfaces and abstract contracts)."""
     linearization = contract.inheritance
     start = linearization.index(declarer) + 1 if declarer in linearization else 0
     for base in linearization[start:]:
         for candidate in base.functions_declared + base.modifiers_declared:
-            if candidate.full_name == full_name:
+            if candidate.full_name == full_name and candidate.is_implemented:
                 return candidate
     return None
 
