@@ -9,7 +9,7 @@ from slither.slithir.interpreter.errors import Revert, Unsupported
 from slither.slithir.interpreter.frame import Frame
 from slither.slithir.interpreter.builtins import Builtin, int_argument
 from slither.slithir.interpreter.integers import in_range, trunc_div, wrap
-from slither.slithir.interpreter.types import DECIMAL_SCALE, int_info, is_string
+from slither.slithir.interpreter.types import DECIMAL_SCALE, int_info, is_string, value_type
 from slither.slithir.interpreter.values import (
     bytes_of,
     ArrayValue,
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 
 def _result_type(ir: SolidityCall) -> Type:
     lvalue = ir.lvalue
-    t = lvalue.type if lvalue is not None else None
-    if not isinstance(t, Type):
+    t = value_type(lvalue.type) if lvalue is not None else None
+    if t is None:
         raise Unsupported(f"{ir.function.name} without a result type")
     return t
 
@@ -179,7 +179,7 @@ def _raw_create(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: lis
     init_code = bytes_of(args[0]) + abi_encode(args[1:], types)
     contract, encoded = interp.contract_of_init_code(init_code)
     own = contract.constructor
-    params = [p.type for p in own.parameters if isinstance(p.type, Type)] if own else []
+    params = [p.type for p in own.parameters if p.type is not None] if own else []
     value = _option(interp, frame, ir.call_value) or 0
     creator = frame.instance.address
     address = interp.new_address(creator, _salt(interp, frame, ir), init_code)

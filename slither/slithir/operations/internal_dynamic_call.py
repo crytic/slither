@@ -65,8 +65,6 @@ class InternalDynamicCall(Call, OperationWithLValue[Variable | None]):
             gas = f"gas:{self.call_gas}"
         if not self.lvalue:
             lvalue = ""
-        elif isinstance(self.lvalue.type, (list,)):
-            lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         txt = "{}INTERNAL_DYNAMIC_CALL {}({}) {} {}"

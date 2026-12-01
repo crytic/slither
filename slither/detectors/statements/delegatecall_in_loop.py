@@ -7,7 +7,8 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations import LowLevelCall, Operation
 from slither.utils.output import Output
-from slither.utils.loops import calls_stack_info, operations_in_loops
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 
 
 def _is_delegatecall(ir: Operation) -> bool:
@@ -59,15 +60,13 @@ Carefully check that the function called by `delegatecall` is not payable/doesn'
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for binding, node, calls_stack in operations_in_loops(
-            contract, _is_delegatecall, payable_only=True
-        ):
+        for node, path in operations_in_loops(contract, _is_delegatecall, payable_only=True):
             info: DETECTOR_INFO = [
-                binding,
+                node.function,
                 " has delegatecall inside a loop in a payable function: ",
                 node,
                 "\n",
             ]
-            info += calls_stack_info(calls_stack)
-            results.append(self.generate_result(info))
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

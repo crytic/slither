@@ -1,7 +1,7 @@
 """
 The passes that turn a compiler's output into Slither's IR, for each frontend.
 
-A frontend parses one compilation unit: `SlitherCompilationUnitSolc` (solc's AST),
+A frontend parses one compilation unit: `SolidityCompilationUnit` (solc's AST),
 `VyperCompilationUnit` (Vyper's AST) or the SlithIR text builder. Its pipeline is the
 ordered list of passes below; `run_pipeline` runs each pass on every compilation unit
 before the next pass, times it (`--timing`: `pass:<name>`) and, when IR verification is
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.declarations.function import Function
     from slither.slithir.text.builder import CompilationUnitBuilder
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
     from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 
 VERIFY_ENVIRONMENT_VARIABLE = "SLITHER_VERIFY_IR"
@@ -180,7 +180,7 @@ def verify_ssa(unit: "SlitherCompilationUnit") -> list[str]:
 # region Solidity
 
 
-def _solc_typed_ast(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_typed_ast(parser: "SolidityCompilationUnit") -> None:
     """Convert solc's AST of each source unit (compact or legacy JSON) to the typed AST, and
     register its source code."""
     unit = parser.compilation_unit
@@ -189,43 +189,43 @@ def _solc_typed_ast(parser: "SlitherCompilationUnitSolc") -> None:
         unit.core.add_source_code(path)
 
 
-def _solc_declarations(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_declarations(parser: "SolidityCompilationUnit") -> None:
     """Declare the top level items (contracts, types, functions, events, errors, variables,
     directives) in the file scopes, by AST id."""
     parser.declare_source_units()
 
 
-def _solc_resolution(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_resolution(parser: "SolidityCompilationUnit") -> None:
     """Bind every name of the typed AST to its declaration (scope graph,
     slither.solc_parsing.resolution)."""
     parser.resolve_names()
 
 
-def _solc_bodies(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_bodies(parser: "SolidityCompilationUnit") -> None:
     """In inheritance order: the inheritance of each contract, its enums, structures, state
     variables, events, errors, signatures, then the CFG of each body (nodes holding
     expressions) and the using-for directives."""
     parser.parse_contracts()
 
 
-def _solc_cfg(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_cfg(parser: "SolidityCompilationUnit") -> None:
     """The control flow inside expressions (conditionals, short-circuiting operators)
     becomes branches of the CFGs."""
     lower_control_flow(parser.compilation_unit)
 
 
-def _solc_ir(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_ir(parser: "SolidityCompilationUnit") -> None:
     """Lower each node's expression to SlithIR, with the implicit constructors of the state
     variables' initializers, and compute the read/write and call sets from the IR."""
     parser.lower_to_slithir()
 
 
-def _solc_ssa(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_ssa(parser: "SolidityCompilationUnit") -> None:
     """Dominators, then the SSA of every function (block parameters, state versions)."""
     parser.build_ssa()
 
 
-def _solc_ssa_link(parser: "SlitherCompilationUnitSolc") -> None:
+def _solc_ssa_link(parser: "SolidityCompilationUnit") -> None:
     """Bind the SSA across functions and compute the read/write sets from it (link_ssa)."""
     link_ssa(parser.compilation_unit)
 
@@ -244,7 +244,7 @@ def _frontend_ssa(frontend: Any) -> list[str]:
     return verify_ssa(frontend.compilation_unit)
 
 
-SOLIDITY_PIPELINE: tuple[Pass["SlitherCompilationUnitSolc"], ...] = (
+SOLIDITY_PIPELINE: tuple[Pass["SolidityCompilationUnit"], ...] = (
     Pass("typed-ast", "solc AST JSON per source unit", "typed AST", _solc_typed_ast),
     Pass("declarations", "typed AST", "top level declarations, contracts", _solc_declarations),
     Pass("resolution", "typed AST, declarations", "name bindings", _solc_resolution),

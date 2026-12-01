@@ -5,9 +5,9 @@ slithir.pragma ["solidity", "^", "0.8", ".0"]
 slithir.contract @DiamondA {
   slithir.state @valueA : uint256 {visibility = public}
   slithir.func public @setValue(%_value: uint256) attributes {virtual} {
-    slithir.local %"DiamondB.setValue(uint256)::_value": uint256 memory
-    slithir.local %"DiamondC.setValue(uint256)::_value": uint256 memory
-    slithir.local %"DiamondD::DiamondB.setValue(uint256)::_value": uint256 memory
+    slithir.local %"DiamondB.setValue(uint256)::_value": uint256
+    slithir.local %"DiamondC.setValue(uint256)::_value": uint256
+    slithir.local %"DiamondD::DiamondB.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0(%_value#0: uint256) entry_point {entry_args = [[%"DiamondB.setValue(uint256)::_value"#0, %"DiamondC.setValue(uint256)::_value"#0, %"DiamondD::DiamondB.setValue(uint256)::_value"#0]]}:
   ssa:
@@ -34,7 +34,7 @@ slithir.contract @DiamondB {bases = [@DiamondA]} {
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows, overrides = [func @DiamondA.setValue(uint256), func @DiamondB::DiamondA.setValue(uint256)]} {
-    slithir.local %"DiamondD::DiamondC.setValue(uint256)::_value": uint256 memory
+    slithir.local %"DiamondD::DiamondC.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0(%_value#0: uint256) entry_point {entry_args = [[%"DiamondD::DiamondC.setValue(uint256)::_value"#0]]}:
   ssa:
@@ -68,7 +68,7 @@ slithir.contract @DiamondC {bases = [@DiamondA]} {
     slithir.exit
   }
   slithir.func public @setValue(%_value: uint256) attributes {virtual, shadows, overrides = [func @DiamondA.setValue(uint256), func @DiamondC::DiamondA.setValue(uint256)]} {
-    slithir.local %"DiamondD.setValue(uint256)::_value": uint256 memory
+    slithir.local %"DiamondD.setValue(uint256)::_value": uint256
     slithir.ssa_signature(%_value#0) -> ()
   ^bb0(%_value#0: uint256) entry_point {entry_args = [[%"DiamondD.setValue(uint256)::_value"#0]]}:
   ssa:

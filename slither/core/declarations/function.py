@@ -12,6 +12,8 @@ from itertools import groupby
 from typing import Any, Protocol, TYPE_CHECKING, Optional, TypeVar, Union
 from collections.abc import Callable
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.string_enum import member_of
 from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import (
@@ -133,7 +135,7 @@ def _variable_type(variable: "Variable") -> Type:
     Type of a parameter/return variable, which is always a solidity Type once parsed
     """
     t = variable.type
-    if not isinstance(t, Type):
+    if t is None:
         raise SlitherException(f"Unexpected type {t!r} for variable {variable}")
     return t
 
@@ -181,7 +183,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._view: bool = False
         self._pure: bool = False
         self._payable: bool = False
-        self._visibility: str | None = None
+        self._visibility: Visibility | None = None
         self._virtual: bool = False
         self._overrides: list[FunctionContract] = []
         self._overridden_by: list[FunctionContract] = []
@@ -572,19 +574,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
-    def visibility(self) -> str:
-        """
-        str: Function visibility
-        """
+    def visibility(self) -> Visibility:
         assert self._visibility is not None
         return self._visibility
 
     @visibility.setter
-    def visibility(self, v: str):
-        self._visibility = v
+    def visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
-    def set_visibility(self, v: str) -> None:
-        self._visibility = v
+    def set_visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
     @property
     def view(self) -> bool:

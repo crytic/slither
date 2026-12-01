@@ -14,7 +14,8 @@ from slither.slithir.operations import (
     Send,
     Transfer,
 )
-from slither.utils.loops import calls_stack_info, operations_in_loops
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 
 
 def _is_external_call(ir: Operation) -> bool:
@@ -62,13 +63,13 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for binding, node, calls_stack in operations_in_loops(contract, _is_external_call):
+        for node, path in operations_in_loops(contract, _is_external_call):
             info: DETECTOR_INFO = [
-                binding,
+                node.function,
                 " has external calls inside a loop: ",
                 node,
                 "\n",
             ]
-            info += calls_stack_info(calls_stack)
-            results.append(self.generate_result(info))
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

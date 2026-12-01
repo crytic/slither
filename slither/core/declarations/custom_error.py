@@ -62,8 +62,7 @@ class CustomError(SourceMapping):
         Returns:
 
         """
-        # Parameter types are always solidity Types
-        parameters = [x.type for x in self.parameters if isinstance(x.type, Type)]
+        parameters = [x.type for x in self.parameters if x.type is not None]
         self._full_name = self.name + "(" + ",".join(map(str, parameters)) + ")"
         solidity_parameters = map(convert_type_for_solidity_signature_to_string, parameters)
         self._solidity_signature = self.name + "(" + ",".join(solidity_parameters) + ")"

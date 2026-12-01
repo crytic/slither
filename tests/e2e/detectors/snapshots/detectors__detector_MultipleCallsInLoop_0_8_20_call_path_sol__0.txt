@@ -1,0 +1,6 @@
+CallPath._hasBalance(address) (tests/e2e/detectors/test_data/calls-loop/0.8.20/call_path.sol#11-16) has external calls inside a loop: token.balanceOf(account) > 0 (tests/e2e/detectors/test_data/calls-loop/0.8.20/call_path.sol#12)
+	call path from CallPath.all():
+		loop: i < accounts.length (tests/e2e/detectors/test_data/calls-loop/0.8.20/call_path.sol#28)
+		call: _check(accounts[i]) (tests/e2e/detectors/test_data/calls-loop/0.8.20/call_path.sol#29)
+		call: _hasBalance(account) (tests/e2e/detectors/test_data/calls-loop/0.8.20/call_path.sol#19)
+

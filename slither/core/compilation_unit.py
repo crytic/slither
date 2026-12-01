@@ -406,7 +406,7 @@ class SlitherCompilationUnit(Context):
         offset = 0
         for var in state_variables_ordered:
             var_type = var.type
-            assert isinstance(var_type, Type)
+            assert var_type is not None, f"{var} is untyped"
             size, new_slot = var_type.storage_size
 
             if new_slot:

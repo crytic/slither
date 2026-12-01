@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.vyper_parsing.ast.types import ASTNode
@@ -23,6 +24,6 @@ def new_local_variable(
     variable.type = (
         annotation if isinstance(annotation, Type) else parse_annotation(annotation, module)
     )
-    variable.set_location("memory")
+    variable.set_location(DataLocation.MEMORY)
     variable.set_offset(src, module.underlying_contract.compilation_unit)
     return variable

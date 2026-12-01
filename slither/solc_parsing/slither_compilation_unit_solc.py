@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 import logging
 import os
 import re
+import warnings
 from typing import Any
 from collections.abc import Callable
 from pathlib import Path
@@ -68,7 +69,7 @@ def _describe_contracts(contracts: list[ContractSolc]) -> list[str]:
     ]
 
 
-class SlitherCompilationUnitSolc(CallerContextExpression):
+class SolidityCompilationUnit(CallerContextExpression):
     def __init__(self, compilation_unit: SlitherCompilationUnit) -> None:
         super().__init__()
 
@@ -121,7 +122,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
         return self._underlying_contract_to_parser
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self
 
     @property
@@ -667,3 +668,15 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
                 raise e
 
     # endregion
+
+
+def __getattr__(name: str) -> type[SolidityCompilationUnit]:
+    if name == "SlitherCompilationUnitSolc":
+        warnings.warn(
+            "SlitherCompilationUnitSolc is deprecated and will be removed in a future release; "
+            "use SolidityCompilationUnit from the same module",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return SolidityCompilationUnit
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

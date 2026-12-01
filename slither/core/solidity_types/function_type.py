@@ -50,8 +50,7 @@ class FunctionType(Type):
 
     @property
     def return_type(self) -> list[Type]:
-        # The type of a function type variable is always a solidity Type
-        return [x.type for x in self.return_values if isinstance(x.type, Type)]
+        return [x.type for x in self.return_values if x.type is not None]
 
     @property
     def storage_size(self) -> tuple[int, bool]:

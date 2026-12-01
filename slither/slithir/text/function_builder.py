@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
@@ -35,6 +36,8 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.elementary_type import ElementaryTypeName
+from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -160,7 +163,7 @@ class FunctionBodyBuilder:
             raise IRTextBuildError(f"unknown local variable %{ref.name}", ref.line)
         placeholder = LocalIRVariable(base)
         placeholder.name = STORAGE_PREFIX + (base.name or "")
-        placeholder.set_location("reference_to_storage")
+        placeholder.set_location(DataLocation.REFERENCE_TO_STORAGE)
         return placeholder
 
     def _ssa_local(self, ref: VariableRef, index: int) -> LocalIRVariable:
@@ -638,9 +641,9 @@ def set_variable_type(variable: Variable, variable_type: VariableType) -> None:
     if isinstance(variable_type, Type) or variable_type is None:
         variable.set_type(variable_type)
     elif isinstance(variable_type, list):
-        variable.set_type([_tuple_element_type(variable, t) for t in variable_type])
+        variable.set_type(TupleType([_tuple_element_type(variable, t) for t in variable_type]))
     elif isinstance(variable_type, Function) and isinstance(variable, ReferenceVariable):
-        variable.set_type(variable_type)
+        variable.set_type(FunctionRefType(variable_type))
     else:
         raise IRTextBuildError(f"{variable} cannot have type {variable_type}")
 

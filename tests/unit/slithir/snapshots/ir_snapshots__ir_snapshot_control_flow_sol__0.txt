@@ -189,7 +189,7 @@ slithir.contract @TernaryInTryCallKeepsTheCatchClauses {
     slithir.return %x#0
   }
   slithir.func external @f(%c: bool, %a: uint256) -> (%r: uint256) {
-    slithir.var %v: uint256 memory
+    slithir.var %v: uint256
     slithir.var %ternary_0: uint256
     slithir.ssa_signature(%c#0, %a#0) -> (%r#0)
   ^bb0(%c#0: bool, %a#0: uint256) entry_point {entry_args = [[], []]}:

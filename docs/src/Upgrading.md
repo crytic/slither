@@ -153,12 +153,76 @@ Detectors and scripts that match IR patterns may see different operations:
 - Literals print as they are written in Solidity: strings quoted, `hex"..."`, and fixed bytes
   as 0x-hex. Function types print with their visibility and mutability.
 
+### Variable types
+
+`Variable.type` is a `Type` or `None`: it no longer holds values that are not `Type` objects,
+so `v.type is not None` replaces `isinstance(v.type, Type)`. The replacements print the same
+text in SlithIR:
+
+| Before | Now |
+| --- | --- |
+| a `list[Type]` for a tuple (the lvalue of a call returning several values, a `TupleVariable`) | `TupleType`, whose `elements` are the types: `isinstance(v.type, TupleType)` and `v.type.elements[i]` |
+| the `Function` for a reference to a declared function (`this.f`, `C.f`) | `FunctionRefType`, whose `function` is the `Function` |
+| `set_type("uint256")`, which made an `ElementaryType` | `set_type(ElementaryType("uint256"))` |
+
+### Data locations
+
+`LocalVariable.location` and `StateVariable.location` are a `DataLocation`
+(`slither.core.variables.data_location`): `DEFAULT`, `MEMORY`, `STORAGE`, `CALLDATA`,
+`TRANSIENT`, or `REFERENCE_TO_STORAGE` for the SSA placeholder of a storage pointer parameter.
+It is a `StrEnum`, so `v.location == "memory"` and `f"{v.location}"` behave as before. Prefer
+`v.location is DataLocation.MEMORY`. `set_location("memory")` still works but emits a
+`DeprecationWarning`; pass `DataLocation.MEMORY`.
+
+`Function.visibility` and `Variable.visibility` are a `Visibility` (`PUBLIC`, `EXTERNAL`,
+`INTERNAL`, `PRIVATE`, `DEFAULT`), and `Contract.contract_kind` a `ContractKind` (`CONTRACT`,
+`INTERFACE`, `LIBRARY`), both in `slither.core.declarations.visibility`. They are `StrEnum`s
+too: setting a string still works, with a `DeprecationWarning`.
+
+A parameter or return value of a value type (`uint256`, `address`, a contract, an enum, a
+function type) has the location `DEFAULT`, as a value type local does: it was `"memory"`. Only a
+reference type parameter written without a location (before solc 0.5) is placed in `MEMORY`.
+
 ### Solidity parser
 
 The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON. The
 `get_key`, `get_children` and `is_compact_ast` methods of the `*Solc` classes and
 `MultipleVariablesDeclaration` are removed. `slither.solc_parsing.ast.load.is_compact_ast`
 tells the JSON flavors apart.
+
+`SlitherCompilationUnitSolc` is renamed `SolidityCompilationUnit`, after its Vyper counterpart
+`VyperCompilationUnit`. The module (`slither.solc_parsing.slither_compilation_unit_solc`) is
+unchanged. Importing the old name still works but raises a `DeprecationWarning`, and it will be
+removed in a later release.
+
+### Result filtering
+
+Detector results go through one filtering stage, `slither.result_filter`
+(`slither.core.filtering.ResultFilter`), whose `drop_reason(result)` says why a result is
+dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_to_include` and
+`get_unused_ignore_comments` still work and use it. Two behaviors changed:
+
+- A trailing `/` of a `--filter-paths` or `--include-paths` expression is kept: `test/` no
+  longer matches `test_utils/A.sol` or `/home/me/test_project/src/A.sol`. Only the leading
+  `./`, `../` and `/` are stripped.
+- An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
+  instead of logging an error for every result and being ignored.
+- `slither.db.json` entries are `{id, check, description, triage_key}`: no elements, no
+  absolute paths. A result is hidden when its id or its `triage_key` (detector, and the type,
+  name, parent and relative file of its elements) matches one; older databases are read as
+  before and rewritten in the new form.
+- `--warn-unused-ignores` no longer lists comments in files the path filters drop, and a comment
+  that suppressed a path-filtered result counts as used.
+- `slither-disable` comments can be block comments (`/* ... */`).
+- `--detect a,b` runs the detectors by impact, like the default (crytic/slither#2497).
+- `--diff REF` (`diff=` in Python) keeps only the results on lines changed since `REF`.
+- `unused-import` results have the unused directives as elements (type `import`), so path
+  filters and `slither-disable` comments apply to them; they had no elements before, and no
+  filter dropped them. Their descriptions and ids are unchanged.
+
+The private attributes `_paths_to_filter`, `_paths_to_include`, `_exclude_dependencies`,
+`_ignore_ranges`, `_all_ignore_comments`, `_used_ignore_comments` and
+`_previous_results_ids` are gone; their data is in `slither.result_filter`.
 
 ### Data dependency
 
@@ -186,6 +250,13 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+`calls-loop`, `costly-loop`, `delegatecall-loop` and `msg-value-loop` replace the "Calls stack
+containing the loop" lines of a finding reached through internal calls with its call path from
+the entry point: the loop's condition, then each call site, as `loop:` and `call:` steps in the
+format of the taint flows. The JSON has it in `additional_fields.call_path` (`source`, the entry
+point; `steps`, node elements with a `flow_kind`; `sink`), built with
+`slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
@@ -197,9 +268,17 @@ against Slither may need updates.
 `InternalCall`, `HighLevelCall` (and `LibraryCall`), `InternalDynamicCall` and `Catch` have an
 optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
+`SolidityType` (`slither.core.solidity_types`) is the closed union of the kinds of `Type`:
+`ElementaryType`, `ArrayType`, `MappingType`, `UserDefinedType`, `FunctionType`, `TypeAlias`,
+`TypeInformation`, `TupleType` and `FunctionRefType`. `match as_solidity_type(t)` with a final
+`case _: assert_never(t)` is checked exhaustive by a type checker. `as_solidity_type` raises for
+a `Type` subclass that is none of them, such as one a plugin defines.
+
 ## New features
 
-- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
+- solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
+  (see [Usage](./Usage.md#solc-json)).
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`, `ecrecover-malleable`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
@@ -218,6 +297,11 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
   contracts, functions and types), `Variable.non_ssa_version` (the variable itself outside SSA)
   and `Variable.is_storage_pointer` (a local variable or parameter in storage, in SSA or not).
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
+- `Variable.is_dynamic`: whether the variable's type has a dynamic size. A constant state
+  variable is not dynamic: it is not stored (`bytes constant b = hex"00"`).
+- `Contract.using_for_directives`: the contract's own `using ... for ...` directives as
+  `UsingForContract` objects, each with its source mapping and what it attaches
+  (`directive.using_for`). `Contract.using_for` still merges them with the inherited ones.
 
 ## Development
 

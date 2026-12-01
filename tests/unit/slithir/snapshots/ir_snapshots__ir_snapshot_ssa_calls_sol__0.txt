@@ -247,7 +247,7 @@ slithir.contract @Issue1683ParameterWithoutInternalCaller {
 
 slithir.contract @PublicParameterMergesExternalAndInternalCallers {
   slithir.func public @f(%a: uint256) -> (uint256) {
-    slithir.local %"PublicParameterMergesExternalAndInternalCallers.g(uint256)::x": uint256 memory
+    slithir.local %"PublicParameterMergesExternalAndInternalCallers.g(uint256)::x": uint256
     slithir.ssa_signature(%a#0) -> ()
   ^bb0(%a#0: uint256) entry_point {entry_args = [[%"PublicParameterMergesExternalAndInternalCallers.g(uint256)::x"#0]]}:
   ssa:
@@ -530,7 +530,7 @@ ssa:
 }
 
 slithir.func internal @square(%val: uint256) -> (uint256) attributes {view, pure} {
-  slithir.local %"TopLevelFunctionParameterMergesCallers.f(uint256)::x": uint256 memory
+  slithir.local %"TopLevelFunctionParameterMergesCallers.f(uint256)::x": uint256
   slithir.ssa_signature(%val#0) -> ()
 ^bb0(%val#0: uint256) entry_point {entry_args = [[%"TopLevelFunctionParameterMergesCallers.f(uint256)::x"#0]]}:
 ssa:

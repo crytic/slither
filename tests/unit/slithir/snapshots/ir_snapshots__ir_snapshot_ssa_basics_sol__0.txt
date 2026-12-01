@@ -158,7 +158,7 @@ slithir.contract @CallsSsaCalls {
     slithir.return %14
   }
   slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
-    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256 memory
+    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256
     slithir.ssa_signature(%val#0) -> ()
   ^bb0(%val#0: uint256) entry_point {entry_args = [[%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256]]}:
   ssa:
