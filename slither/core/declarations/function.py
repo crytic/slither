@@ -252,6 +252,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._all_state_variables_written: list[StateVariable] | None = None
         self._all_slithir_variables: list[NonSSAIRVariable] | None = None
         self._all_nodes: list[Node] | None = None
+        self._all_bound_nodes: list[tuple[Function, Node]] | None = None
         self._all_conditional_state_variables_read: list[StateVariable] | None = None
         self._all_conditional_state_variables_read_with_loop: list[StateVariable] | None = None
         self._all_conditional_solidity_variables_read: list[SolidityVariable] | None = None
@@ -1364,7 +1365,11 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """all_nodes with the binding each node runs in: this binding, then the bindings its
         internal and library calls and modifiers reach (a node of a shared body runs in each
         binding of it)"""
-        return self._explore_functions(lambda x: [(x, node) for node in x.nodes])
+        if self._all_bound_nodes is None:
+            self._all_bound_nodes = self._explore_functions(
+                lambda x: [(x, node) for node in x.nodes]
+            )
+        return self._all_bound_nodes
 
     def all_expressions(self) -> list["Expression"]:
         """recursive version of variables_read"""

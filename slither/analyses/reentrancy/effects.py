@@ -46,6 +46,7 @@ from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.origins import Origins
 from slither.analyses.reentrancy.pointer_accesses import (
     NO_POINTER_ACCESSES,
+    NodeAccesses,
     NodeKey,
     PointerAccesses,
     node_key,
@@ -233,8 +234,13 @@ class _CodeFacts:
     fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
     applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
     pointers: dict[Function, PointerAccesses] = field(default_factory=dict)
+    node_accesses: dict[tuple[Function, Node], NodeAccesses] = field(default_factory=dict)
     run_keys: dict[Function, frozenset[NodeKey]] = field(default_factory=dict)
     restricted: dict[tuple[PointerAccesses, Function], PointerAccesses] = field(
+        default_factory=dict
+    )
+    # One object per table: entries holding the same table then compare by identity
+    interned: dict[frozenset[tuple[NodeKey, NodeAccesses]], PointerAccesses] = field(
         default_factory=dict
     )
 
@@ -349,7 +355,8 @@ class EffectSummaries:
         to this) access through storage pointers in its contract."""
         accesses = self._code.pointers.get(function)
         if accesses is None:
-            accesses = pointer_accesses(_self_call_closure(function))
+            accesses = pointer_accesses(_self_call_closure(function), self._code.node_accesses)
+            accesses = self._code.interned.setdefault(accesses.accesses, accesses)
             self._code.pointers[function] = accesses
         return accesses
 
@@ -362,6 +369,7 @@ class EffectSummaries:
                 keys = frozenset(node_key(n) for _, n in run_nodes(_self_call_closure(callee)))
                 self._code.run_keys[callee] = keys
             restricted = caller.restricted(keys)
+            restricted = self._code.interned.setdefault(restricted.accesses, restricted)
             self._code.restricted[(caller, callee)] = restricted
         return restricted
 
