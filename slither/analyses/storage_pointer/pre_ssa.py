@@ -67,6 +67,9 @@ def _constant_slot(value: object) -> int | None:
     slot = None
     if isinstance(value, Constant) and isinstance(value.value, int):
         slot = value.value
+    elif isinstance(value, Constant):
+        word = value.bytes_value()
+        slot = int.from_bytes(word) if word is not None and len(word) == 32 else None
     else:
         slot = folded_variable(value)
     return None if slot is None or isinstance(slot, bool) else slot

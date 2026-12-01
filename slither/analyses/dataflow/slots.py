@@ -211,12 +211,20 @@ def constant_slot(value: object, function: Function) -> int | None:
     return _constant(value, function, 0)
 
 
+def _word(constant: Constant) -> int | None:
+    """The 256-bit word of a number or bytes32 constant (a folded `keccak256("...")`)."""
+    number = constant.value
+    if isinstance(number, int) and not isinstance(number, bool):
+        return number & _WORD
+    word = constant.bytes_value()
+    return int.from_bytes(word) if word is not None and len(word) == 32 else None
+
+
 def _constant(value: object, function: Function, depth: int) -> int | None:
     if depth > 16:
         return None
     if isinstance(value, Constant):
-        number = value.value
-        return number & _WORD if isinstance(number, int) and not isinstance(number, bool) else None
+        return _word(value)
     if isinstance(value, (StateVariable, TopLevelVariable)):
         folded = folded_variable(value)
         return None if folded is None else folded & _WORD
