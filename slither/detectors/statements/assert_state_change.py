@@ -40,7 +40,7 @@ def detect_assert_state_change(
                 any(
                     ir
                     for ir in ir_call.node.irs_of(InternalCall)
-                    if ir.function and ir.function.state_variables_written
+                    if ir.function and ir.function.all_state_variables_written()
                 )
             ):
                 results.append((function, ir_call.node))
