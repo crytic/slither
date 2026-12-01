@@ -1,6 +1,5 @@
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, SolidityVariable
-from slither.core.declarations import Contract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -13,7 +12,7 @@ from slither.utils.output import Output
 
 
 class VarReadUsingThis(AbstractDetector):
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "var-read-using-this"
     HELP = "Contract reads its own variable using `this`"
     IMPACT = DetectorClassification.OPTIMIZATION
@@ -36,19 +35,18 @@ contract C {
 
     WIKI_RECOMMENDATION = "Read the variable directly from storage instead of calling the contract."
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         results: list[Output] = []
-        for func in contract.functions:
-            for node in self._detect_var_read_using_this(func):
-                info: DETECTOR_INFO = [
-                    "The function ",
-                    func,
-                    " reads ",
-                    node,
-                    " with `this` which adds an extra STATICCALL.\n",
-                ]
-                json = self.generate_result(info)
-                results.append(json)
+        for node in self._detect_var_read_using_this(function):
+            info: DETECTOR_INFO = [
+                "The function ",
+                function,
+                " reads ",
+                node,
+                " with `this` which adds an extra STATICCALL.\n",
+            ]
+            json = self.generate_result(info)
+            results.append(json)
         return results
 
     @staticmethod

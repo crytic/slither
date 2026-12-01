@@ -1,6 +1,7 @@
 """Regressions for printer bugs found while typing slither/printers."""
 
 from slither.printers.summary.declaration import Declaration
+from slither.printers.summary.require_calls import RequireOrAssert
 from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
 
 PAUSABLE = """
@@ -70,3 +71,28 @@ def test_declaration_printer_with_struct(slither_from_solidity_source) -> None:
         )
         assert "#" in declaration_line  # file#line (start - end)
         assert "uint x" not in declaration_line
+
+
+LOWERED_REQUIRE = """
+contract Guarded {
+    address owner;
+    uint x;
+
+    function check(uint a) internal returns (bool) {
+        x = a;
+        return a > 1;
+    }
+
+    function f(uint a) external {
+        require(msg.sender == owner && check(a), "no");
+    }
+}
+"""
+
+
+def test_require_printer_prints_the_condition_as_written(slither_from_solidity_source) -> None:
+    # `&&` with a call on its right is lowered to a temporary, which the printer printed
+    with slither_from_solidity_source(LOWERED_REQUIRE, "0.8.19") as slither:
+        output = _run_printer(slither, RequireOrAssert)
+        rows = {row[0]: row[1] for row in output.elements[0]["name"]["content"]["rows"]}
+        assert rows["f"] == 'require(bool,string)(msg.sender == owner && check(a),"no")'

@@ -158,8 +158,7 @@ def declaration_resets(node: Node) -> bool:
     scope = node.scope
     if not unit.is_solidity or (isinstance(scope, Scope) and scope.is_yul):
         return True
-    major, minor = (int(part) for part in unit.solc_version.split(".")[:2])
-    return (major, minor) >= (0, 5)
+    return unit.solc_at_least(0, 5)
 
 
 def is_store(ir: Operation) -> bool:

@@ -1,4 +1,3 @@
-from slither.core.declarations import Contract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -7,7 +6,7 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations import Binary, BinaryType
 from slither.slithir.variables import Constant
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
 from slither.utils.output import Output
 from slither.slithir.operations.operation import Operation
 
@@ -41,7 +40,7 @@ class ShiftParameterMixup(AbstractDetector):
     Detect inline-assembly shifts whose value and shift amount are swapped
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "incorrect-shift"
     HELP = "The order of parameters in a shift instruction is incorrect."
     IMPACT = DetectorClassification.HIGH
@@ -74,7 +73,7 @@ The shift statement will right-shift the constant 8 by `a` bits"""
 
     WIKI_RECOMMENDATION = "Swap the order of parameters."
 
-    def _check_function(self, f: FunctionContract) -> list[Output]:
+    def _check_function(self, f: Function) -> list[Output]:
         results = []
         for node in f.nodes:
             if not node.is_yul:
@@ -89,12 +88,7 @@ The shift statement will right-shift the constant 8 by `a` bits"""
                 results.append(self.generate_result(info))
         return results
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
-        results: list[Output] = []
-        for f in contract.functions:
-            if f.contract_declarer != contract:
-                continue
-
-            if f.contains_assembly:
-                results += self._check_function(f)
-        return results
+    def visit_function(self, function: Function) -> list[Output]:
+        if not function.contains_assembly:
+            return []
+        return self._check_function(function)
