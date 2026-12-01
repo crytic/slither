@@ -1,6 +1,6 @@
 from .assignment_operation import AssignmentOperation, AssignmentOperationType
 from .binary_operation import BinaryOperation, BinaryOperationType
-from .call_expression import CallExpression
+from .call_expression import CallExpression, CallOptions, VyperCall
 from .conditional_expression import ConditionalExpression
 from .elementary_type_name_expression import ElementaryTypeNameExpression
 from .identifier import Identifier

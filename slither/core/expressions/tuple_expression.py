@@ -7,24 +7,18 @@ if TYPE_CHECKING:
 
 
 class TupleExpression(Expression):
-    """A tuple `(a, b)`, or an array literal `[a, b]` when it has an `array_type`."""
+    """A tuple `(a, b)`, or an array literal `[a, b]` when it has an `array_type` (the type of
+    the array literal, None for a tuple)."""
+
+    __slots__ = ("array_type", "expressions")
 
     def __init__(
         self, expressions: list[Expression | None], array_type: "ArrayType | None" = None
     ) -> None:
         assert all(isinstance(x, Expression) for x in expressions if x is not None)
         super().__init__()
-        self._expressions = expressions
-        self._array_type = array_type
-
-    @property
-    def expressions(self) -> list[Expression | None]:
-        return self._expressions
-
-    @property
-    def array_type(self) -> "ArrayType | None":
-        """The type of the array literal (None for a tuple)."""
-        return self._array_type
+        self.expressions = expressions
+        self.array_type = array_type
 
     def __str__(self) -> str:
         expressions_str = [str(e) for e in self.expressions]

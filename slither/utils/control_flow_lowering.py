@@ -19,6 +19,7 @@ declarations of the compilation unit are analyzed, right before SlithIR, so that
 of other declarations (mutability, visibility, types) is known.
 """
 
+import dataclasses
 from collections.abc import Callable
 from typing import assert_never
 
@@ -189,7 +190,7 @@ class _Lowering:
         if isinstance(expression, ConditionalExpression):
             return True
         if isinstance(expression, BinaryOperation) and expression.type in _SHORT_CIRCUITS:
-            return may_revert_or_have_effects(expression.expressions[1], self._checked())
+            return may_revert_or_have_effects(expression.expression_right, self._checked())
         return False
 
     def _contains_control(self, expression: Expression) -> bool:
@@ -316,7 +317,7 @@ class _Lowering:
         expression = _unwrap(expression)
         if isinstance(expression, BinaryOperation) and expression.type in _SHORT_CIRCUITS:
             if self._contains_control(expression):
-                left, right = expression.expressions
+                left, right = expression.expression_left, expression.expression_right
                 rest = _Target(build=lambda c: self._branch(right, c, true, false))
                 if expression.type is BinaryOperationType.ANDAND:
                     self._branch(left, cursor, rest, false)
@@ -467,7 +468,7 @@ class _Lowering:
 
     def _short_circuit(self, operation: BinaryOperation, cursor: _Cursor) -> Expression:
         """`a && b`: t = a; IF(t) -> t = b -> END_IF (for `a || b`, b when t is false)"""
-        left, right = operation.expressions
+        left, right = operation.expression_left, operation.expression_right
         result = self._variable("short_circuit", operation, ElementaryType("bool"))
         self._assign(cursor, result, operation, self._value(left, cursor))
         branch = self._node(NodeType.IF, self._reference(result, operation))
@@ -505,7 +506,7 @@ def _values_in(
             # A name, or the creation that a call makes
             return []
         case IndexAccess():
-            base, index = node.expressions
+            base, index = node.expression_left, node.expression_right
             return _values_in(node, base, True) + _values_in(node, index, False)
         case MemberAccess():
             return _values_in(node, node.expression, True)
@@ -541,31 +542,82 @@ def _keeps_value(operand: Expression, assignments: bool) -> bool:
     )
 
 
-_OPERAND_FIELDS = (
-    "_expressions",
-    "_arguments",
-    "_expression",
-    "_called",
-    "_value",
-    "_gas",
-    "_salt",
-)
+def _replaced[E: Expression | None](
+    items: list[E], operand: Expression, replacement: Expression
+) -> list[E | Expression] | None:
+    """`items` with `operand` (by identity) replaced, None when it is not among them."""
+    if not any(item is operand for item in items):
+        return None
+    return [replacement if item is operand else item for item in items]
+
+
+def _replace_in_call(call: CallExpression, operand: Expression, replacement: Expression) -> bool:
+    arguments = _replaced(call.arguments, operand, replacement)
+    if arguments is not None:
+        call.arguments = arguments
+        return True
+    if call.called is operand:
+        call.called = replacement
+        return True
+    options = call.options
+    for name in ("value", "gas", "salt"):
+        if getattr(options, name) is operand:
+            call.options = dataclasses.replace(options, **{name: replacement})
+            return True
+    return False
+
+
+def _replace_in_pair(
+    pair: AssignmentOperation | BinaryOperation | IndexAccess,
+    operand: Expression,
+    replacement: Expression,
+) -> bool:
+    found = False
+    if pair.expression_left is operand:
+        pair.expression_left = replacement
+        found = True
+    if pair.expression_right is operand:
+        pair.expression_right = replacement
+        found = True
+    return found
 
 
 def _replace_operand(parent: Expression, operand: Expression, replacement: Expression) -> None:
     """Replace `operand` (by identity) among the operands of `parent`."""
-    for name in _OPERAND_FIELDS:
-        value = getattr(parent, name, None)
-        if value is operand:
-            setattr(parent, name, replacement)
-            return
-        if isinstance(value, list) and any(item is operand for item in value):
-            setattr(parent, name, [replacement if item is operand else item for item in value])
-            return
-    if isinstance(parent, ConditionalExpression) and parent.if_expression is operand:
-        parent._if_expression = replacement
-        return
-    raise ValueError(f"{operand} is not an operand of {parent}")
+    node = as_any_expression(parent)
+    found = False
+    match node:
+        case AssignmentOperation() | BinaryOperation() | IndexAccess():
+            found = _replace_in_pair(node, operand, replacement)
+        case TupleExpression():
+            expressions = _replaced(node.expressions, operand, replacement)
+            if expressions is not None:
+                node.expressions = expressions
+                found = True
+        case CallExpression():
+            found = _replace_in_call(node, operand, replacement)
+        case MemberAccess() | TypeConversion() | UnaryOperation():
+            if node.expression is operand:
+                node.expression = replacement
+                found = True
+        case ConditionalExpression():
+            if node.if_expression is operand:
+                node.if_expression = replacement
+                found = True
+        case (
+            ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexRangeAccess()
+            | Literal()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+        ):
+            pass
+        case _:
+            assert_never(node)
+    if not found:
+        raise ValueError(f"{operand} is not an operand of {parent}")
 
 
 def _elementary(type_string: str | None) -> ElementaryType | None:

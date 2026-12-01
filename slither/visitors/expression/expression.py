@@ -3,7 +3,7 @@ from functools import lru_cache
 
 from slither.core.expressions.assignment_operation import AssignmentOperation
 from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.expressions.call_expression import CallExpression
+from slither.core.expressions.call_expression import CallExpression, VyperCall
 from slither.core.expressions.conditional_expression import ConditionalExpression
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
@@ -49,6 +49,7 @@ def get_visitor_mapping():
         SelfIdentifier: "_visit_identifier",
         SuperIdentifier: "_visit_identifier",
         SuperCallExpression: "_visit_call_expression",
+        VyperCall: "_visit_call_expression",
     }
 
 
@@ -104,12 +105,13 @@ class ExpressionVisitor:
         for arg in expression.arguments:
             if arg:
                 self._visit_expression(arg)
-        if expression.call_value:
-            self._visit_expression(expression.call_value)
-        if expression.call_gas:
-            self._visit_expression(expression.call_gas)
-        if expression.call_salt:
-            self._visit_expression(expression.call_salt)
+        options = expression.options
+        if options.value:
+            self._visit_expression(options.value)
+        if options.gas:
+            self._visit_expression(options.gas)
+        if options.salt:
+            self._visit_expression(options.salt)
 
     def _visit_conditional_expression(self, expression: ConditionalExpression) -> None:
         self._visit_expression(expression.if_expression)

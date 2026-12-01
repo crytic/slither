@@ -2,6 +2,8 @@ from slither.core.expressions.expression import Expression
 
 
 class ConditionalExpression(Expression):
+    __slots__ = ("else_expression", "if_expression", "then_expression")
+
     def __init__(
         self,
         if_expression: Expression,
@@ -12,32 +14,16 @@ class ConditionalExpression(Expression):
         assert isinstance(then_expression, Expression)
         assert isinstance(else_expression, Expression)
         super().__init__()
-        self._if_expression: Expression = if_expression
-        self._then_expression: Expression = then_expression
-        self._else_expression: Expression = else_expression
-
-    @property
-    def expressions(self) -> list[Expression]:
-        return [self._if_expression, self._then_expression, self._else_expression]
-
-    @property
-    def if_expression(self) -> Expression:
-        return self._if_expression
-
-    @property
-    def else_expression(self) -> Expression:
-        return self._else_expression
-
-    @property
-    def then_expression(self) -> Expression:
-        return self._then_expression
+        self.if_expression = if_expression
+        self.then_expression = then_expression
+        self.else_expression = else_expression
 
     def __str__(self) -> str:
         return (
             "if "
-            + str(self._if_expression)
+            + str(self.if_expression)
             + " then "
-            + str(self._then_expression)
+            + str(self.then_expression)
             + " else "
-            + str(self._else_expression)
+            + str(self.else_expression)
         )

@@ -87,7 +87,7 @@ def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]
         case Literal() | Identifier() | ElementaryTypeNameExpression():
             return False, []
         case BinaryOperation():
-            return _binary_may_revert(node, checked), list(node.expressions)
+            return _binary_may_revert(node, checked), [node.expression_left, node.expression_right]
         case UnaryOperation():
             if node.type is UnaryOperationType.MINUS_PRE:
                 return checked, [node.expression]
@@ -97,7 +97,7 @@ def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]
         case TupleExpression():
             return False, [e for e in node.expressions if e is not None]
         case IndexAccess():
-            return not _index_cannot_revert(node), list(node.expressions)
+            return not _index_cannot_revert(node), [node.expression_left, node.expression_right]
         case TypeConversion():
             return isinstance(node.type, EnumType), [node.expression]
         case (
@@ -120,7 +120,7 @@ def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
     if expression.type in _CHECKED_BINARY:
         return checked
     # Division and modulo revert on a zero divisor
-    divisor = expression.expressions[1]
+    divisor = expression.expression_right
     return not (
         isinstance(divisor, Literal)
         and str(divisor.value).isdigit()
@@ -130,7 +130,7 @@ def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
 
 def _index_cannot_revert(expression: IndexAccess) -> bool:
     """A mapping never reverts; a fixed array does not at a literal index in range."""
-    base, index = expression.expressions
+    base, index = expression.expression_left, expression.expression_right
     if (base.type_string or "").startswith("mapping("):
         return True
     base_type = (
@@ -165,7 +165,7 @@ def ordered_operands(
     node = as_any_expression(expression)
     match node:
         case AssignmentOperation():
-            left, right = node.expressions
+            left, right = node.expression_left, node.expression_right
             return [(right, False), (left, True)]
         case BinaryOperation():
             return [(operand, False) for operand in binary_operands(node, legacy)]
@@ -173,7 +173,7 @@ def ordered_operands(
             called = node.called
             return [(op, op is called) for op in call_operands(node, legacy)]
         case IndexAccess():
-            base, index = node.expressions
+            base, index = node.expression_left, node.expression_right
             return [(base, True), (index, False)]
         case MemberAccess():
             return [(node.expression, True)]

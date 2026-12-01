@@ -9,38 +9,16 @@ if TYPE_CHECKING:
 
 
 class NewContract(Expression):
+    __slots__ = ("contract_type",)
+
     def __init__(self, contract_type: UserDefinedType) -> None:
         super().__init__()
-        self._contract_type: UserDefinedType = contract_type
-        self._gas = None
-        self._value = None
-        self._salt = None
+        self.contract_type = contract_type
 
     @property
     def contract_name(self) -> str:
         """Return the name of the contract being created."""
-        return self._contract_type.type.name
-
-    @property
-    def contract_type(self) -> UserDefinedType:
-        """Return the UserDefinedType of the contract being created."""
-        return self._contract_type
-
-    @property
-    def call_value(self):
-        return self._value
-
-    @call_value.setter
-    def call_value(self, v):
-        self._value = v
-
-    @property
-    def call_salt(self):
-        return self._salt
-
-    @call_salt.setter
-    def call_salt(self, salt):
-        self._salt = salt
+        return self.contract_type.type.name
 
     def __str__(self) -> str:
         return "new " + self.contract_name

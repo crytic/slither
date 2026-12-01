@@ -84,11 +84,11 @@ def children(expression: Expression) -> list[Expression]:
     node = as_any_expression(expression)
     match node:
         case CallExpression():
-            options = [node.call_value, node.call_gas, node.call_salt]
-            parts = [node.called, *node.arguments, *options]
+            options = node.options
+            parts = [node.called, *node.arguments, options.value, options.gas, options.salt]
             return [part for part in parts if part is not None]
         case BinaryOperation() | IndexAccess():
-            return list(node.expressions)
+            return [node.expression_left, node.expression_right]
         case IndexRangeAccess() | TupleExpression():
             return [part for part in node.expressions if part is not None]
         case ConditionalExpression():
@@ -153,8 +153,8 @@ def binary_operands(expression: BinaryOperation, legacy: bool) -> list[Expressio
 
 def _options(expression: CallExpression) -> list[Expression]:
     """{value: .., gas: .., salt: ..} in source order"""
-    options = [expression.call_value, expression.call_gas, expression.call_salt]
-    present = [option for option in options if option is not None]
+    options = expression.options
+    present = [o for o in (options.value, options.gas, options.salt) if o is not None]
     return sorted(present, key=_source_start)
 
 

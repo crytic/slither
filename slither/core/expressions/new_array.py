@@ -7,17 +7,15 @@ if TYPE_CHECKING:
 
 
 class NewArray(Expression):
+    __slots__ = ("array_type",)
+
     def __init__(self, array_type: "ArrayType") -> None:
         super().__init__()
 
         from slither.core.solidity_types.array_type import ArrayType
 
         assert isinstance(array_type, ArrayType)
-        self._array_type = array_type
+        self.array_type = array_type
 
-    @property
-    def array_type(self) -> "ArrayType":
-        return self._array_type
-
-    def __str__(self):
-        return "new " + str(self._array_type)
+    def __str__(self) -> str:
+        return "new " + str(self.array_type)

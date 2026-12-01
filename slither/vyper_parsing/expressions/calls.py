@@ -16,7 +16,7 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.structure import Structure
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
-from slither.core.expressions.call_expression import CallExpression
+from slither.core.expressions.call_expression import CallExpression, CallOptions, VyperCall
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.expressions.literal import Literal
@@ -195,17 +195,21 @@ def parse_external_call(node: ExtCall, ctx: ExpressionContext) -> Expression:
     returns = _returns_string(method)
     called = MemberAccess(func.attr, returns, receiver)
     called.set_offset(func.src, ctx.compilation_unit)
-    expression = CallExpression(called, arguments, returns)
-    value = call.keyword("value")
-    gas = call.keyword("gas")
-    expression.call_value = parse_expression(value, ctx) if value is not None else None
-    expression.call_gas = parse_expression(gas, ctx) if gas is not None else None
-    skip = call.keyword("skip_contract_check")
-    expression.skip_contract_check = _is_true(skip)
-    default = call.keyword("default_return_value")
-    if default is not None:
-        expression.default_return_value = parse_expression(default, ctx)
-    return expression
+    options = CallOptions(value=_option(call, "value", ctx), gas=_option(call, "gas", ctx))
+    return VyperCall(
+        called,
+        arguments,
+        returns,
+        options,
+        skip_contract_check=_is_true(call.keyword("skip_contract_check")),
+        default_return_value=_option(call, "default_return_value", ctx),
+    )
+
+
+def _option(node: Call, name: str, ctx: ExpressionContext) -> Expression | None:
+    """The keyword argument `name` of a call, None when it is not given"""
+    value = node.keyword(name)
+    return parse_expression(value, ctx) if value is not None else None
 
 
 def _member_call(node: Call, ctx: ExpressionContext) -> Expression:
@@ -371,14 +375,10 @@ def lower_raw_call(node: Call, ctx: ExpressionContext, returns: str) -> CallExpr
         flavor = "staticcall"
     called = MemberAccess(flavor, returns, arguments[0])
     called.set_offset(node.func.src, ctx.compilation_unit)
-    call = CallExpression(called, arguments[1:], returns)
-    value = node.keyword("value")
-    gas = node.keyword("gas")
-    call.call_value = parse_expression(value, ctx) if value is not None else None
-    call.call_gas = parse_expression(gas, ctx) if gas is not None else None
+    options = CallOptions(value=_option(node, "value", ctx), gas=_option(node, "gas", ctx))
     outsize = node.keyword("max_outsize")
-    if outsize is not None:
-        call.max_outsize = constant_int(outsize, ctx.module)
+    max_outsize = constant_int(outsize, ctx.module) if outsize is not None else None
+    call = VyperCall(called, arguments[1:], returns, options, max_outsize=max_outsize)
     call.set_offset(node.src, ctx.compilation_unit)
     return call
 
@@ -412,14 +412,17 @@ _CREATION_BUILTINS = {
 def _builtin_generic(node: Call, ctx: ExpressionContext, name: str) -> Expression:
     returned = _call_types(node, ctx)
     arguments = [parse_expression(a, ctx) for a in node.args]
-    call = CallExpression(builtin(name, returned), arguments, type_string(returned))
-    if name.removesuffix("()") in _CREATION_BUILTINS:
-        value = node.keyword("value")
-        salt = node.keyword("salt")
-        call.call_value = parse_expression(value, ctx) if value is not None else None
-        call.call_salt = parse_expression(salt, ctx) if salt is not None else None
-        call.revert_on_failure = raw_call_reverts_on_failure(node)
-    return call
+    called = builtin(name, returned)
+    if name.removesuffix("()") not in _CREATION_BUILTINS:
+        return CallExpression(called, arguments, type_string(returned))
+    options = CallOptions(value=_option(node, "value", ctx), salt=_option(node, "salt", ctx))
+    return VyperCall(
+        called,
+        arguments,
+        type_string(returned),
+        options,
+        revert_on_failure=raw_call_reverts_on_failure(node),
+    )
 
 
 _BUILTINS: dict[str, Callable[[Call, ExpressionContext], Expression]] = {

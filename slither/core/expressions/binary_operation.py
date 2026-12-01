@@ -1,4 +1,3 @@
-import logging
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -7,9 +6,6 @@ from slither.core.exceptions import SlitherCoreError
 
 if TYPE_CHECKING:
     from slither.core.solidity_types.elementary_type import ElementaryType
-
-
-logger = logging.getLogger("BinaryOperation")
 
 
 class BinaryOperationType(Enum):
@@ -150,6 +146,8 @@ class BinaryOperationType(Enum):
 
 
 class BinaryOperation(Expression):
+    __slots__ = ("common_type", "expression_left", "expression_right", "type")
+
     def __init__(
         self,
         left_expression: Expression,
@@ -159,34 +157,11 @@ class BinaryOperation(Expression):
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
         super().__init__()
-        self._expressions = [left_expression, right_expression]
-        self._type: BinaryOperationType = expression_type
-        self._common_type: ElementaryType | None = None
-
-    @property
-    def expressions(self) -> list[Expression]:
-        return self._expressions
-
-    @property
-    def expression_left(self) -> Expression:
-        return self._expressions[0]
-
-    @property
-    def expression_right(self) -> Expression:
-        return self._expressions[1]
-
-    @property
-    def type(self) -> BinaryOperationType:
-        return self._type
-
-    @property
-    def common_type(self) -> "ElementaryType | None":
-        """The type the compiler converts both operands to, when it is an elementary type"""
-        return self._common_type
-
-    @common_type.setter
-    def common_type(self, common_type: "ElementaryType | None") -> None:
-        self._common_type = common_type
+        self.expression_left = left_expression
+        self.expression_right = right_expression
+        self.type = expression_type
+        # The type the compiler converts both operands to, when it is an elementary type
+        self.common_type: ElementaryType | None = None
 
     def __str__(self) -> str:
         return str(self.expression_left) + " " + str(self.type) + " " + str(self.expression_right)

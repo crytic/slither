@@ -73,9 +73,9 @@ def _target(expression: Expression) -> Variable | None:
     """The variable an assignment target belongs to: `a` in `a`, `a[i]` or `a.b`."""
     while isinstance(expression, (IndexAccess, MemberAccess)):
         expression = (
-            expression.expressions[0]
+            expression.expression_left
             if isinstance(expression, IndexAccess)
-            else (expression.expression)
+            else expression.expression
         )
     if isinstance(expression, Identifier) and isinstance(expression.value, Variable):
         return expression.value
