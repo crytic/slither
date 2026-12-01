@@ -59,9 +59,11 @@ def _detect_abi_encodePacked_collision(
     return ret
 
 
-def _argument_flows(node: Node, arguments: list[Variable | SolidityVariable]) -> list[Flow]:
+def _argument_flows(
+    function: Function, node: Node, arguments: list[Variable | SolidityVariable]
+) -> list[Flow]:
     """How the colliding dynamic arguments came to depend on user input."""
-    flows = [explain_tainted(arg, node) for arg in arguments if isinstance(arg, Variable)]
+    flows = [explain_tainted(arg, function, node) for arg in arguments if isinstance(arg, Variable)]
     return [flow for flow in flows if flow is not None]
 
 
@@ -114,7 +116,7 @@ Use `abi.encode()`, preferably."""
                 "\n",
             ]
             flows = []
-            for flow in _argument_flows(node, arguments):
+            for flow in _argument_flows(func, node, arguments):
                 add_flow(info, flows, flow, node)
             json = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(json)

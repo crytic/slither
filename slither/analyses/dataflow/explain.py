@@ -162,14 +162,15 @@ def chain(first: Flow, second: Flow) -> Flow:
 
 def explain_tainted(
     variable: Variable,
+    function: "Function",
     node: Node,
     only_unprotected: bool = False,
     ignore_generic_taint: bool = False,
     ignore_constructor_parameters: bool = False,
 ) -> Flow | None:
-    """explain for is_tainted(variable, node, ...): how variable, read at node, came to
-    depend on user input in the contract-level tables."""
-    function = node.function
+    """explain for is_tainted(variable, node, ...): how variable, read at node of function
+    (the binding the detector walks), came to depend on user input in the contract-level
+    tables."""
     sources = taint_sources(
         function.compilation_unit, ignore_generic_taint, ignore_constructor_parameters
     )

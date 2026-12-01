@@ -26,7 +26,7 @@ def _may_refer_to(binding: Function, value: object, array: StateVariable) -> boo
 
 def _bound_operations(binding: Function, node: Node) -> list[tuple[Function, Operation]]:
     """The operations of node and of the internal calls it makes, with the binding each runs
-    in (what node.all_slithir_operations() lists)."""
+    in (what binding.operations_at(node) lists)."""
     operations = [(binding, ir) for ir in node.irs]
     for call in binding.calls_at(node):
         callee = call.inline_callee if call.kind is CallKind.INTERNAL else None

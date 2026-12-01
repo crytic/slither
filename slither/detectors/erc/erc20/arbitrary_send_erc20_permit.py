@@ -52,7 +52,7 @@ Ensure that the underlying ERC20 token correctly implements a permit function.
                 node,
                 "\n",
             ]
-            origin = origin_of_from(node)
+            origin = origin_of_from(func, node)
             additional_fields = None
             if origin is not None:
                 info += [flow_description(origin, "\t", "origin of `from`: ")]
