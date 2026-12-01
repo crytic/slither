@@ -95,7 +95,7 @@ def test_dispatch_sites(slither_from_solidity_source):
         # this.v(): Mid's override
         self_calls = [ir for node in f.nodes for ir in node.irs if type(ir) is HighLevelCall]
         called = [ir.called_function for ir in self_calls]
-        assert [c.contract_declarer for c in called if c is not None] == [mid]
+        assert [c.contract_declarer for c in called if isinstance(c, FunctionContract)] == [mid]
 
         # Root.m and Root.g name Root's declarations, whatever the contract
         q = find_function(leaf, "q")
