@@ -2,6 +2,7 @@ from slither.analyses.storage_pointer import points_to
 from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
+from slither.core.declarations.binding import CallKind
 from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
 from slither.core.solidity_types import ArrayType
 from slither.core.variables import StateVariable
@@ -15,17 +16,27 @@ from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
 
 
-def _may_refer_to(op: Operation, value: object, array: StateVariable) -> bool:
-    """Whether value, read by op, may be array itself or a storage reference to it
+def _may_refer_to(binding: Function, value: object, array: StateVariable) -> bool:
+    """Whether value, read in binding, may be array itself or a storage reference to it
     (a local storage pointer, or a storage parameter bound to it by some caller)."""
     if value == array:
         return True
-    function = op.node.function
-    return isinstance(function, Function) and array in points_to(function, value)
+    return array in points_to(binding, value)
 
 
-def _may_reference_length(op: Operation, array: StateVariable) -> bool:
-    if isinstance(op, Length) and _may_refer_to(op, op.value, array):
+def _bound_operations(binding: Function, node: Node) -> list[tuple[Function, Operation]]:
+    """The operations of node and of the internal calls it makes, with the binding each runs
+    in (what node.all_slithir_operations() lists)."""
+    operations = [(binding, ir) for ir in node.irs]
+    for call in binding.calls_at(node):
+        callee = call.inline_callee if call.kind is CallKind.INTERNAL else None
+        if callee is not None:
+            operations += [(b, ir) for b, n in callee.all_bound_nodes() for ir in n.irs]
+    return operations
+
+
+def _may_reference_length(binding: Function, op: Operation, array: StateVariable) -> bool:
+    if isinstance(op, Length) and _may_refer_to(binding, op.value, array):
         # op accesses array.length, not necessarily modifying it
         return True
     if isinstance(op, Delete):
@@ -33,7 +44,7 @@ def _may_reference_length(op: Operation, array: StateVariable) -> bool:
         return (
             isinstance(op.expression, UnaryOperation)
             and isinstance(op.expression.expression, Identifier)
-            and _may_refer_to(op, op.expression.expression.value, array)
+            and _may_refer_to(binding, op.expression.expression.value, array)
         )
     return (
         isinstance(op, HighLevelCall)
@@ -133,7 +144,7 @@ contract C
 
     @staticmethod
     def _is_loop_referencing_array_length(
-        node: Node, visited: set[Node], array: StateVariable, depth: int
+        binding: Function, node: Node, visited: set[Node], array: StateVariable, depth: int
     ) -> bool:
         """
         For a given loop, checks if it references `array.length` at some point.
@@ -152,14 +163,17 @@ contract C
         # - when `pop` is called
         # - when `delete` is called on the entire array
         # - when external function call is made (instructions from internal function calls are already in
-        #   `node.all_slithir_operations()`, so we don't need to handle internal calls separately)
+        #   `_bound_operations`, so we don't need to handle internal calls separately)
         if node.type == NodeType.EXPRESSION:
-            if any(_may_reference_length(op, array) for op in node.all_slithir_operations()):
+            operations = _bound_operations(binding, node)
+            if any(_may_reference_length(b, op, array) for b, op in operations):
                 return True
 
         for son in node.sons:
             if son not in visited:
-                if CacheArrayLength._is_loop_referencing_array_length(son, visited, array, depth):
+                if CacheArrayLength._is_loop_referencing_array_length(
+                    binding, son, visited, array, depth
+                ):
                     return True
         return False
 
@@ -182,14 +196,14 @@ contract C
         return None
 
     @staticmethod
-    def _handle_loops(nodes: list[Node], non_optimal_array_len_usages: list[Node]) -> None:
+    def _handle_loops(binding: Function, non_optimal_array_len_usages: list[Node]) -> None:
         """
         For each loop, checks if it has a comparison with `length` array member and, if it has, checks whether that
         array size could potentially change in that loop.
         If it cannot, the loop condition is added to `non_optimal_array_len_usages`.
         There may be some false negatives here - see docs for `_is_loop_referencing_array_length` for more information.
         """
-        for node in nodes:
+        for node in binding.nodes:
             if node.type != NodeType.STARTLOOP:
                 continue
             if_node = node.sons[0]
@@ -198,7 +212,9 @@ contract C
                 continue
 
             visited: set[Node] = set()
-            if not CacheArrayLength._is_loop_referencing_array_length(if_node, visited, array, 1):
+            if not CacheArrayLength._is_loop_referencing_array_length(
+                binding, if_node, visited, array, 1
+            ):
                 non_optimal_array_len_usages.append(if_node)
 
     @staticmethod
@@ -207,7 +223,7 @@ contract C
         Finds non-optimal usages of array length in loop conditions in a given function.
         """
         non_optimal_array_len_usages: list[Node] = []
-        CacheArrayLength._handle_loops(f.nodes, non_optimal_array_len_usages)
+        CacheArrayLength._handle_loops(f, non_optimal_array_len_usages)
 
         return non_optimal_array_len_usages
 

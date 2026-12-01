@@ -684,7 +684,7 @@ class TaintOracle(Interpreter):
         return contexts
 
     def _check(self, frame: Frame, ir: Operation, lvalue: Variable, labels: Labels) -> None:
-        function = ir.node.function
+        function = frame.function
         target = convert_variable_to_non_ssa(lvalue)
         if not isinstance(target, Variable) or getattr(lvalue, "is_storage", False):
             # A storage pointer holds a location, not a value
@@ -707,7 +707,7 @@ class TaintOracle(Interpreter):
         self, frame: Frame, ir: Operation, state: StateVariable, labels: Labels
     ) -> None:
         """A write of `labels` into the state variable `state` (directly or through a ref)."""
-        function = ir.node.function
+        function = frame.function
         for flow in labels:
             if flow.source is state:
                 continue

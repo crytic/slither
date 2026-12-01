@@ -52,6 +52,7 @@ from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.ssa_form import BlockParameter, block_parameters, ssa_sequence
 from slither.slithir.variables import Constant, StateIRVariable
+from slither.core.declarations.binding import inline_callee
 
 if TYPE_CHECKING:
     from slither.analyses.dataflow.value_analysis import ValueDriver
@@ -229,7 +230,9 @@ class FunctionValues:
     ) -> dict[Variable, AbstractValue] | None:
         if isinstance(ir, SolidityCall):
             return self._solidity_call(ir, values)
-        if isinstance(ir, (InternalCall, LibraryCall)) and has_body(ir.function):
+        if isinstance(ir, (InternalCall, LibraryCall)) and has_body(
+            inline_callee(self.function, ir)
+        ):
             # a library function runs the same checks, inlined or through DELEGATECALL
             return self.driver.apply_call(self, ir, values)
         if _requires_code(node, ir) and isinstance(ir, HighLevelCall):

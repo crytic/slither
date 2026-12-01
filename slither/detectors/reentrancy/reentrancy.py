@@ -12,6 +12,7 @@ from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
+from slither.core.declarations.binding import CallKind
 from slither.core.expressions import UnaryOperation, UnaryOperationType
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
@@ -20,6 +21,7 @@ from slither.slithir.operations import (
     EventCall,
     HighLevelCall,
     InternalCall,
+    LibraryCall,
     Operation,
 )
 from slither.slithir.utils.try_catch import try_call
@@ -245,11 +247,17 @@ def _add_callee_accesses(
     """Add the state variables accessed in the node's internal and library calls to reads and
     writes, and return the operations of the callees."""
     operations: list[Operation] = []
-    for ir in node.internal_calls + node.library_calls:
-        function = ir.function
-        if not isinstance(function, Function):
+    binding = node.function
+    calls = binding.calls_at(node)
+    # Internal calls first, then library calls
+    inline = [c for c in calls if c.kind is CallKind.INTERNAL]
+    inline += [c for c in calls if c.kind is CallKind.LIBRARY]
+    for call in inline:
+        ir = call.operation
+        function = call.inline_callee
+        if function is None or not isinstance(ir, (InternalCall, LibraryCall)):
             continue
-        callee_reads, callee_writes = call_state_variable_nodes(ir)
+        callee_reads, callee_writes = call_state_variable_nodes(binding, ir)
         for read, read_nodes in callee_reads.items():
             reads[read] |= read_nodes
         for write, write_nodes in callee_writes.items():

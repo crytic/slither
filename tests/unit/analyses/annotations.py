@@ -482,9 +482,9 @@ def check_value(checker: Checker, site: Site, annotation: Annotation) -> Verdict
     node, ir, read = _read_at(site, resolve(fact["var"], site))
     driver = value_analysis(node.compilation_unit)
     if "storage" in annotation.qualifiers:
-        value = value_with_storage(driver, node, ir, read)
+        value = value_with_storage(driver, node.function, node, ir, read)
     else:
-        value = driver.value_before(node, ir, read)
+        value = driver.value_before(node.function, node, ir, read)
     proved = value is not None and _proves(value, fact["op"], fact["rhs"].strip())
     return Verdict(proved != annotation.negated, f"{fact['var']}: {_describe(value)}")
 

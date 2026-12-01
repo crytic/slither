@@ -25,6 +25,7 @@ from slither.analyses.data_dependency.context_sensitive import (
 from slither.analyses.data_dependency.data_dependency import (
     KEY_SSA,
     KEY_SSA_UNPROTECTED,
+    CallSite,
     calls_to,
     taint_sources,
 )
@@ -270,26 +271,26 @@ class _Witness:
         if not isinstance(dep, Formal) or dep.function is not function:
             return []
         found: list[tuple[Function, object]] = []
-        for node, ir in self._callers(dep):
+        for caller, _, ir in self._callers(dep):
             arguments = getattr(ir, "arguments", [])
             if dep.index < len(arguments):
-                found.append((node.function, arguments[dep.index]))
+                found.append((caller, arguments[dep.index]))
         return found
 
-    def _callers(self, formal: Formal) -> list[tuple[Node, Operation]]:
+    def _callers(self, formal: Formal) -> list[CallSite]:
         if not self.rules.expand_parameters and not self.call_sites:
             return []
         sites = [
-            (node, ir)
-            for node, ir in calls_to(formal.function)
-            if not self.rules.only_unprotected or not node.function.is_protected()
+            site
+            for site in calls_to(formal.function)
+            if not self.rules.only_unprotected or not site[0].is_protected()
         ]
         if not self.rules.expand_parameters:
             # Reported call sites first; the callers between them and function follow
-            sites = [s for s in sites if s[0] in self.call_sites] or sites
-        # The copies of one call site, one per contract inheriting the caller, share its
+            sites = [s for s in sites if s[1] in self.call_sites] or sites
+        # The bindings of one call site, one per contract inheriting the caller, share its
         # location: the contract orders them
-        return sorted(sites, key=lambda s: (_location(s[0]), _contract_key(s[0].function)))
+        return sorted(sites, key=lambda s: (_location(s[1]), _contract_key(s[0])))
 
     def _storage(self, function: Function) -> ContractTable | None:
         if not self.rules.resolve_storage or not isinstance(function, FunctionContract):
@@ -393,9 +394,8 @@ class _Witness:
         return self._walk_storage(function, value, depth)
 
     def _walk_caller(self, formal: Formal, depth: int) -> tuple[list[FlowStep], object] | None:
-        for node, ir in self._callers(formal):
+        for caller, node, ir in self._callers(formal):
             arguments = getattr(ir, "arguments", [])
-            caller = node.function
             if formal.index >= len(arguments):
                 continue
             argument = arguments[formal.index]
