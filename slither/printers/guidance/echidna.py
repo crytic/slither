@@ -26,7 +26,6 @@ from slither.slithir.operations import (
     Send,
     Transfer,
     InternalDynamicCall,
-    InternalCall,
     TypeConversion,
 )
 from slither.slithir.operations.binary import Binary
@@ -135,10 +134,6 @@ def _is_constant(f: Function) -> bool:
             return False
         if isinstance(ir, HighLevelCall) and not _is_constant_high_level_call(ir, f):
             return False
-        if isinstance(ir, InternalCall) and ir.function:
-            # Storage write are not properly handled by all_state_variables_written
-            if any(parameter.is_storage for parameter in ir.function.parameters):
-                return False
     return True
 
 

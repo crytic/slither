@@ -320,3 +320,19 @@ def test_echidna_printer_internal_library_calls(solc_binary_path) -> None:
 
     external = json.loads(output.data["description"])["have_external_calls"]
     assert sorted(external["LibraryCalls"]) == ["delegated()", "inlinedCall()"]
+
+
+def test_echidna_printer_storage_parameters(solc_binary_path) -> None:
+    """Writes through a storage parameter are attributed to the caller: passing storage to a
+    helper that only reads it leaves the caller constant."""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "storage_parameters.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    constant = json.loads(output.data["description"])["constant_functions"]
+    assert "peek()" in constant["StorageParameters"]
+    assert "bump()" not in constant["StorageParameters"]
