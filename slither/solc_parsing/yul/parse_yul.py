@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
+from slither.core.variables.data_location import DataLocation
 from slither.visitors.expression.node_uses import analyze_node_expression
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
@@ -259,7 +260,7 @@ class YulLocalVariable:
 
         var.name = _name_to_yul_name(ast["name"], root.id)
         var.set_type(ElementaryType("uint256"))
-        var.set_location("memory")
+        var.set_location(DataLocation.MEMORY)
 
     @property
     def underlying(self) -> LocalVariable:

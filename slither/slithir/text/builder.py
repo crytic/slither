@@ -12,6 +12,7 @@ from pathlib import Path
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, FunctionContract, Modifier
 from slither.core.declarations.custom_error import CustomError
@@ -265,7 +266,7 @@ class CompilationUnitBuilder:
         if location is None:
             location = implied_location(variable.type, role, language)
         if location is not None and location != NO_LOCATION:
-            variable.set_location(location)
+            variable.set_location(DataLocation(location))
         self._locate(variable, declaration.line)
         return variable
 
@@ -389,7 +390,7 @@ class CompilationUnitBuilder:
             default_location = "default" if self.compilation_unit.is_solidity else None
             location = declaration.location or default_location
             if location is not None:
-                variable.set_location(location)
+                variable.set_location(DataLocation(location))
             self._locate(variable, declaration.line)
             key = self._key(contract, declaration.name)
             self.symbols.declare(self.symbols.state_variables, key, variable, declaration.line)

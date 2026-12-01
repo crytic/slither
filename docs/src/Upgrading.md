@@ -128,6 +128,15 @@ text in SlithIR:
 | the `Function` for a reference to a declared function (`this.f`, `C.f`) | `FunctionRefType`, whose `function` is the `Function` |
 | `set_type("uint256")`, which made an `ElementaryType` | `set_type(ElementaryType("uint256"))` |
 
+### Data locations
+
+`LocalVariable.location` and `StateVariable.location` are a `DataLocation`
+(`slither.core.variables.data_location`): `DEFAULT`, `MEMORY`, `STORAGE`, `CALLDATA`,
+`TRANSIENT`, or `REFERENCE_TO_STORAGE` for the SSA placeholder of a storage pointer parameter.
+It is a `StrEnum`, so `v.location == "memory"` and `f"{v.location}"` behave as before. Prefer
+`v.location is DataLocation.MEMORY`. `set_location("memory")` still works but emits a
+`DeprecationWarning`; pass `DataLocation.MEMORY`.
+
 ### Solidity parser
 
 The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON. The

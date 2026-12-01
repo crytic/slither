@@ -1,6 +1,7 @@
 from typing import Optional, TYPE_CHECKING
 
 from slither.core.declarations.contract_level import ContractLevel
+from slither.core.variables.data_location import DataLocation, as_data_location
 from slither.core.variables.variable import Variable
 
 if TYPE_CHECKING:
@@ -14,7 +15,7 @@ class StateVariable(ContractLevel, Variable):
     def __init__(self) -> None:
         super().__init__()
         self._node_initialization: Node | None = None
-        self._location: str | None = None
+        self._location: DataLocation | None = None
 
     def is_declared_by(self, contract: "Contract") -> bool:
         """
@@ -24,21 +25,17 @@ class StateVariable(ContractLevel, Variable):
         """
         return self.contract == contract
 
-    def set_location(self, loc: str) -> None:
-        self._location = loc
+    def set_location(self, loc: DataLocation | str) -> None:
+        """A string location is deprecated: pass a DataLocation"""
+        self._location = as_data_location(loc)
 
     @property
     def non_ssa_version(self) -> "StateVariable":
         return self
 
     @property
-    def location(self) -> str | None:
-        """
-            Variable Location
-            Can be default or transient
-        Returns:
-            (str)
-        """
+    def location(self) -> DataLocation | None:
+        """DataLocation.DEFAULT or DataLocation.TRANSIENT; None for a Vyper state variable"""
         return self._location
 
     @property
@@ -46,14 +43,18 @@ class StateVariable(ContractLevel, Variable):
         """
         Checks if the state variable is stored, based on it not being constant or immutable or transient.
         """
-        return not self._is_constant and not self._is_immutable and self._location != "transient"
+        return (
+            not self._is_constant
+            and not self._is_immutable
+            and self._location is not DataLocation.TRANSIENT
+        )
 
     @property
     def is_transient(self) -> bool:
         """
         Checks if the state variable is transient. A transient variable can not be constant or immutable.
         """
-        return self._location == "transient"
+        return self._location is DataLocation.TRANSIENT
 
     # endregion
     ###################################################################################

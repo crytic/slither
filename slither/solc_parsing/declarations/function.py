@@ -1,6 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
@@ -871,8 +872,8 @@ class FunctionSolc(CallerContextExpression):
             local_var.initialized = True
 
         # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        if local_var.location is DataLocation.DEFAULT:
+            local_var.set_location(DataLocation.MEMORY)
 
         self._add_local_variable(local_var_parser)
         return local_var_parser

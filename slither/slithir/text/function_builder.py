@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
@@ -159,7 +160,7 @@ class FunctionBodyBuilder:
             raise IRTextBuildError(f"unknown local variable %{ref.name}", ref.line)
         placeholder = LocalIRVariable(base)
         placeholder.name = STORAGE_PREFIX + (base.name or "")
-        placeholder.set_location("reference_to_storage")
+        placeholder.set_location(DataLocation.REFERENCE_TO_STORAGE)
         return placeholder
 
     def _ssa_local(self, ref: VariableRef, index: int) -> LocalIRVariable:

@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.declarations.custom_error import CustomError
 from slither.core.variables.local_variable import LocalVariable
 from slither.solc_parsing.ast import nodes as n
@@ -60,8 +61,8 @@ class CustomErrorSolc(CallerContextExpression):
         local_var_parser.analyze(self)
 
         # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        if local_var.location is DataLocation.DEFAULT:
+            local_var.set_location(DataLocation.MEMORY)
 
         return local_var_parser
 
