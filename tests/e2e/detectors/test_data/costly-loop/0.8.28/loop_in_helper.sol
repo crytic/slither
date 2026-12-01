@@ -34,4 +34,24 @@ contract LoopInHelper {
         }
         total = local;
     }
+
+    // crytic/slither#1338: the write is followed by a return, it runs once
+    function good2(uint256[] memory values) external {
+        for (uint256 i = 0; i < values.length; i++) {
+            if (values[i] > block.timestamp) {
+                total = i;
+                return;
+            }
+        }
+    }
+
+    // Followed by a break: runs once too
+    function good3(uint256[] memory values) external {
+        for (uint256 i = 0; i < values.length; i++) {
+            if (values[i] > block.timestamp) {
+                total = i;
+                break;
+            }
+        }
+    }
 }

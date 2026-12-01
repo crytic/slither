@@ -4,15 +4,32 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.core.cfg.node import Node
 from slither.core.declarations import Contract
 from slither.utils.loops import calls_stack_info, operations_in_loops
 from slither.utils.output import Output
 from slither.slithir.operations import Operation
 from slither.core.variables.state_variable import StateVariable
 
+
 def _writes_state(ir: Operation) -> bool:
     # Ignore Array/Mapping/Struct types for now
     return isinstance(ir.lvalue, StateVariable)
+
+
+def _runs_again(node: Node) -> bool:
+    """Whether a path from node comes back to it: false for a write followed by a return or
+    a break out of every loop, which runs once (crytic/slither#1338)"""
+    seen: set[Node] = set()
+    worklist = list(node.sons)
+    while worklist:
+        current = worklist.pop()
+        if current is node:
+            return True
+        if current not in seen:
+            seen.add(current)
+            worklist += current.sons
+    return False
 
 
 class CostlyOperationsInLoop(AbstractDetector):
@@ -63,7 +80,13 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        values = operations_in_loops(contract, _writes_state)
+        # A write in a helper may run on each iteration of the caller's loop: only a node in
+        # the loop of its own function is known to run once
+        values = [
+            (node, calls_stack)
+            for node, calls_stack in operations_in_loops(contract, _writes_state)
+            if calls_stack or _runs_again(node)
+        ]
         for node, calls_stack in values:
             func = node.function
             info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
