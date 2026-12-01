@@ -482,6 +482,43 @@ def _at_most_half_order(value: AbstractValue | None) -> bool:
     return value is not None and value.high is not None and value.high <= HALF_ORDER
 
 
+def _base(value: object) -> object:
+    return getattr(value, "non_ssa_version", None) or value
+
+
+def _keys_or_stores(
+    function: Function, contract: Contract, values: list[object], recovered: _Recovered
+) -> bool:
+    """True if a state write of function or of its callees is keyed by a value computed from
+    values (`used[keccak256(signature)] = true`, `used[r][s]`), or stores one (`last = sig`,
+    `signatures.push(sig)`). Keys and values computed from the digest only do not count: a
+    second signature of the same digest hits the same entry."""
+    arguments = _arguments_of_parameters(function)
+    # s, and what it is computed from (the packed signature, vs)
+    bases = {_base(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
+    signers = {
+        _base(ir.lvalue)
+        for node in function.all_nodes()
+        for ir in node.irs_ssa
+        if ir.lvalue is not None and (_is_ecrecover(ir) or recovered._wrapper_call(ir))
+    }
+
+    def from_values(value: object) -> bool:
+        sources = {_base(src) for src in _flow_sources(value, contract, arguments)}
+        # The signer (nonces[signer]++) depends on s through ecrecover, but a second
+        # signature recovers the same signer
+        return bool(sources & bases) and not sources & signers
+
+    for node in function.all_nodes():
+        for ir, _, keys in _state_writes(node):
+            if any(from_values(key) for key in keys) or any(map(from_values, ir.read)):
+                return True
+        for ir in node.irs_ssa:
+            if isinstance(ir.lvalue, StateIRVariable) and any(map(from_values, ir.read)):
+                return True
+    return False
+
+
 class _Malleability:
     """Signature checks that accept a high s.
 
@@ -495,19 +532,23 @@ class _Malleability:
 
     def __init__(self, driver: ValueDriver) -> None:
         self._driver = driver
+        self._recovered = _Recovered()
         self._parameters: dict[Function, frozenset[int]] = {}
         self._conversions: dict[Function, list[TypeConversion]] = {}
 
-    def unchecked(self, function: Function) -> list[Node]:
-        """The nodes of function whose check accepts a high s it does not take from a
-        parameter passing it on"""
+    def exploitable(self, function: Function, contract: Contract) -> list[Node]:
+        """The nodes of function whose check accepts a high s (one it does not take from a
+        parameter passing it on) that function, or a function it calls, keys or stores in
+        state: the second signature is then a new entry"""
         passes_on = _passes_digest_on(function)
         nodes: list[Node] = []
         for node, ir, values in self._checks(function):
             unbounded = [v for v in values if not self._low(function, node, ir, v)]
             if passes_on:
                 unbounded = [v for v in unbounded if not _parameter_indices(function, [v])]
-            if unbounded and node not in nodes:
+            if node in nodes or not unbounded:
+                continue
+            if _keys_or_stores(function, contract, unbounded, self._recovered):
                 nodes.append(node)
         return nodes
 
@@ -657,25 +698,30 @@ class EcrecoverMalleable(AbstractDetector):
     ANALYSES = (VALUE_ANALYSIS,)
 
     ARGUMENT = "ecrecover-malleable"
-    HELP = "ecrecover accepts malleable signatures (s above secp256k1n / 2)"
-    IMPACT = DetectorClassification.LOW
-    CONFIDENCE = DetectorClassification.HIGH
+    HELP = "Malleable signatures (s above secp256k1n / 2) accepted where the signature is a key"
+    IMPACT = DetectorClassification.MEDIUM
+    CONFIDENCE = DetectorClassification.MEDIUM
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#ecrecover-malleable"
-    WIKI_TITLE = "Malleable ecrecover signatures"
+    WIKI_TITLE = "Malleable ecrecover signatures used as keys"
     WIKI_DESCRIPTION = (
         "For each valid signature `(r, s, v)`, `(r, secp256k1n - s, v ^ 1)` recovers the same "
         "address. `ecrecover` accepts both, unlike transactions, which EIP-2 restricts to "
-        "`s <= secp256k1n / 2`. A contract that identifies a signature by its bytes (a "
-        "used-signature mapping, a signature hash as an id) accepts the second signature as a "
-        "new one.\n\n"
-        "The detector reports the `ecrecover` calls whose `s` the value-set analysis does not "
-        "bound by `secp256k1n / 2` where the call runs, the bound being on `s` or on its "
-        "conversion to an integer (`if (uint256(s) > 0x7FFF...20A0) revert`). An internal or "
-        "library function passing its `s` parameter to `ecrecover` is decided at each call "
-        "site, so a check in the caller counts. OpenZeppelin's ECDSA checks `s` and is not "
-        "reported; solady's ECDSA calls the precompile from assembly, does not check `s` (by "
-        "design, see its documentation) and is not reported either."
+        "`s <= secp256k1n / 2`. A contract that identifies a signature by its bytes accepts "
+        "the second signature as a new one.\n\n"
+        "The detector reports an `ecrecover` call whose `s` the value-set analysis does not "
+        "bound by `secp256k1n / 2` where the call runs (the bound on `s` or on its conversion "
+        "to an integer: `if (uint256(s) > 0x7FFF...20A0) revert`), when the function or a "
+        "function it calls writes state keyed by a value computed from `s` or from what `s` is "
+        "computed from (`used[keccak256(signature)]`, `used[r][s]`), or stores such a value. "
+        "Keys computed from the digest or from the recovered signer (a nonce of the signer, a "
+        "nonce in the digest, a used-digest set) are not reported: a second signature of the "
+        "same digest hits the same entry.\n\n"
+        "An internal or library function passing its `s` parameter to `ecrecover` is decided "
+        "at each call site, so a check in the caller counts. OpenZeppelin's ECDSA checks `s` "
+        "and is not reported; solady's ECDSA calls the precompile from assembly, does not check "
+        "`s` (by design, see its documentation) and is not reported either. A check against a "
+        "file-level constant is not seen: the value-set analysis does not fold those."
     )
 
     # region wiki_exploit_scenario
@@ -714,14 +760,14 @@ the same digest, which `claimed` has not seen."""
             for function in contract.functions_and_modifiers:
                 if not function.is_implemented or function.canonical_name in reported:
                     continue
-                nodes = malleability.unchecked(function)
+                nodes = malleability.exploitable(function, contract)
                 if not nodes:
                     continue
                 reported.add(function.canonical_name)
                 info: DETECTOR_INFO = [
                     function,
                     " accepts malleable signatures (s is not checked to be at most "
-                    "secp256k1n / 2):\n",
+                    "secp256k1n / 2) and keys or stores them:\n",
                 ]
                 for node in nodes:
                     info += ["\t- ", node, "\n"]

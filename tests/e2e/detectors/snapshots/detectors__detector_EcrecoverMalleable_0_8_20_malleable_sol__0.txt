@@ -1,15 +1,18 @@
-Malleable.bad_vs(bytes32,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#30-34) accepts malleable signatures (s is not checked to be at most secp256k1n / 2):
-	- ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#33)
+Malleable.bad_usedRS(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#38-42) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#41)
 
-Malleable.bad_uncheckedLibrary(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#36-39) accepts malleable signatures (s is not checked to be at most secp256k1n / 2):
-	- Unchecked.recover(h,v,r,s) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#38)
+Malleable.fp_fileLevelConstant(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#64-68) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#67)
 
-Malleable.fp_fileLevelConstant(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#88-91) accepts malleable signatures (s is not checked to be at most secp256k1n / 2):
-	- ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#90)
+Malleable.bad_storedSignature(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#44-48) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#47)
 
-Malleable.bad_raw(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#25-27) accepts malleable signatures (s is not checked to be at most secp256k1n / 2):
-	- ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#26)
+Malleable.bad_usedSignature(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#31-36) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#35)
 
-Malleable.bad_helperUnchecked(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#41-43) accepts malleable signatures (s is not checked to be at most secp256k1n / 2):
-	- _recover(h,v,r,s) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#42)
+Malleable.bad_uncheckedLibrary(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#58-61) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(Unchecked.recover(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#60)
+
+Malleable.bad_vs(bytes32,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#51-56) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
+	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#55)
 
