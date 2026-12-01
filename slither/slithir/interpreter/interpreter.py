@@ -231,7 +231,8 @@ class Interpreter:
                     validate_argument(arg, t)
         except Revert:
             return TxResult(False, b"", ()), address
-        message = Message(sender, value, args_data, sender)
+        # The constructor arguments are a part of the creation code: msg.data is empty
+        message = Message(sender, value, b"", sender)
         success, output = self.create(contract, args, message, address)
         self.world.end_transaction()
         return TxResult(success, output, tuple(self.world.logs[log_start:])), address
