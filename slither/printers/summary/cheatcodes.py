@@ -39,7 +39,7 @@ class CheatcodePrinter(AbstractPrinter):
         except IndexError:
             return output.Output("No contract named VM found")
 
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             if not _is_foundry_test(contract):
                 continue
 
