@@ -263,7 +263,7 @@ def choose_detectors(
     detectors = {d.ARGUMENT: d for d in all_detector_classes}
 
     if args.detectors_to_run == "all":
-        detectors_to_run = all_detector_classes
+        detectors_to_run = [d for d in all_detector_classes if d.DEFAULT]
     else:
         detectors_to_run = __include_detectors(
             set(detectors_to_run), args.detectors_to_run, detectors

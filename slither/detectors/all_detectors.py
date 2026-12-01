@@ -110,3 +110,5 @@ from .statements.unused_import import UnusedImport
 from .statements.ecrecover import Ecrecover, EcrecoverMalleable
 from .statements.evaluation_order import EvaluationOrder
 from .statements.memory_safe_comment import MemorySafeComment
+from .operations.arithmetic_before_widening import ArithmeticBeforeWidening
+from .statements.loop_index_overflow import LoopIndexOverflow

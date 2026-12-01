@@ -1,0 +1,6 @@
+The loop index LoopIndexOverflow.bad1(address[]).i (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#14) (uint16) of LoopIndexOverflow.bad1(address[]) (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#13-19) may overflow before reaching the array length:
+	- users.length > i (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#15)
+
+The loop index LoopIndexOverflow.bad0(address[],uint256[]).i (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#8) (uint8) of LoopIndexOverflow.bad0(address[],uint256[]) (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#7-11) may overflow before reaching the array length:
+	- i < users.length (tests/e2e/detectors/test_data/loop-index-overflow/0.8.28/loop_index_overflow.sol#8)
+

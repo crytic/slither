@@ -126,3 +126,12 @@ def test_detectors_run_by_impact(detectors_to_run: str) -> None:
     impacts = [d.IMPACT for d in _choose(detectors_to_run)]
     assert impacts == sorted(impacts)
     assert len(impacts) > 1
+
+
+def test_opt_in_detectors_run_only_when_named() -> None:
+    """A detector with DEFAULT = False is left out of the default detectors"""
+    default = {d.ARGUMENT for d in _choose("all")}
+    named = {d.ARGUMENT for d in _choose("loop-index-overflow,arithmetic-before-widening")}
+    assert "loop-index-overflow" not in default
+    assert "arithmetic-before-widening" not in default
+    assert named == {"loop-index-overflow", "arithmetic-before-widening"}
