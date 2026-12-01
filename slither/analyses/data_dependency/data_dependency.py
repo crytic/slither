@@ -731,8 +731,9 @@ def compute_dependency_function(function: Function) -> None:
     function.context[KEY_SSA_UNPROTECTED] = {}
 
     is_protected = function.is_protected()
+    links = function.ssa_links
     for node in function.nodes:
-        for param in block_parameters(node):
+        for param in block_parameters(node, links):
             if not param.lvalue.is_storage_pointer:
                 add_dependency(param.lvalue, function, param, is_protected)
         for ir in node.irs_ssa:

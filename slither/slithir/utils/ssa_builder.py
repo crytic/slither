@@ -8,7 +8,7 @@ There are no phi operations. Every CFG node is a block:
   edge (Node.ssa_jump_args);
 - the parameters of the entry node are the function's parameters (always version 0) and
   the state variables live at entry. What they receive from outside the function
-  (Node.ssa_entry_args) is bound by Function.link_ssa once every function has its SSA: the
+  (SSALinks.entry_args, the binding's) is bound by Function.link_ssa once every function has its SSA: the
   arguments of the internal call sites for a parameter, and the initial version and the
   versions at the end of every function of the contract for a state variable (the state a
   transaction starts from);
@@ -97,6 +97,7 @@ from slither.slithir.utils.ssa import SSAInstances, copy_ir, local_key
 from slither.slithir.utils.ssa_form import (
     BlockParameter,
     IncomingValue,
+    SSALinks,
     SSAStep,
     ssa_sequence,
 )
@@ -353,7 +354,7 @@ class SSABuilder:
         self._compute_liveness()
         self._place_parameters()
         self._rename()
-        propagate_storage_references(self._graph.nodes)
+        propagate_storage_references(self._graph.nodes, self._function.ssa_links)
 
     def direct_state_writes(self) -> frozenset[str]:
         """The state variables the operations of the function write (not its callees)"""
@@ -787,7 +788,7 @@ class SSABuilder:
                 raise SlithIRError(f"the entry of {self._function.canonical_name} is a join")
             params = self._entry_params(locals_, states)
             # The callers' values are bound once every function has its SSA (Function.link_ssa)
-            node.set_ssa_entry_args([[] for _ in params])
+            self._function.ssa_links = SSALinks(node, [[] for _ in params])
         node.set_ssa_block_params(params)
         self._reset_declared(node, locals_)
         self._rename_operations(node, locals_, states, inherited)
@@ -976,9 +977,9 @@ def _pointed_variables(value: object, fallback: bool) -> set[PointerTarget]:
     return {value}
 
 
-def _pointer_sources(ir: SSAStep) -> list[object] | None:
+def _pointer_sources(ir: SSAStep, links: SSALinks) -> list[object] | None:
     if isinstance(ir, (BlockParameter, SSAResult)):
-        return list(ir.read)
+        return list(links.read(ir))
     if isinstance(ir, Assignment):
         return [ir.rvalue]
     if deletes_through_pointer(ir):
@@ -987,14 +988,16 @@ def _pointer_sources(ir: SSAStep) -> list[object] | None:
     return None
 
 
-def _storage_pointer_definitions(nodes: list[Node]) -> list[tuple[LocalIRVariable, list[object]]]:
+def _storage_pointer_definitions(
+    nodes: list[Node], links: SSALinks
+) -> list[tuple[LocalIRVariable, list[object]]]:
     definitions: list[tuple[LocalIRVariable, list[object]]] = []
     for node in nodes:
-        for ir in ssa_sequence(node):
+        for ir in ssa_sequence(node, links):
             if not isinstance(ir, (OperationWithLValue, BlockParameter, SSAResult)):
                 continue
             lvalue = ir.lvalue
-            sources = _pointer_sources(ir)
+            sources = _pointer_sources(ir, links)
             if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage and sources is not None:
                 definitions.append((lvalue, sources))
     return definitions
@@ -1021,9 +1024,9 @@ def _replace_reads(ir: Operation, old: object, new: object) -> None:
             setattr(ir, name, [new if item is old else item for item in value])
 
 
-def propagate_storage_references(nodes: list[Node]) -> None:
+def propagate_storage_references(nodes: list[Node], links: SSALinks) -> None:
     """Compute refers_to of storage pointer versions, up to a fixpoint (loops)"""
-    definitions = _storage_pointer_definitions(nodes)
+    definitions = _storage_pointer_definitions(nodes, links)
     for fallback in (False, True):
         changed = True
         while changed:
