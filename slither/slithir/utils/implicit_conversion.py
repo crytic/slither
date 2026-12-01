@@ -153,7 +153,7 @@ class _Converter:
         if isinstance(value, Constant):
             return _typed_literal(value, target) or value
         source = value.type
-        if not isinstance(source, Type) or source == target:
+        if source is None or source == target:
             return value
         if not is_implicitly_convertible(source, target) and not (
             trusted and _same_kind(source, target)
@@ -174,7 +174,7 @@ def _common_type(ir: Binary) -> tuple[Type | None, bool]:
     left, right = ir.variable_left, ir.variable_right
     left_type = left.type if isinstance(left, Variable) else None
     right_type = right.type if isinstance(right, Variable) else None
-    if not isinstance(left_type, Type) or not isinstance(right_type, Type):
+    if left_type is None or right_type is None:
         return None, False
     if isinstance(left, Constant) != isinstance(right, Constant):
         return (right_type if isinstance(left, Constant) else left_type), False
@@ -194,7 +194,7 @@ def _convert_binary(ir: Binary, converter: _Converter) -> Operation:
         # The left operand may have been retyped since ir was built, as in `(-2 % x32) ** 1`
         left = ir.variable_left
         if isinstance(lvalue, TemporaryVariable) and isinstance(left, Variable):
-            if not isinstance(left, Constant) and isinstance(left.type, Type):
+            if not isinstance(left, Constant) and left.type is not None:
                 lvalue.set_type(left.type)
         return ir
     target, trusted = _common_type(ir)
@@ -330,9 +330,7 @@ def value_before_widening(value: object, node: "Node") -> object:
         conversion = conversions[value]
         source = conversion.variable
         source_type = source.type if isinstance(source, Variable) else None
-        if not isinstance(source_type, Type) or not is_implicitly_convertible(
-            source_type, conversion.type
-        ):
+        if source_type is None or not is_implicitly_convertible(source_type, conversion.type):
             break
         value = source
     return value

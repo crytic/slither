@@ -77,11 +77,12 @@ def _defining_nodes(function: "Function", value: Variable) -> list["Node"]:
 def data_dependence(function: "Function") -> list[DataDependence]:
     """Each (defining node, reading node, value) of function, once, in node order."""
     found: dict[tuple[int, int, str], DataDependence] = {}
+    links = function.ssa_links
     for node in sorted(function.nodes, key=lambda n: n.node_id):
-        for step in ssa_sequence(node):
+        for step in ssa_sequence(node, links):
             if isinstance(step, BlockParameter):
                 continue
-            for value in step.read:
+            for value in links.read(step):
                 if not isinstance(value, Variable):
                     continue
                 for source in _defining_nodes(function, value):

@@ -4,6 +4,8 @@ from collections.abc import Sequence
 from collections.abc import Callable
 from typing import Any, Optional, Protocol
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -275,7 +277,7 @@ class YulLocalVariable:
 
         var.name = _name_to_yul_name(ast["name"], root.id)
         var.set_type(ElementaryType("uint256"))
-        var.set_location("memory")
+        var.set_location(DataLocation.MEMORY)
 
     @property
     def underlying(self) -> LocalVariable:
@@ -304,7 +306,7 @@ class YulFunction(YulScope):
         # start initializing the underlying function
 
         func.name = ast["name"]
-        func.set_visibility("private")
+        func.set_visibility(Visibility.PRIVATE)
         func.set_offset(ast["src"], root.compilation_unit)
         if isinstance(func, FunctionContract):
             # yul functions are FunctionContract only within a contract's function
@@ -1021,7 +1023,7 @@ def parse_yul_typed_name(root: YulScope, _node: YulNode, ast: dict[str, Any]) ->
     i = Identifier(var.underlying)
     var_type = var.underlying.type
     # yul local variables are always typed with an ElementaryType
-    assert isinstance(var_type, Type)
+    assert var_type is not None, f"{var.underlying} is untyped"
     i.type = var_type
     return i
 

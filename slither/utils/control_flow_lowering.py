@@ -21,6 +21,7 @@ of other declarations (mutability, visibility, types) is known.
 
 from collections.abc import Callable
 
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import ExpressionControlFlow, Node, NodeType, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.function import Function
@@ -226,7 +227,7 @@ class _Lowering:
         variable.set_function(self.function)
         # Vyper has no references: its values are copies
         location = "memory" if self.vyper else _location(type_string or model.type_string)
-        variable.set_location(location)
+        variable.set_location(DataLocation(location))
         if var_type is not None:
             variable.type = var_type
         mapping = model.source_mapping or (

@@ -13,17 +13,6 @@ from slither.slithir.operations import InternalCall, LibraryCall, Operation
 StorageCall = InternalCall | LibraryCall
 
 
-def storage_callee(ir: Operation) -> Function | None:
-    """The function called by ir if it can receive or return storage references.
-
-    Internal calls (including modifiers and internal library functions, which solc
-    inlines) and library calls (DELEGATECALLs that receive storage slots) qualify.
-    """
-    if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(ir.function, Function):
-        return ir.function
-    return None
-
-
 @dataclass(frozen=True)
 class FunctionSummary:
     """What a function does to the storage it receives, in terms of its own parameters.

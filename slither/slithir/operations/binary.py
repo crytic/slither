@@ -72,17 +72,20 @@ class BinaryType(Enum):
 
 def binary_type_operand(
     left: RVALUE | Function, right: RVALUE | Function, operation_type: BinaryType
-) -> RVALUE | Function:
+) -> RVALUE:
     """The operand whose type is the type of an arithmetic or bitwise operation.
 
     A literal operand is converted to the type of the other operand, so `-5 * x` with `x` an
     int16 is an int16. Shifts and exponentiation keep the type of their left operand.
     """
     keeps_left_type = BinaryType.keeps_left_type(operation_type)
+    operand = left
     if isinstance(left, Constant) and not isinstance(right, Constant) and not keeps_left_type:
         if right.type is not None:
-            return right
-    return left
+            operand = right
+    if isinstance(operand, Function):
+        raise SlithIRError(f"The function {operand} is an operand of {operation_type.value}")
+    return operand
 
 
 class Binary(OperationWithLValue[Variable]):

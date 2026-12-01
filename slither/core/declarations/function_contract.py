@@ -20,6 +20,7 @@ class FunctionContract(Function, ContractLevel):
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
         super().__init__(compilation_unit)
         self._contract_declarer: Contract | None = None
+        self._declaration: FunctionContract | None = None
 
     def set_contract_declarer(self, contract: "Contract") -> None:
         self._contract_declarer = contract
@@ -37,6 +38,16 @@ class FunctionContract(Function, ContractLevel):
 
         assert self._contract_declarer
         return self._contract_declarer
+
+    @property
+    def function(self) -> "FunctionContract":
+        """The declaration this binding runs: the function of the declaring contract that this
+        inherited copy stands for (itself in the declaring contract)."""
+        if self._declaration is None:
+            from slither.core.declarations.dispatch import declaration_of
+
+            self._declaration = declaration_of(self)
+        return self._declaration
 
     @property
     def canonical_name(self) -> str:

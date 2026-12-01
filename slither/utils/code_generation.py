@@ -216,16 +216,17 @@ def generate_interface_function_signature(
                 .replace(")", "")
                 + f" {var.location}"
             )
-        if isinstance(var_type, UserDefinedType):
-            if isinstance(var_type.type, Structure):
+        match var_type:
+            case StructureType():
                 return f"{var_type.type!s} memory"
-            if isinstance(var_type.type, Enum):
+            case EnumType():
                 return str(var_type.type)
-            # Otherwise a Contract
-            return "address"
-        if isinstance(var_type, TypeAlias):
-            return str(var_type.type)
-        return str(var_type)
+            case ContractType():
+                return "address"
+            case TypeAlias():
+                return str(var_type.type)
+            case _:
+                return str(var_type)
 
     name, _, _ = func.signature
     if (
@@ -296,13 +297,15 @@ def _handle_dynamic_struct_elem(elem_type: Type) -> str:
         return f"{elem_type}"
     if isinstance(elem_type, ArrayType):
         base_type = elem_type.type
-        if isinstance(base_type, UserDefinedType):
-            if isinstance(base_type.type, Contract):
+        match base_type:
+            case ContractType():
                 return "address[]"
-            if isinstance(base_type.type, Enum):
+            case EnumType():
                 return convert_type_for_solidity_signature_to_string(elem_type)
-            return f"{base_type.type.name}[]"
-        return f"{base_type}[]"
+            case StructureType():
+                return f"{base_type.type.name}[]"
+            case _:
+                return f"{base_type}[]"
     if isinstance(elem_type, MappingType):
         type_to = elem_type.type_to
         type_from = elem_type.type_from

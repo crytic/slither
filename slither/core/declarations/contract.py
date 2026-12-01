@@ -3,6 +3,7 @@ Contract module
 """
 
 import logging
+import warnings
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING, Union, Any
@@ -10,6 +11,8 @@ from collections.abc import Callable, Mapping
 
 from crytic_compile.platform import Type as PlatformType
 
+from slither.core.declarations.visibility import ContractKind, Visibility
+from slither.core.string_enum import member_of
 from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.source_mapping.source_mapping import SourceMapping
@@ -32,6 +35,7 @@ from slither.utils.tests_pattern import is_test_contract
 
 
 if TYPE_CHECKING:
+    from slither.core.declarations.using_for_contract import UsingForContract
     from slither.core.declarations import (
         Enum,
         Event,
@@ -42,7 +46,8 @@ if TYPE_CHECKING:
         FunctionContract,
         CustomErrorContract,
     )
-    from slither.slithir.operations import HighLevelCall, LibraryCall
+    from slither.slithir.operations import HighLevelCall, LibraryCall, Operation
+    from slither.core.declarations.binding import Call
     from slither.slithir.variables import (
         ReferenceVariable,
         StateIRVariable,
@@ -98,7 +103,8 @@ class Contract(SourceMapping):
         # The only str is "*"
         self._using_for: USING_FOR = {}
         self._using_for_complete: USING_FOR | None = None
-        self._kind: str | None = None
+        self._using_for_directives: list[UsingForContract] = []
+        self._kind: ContractKind | None = None
         self._is_interface: bool = False
         self._is_library: bool = False
         self._is_fully_implemented: bool = False
@@ -159,16 +165,14 @@ class Contract(SourceMapping):
         self._id = new_id
 
     @property
-    def contract_kind(self) -> str | None:
-        """
-        contract_kind can be None if the legacy ast format is used
-        :return:
-        """
+    def contract_kind(self) -> ContractKind | None:
+        """None if the legacy AST format is used"""
         return self._kind
 
     @contract_kind.setter
-    def contract_kind(self, kind: str) -> None:
-        self._kind = kind
+    def contract_kind(self, kind: ContractKind | str) -> None:
+        """A string kind is deprecated: pass a ContractKind"""
+        self._kind = member_of(ContractKind, kind)
 
     @property
     def is_interface(self) -> bool:
@@ -357,6 +361,11 @@ class Contract(SourceMapping):
     @property
     def using_for(self) -> USING_FOR:
         return self._using_for
+
+    @property
+    def using_for_directives(self) -> list["UsingForContract"]:
+        """The `using for` directives the contract declares, not the inherited ones"""
+        return self._using_for_directives
 
     @property
     def using_for_complete(self) -> USING_FOR:
@@ -1107,10 +1116,29 @@ class Contract(SourceMapping):
     def all_high_level_calls(self) -> list[tuple["Contract", "HighLevelCall"]]:
         """
         list(Tuple("Contract", "HighLevelCall")): List all of the external high level calls
+
+        Deprecated: use `all_calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
         """
-        all_high_level_callss = [f.all_high_level_calls() for f in self.functions + self.modifiers]
+        warnings.warn(
+            "Contract.all_high_level_calls is deprecated: use Contract.all_calls "
+            "(slither.core.declarations.binding)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        all_high_level_callss = [
+            f._all_high_level_call_pairs() for f in self.functions + self.modifiers
+        ]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
         return list(set(all_high_level_calls))
+
+    def all_calls(self) -> list["Call"]:
+        """The calls of the functions and modifiers of the contract and of what they reach
+        (Function.all_calls), each operation once, in the order first reached."""
+        calls: dict[Operation, Call] = {}
+        for function in self.functions + self.modifiers:
+            for call in function.all_calls():
+                calls.setdefault(call.operation, call)
+        return list(calls.values())
 
     # endregion
     ###################################################################################
@@ -1503,7 +1531,7 @@ class Contract(SourceMapping):
                     constructor_variable.set_function_type(FunctionType.CONSTRUCTOR_VARIABLES)
                     constructor_variable.set_contract(self)
                     constructor_variable.set_contract_declarer(self)
-                    constructor_variable.set_visibility("internal")
+                    constructor_variable.set_visibility(Visibility.INTERNAL)
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
                     constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)
@@ -1534,7 +1562,7 @@ class Contract(SourceMapping):
                     )
                     constructor_variable.set_contract(self)
                     constructor_variable.set_contract_declarer(self)
-                    constructor_variable.set_visibility("internal")
+                    constructor_variable.set_visibility(Visibility.INTERNAL)
                     # For now, source mapping of the constructor variable is the whole contract
                     # Could be improved with a targeted source mapping
                     constructor_variable.set_offset(contract_source_mapping, self.compilation_unit)
@@ -1580,8 +1608,6 @@ class Contract(SourceMapping):
             func.entry_point = node
         assert variable.expression
         variable_type = variable.type
-        # A state variable's type is always a solidity Type
-        assert variable_type is None or isinstance(variable_type, Type)
         expression = AssignmentOperation(
             Identifier(variable),
             variable.expression,

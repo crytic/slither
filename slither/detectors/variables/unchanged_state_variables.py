@@ -132,7 +132,7 @@ class UnchangedStateVariables:
                         self.constant_candidates.append(v)
 
                     elif (
-                        isinstance(v.type, Type)
+                        v.type is not None
                         and not v.type.is_dynamic
                         and version.parse(self.compilation_unit.solc_version)
                         >= version.parse("0.6.5")

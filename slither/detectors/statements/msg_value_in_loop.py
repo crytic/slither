@@ -11,7 +11,8 @@ from slither.utils.output import Output
 from slither.slithir.variables.constant import Constant
 from slither.core.variables.local_variable import LocalVariable
 
-from slither.utils.loops import calls_stack_info, operations_in_loops
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 
 
 def _is_zero(value: object, function: Function) -> bool:
@@ -83,10 +84,10 @@ Provide an explicit array of amounts alongside the receivers array, and check th
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for node, calls_stack in operations_in_loops(
+        for node, path in operations_in_loops(
             contract, _is_reportable_msg_value_use, payable_only=True
         ):
             info: DETECTOR_INFO = [node.function, " use msg.value in a loop: ", node, "\n"]
-            info += calls_stack_info(calls_stack)
-            results.append(self.generate_result(info))
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

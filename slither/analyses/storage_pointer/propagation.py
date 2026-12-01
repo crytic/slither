@@ -67,11 +67,11 @@ from slither.analyses.storage_pointer.domain import (
     normalize,
     substitute,
 )
+from slither.core.declarations.binding import inline_callee
 from slither.analyses.storage_pointer.results import (
     EMPTY_SUMMARY,
     FunctionSummary,
     StorageCall,
-    storage_callee,
 )
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -82,6 +82,7 @@ from slither.core.solidity_types import (
     MappingType,
     StructureType,
 )
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -168,9 +169,7 @@ def variables_at_slot(contract: Contract, slot: int) -> list[StateVariable]:
             start, _ = unit.storage_layout_of(contract, variable)
         except KeyError:
             return []
-        size, new_slot = (
-            variable.type.storage_size if isinstance(variable.type, Type) else (32, True)
-        )
+        size, new_slot = variable.type.storage_size if variable.type is not None else (32, True)
         end = start + max(1, -(-size // 32)) if new_slot else start + 1
         if start <= slot < end:
             found.append(variable)
@@ -207,7 +206,10 @@ class PointsToSolver:
         # Memory location -> the memory references stored there
         self._heap: dict[AccessPath, PathSet] = {}
         self._heap_changed = False
-        self.operations: list[SSAStep] = [step for n in function.nodes for step in ssa_sequence(n)]
+        self.links = function.ssa_links
+        self.operations: list[SSAStep] = [
+            step for n in function.nodes for step in ssa_sequence(n, self.links)
+        ]
         self._seed_parameters()
 
     def _seed_parameters(self) -> None:
@@ -353,7 +355,7 @@ class PointsToSolver:
     def _users(self) -> dict[object, list[int]]:
         users: dict[object, list[int]] = {}
         for index, ir in enumerate(self.operations):
-            for variable in ir.read:
+            for variable in self.links.read(ir):
                 users.setdefault(variable, []).append(index)
         return users
 
@@ -393,7 +395,7 @@ class PointsToSolver:
 
     def _complete_call(self, ir: StorageCall | InternalDynamicCall) -> None:
         """Storage returned by a call whose summary returns nothing (it never returns)."""
-        callee = storage_callee(ir)
+        callee = inline_callee(self.function, ir)
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return
@@ -444,7 +446,7 @@ class PointsToSolver:
         return [] if paths is None else self._join(lvalue, paths)
 
     def _apply_call(self, ir: StorageCall) -> list[object]:
-        callee = storage_callee(ir)
+        callee = inline_callee(self.function, ir)
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return []
@@ -461,11 +463,12 @@ class PointsToSolver:
 
     def _allocate_tuple(self, ir: Operation, lvalue: TupleVariable) -> list[object]:
         """The values of a tuple decoded or received from outside are fresh memory."""
-        if lvalue in self.tuples or not isinstance(lvalue.type, list):
+        tuple_type = lvalue.type
+        if lvalue in self.tuples or not isinstance(tuple_type, TupleType):
             return []
         self.tuples[lvalue] = {
             i: allocation((ir, i), f"{ir.node.function.name}:{lvalue}[{i}]")
-            for i, t in enumerate(lvalue.type)
+            for i, t in enumerate(tuple_type.elements)
             if is_reference_type(t)
         }
         return [lvalue]

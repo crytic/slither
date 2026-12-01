@@ -1,6 +1,9 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
+from slither.core.declarations.visibility import Visibility
+from slither.analyses.storage_pointer.propagation import is_reference_type
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import Node, NodeType, insert_node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.cfg.try_catch import TryCatchClause, TryCatchClauseKind
@@ -31,7 +34,7 @@ from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.contract import ContractSolc
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 LOGGER = logging.getLogger("FunctionSolc")
@@ -128,9 +131,9 @@ class FunctionSolc(CallerContextExpression):
         function: Function,
         function_data: n.FunctionDefinition | n.ModifierDefinition,
         contract_parser: Optional["ContractSolc"],
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
-        self._slither_parser: SlitherCompilationUnitSolc = slither_parser
+        self._slither_parser: SolidityCompilationUnit = slither_parser
         self._contract_parser = contract_parser
         self._function = function
 
@@ -178,7 +181,7 @@ class FunctionSolc(CallerContextExpression):
         return self._contract_parser
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property
@@ -258,7 +261,7 @@ class FunctionSolc(CallerContextExpression):
         data = self._functionNotParsed
         if isinstance(data, n.FunctionDefinition):
             self._analyze_function_attributes(data)
-        self._function.visibility = data.visibility
+        self._function.visibility = Visibility(data.visibility)
         self._function.is_virtual = data.virtual
 
     def _analyze_function_attributes(self, data: n.FunctionDefinition) -> None:
@@ -870,9 +873,11 @@ class FunctionSolc(CallerContextExpression):
         if initialized:
             local_var.initialized = True
 
-        # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        # Before solc 0.5, a reference type parameter without a location is in memory
+        # (https://docs.soliditylang.org/en/v0.4.24/types.html#data-location). A value type
+        # has no location.
+        if local_var.location is DataLocation.DEFAULT and is_reference_type(local_var.type):
+            local_var.set_location(DataLocation.MEMORY)
 
         self._add_local_variable(local_var_parser)
         return local_var_parser

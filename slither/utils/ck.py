@@ -122,7 +122,7 @@ class CKContractMetrics:
 
     def calculate_metrics(self) -> None:
         """Calculate the metrics for a contract"""
-        rfc = self.public  # initialize with public getter count
+        rfc = self.rfc  # the public getters, counted by count_variables
         for func in self.contract.functions:
             if func.name == "constructor":
                 continue
@@ -141,9 +141,11 @@ class CKContractMetrics:
 
             # A call to the contract itself (`this.f()`) is one of its own methods, counted above
             external_calls = [
-                f"{call.function_name}{called.name}"
-                for called, call in func.high_level_calls
-                if called is not self.contract
+                f"{call.operation.function_name}{call.target_contract.name}"
+                for call in func.calls
+                if isinstance(call.operation, HighLevelCall)
+                and call.target_contract is not None
+                and call.target_contract is not self.contract
             ]
             rfc += len(set(external_calls))
 
@@ -176,7 +178,7 @@ class CKContractMetrics:
                 immutable_count += 1
             else:
                 state_variable_count += 1
-            if variable.visibility == "Public":
+            if variable.visibility == "public":
                 public_getter_count += 1
         self.state_variables = state_variable_count
         self.constants = constant_count

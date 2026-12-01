@@ -1,22 +1,23 @@
+from slither.core.variables.data_location import DataLocation
 from slither.core.variables.local_variable import LocalVariable
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 
 
-def local_variable_location(declaration: n.VariableDeclaration) -> str:
+def local_variable_location(declaration: n.VariableDeclaration) -> DataLocation:
     """
     Variable Location
     Can be storage/memory or default
     """
     if declaration.storage_location is not None:
-        return declaration.storage_location
+        return DataLocation(declaration.storage_location)
     # Old solc versions do not report the location
     type_string = declaration.type_string or ""
     if "memory" in type_string:
-        return "memory"
+        return DataLocation.MEMORY
     if "storage" in type_string:
-        return "storage"
-    return "default"
+        return DataLocation.STORAGE
+    return DataLocation.DEFAULT
 
 
 class LocalVariableSolc(VariableDeclarationSolc):

@@ -34,6 +34,24 @@ To run Slither from a Solidity file:
 slither file.sol
 ```
 
+### solc JSON
+
+A `.json` target that solc reads or writes is analyzed directly:
+
+- standard JSON input (`solc --standard-json` input, with `language` and `sources`) is compiled
+  with it, in the current directory; its output selection must include `evm.bytecode` and
+  `evm.deployedBytecode`;
+- solc's output is loaded without compiling: standard JSON output (only the `ast` selection is
+  needed), `solc --combined-json ast,...` output, or a Hardhat/Foundry build-info. The sources
+  must be readable at the paths the ASTs name, relative to the JSON file's directory
+  (`--solc-working-dir` otherwise). The solc version is the build-info's, the combined JSON's or
+  a contract's metadata's, else `--solc`'s.
+
+```sh
+slither out.json
+slither-read-storage out.json --contract-name A
+```
+
 ### Etherscan
 
 To run Slither from a contract hosted on Etherscan, run
@@ -106,21 +124,44 @@ analysis, which is faster and less precise. See [Data dependency](./api/Data-dep
 
 ### Path filtering
 
-`--filter-paths path1` will exclude all the results that are only related to `path1`. The path specified can be a path directory or a filename. Direct string comparison and [Python regular expression](https://docs.python.org/3/library/re.html) are used.
+`--filter-paths regex1,regex2` drops every result that has an element (a contract, function,
+variable or statement it reports) in a file whose absolute path matches one of the
+[Python regular expressions](https://docs.python.org/3/library/re.html). Leading `./`, `../`
+and `/` are stripped from each expression; a trailing `/` is kept, so `test/` matches a
+directory named `test` and not `test_utils/`.
+
+`--include-paths regex1,regex2` does the opposite: it keeps only the results with an element in
+a matching file. When both are given, `--include-paths` wins and `--filter-paths` is ignored.
+
+`--exclude-dependencies` drops the results all of whose elements are in dependencies (as
+crytic-compile classifies files, e.g. `lib/` with Foundry or `node_modules/`).
+
+`--diff REF` keeps only the results with an element on a line changed since the git revision
+`REF` (`git diff REF` in the current directory, uncommitted changes included; untracked files are
+not part of it), e.g. `slither . --diff origin/main` in a pull request. In Python, `diff="REF"`, or
+`slither.result_filter.diff_lines`, a set of line numbers per absolute path.
 
 Examples:
 
 ```sh
-slither . --filter-paths "openzepellin"
+slither . --filter-paths "openzeppelin"
 ```
 
-Filter all the results only related to openzepellin.
+Drop the results related to openzeppelin.
 
 ```bash
 slither . --filter-paths "SafeMath.sol|ConvertLib.sol"
 ```
 
-Filter all the results only related to the file `SafeMath.sol` or `ConvertLib.sol`.
+Drop the results related to the file `SafeMath.sol` or `ConvertLib.sol`.
+
+A result reported in a contract that inherits the code (for example an unused state variable of
+`src/Vault.sol`, reported "in `VaultTest`" of `test/VaultTest.sol`) has an element in both
+files, so `--filter-paths test/` drops it.
+
+In Python, `Slither(target, filter_paths=[...], include_paths=[...], exclude_dependencies=True)`
+sets the same filters, and `slither.result_filter.drop_reason(result)` says why a result is
+dropped (`slither.core.filtering`).
 
 ### Suppressing findings
 
@@ -128,6 +169,11 @@ Slither offers several ways to suppress results:
 
 - By adding `//slither-disable-next-line DETECTOR_NAME` before the issue
 - By adding `// slither-disable-start [detector] ... // slither-disable-end [detector]` around the code to disable the detector on a large section
+- Both also work as block comments: `/* slither-disable-next-line DETECTOR_NAME */`
+
+`--warn-unused-ignores` lists the comments that suppressed nothing, in the files whose results can
+be kept: a comment in a file `--filter-paths` drops is not listed, and a comment that suppressed a
+result a path filter dropped counts as used.
 - By adding `@custom:security non-reentrant` before the variable declaration will indicate to Slither that the external calls from this variable are non-reentrant
 - By running the triage mode (see below)
 
@@ -148,6 +194,10 @@ Results to hide during next runs: "0,1,..." or "All" (enter to not hide results)
 ```
 
 The second run of Slither will hide the above result.
+
+`slither.db.json` holds no absolute paths, and identifies a result by its detector and the type,
+name, parent and relative file of its elements (`triage_key`), so a hidden result stays hidden
+when edits move its lines or the project moves. Databases written by earlier versions still work.
 
 To show the hidden results again, delete `slither.db.json`.
 

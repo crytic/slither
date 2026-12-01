@@ -179,6 +179,7 @@ class FunctionDependency:
 
     def __init__(self, function: Function, driver: "DependencyDriver") -> None:
         self.function = function
+        self.links = function.ssa_links
         self.driver = driver
         self.replay: Replay | None = None
         self._paths: dict[object, tuple[AccessPath, ...]] = {}
@@ -208,7 +209,7 @@ class FunctionDependency:
 
     def transfer_node(self, node: Node, state: DepState) -> DepState | None:
         work = Work(state)
-        for step in ssa_sequence(node):
+        for step in ssa_sequence(node, self.links):
             if isinstance(step, BlockParameter):
                 self._block_parameter(step, work)
             elif isinstance(step, SSAResult):
@@ -309,7 +310,7 @@ class FunctionDependency:
     def _result(self, result: SSAResult, work: Work) -> None:
         """A weak update keeps what the previous version held, an alias update also what the
         pointer holds, and a state result what the callee (or any function) may leave."""
-        incoming = result_incoming(result)
+        incoming = result_incoming(result, self.links)
         work.variables[result.lvalue] = self.read_all(incoming, work)
         self.record(result, result.lvalue, work, incoming)
 

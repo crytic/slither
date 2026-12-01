@@ -13,6 +13,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
@@ -42,6 +43,7 @@ from slither.slithir.interpreter.frame import (
 from slither.slithir.interpreter.machine import BlockEnv
 from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
 from slither.slithir.interpreter.types import (
+    value_type,
     fixed_length,
     flag_limit,
     int_info,
@@ -191,8 +193,10 @@ def static_type(var: object, value: Value) -> Type:
     """The Solidity type of an IR argument, inferred from its value if SlithIR lost it."""
     from slither.core.solidity_types.elementary_type import ElementaryType
 
-    if isinstance(var, Variable | Constant | SolidityVariable) and isinstance(var.type, Type):
-        return var.type
+    if isinstance(var, Variable | Constant | SolidityVariable):
+        declared = value_type(var.type)
+        if declared is not None:
+            return declared
     if isinstance(value, bool):
         return ElementaryType("bool")
     if isinstance(value, bytes):
@@ -290,9 +294,7 @@ def _int_kind(*candidates: Type | None) -> tuple[int, bool]:
 
 
 def _var_type(var: object) -> Type | None:
-    if isinstance(var, Variable | Constant) and isinstance(var.type, Type):
-        return var.type
-    return None
+    return value_type(var.type) if isinstance(var, Variable) else None
 
 
 def _compare(op: str, a: Value, b: Value) -> bool:
@@ -526,10 +528,10 @@ def member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         location = _contract_member(interp, frame, left, name)
     else:
         base = interp.read(frame, left)
-        function = ir.lvalue.type
-        if isinstance(function, Function) and isinstance(base, int):
+        reference_type = ir.lvalue.type
+        if isinstance(reference_type, FunctionRefType) and isinstance(base, int):
             # this.f, c.f: an external function pointer
-            location = ValueLocation(external_pointer(base, function))
+            location = ValueLocation(external_pointer(base, reference_type.function))
         elif isinstance(base, StructValue):
             location = MemoryLocation(frame.storage, base, name, frame.vyper)
         elif isinstance(base, StorageRef) and struct_of(unalias(base.type)) is not None:

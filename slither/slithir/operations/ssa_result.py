@@ -12,7 +12,9 @@ version of that variable as an explicit result:
 - STATE: a state variable a call, a modifier's placeholder or an assembly builtin writing
   storage or calling may change. Defined after the operation; its sources are the versions
   the state variable may have at the end of the callee (an internal call) or of any function
-  of the contract (an external call, which may reenter, or a placeholder).
+  of the contract (an external call, which may reenter, or a placeholder). They depend on
+  the contract the function is reached in, so they are not kept here but in the binding's
+  links (`slither.slithir.utils.ssa_form.SSALinks`).
 """
 
 from dataclasses import dataclass, field
@@ -60,15 +62,10 @@ class SSAResult:
     lvalue: SSAVersion
     # The version before the operation, which the new version updates
     previous: SSAVersion
-    # The other values the new version may take: the pointer written through (ALIAS), the
-    # versions at the end of the callee or of the contract's functions (STATE)
+    # The other values the new version may take that the declaration fixes: the pointer
+    # written through (ALIAS). Those of a STATE result are the binding's (SSALinks.sources)
     sources: list[IncomingValue] = field(default_factory=list)
     operation: "Operation | None" = None
-
-    @property
-    def read(self) -> list[IncomingValue]:
-        """The values the new version may take: the previous version, then the sources."""
-        return [self.previous, *self.sources]
 
     @property
     def node(self) -> "Node":
@@ -76,5 +73,5 @@ class SSAResult:
         return self.operation.node
 
     def __str__(self) -> str:
-        values = ", ".join(str(v) for v in self.read)
+        values = ", ".join(str(v) for v in [self.previous, *self.sources])
         return f"{self.lvalue} = {self.kind.value}({values})"
