@@ -274,10 +274,7 @@ def _declared_names(
 
 def _has_member_call_options(caller_context: CallerContextExpression) -> bool:
     """`f.value(v)` and `f.gas(g)` set the options of a call before Solidity 0.7.0"""
-    major, minor = (
-        int(part) for part in caller_context.compilation_unit.solc_version.split(".")[:2]
-    )
-    return (major, minor) < (0, 7)
+    return not caller_context.compilation_unit.solc_at_least(0, 7)
 
 
 def _member_call_option(callee: n.Expression) -> tuple[str, n.Expression, n.Expression] | None:

@@ -98,7 +98,6 @@ from slither.visitors.expression.expression import ExpressionVisitor
 from slither.slithir.utils.utils import RVALUE, is_valid_rvalue
 
 if TYPE_CHECKING:
-    from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.node import Node
 
 logger = logging.getLogger("VISTIOR:ExpressionToSlithIR")
@@ -284,11 +283,6 @@ def _may_change(value: Any, assignments: bool) -> bool:
     return _is_value_type(value.type)
 
 
-def _solc_version(compilation_unit: "SlitherCompilationUnit") -> tuple[int, ...]:
-    version = compilation_unit.solc_version
-    return tuple(int(part) for part in version.split("+")[0].split(".")[:3])
-
-
 def _location(target: Any) -> Any:
     return target.points_to_origin if isinstance(target, ReferenceVariable) else target
 
@@ -405,7 +399,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         scope = node.scope
         self._checked = (
             compilation_unit.is_solidity
-            and _solc_version(compilation_unit) >= (0, 8, 0)
+            and compilation_unit.solc_at_least(0, 8)
             and (not isinstance(scope, Scope) or scope.is_checked)
         )
         self._effects: dict[int, bool] = {}

@@ -146,7 +146,7 @@ class _Lowering:
         unit = function.compilation_unit
         self.legacy = unit.legacy_codegen
         self.vyper = unit.is_vyper
-        self.checked_version = self.vyper or _version(unit.solc_version) >= (0, 8, 0)
+        self.checked_version = self.vyper or unit.solc_at_least(0, 8)
         self.effects: dict[int, bool] = {}
         self.statement: Node | None = None
         self.origin = ExpressionControlFlow()
@@ -564,7 +564,3 @@ def _location(type_string: str | None) -> str:
         if f" {location}" in type_string:
             return location
     return "default"
-
-
-def _version(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("+")[0].split(".")[:3])
