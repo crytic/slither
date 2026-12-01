@@ -30,7 +30,8 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.solc_parsing.yul.text import JsonDict, parse_assembly
+from slither.solc_parsing.ast.yul_nodes import YulBlock as YulAst
+from slither.solc_parsing.yul.text import parse_assembly
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -753,7 +754,7 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(asm_node, end_assembly)
         return end_assembly
 
-    def _legacy_yul(self, src: str) -> JsonDict | None:
+    def _legacy_yul(self, src: str) -> YulAst | None:
         """The Yul AST of the inline assembly at src, from its source text (solc < 0.6); None
         if it is in instructional style or its source is not available."""
         source = _convert_source_mapping(src, self.compilation_unit)
