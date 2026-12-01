@@ -1,12 +1,14 @@
 """Detector results on Vyper programs of issues fixed by the overhaul."""
 
 import shutil
+from pathlib import Path
 
 import pytest
 
 from slither import Slither
 from slither.detectors.abstract_detector import AbstractDetector
 from slither.detectors.functions.unimplemented import UnimplementedFunctionDetection
+from slither.detectors.shadowing.abstract import ShadowingAbstractDetection
 from slither.detectors.variables.could_be_constant import CouldBeConstant
 from slither.detectors.variables.unused_state_variables import UnusedStateVars
 
@@ -53,3 +55,26 @@ def foo():
     with slither_from_vyper_source(source) as slither:
         detectors = (UnimplementedFunctionDetection, UnusedStateVars, CouldBeConstant)
         assert _findings(slither, *detectors) == []
+
+
+def test_module_storage_is_namespaced(tmp_path) -> None:
+    """Vyper namespaces the storage of a module (counter.count, self.count): a variable named like
+    one of an initialized module's does not shadow it"""
+    Path(tmp_path, "counter.vy").write_text("count: uint256\n")
+    main = Path(tmp_path, "main.vy")
+    main.write_text(
+        """
+import counter
+
+initializes: counter
+
+count: uint256
+
+@external
+def bump():
+    self.count += 1
+    counter.count += 1
+"""
+    )
+    slither = Slither(main.as_posix())
+    assert _findings(slither, ShadowingAbstractDetection) == []
