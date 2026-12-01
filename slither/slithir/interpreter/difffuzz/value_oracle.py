@@ -111,7 +111,7 @@ class ValueOracle(Interpreter):
     def execute(self, frame: Frame, ir: Operation) -> None:
         node = ir.node
         checked = frame.ssa and _in_ssa(node, ir) and isinstance(frame.function, Function)
-        if checked and not self._reachable(node, ir):
+        if checked and not self._reachable(frame.function, node, ir):
             checked = False
         if checked:
             for var in ir.read:
@@ -126,7 +126,7 @@ class ValueOracle(Interpreter):
             return
         point = (id(ir), id(var), after)
         if point not in self._abstract:
-            self._abstract[point] = self._abstract_value(node, ir, var, after)
+            self._abstract[point] = self._abstract_value(frame.function, node, ir, var, after)
         abstract = self._abstract[point]
         if abstract is None:
             # Unreachable after the operation: a check the analysis believes always fails
@@ -144,12 +144,13 @@ class ValueOracle(Interpreter):
             detail = f"holds {value} {where} `{ir}` (node {node.node_id}), not in {abstract}"
             self.report.add(Violation(frame.function.canonical_name, _name(var), detail))
 
-    def _reachable(self, node: Node, ir: Operation) -> bool:
+    def _reachable(self, function: Function, node: Node, ir: Operation) -> bool:
         """False, and a violation, if the analysis finds the operation unreachable."""
         key = id(ir)
         if key not in self._reachability:
             self.report.checked += 1
-            self._reachability[key] = self.driver.value_before(node, ir, None) is not None
+            value = self.driver.value_before(function, node, ir, None)
+            self._reachability[key] = value is not None
         if not self._reachability[key]:
             self._report_unreachable(node, f"before {ir}")
         return self._reachability[key]
@@ -164,12 +165,12 @@ class ValueOracle(Interpreter):
         self.report.add(Violation(node.function.canonical_name, "reachability", detail))
 
     def _abstract_value(
-        self, node: Node, ir: Operation, var: Variable, after: bool
+        self, function: Function, node: Node, ir: Operation, var: Variable, after: bool
     ) -> AbstractValue | None:
         if after:
-            abstract = self.driver.value_after(node, ir, var)
+            abstract = self.driver.value_after(function, node, ir, var)
         else:
-            abstract = self.driver.value_before(node, ir, var)
+            abstract = self.driver.value_before(function, node, ir, var)
         if abstract is not None:
             self.report.metrics[precision(abstract, var)] += 1
         return abstract

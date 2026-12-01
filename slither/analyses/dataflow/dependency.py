@@ -41,6 +41,7 @@ from slither.core.variables.variable import Variable
 from slither.core.solidity_types import FunctionType
 from slither.slithir.operations import InternalCall, InternalDynamicCall, LibraryCall, Return
 from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
+from slither.core.declarations.binding import inline_callee
 
 DEFAULT_CALL_STRING_DEPTH = 3
 
@@ -133,8 +134,8 @@ class DependencyDriver:
         self, caller: FunctionDependency, ir: InternalCall | LibraryCall, work: Work
     ) -> None:
         """Instantiate the callee's summary at `ir`: bind its result and apply its writes."""
-        callee = ir.function
-        if not isinstance(callee, Function):
+        callee = inline_callee(caller.function, ir)
+        if callee is None:
             return
         self._apply_callee(caller, ir, self._dispatched(caller.function, callee), work)
 

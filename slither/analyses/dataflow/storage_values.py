@@ -35,12 +35,11 @@ def storage_value(
 
 
 def value_with_storage(
-    driver: ValueDriver, node: Node, ir: Operation, var: object
+    driver: ValueDriver, function: Function, node: Node, ir: Operation, var: object
 ) -> AbstractValue | None:
     """`driver.value_before`, met with the storage invariant if `var` is a state variable
     read where the constructors have run; None if the point is unreachable."""
-    value = driver.value_before(node, ir, var)
-    function = node.function
+    value = driver.value_before(function, node, ir, var)
     base = non_ssa(var)
     if value is None or not isinstance(base, StateVariable):
         return value
@@ -75,14 +74,14 @@ def _storage_value(
         for node in function.nodes:
             if variable not in node.state_variables_written:
                 continue
-            written = _written_value(driver, node, variable)
+            written = _written_value(driver, function, node, variable)
             if written is not None:
                 result = written if result is None else result.join(written)
     return TOP if result is None else result
 
 
 def _written_value(
-    driver: ValueDriver, node: Node, variable: StateVariable
+    driver: ValueDriver, function: Function, node: Node, variable: StateVariable
 ) -> AbstractValue | None:
     """What `node` stores in `variable`: TOP for a write other than an assignment (delete,
     tuple), None if every assignment is unreachable."""
@@ -95,7 +94,7 @@ def _written_value(
         return TOP
     result: AbstractValue | None = None
     for ir in assignments:
-        value = driver.value_after(node, ir, ir.lvalue)
+        value = driver.value_after(function, node, ir, ir.lvalue)
         if value is not None:
             result = value if result is None else result.join(value)
     return result
