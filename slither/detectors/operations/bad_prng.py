@@ -46,7 +46,7 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
 
     for node in func.nodes:
         for ir in node.irs_ssa_of(Binary):
-            if ir.type == BinaryType.MODULO:
+            if ir.type is BinaryType.MODULO:
                 var_left = ir.variable_left
                 if not isinstance(var_left, (Variable, SolidityVariable)):
                     continue
@@ -67,8 +67,8 @@ def _modulo_flow(node: Node, sources: list[object]) -> Flow | None:
     """How the dividend of node's modulo came to depend on the block values, in the
     contract-level tables the decision used."""
     rules = FlowRules(expand_parameters=True)
-    for ir in node.irs_ssa:
-        if isinstance(ir, Binary) and ir.type == BinaryType.MODULO:
+    for ir in node.irs_ssa_of(Binary):
+        if ir.type is BinaryType.MODULO:
             dividend = ir.variable_left
             if isinstance(dividend, (Variable, SolidityVariable)):
                 flow = explain(dividend, sources, node.function, rules)
