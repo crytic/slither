@@ -291,7 +291,7 @@ def fixed_address(variable_name: str) -> Sym:
     return Sym(f"{_FIXED}{variable_name}")
 
 
-def _is_fixed(value: SymValue) -> bool:
+def is_fixed(value: SymValue) -> bool:
     """An immutable, or a literal or constant address (not zero)."""
     if isinstance(value, Sym):
         return value.name.startswith(_FIXED)
@@ -302,7 +302,7 @@ def _is_privileged_check(left: SymValue, right: SymValue) -> bool:
     """msg.sender == x, with x an address read from storage (an owner, an admin), an
     immutable or a constant address."""
     for caller, other in ((left, right), (right, left)):
-        if caller in (CALLER, OTHER_CALLER) and (isinstance(other, Stored) or _is_fixed(other)):
+        if caller in (CALLER, OTHER_CALLER) and (isinstance(other, Stored) or is_fixed(other)):
             return True
     return False
 

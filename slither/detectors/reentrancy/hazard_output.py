@@ -26,7 +26,8 @@ TRUSTED_CALLEES = """
 
 A call to an address no attacker can set is no reentrancy point: an immutable or constant
 address, or a variable set only in the constructor, or only by entry points that a privileged
-account completes (`msg.sender == owner`). A contract the codebase creates there is analyzed
+account completes (`msg.sender == owner`), also once passed to a library (SafeERC20). A
+contract the codebase creates there is analyzed
 from its code instead. The trade-off: such a callee that calls back anyway is not reported,
 for example a token whose transfer hooks call the receiver (ERC777, the CREAM/AMP exploit).
 `--reentrancy-untrusted-fixed-callees` (`Slither(..., reentrancy_untrusted_fixed_callees=True)`)
