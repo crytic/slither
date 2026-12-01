@@ -7,7 +7,7 @@ original (see slither.slithir.text.compare).
 """
 
 import json
-from typing import Any
+from typing import Any, assert_never
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 
@@ -48,6 +48,7 @@ from slither.core.solidity_types import (
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.solidity_type import SolidityType, as_solidity_type
 from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
@@ -202,14 +203,10 @@ def format_type(t: object) -> str:
         return json.dumps(t)
     if isinstance(t, list):
         return "(" + ", ".join(format_type(x) for x in t) + ")"
-    if isinstance(t, TupleType):
-        return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
     if isinstance(t, Function):
         return "func " + function_ref(t)
-    if isinstance(t, FunctionRefType):
-        return "func " + function_ref(t.function)
     if isinstance(t, Type):
-        return _format_solidity_type(t)
+        return _format_solidity_type(as_solidity_type(t))
     raise IRTextPrintError(f"Unsupported type {t!r} ({type(t).__name__})")
 
 
@@ -224,20 +221,6 @@ def _format_function_type(t: FunctionType) -> str:
     return text
 
 
-def _format_composite_type(t: Type) -> str | None:
-    """Arrays, mappings and function types, or None for other types."""
-    if isinstance(t, BoundedArrayType):
-        return f"{format_type(t.type)}[max {t.max_length}]"
-    if isinstance(t, ArrayType):
-        length = "" if t.length_value is None else str(t.length_value)
-        return f"{format_type(t.type)}[{length}]"
-    if isinstance(t, MappingType):
-        return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
-    if isinstance(t, FunctionType):
-        return _format_function_type(t)
-    return None
-
-
 def _format_type_information(t: TypeInformation) -> str:
     inner = t.type
     if isinstance(inner, ElementaryType):
@@ -245,19 +228,31 @@ def _format_type_information(t: TypeInformation) -> str:
     return f"type<{_user_defined_name(inner)}>"
 
 
-def _format_solidity_type(t: Type) -> str:
-    if isinstance(t, ElementaryType):
-        return str(t)
-    composite = _format_composite_type(t)
-    if composite is not None:
-        return composite
-    if isinstance(t, UserDefinedType):
-        return _user_defined_name(t.type)
-    if isinstance(t, TypeAlias):
-        return _alias_name(t)
-    if isinstance(t, TypeInformation):
-        return _format_type_information(t)
-    raise IRTextPrintError(f"Unsupported type {t} ({type(t).__name__})")
+def _format_solidity_type(t: SolidityType) -> str:
+    match t:
+        case ElementaryType():
+            return str(t)
+        case BoundedArrayType():
+            return f"{format_type(t.type)}[max {t.max_length}]"
+        case ArrayType():
+            length = "" if t.length_value is None else str(t.length_value)
+            return f"{format_type(t.type)}[{length}]"
+        case MappingType():
+            return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
+        case FunctionType():
+            return _format_function_type(t)
+        case UserDefinedType():
+            return _user_defined_name(t.type)
+        case TypeAlias():
+            return _alias_name(t)
+        case TypeInformation():
+            return _format_type_information(t)
+        case TupleType():
+            return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
+        case FunctionRefType():
+            return "func " + function_ref(t.function)
+        case _:
+            assert_never(t)
 
 
 def _parameter_types(parameters: Sequence[Variable]) -> str:

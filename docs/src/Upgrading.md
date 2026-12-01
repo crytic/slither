@@ -172,6 +172,12 @@ against Slither may need updates.
 `InternalCall`, `HighLevelCall` (and `LibraryCall`), `InternalDynamicCall` and `Catch` have an
 optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
+`SolidityType` (`slither.core.solidity_types`) is the closed union of the kinds of `Type`:
+`ElementaryType`, `ArrayType`, `MappingType`, `UserDefinedType`, `FunctionType`, `TypeAlias`,
+`TypeInformation`, `TupleType` and `FunctionRefType`. `match as_solidity_type(t)` with a final
+`case _: assert_never(t)` is checked exhaustive by a type checker. `as_solidity_type` raises for
+a `Type` subclass that is none of them, such as one a plugin defines.
+
 ## New features
 
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
