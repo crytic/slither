@@ -1,4 +1,0 @@
-Phases.full() (tests/e2e/detectors/test_data/incorrect-equality/0.7.6/enum_comparisons.sol#23-25) uses a dangerous strict equality:
-	- address(this).balance == 1000000000000000000 (tests/e2e/detectors/test_data/incorrect-equality/0.7.6/enum_comparisons.sol#24)
-		flow from the value read at address(this).balance == 1000000000000000000 (tests/e2e/detectors/test_data/incorrect-equality/0.7.6/enum_comparisons.sol#24)
-

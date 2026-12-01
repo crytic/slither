@@ -22,7 +22,7 @@ class ConstructorPrinter(AbstractPrinter):
 
     def output(self, filename: str) -> Output:
         info = ""
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             stack_name = []
             stack_definition = []
             cst = contract.constructors_declared

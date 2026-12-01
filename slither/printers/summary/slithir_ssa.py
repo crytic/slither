@@ -18,7 +18,7 @@ class PrinterSlithIRSSA(AbstractPrinter):
         Args:
             filename: not used
         """
-        units = self.slither.compilation_units
+        units = [self.compilation_unit]
         txt = "\n".join(print_compilation_unit(u, irs=False, ssa=True) for u in units)
         self.info(txt)
         return self.generate_output(txt)

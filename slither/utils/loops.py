@@ -12,7 +12,7 @@ from slither.utils.call_path import CallPath
 LoopMatches = list[tuple[Function, Node, CallPath]]
 # What a walk from one entry point looks for, where it puts the matches, and the nodes it has
 # visited
-_Search = tuple[Callable[[Operation], bool], LoopMatches, list[Node]]
+_Search = tuple[Callable[[Operation], bool], LoopMatches, set[tuple[Node, bool]]]
 
 
 def loop_depth_change(node: Node) -> int:
@@ -57,13 +57,14 @@ def operations_in_loops(
 ) -> LoopMatches:
     """The operations satisfying is_match that run inside a loop of an entry point of contract.
 
-    Each node is walked once per entry point, so a function reached twice through internal
-    calls is reported once, with the first call path found.
+    Each node is walked at most twice per entry point, once outside any loop and once inside
+    one, so a function reached twice inside loops through internal calls is reported once, with
+    the first call path found.
     """
     matches: LoopMatches = []
     for function in contract.functions_entry_points:
         if function.is_implemented and (function.payable or not payable_only):
-            search = (is_match, matches, [])
+            search = (is_match, matches, set())
             _walk(function, function.entry_point, 0, CallPath(function), search)
     return matches
 
@@ -73,9 +74,10 @@ def _walk(
 ) -> None:
     """Walk node of binding"""
     is_match, matches, visited = search
-    if node is None or node in visited:
+    # A function called before a loop and inside it is walked again inside the loop
+    if node is None or (node, depth > 0) in visited:
         return
-    visited.append(node)
+    visited.add((node, depth > 0))
     depth, path = step_into_loops(node, depth, path)
 
     for ir in node.irs:

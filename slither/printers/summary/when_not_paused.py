@@ -3,20 +3,13 @@ Module printing summary of the contract
 """
 
 from slither.core.declarations import Function
-from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils import output
 from slither.utils.myprettytable import MyPrettyTable
-from slither.core.declarations.binding import CallKind
 
 
 def _use_modifier(function: Function, modifier_name: str = "whenNotPaused") -> bool:
-    for call in function.all_calls():
-        if call.kind is not CallKind.INTERNAL or isinstance(call.target, SolidityFunction):
-            continue
-        if any(modifier.name == modifier_name for modifier in function.modifiers):
-            return True
-    return False
+    return any(modifier.name == modifier_name for modifier in function.modifiers)
 
 
 class PrinterWhenNotPaused(AbstractPrinter):
@@ -37,7 +30,7 @@ class PrinterWhenNotPaused(AbstractPrinter):
         txt = ""
         txt += "Constructor and pure/view functions are not displayed\n"
         all_tables = []
-        for contract in self.slither.contracts:
+        for contract in self.contracts:
             txt += f"\n{contract.name}:\n"
             table = MyPrettyTable(["Name", "Use whenNotPaused"])
 

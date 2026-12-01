@@ -18,6 +18,6 @@ class PrinterSlithIR(AbstractPrinter):
         Args:
             filename: not used
         """
-        txt = "\n".join(print_compilation_unit(u) for u in self.slither.compilation_units)
+        txt = "\n".join(print_compilation_unit(u) for u in [self.compilation_unit])
         self.info(txt)
         return self.generate_output(txt)

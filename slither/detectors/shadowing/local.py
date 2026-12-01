@@ -83,11 +83,14 @@ contract Bug {
             (self.OVERSHADOWED_EVENT, scope_contract.events_declared),
             (self.OVERSHADOWED_STATE_VARIABLE, scope_contract.state_variables_declared),
         ]
+        # A private member of a base contract is not visible in the contract
+        inherited = scope_contract is not function.contract_declarer
         for kind, scope_declarations in declarations:
             overshadowed.extend(
                 (kind, declaration)
                 for declaration in scope_declarations
                 if name == declaration.name
+                and not (inherited and getattr(declaration, "visibility", None) == "private")
             )
         # Shadowed local declarations in the same function will have "_scope_" in their name.
         # See FunctionSolc._add_local_variable

@@ -2,3 +2,7 @@ TxOrigin.bug2() (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#13-
 
 TxOrigin.bug0() (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#9-11) uses tx.origin for authorization: require(bool)(tx.origin == owner) (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#10)
 
+TxOrigin.bug4(address) (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#32-34) uses tx.origin for authorization: require(bool)(tx.origin == owner && msg.sender == relayer) (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#33)
+
+TxOrigin.bug3() (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#27-30) uses tx.origin for authorization: require(bool)(origin == owner) (tests/e2e/detectors/test_data/tx-origin/0.7.6/tx_origin.sol#29)
+

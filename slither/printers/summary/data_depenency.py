@@ -40,13 +40,13 @@ class DataDependency(AbstractPrinter):
         all_tables = []
         all_txt = ""
 
-        txt = ""
         for c in self.contracts:
-            txt += f"\nContract {c.name}\n"
+            txt = f"\nContract {c.name}\n"
             table = MyPrettyTable(["Variable", "Dependencies"])
             for v in c.state_variables:
                 assert v.name is not None and v.name != ""
                 table.add_row([v.name, sorted(_get(v, c))])
+            all_tables.append((c.name, table))
 
             txt += str(table)
 
@@ -59,10 +59,10 @@ class DataDependency(AbstractPrinter):
                 for v in c.state_variables:
                     table.add_row([v.canonical_name, sorted(_get(v, f))])
                 txt += str(table)
+                all_tables.append((f.canonical_name, table))
             self.info(txt)
 
             all_txt += txt
-            all_tables.append((c.name, table))
 
         res = self.generate_output(all_txt)
         for name, table in all_tables:

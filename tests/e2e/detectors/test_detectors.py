@@ -11,6 +11,7 @@ from solc_select import solc_select
 from slither import Slither
 from slither.detectors.abstract_detector import AbstractDetector
 from slither.detectors import all_detectors
+from slither.detectors.examples.backdoor import Backdoor
 
 
 class Test:
@@ -68,6 +69,11 @@ ALL_TESTS = [
         all_detectors.UninitializedFunctionPtrsConstructor,
         "uninitialized_function_ptr_constructor.sol",
         "0.4.25",
+    ),
+    Test(
+        all_detectors.UninitializedFunctionPtrsConstructor,
+        "uninitialized_function_ptr_constructor.sol",
+        "0.5.7",
     ),
     Test(
         all_detectors.UninitializedFunctionPtrsConstructor,
@@ -238,6 +244,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.UncheckedLowLevel,
+        "unread_success.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.UnindexedERC20EventParameters,
         "erc20_indexed.sol",
         "0.4.25",
@@ -296,6 +307,11 @@ ALL_TESTS = [
         all_detectors.IncorrectERC721InterfaceDetection,
         "incorrect_erc721_interface.sol",
         "0.7.6",
+    ),
+    Test(
+        all_detectors.IncorrectERC721InterfaceDetection,
+        "erc721_partial.sol",
+        "0.8.28",
     ),
     Test(
         all_detectors.UninitializedStateVarsDetection,
@@ -322,10 +338,10 @@ ALL_TESTS = [
         "storage_pointer_library.sol",
         "0.8.0",
     ),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.4.25"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.5.16"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.6.11"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.7.6"),
+    Test(Backdoor, "backdoor.sol", "0.4.25"),
+    Test(Backdoor, "backdoor.sol", "0.5.16"),
+    Test(Backdoor, "backdoor.sol", "0.6.11"),
+    Test(Backdoor, "backdoor.sol", "0.7.6"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.4.25"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.5.16"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.6.11"),
@@ -448,6 +464,7 @@ ALL_TESTS = [
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.5.16"),
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.6.11"),
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.7.6"),
+    Test(all_detectors.LockedEther, "locked_ether_assembly.sol", "0.8.28"),
     Test(
         all_detectors.ArbitrarySendEth,
         "arbitrary_send_eth.sol",
@@ -892,6 +909,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.MultipleCallsInLoop,
+        "call_before_and_in_loop.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.BuiltinSymbolShadowing,
         "shadowing_builtin_symbols.sol",
         "0.4.25",
@@ -940,6 +962,11 @@ ALL_TESTS = [
         all_detectors.RightToLeftOverride,
         "unicode_direction_override.sol",
         "0.8.0",
+    ),
+    Test(
+        all_detectors.RightToLeftOverride,
+        "trojan_source.sol",
+        "0.8.28",
     ),
     Test(all_detectors.VoidConstructor, "void-cst.sol", "0.4.25"),
     Test(all_detectors.VoidConstructor, "void-cst.sol", "0.5.16"),
@@ -1053,6 +1080,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.UnprotectedUpgradeable,
+        "BuggyCallcode.sol",
+        "0.4.25",
+    ),
+    Test(
+        all_detectors.UnprotectedUpgradeable,
         "Buggy.sol",
         "0.5.16",
     ),
@@ -1074,6 +1106,11 @@ ALL_TESTS = [
     Test(
         all_detectors.UnprotectedUpgradeable,
         "AnyInitializer.sol",
+        "0.5.16",
+    ),
+    Test(
+        all_detectors.UnprotectedUpgradeable,
+        "UUPSOnlyProxy.sol",
         "0.5.16",
     ),
     Test(
@@ -1237,6 +1274,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.CostlyOperationsInLoop,
+        "loop_in_helper.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.FunctionInitializedState,
         "function_init_state_variables.sol",
         "0.4.25",
@@ -1310,6 +1352,11 @@ ALL_TESTS = [
         all_detectors.ReusedBaseConstructor,
         "reused_base_constructor.sol",
         "0.4.25",
+    ),
+    Test(
+        all_detectors.StorageSignedIntegerArray,
+        "storage_signed_integer_array.sol",
+        "0.5.9",
     ),
     Test(
         all_detectors.StorageSignedIntegerArray,
@@ -2291,6 +2338,16 @@ ALL_TESTS = [
     Test(
         all_detectors.ReentrancyReadBeforeWritten, "sailfish_cross_function_chained.sol", "0.4.24"
     ),
+    Test(
+        all_detectors.IncorrectStrictEquality,
+        "view_callees.sol",
+        "0.8.28",
+    ),
+    Test(
+        all_detectors.IncorrectStrictEquality,
+        "unset_sentinel.sol",
+        "0.8.28",
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "sailfish_cross_function_chained.sol", "0.4.24"),
     Test(all_detectors.TransactionOrderDependence, "sailfish_cross_function_chained.sol", "0.4.24"),
     Test(all_detectors.ReentrancyEth, "sailfish_cross_function_guarded_by_state.sol", "0.4.24"),
@@ -2572,6 +2629,7 @@ ALL_TESTS = [
     Test(all_detectors.TransactionOrderDependence, "tod_owner_modifier.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_owner_index.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_zero_initialized_add.sol", "0.8.28"),
+    Test(all_detectors.MemorySafeComment, "memory_safe_comment.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

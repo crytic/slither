@@ -1,6 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Optional, TypeVar, Union
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.declarations.visibility import Visibility
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.core.variables.data_location import DataLocation
@@ -173,6 +174,7 @@ class FunctionSolc(CallerContextExpression):
 
         if function_data.documentation is not None:
             function.has_documentation = True
+        function.natspec = parse_natspec(function_data.documentation)
 
     @property
     def underlying_function(self) -> Function:

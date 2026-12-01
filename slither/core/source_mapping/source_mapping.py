@@ -7,6 +7,7 @@ from slither.core.context.context import Context
 from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
+    from slither.core.declarations.natspec import NatSpec
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -223,12 +224,14 @@ def _convert_source_mapping(offset: str, compilation_unit: "SlitherCompilationUn
 
 
 class SourceMapping(Context):
-    __slots__ = ("_pattern", "references", "source_mapping")
+    __slots__ = ("_pattern", "natspec", "references", "source_mapping")
 
     def __init__(self) -> None:
         super().__init__()
         self.source_mapping: Source | None = None
         self.references: list[Source] = []
+        # The NatSpec comment of a declaration (slither.core.declarations.natspec), None without
+        self.natspec: NatSpec | None = None
 
         self._pattern: str | None = None
 

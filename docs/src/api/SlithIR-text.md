@@ -80,7 +80,7 @@ The format is line oriented: a newline ends a declaration, a block label or an o
 `//` starts a comment. Blank lines and indentation are not significant.
 
 | Token | Form | Example |
-|---|---|---|
+| --- | --- | --- |
 | identifier | `[A-Za-z_$][A-Za-z0-9_$]*`, possibly dotted | `uint256`, `C.S`, `msg.sender`, `slithir.add` |
 | variable | sigil + identifier or JSON string, optional `#`index | `%a`, `%a#2`, `@C.x#1`, `%"a.b"` |
 | IR variable | `%`n, `%ref.`n, `%tuple.`n | `%3`, `%ref.0`, `%tuple.1` |
@@ -98,13 +98,14 @@ attrs       := "{" (KEY ["=" value]),* "}"
 contract    := ("slithir.contract"|"slithir.interface"|"slithir.library") SYMBOL [attrs] "{" NL
                member* "}" NL                       -- abstract, name, bases, linearized, calls, layout
 member      := alias | struct | enum | event | error | function
-             | "slithir.state" SYMBOL ":" type [attrs] NL   -- visibility, constant, immutable, location
+             | "slithir.state" SYMBOL ":" type [attrs] NL   -- visibility, constant, immutable, location,
+                                                    --   value
 alias       := "slithir.alias" SYMBOL "=" type NL
 struct      := "slithir.struct" SYMBOL "(" decl,* ")" NL
 enum        := "slithir.enum" SYMBOL "(" NAME,* ")" NL
 event       := "slithir.event" SYMBOL "(" decl,* ")" [attrs] NL           -- anonymous
 error       := "slithir.error" SYMBOL "(" decl,* ")" NL
-const       := "slithir.const" SYMBOL ":" type NL
+const       := "slithir.const" SYMBOL ":" type [attrs] NL               -- name, value
 decl        := [VAR ":"] type [LOCATION | "none"] [attrs]                 -- from_tuple, indexed
 
 function    := ("slithir.func"|"slithir.modifier") [VISIBILITY] SYMBOL "(" decl,* ")"
@@ -150,7 +151,7 @@ value       := operand [":" type [attrs]]           -- a value of another functi
 ## Variables
 
 | Form | Meaning |
-|---|---|
+| --- | --- |
 | `%name` | local variable (parameter, return value or `var`/`local`); `%name#i` is its SSA version *i* |
 | `%n`, `%ref.n`, `%tuple.n` | IR temporaries (`TMP_n`), references (`REF_n`) and tuples (`TUPLE_n`); a reference's target is its `points_to` attribute |
 | `@C.name` | state variable declared by contract `C`; `@C.name#i` is its SSA version (shared by the functions of the contract) |
@@ -172,7 +173,7 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 ## Operations
 
 | Operation | Text |
-|---|---|
+| --- | --- |
 | Assignment | `LV = slithir.assign v [{rtype = T}]` |
 | Binary | `LV = slithir.OP a, b`, OP in `add sub mul div mod pow shl shr and or xor lt gt le ge eq ne land lor`; checked arithmetic follows the block (`checked`/`unchecked`) |
 | Unary | `LV = slithir.not v` (`!`), `LV = slithir.bnot v` (`~`) |

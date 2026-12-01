@@ -38,3 +38,16 @@ contract LocalReturnVariables {
         return val1;
     }
 }
+
+contract PrivateBase {
+    uint private hidden;
+    function helper() private pure returns (uint) { return 1; }
+    uint internal visible;
+}
+
+contract PrivateDerived is PrivateBase {
+    // The private members of the base are not visible here: only visible is shadowed
+    function f(uint hidden, uint helper, uint visible) external pure returns (uint) {
+        return hidden + helper + visible;
+    }
+}

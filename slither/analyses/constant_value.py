@@ -22,7 +22,9 @@ from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
+from slither.slithir.variables.state_variable import StateIRVariable
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 from slither.visitors.expression.export_values import ExportValues
 
@@ -84,8 +86,9 @@ def literal_initializer(variable: Variable) -> FoldedConstant | None:
 
 
 def folded_constant(variable: Variable) -> int | None:
-    """The integer value of a constant state variable, if it folds: integers as uint256, and
-    bytes up to 32 long (bytes32(uint256(2)), keccak256 namespaces) as big-endian integers"""
+    """The integer value of a constant state or file-level variable, if it folds: integers as
+    uint256, and bytes up to 32 long (bytes32(uint256(2)), keccak256 namespaces) as big-endian
+    integers"""
     if not variable.is_constant or variable.expression is None:
         return None
     try:
@@ -98,6 +101,23 @@ def folded_constant(variable: Variable) -> int | None:
     if isinstance(value, bytes) and len(value) <= 32:
         return int.from_bytes(value, "big")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def constant_variable(value: object) -> StateVariable | TopLevelVariable | None:
+    """The `constant` state or file-level variable value is, if it is one; the SSA versions of a
+    state variable are that variable"""
+    if isinstance(value, StateIRVariable):
+        value = value.non_ssa_version
+    if isinstance(value, (StateVariable, TopLevelVariable)) and value.is_constant:
+        return value
+    return None
+
+
+def folded_variable(value: object) -> int | None:
+    """folded_constant of the constant state or file-level variable value is; None for any
+    other value"""
+    variable = constant_variable(value)
+    return None if variable is None else folded_constant(variable)
 
 
 def converted_literal_initializer(variable: Variable) -> FoldedConstant | None:

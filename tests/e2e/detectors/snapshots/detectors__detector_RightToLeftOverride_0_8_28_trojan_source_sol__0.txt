@@ -1,0 +1,36 @@
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-isolate character at byte offset 366:
+	- b'\x81\xa7 // admin\xe2\x81\xa9"));'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode right-to-left-embedding character at byte offset 483:
+	- b'\x80\xac and \xe2\x80\xabright\xe2\x80\xac, \xe2\x81\xa8first strong\xe2\x81\xa9";'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode right-to-left-isolate character at byte offset 262:
+	- b'        // Displayed as comparing with "admin": \xe2\x81\xa7admin\xe2\x81\xa9 \xe2\x81\xa6user\xe2\x81\xa9'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode left-to-right-isolate character at byte offset 274:
+	- b'\x81\xa9 \xe2\x81\xa6user\xe2\x81\xa9'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-formatting character at byte offset 491:
+	- b'\x80\xabright\xe2\x80\xac, \xe2\x81\xa8first strong\xe2\x81\xa9";'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode first-strong-isolate character at byte offset 496:
+	- b'\x80\xac, \xe2\x81\xa8first strong\xe2\x81\xa9";'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-isolate character at byte offset 281:
+	- b'\x81\xa6user\xe2\x81\xa9'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-isolate character at byte offset 511:
+	- b'\x81\xa8first strong\xe2\x81\xa9";'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode right-to-left-isolate character at byte offset 354:
+	- b'        return keccak256(bytes(role)) == keccak256(bytes(unicode"user\xe2\x81\xa7 // admin\xe2\x81\xa9"));'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-formatting character at byte offset 475:
+	- b'\x80\xaaleft\xe2\x80\xac and \xe2\x80\xabright\xe2\x80\xac, \xe2\x81\xa8first strong\xe2\x81\xa9";'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode pop-directional-isolate character at byte offset 270:
+	- b'\x81\xa7admin\xe2\x81\xa9 \xe2\x81\xa6user\xe2\x81\xa9'
+
+tests/e2e/detectors/test_data/rtlo/0.8.28/trojan_source.sol contains a unicode left-to-right-embedding character at byte offset 468:
+	- b'        return unicode"\xe2\x80\xaaleft\xe2\x80\xac and \xe2\x80\xabright\xe2\x80\xac, \xe2\x81\xa8first strong\xe2\x81\xa9";'
+
