@@ -5,9 +5,7 @@ Module detecting possible loss of precision due to divide before multiple
 from typing import TypeGuard
 
 from slither.core.cfg.node import Node
-from slither.core.declarations.contract import Contract
 from slither.core.declarations import Function
-from slither.core.declarations.function_contract import FunctionContract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -128,11 +126,11 @@ def _explore_node(function: Function, node: Node) -> list[Node]:
 
 
 def detect_divide_before_multiply(
-    contract: Contract,
-) -> list[tuple[FunctionContract, list[Node]]]:
+    function: Function,
+) -> list[tuple[Function, list[Node]]]:
     """
     Detects and returns all nodes with multiplications of division results.
-    :param contract: Contract to detect assignment within.
+    :param function: Function or modifier to detect assignment within.
     :return: A list of nodes with multiplications of divisions.
     """
 
@@ -140,17 +138,15 @@ def detect_divide_before_multiply(
     # List of tuple (function -> list(list(nodes)))
     # Each list(nodes) of the list is one bug instances
     # Each node in the list(nodes) is involved in the bug
-    results: list[tuple[FunctionContract, list[Node]]] = []
+    results: list[tuple[Function, list[Node]]] = []
 
-    # Loop for each function and modifier.
-    for function in contract.functions_declared + contract.modifiers_declared:
-        if not function.entry_point:
-            continue
+    if not function.entry_point:
+        return results
 
-        for node in sorted(function.nodes, key=lambda n: n.node_id):
-            node_results = _explore_node(function, node)
-            if node_results:
-                results.append((function, node_results))
+    for node in sorted(function.nodes, key=lambda n: n.node_id):
+        node_results = _explore_node(function, node)
+        if node_results:
+            results.append((function, node_results))
 
     # Return the resulting set of nodes with divisions before multiplications
     return results
@@ -161,7 +157,7 @@ class DivideBeforeMultiply(AbstractDetector):
     Divide before multiply
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "divide-before-multiply"
     HELP = "Imprecise arithmetic operations order"
     IMPACT = DetectorClassification.MEDIUM
@@ -188,12 +184,12 @@ In general, it's usually a good idea to re-arrange arithmetic to perform multipl
 
     WIKI_RECOMMENDATION = """Consider ordering multiplication before division."""
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect divisions before multiplications
         """
         results: list[Output] = []
-        divisions_before_multiplications = detect_divide_before_multiply(contract)
+        divisions_before_multiplications = detect_divide_before_multiply(function)
         if divisions_before_multiplications:
             for func, nodes in divisions_before_multiplications:
                 info: DETECTOR_INFO = [

@@ -434,6 +434,9 @@ class CallInfo:
     writes_before: "Log" = field(default_factory=lambda: EMPTY_LOG)
     # The comparisons of loaded slots with constants holding at the call (must)
     branch_at: frozenset[BranchFact] = frozenset()
+    # Among the writes before, the callee's own (another contract's storage, a token's
+    # balances): they happen during the call, before or after it calls back
+    written_during: frozenset[AccessPath] = frozenset()
 
     def join(self, other: "CallInfo") -> "CallInfo":
         return CallInfo(
@@ -445,6 +448,7 @@ class CallInfo:
             self.inverse | other.inverse,
             self.writes_before.union(other.writes_before),
             self.branch_at & other.branch_at,
+            self.written_during | other.written_during,
         )
 
 
@@ -732,6 +736,7 @@ class EffectState(Domain):
         flags: CallFlags,
         depends: frozenset[AccessPath],
         inverse: frozenset[AccessPath] = frozenset(),
+        written_during: frozenset[AccessPath] = frozenset(),
     ) -> None:
         depends = depends | self.conditions
         info = CallInfo(
@@ -743,6 +748,7 @@ class EffectState(Domain):
             inverse,
             self.writes,
             self.branch,
+            written_during,
         )
         current = self.calls.get(call_id)
         self.calls[call_id] = info if current is None else current.join(info)
@@ -829,6 +835,7 @@ class EffectState(Domain):
             info.inverse,
             self.writes.add(_via(call, info.writes_before, frozenset())),
             self.branch | info.branch_at,
+            info.written_during,
         )
         current = self.calls.get(new_id)
         self.calls[new_id] = appended if current is None else current.join(appended)

@@ -6,6 +6,7 @@ Reentrancy detection: writes after an external call that were not read before it
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.detectors.abstract_detector import DetectorClassification
 from slither.detectors.reentrancy.after_call import AfterCallReentrancy, Selection
+from slither.detectors.reentrancy.hazard_output import TRUSTED_CALLEES
 
 
 class ReentrancyBenign(AfterCallReentrancy):
@@ -21,9 +22,12 @@ class ReentrancyBenign(AfterCallReentrancy):
     WIKI_TITLE = "Reentrancy vulnerabilities"
 
     # region wiki_description
-    WIKI_DESCRIPTION = """
+    WIKI_DESCRIPTION = (
+        """
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
 Only report reentrancy that acts as a double call (see `reentrancy-eth`, `reentrancy-no-eth`)."""
+        + TRUSTED_CALLEES
+    )
     # endregion wiki_description
 
     # region wiki_exploit_scenario

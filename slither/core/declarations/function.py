@@ -417,7 +417,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         if not self.compilation_unit.is_solidity:
             return True
-        return self.compilation_unit.solc_version >= "0.8.0"
+        return self.compilation_unit.solc_at_least(0, 8)
 
     @property
     def id(self) -> int | None:

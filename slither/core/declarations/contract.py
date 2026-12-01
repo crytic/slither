@@ -713,12 +713,12 @@ class Contract(SourceMapping):
     @property
     def functions_entry_points(self) -> list["FunctionContract"]:
         """
-        list(Functions): List of public and external functions
+        list(Functions): List of public and external functions, and the fallback function
         """
         return [
             f
             for f in self.functions
-            if (f.visibility in ["public", "external"] and not f.is_shadowed) or f.is_fallback
+            if not f.is_shadowed and (f.visibility in ["public", "external"] or f.is_fallback)
         ]
 
     @property

@@ -20,6 +20,7 @@ class Test:
         test_file: str,
         solc_ver: str,
         additional_files: list[str] | None = None,
+        options: dict[str, bool] | None = None,
     ):
         """
 
@@ -29,6 +30,7 @@ class Test:
         :param solc_ver:
         :param additional_files: If the test changes additional files, list them here to allow the
         test to update the source mapping
+        :param options: Slither options to run the detector with
         """
         self.detector = detector
         self.test_file = test_file
@@ -37,6 +39,7 @@ class Test:
             self.additional_files = []
         else:
             self.additional_files = additional_files
+        self.options = options or {}
 
 
 def set_solc(test_item: Test):
@@ -52,8 +55,13 @@ def set_solc(test_item: Test):
 
 
 def id_test(test_item: Test):
-    return f"{test_item.detector.__name__}-{test_item.solc_ver}-{test_item.test_file}"
+    test_id = f"{test_item.detector.__name__}-{test_item.solc_ver}-{test_item.test_file}"
+    return "-".join([test_id, *sorted(test_item.options)])
 
+
+# Reentrancy: state-changing calls to fixed addresses can call back (the tests of the rules
+# that a trusted callee would hide)
+UNTRUSTED_FIXED = {"reentrancy_untrusted_fixed_callees": True}
 
 ALL_TESTS = [
     Test(
@@ -116,11 +124,8 @@ ALL_TESTS = [
         "reentrancy-write.sol",
         "0.7.6",
     ),
-    Test(
-        all_detectors.ReentrancyReadBeforeWritten,
-        "DAO.sol",
-        "0.4.25",
-    ),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "DAO.sol", "0.4.25"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "DAO.sol", "0.4.25", options=UNTRUSTED_FIXED),
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
         "comment.sol",
@@ -135,6 +140,7 @@ ALL_TESTS = [
         all_detectors.ReentrancyReadBeforeWritten,
         "storage_pointer_library.sol",
         "0.8.2",
+        options=UNTRUSTED_FIXED,
     ),
     Test(
         all_detectors.ReentrancyReadBeforeWritten,
@@ -398,11 +404,8 @@ ALL_TESTS = [
         "reentrancy_indirect.sol",
         "0.7.6",
     ),
-    Test(
-        all_detectors.ReentrancyEth,
-        "DAO.sol",
-        "0.4.25",
-    ),
+    Test(all_detectors.ReentrancyEth, "DAO.sol", "0.4.25"),
+    Test(all_detectors.ReentrancyEth, "DAO.sol", "0.4.25", options=UNTRUSTED_FIXED),
     # Test the nonReentrant filtering
     Test(all_detectors.ReentrancyEth, "reentrancy_with_non_reentrant.sol", "0.8.10"),
     # Test parse_ignore_comments
@@ -977,6 +980,7 @@ ALL_TESTS = [
         "reentrancy-events.sol",
         "0.7.6",
     ),
+    Test(all_detectors.ReentrancyEvent, "cross_function_events.sol", "0.8.28"),
     Test(
         all_detectors.ReentrancyBalance,
         "reentrancy_balance.sol",
@@ -2203,7 +2207,12 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "issue_126_view_call.sol", "0.5.17"),
     Test(all_detectors.TransactionOrderDependence, "issue_126_view_call.sol", "0.5.17"),
     Test(all_detectors.ReentrancyEth, "issue_127_self_call.sol", "0.5.17"),
-    Test(all_detectors.ReentrancyReadBeforeWritten, "issue_127_self_call.sol", "0.5.17"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "issue_127_self_call.sol",
+        "0.5.17",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "issue_127_self_call.sol", "0.5.17"),
     Test(all_detectors.TransactionOrderDependence, "issue_127_self_call.sol", "0.5.17"),
     Test(all_detectors.ReentrancyEth, "issue_1714_no_update.sol", "0.8.28"),
@@ -2339,7 +2348,12 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "sailfish_tod_transfer.sol", "0.5.17"),
     Test(all_detectors.TransactionOrderDependence, "sailfish_tod_transfer.sol", "0.5.17"),
     Test(all_detectors.ReentrancyEth, "sailfish_token_callback.sol", "0.6.12"),
-    Test(all_detectors.ReentrancyReadBeforeWritten, "sailfish_token_callback.sol", "0.6.12"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "sailfish_token_callback.sol",
+        "0.6.12",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "sailfish_token_callback.sol", "0.6.12"),
     Test(all_detectors.TransactionOrderDependence, "sailfish_token_callback.sol", "0.6.12"),
     Test(all_detectors.ReentrancyEth, "storage_constant_keys.sol", "0.8.28"),
@@ -2347,7 +2361,12 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "storage_constant_keys.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "storage_constant_keys.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "storage_fields.sol", "0.8.28"),
-    Test(all_detectors.ReentrancyReadBeforeWritten, "storage_fields.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "storage_fields.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "storage_fields.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "storage_fields.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "tod_owner_only.sol", "0.8.28"),
@@ -2359,13 +2378,38 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "try_catch.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "try_catch.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "guard_unguarded_function.sol", "0.8.28"),
-    Test(all_detectors.ReentrancyReadBeforeWritten, "guard_unguarded_function.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "guard_unguarded_function.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "guard_unguarded_function.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "guard_unguarded_function.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "namespaced_keccak_slots.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "sailfish_cream_hook.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "sailfish_cream_hook.sol", "0.8.28", options=UNTRUSTED_FIXED),
     Test(all_detectors.ReentrancyReadBeforeWritten, "sailfish_cream_hook.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "sailfish_cream_hook.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "sailfish_cream_hook.sol", "0.8.28"),
+    Test(
+        all_detectors.ReadOnlyReentrancy,
+        "sailfish_cream_hook.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.TransactionOrderDependence, "sailfish_cream_hook.sol", "0.8.28"),
+    Test(
+        all_detectors.TransactionOrderDependence,
+        "sailfish_cream_hook.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReentrancyEth, "sailfish_false_positive_classes.sol", "0.8.28"),
     Test(
         all_detectors.ReentrancyReadBeforeWritten, "sailfish_false_positive_classes.sol", "0.8.28"
@@ -2454,7 +2498,12 @@ ALL_TESTS = [
     Test(all_detectors.ReadOnlyReentrancy, "tod_seller_token.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_seller_token.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "loop_scratch_builder.sol", "0.8.28"),
-    Test(all_detectors.ReentrancyReadBeforeWritten, "loop_scratch_builder.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "loop_scratch_builder.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
     Test(all_detectors.ReadOnlyReentrancy, "loop_scratch_builder.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "loop_scratch_builder.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "tod_public_initializer.sol", "0.8.28"),
@@ -2463,7 +2512,56 @@ ALL_TESTS = [
     Test(all_detectors.TransactionOrderDependence, "tod_public_initializer.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_lock_checking_views.sol", "0.8.28"),
     Test(all_detectors.ReadOnlyReentrancy, "read_only_half_updated.sol", "0.8.28"),
-    Test(all_detectors.ReadOnlyReentrancy, "read_only_exclusive_branches.sol", "0.8.28"),
+    Test(
+        all_detectors.ReadOnlyReentrancy,
+        "read_only_exclusive_branches.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "created_through_getters.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "overflow_guard_before_call.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "updated_source_before_call.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "namespaced_storage.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "token_balance_delta.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyReadBeforeWritten, "non_reentrant_array.sol", "0.8.28"),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "token_balance_delta.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "token_balance_safe_erc20.sol",
+        "0.8.28",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(
+        all_detectors.ReentrancyReadBeforeWritten,
+        "token_balance_call.sol",
+        "0.4.25",
+        options=UNTRUSTED_FIXED,
+    ),
+    Test(all_detectors.TransactionOrderDependence, "tod_token_supply.sol", "0.4.24"),
+    Test(all_detectors.TransactionOrderDependence, "tod_oracle_callback.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_owner_modifier.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_owner_index.sol", "0.8.28"),
+    Test(all_detectors.TransactionOrderDependence, "tod_zero_initialized_add.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"
@@ -2483,7 +2581,7 @@ def test_detector(test_item: Test, snapshot):
     zip_artifact_path = Path(f"{test_file_path}-{test_item.solc_ver}.zip").as_posix()
     crytic_compile = load_from_zip(zip_artifact_path)[0]
 
-    sl = Slither(crytic_compile)
+    sl = Slither(crytic_compile, **test_item.options)
     sl.register_detector(test_item.detector)
     results = sl.run_detectors()
 

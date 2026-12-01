@@ -15,7 +15,7 @@ from slither.core.declarations.contract import Contract
 from slither.slithir.interpreter.difffuzz.generator import GeneratorOptions, ProgramGenerator
 from slither.slithir.interpreter.difffuzz.harness import ProgramReport, run_contract
 from slither.slithir.interpreter.difffuzz.vyper_generator import VyperProgramGenerator
-from slither.slithir.interpreter.interpreter import parse_version
+from slither.core.compilation_unit import parse_version
 from slither.vyper_parsing.compilation import vyper_platform_for
 
 

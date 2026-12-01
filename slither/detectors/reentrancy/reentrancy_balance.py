@@ -40,9 +40,7 @@ def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | Solidity
     balance = balance_call.lvalue
     if balance is None:
         return None
-    for ir in node.irs:
-        if not isinstance(ir, Binary):
-            continue
+    for ir in node.irs_of(Binary):
         for v in ir.read:
             if isinstance(v, (TemporaryVariable, ReferenceVariable, TupleVariable)):
                 continue
@@ -108,8 +106,8 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
         if node.contains_if():
             for son in node.sons:
                 # Check for revert() call in the son node
-                for ir in son.irs:
-                    if isinstance(ir, SolidityCall) and ir.function.name.startswith("revert"):
+                for ir in son.irs_of(SolidityCall):
+                    if ir.function.name.startswith("revert"):
                         return True
 
         return False

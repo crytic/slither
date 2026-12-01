@@ -24,6 +24,7 @@ from slither.detectors.reentrancy.hazard_output import (
     variable_label,
 )
 from slither.utils.output import Output
+from slither.detectors.reentrancy.hazard_output import TRUSTED_CALLEES
 
 
 class ReadOnlyReentrancy(AbstractDetector):
@@ -38,13 +39,16 @@ class ReadOnlyReentrancy(AbstractDetector):
     WIKI_TITLE = "Read-only reentrancy"
 
     # region wiki_description
-    WIKI_DESCRIPTION = """
+    WIKI_DESCRIPTION = (
+        """
 Detects state variables that a function reads before an external call and writes after it,
 while view functions (or public getters) of the contract return them. During the call, the
 contract cannot be reentered to change state (for example, every state-changing function is
 protected by a reentrancy lock), but other protocols calling the view functions observe a
 stale value. Reentrancies exploitable through state-changing functions are reported by
 `reentrancy-eth` and `reentrancy-no-eth` instead."""
+        + TRUSTED_CALLEES
+    )
     # endregion wiki_description
 
     # region wiki_exploit_scenario

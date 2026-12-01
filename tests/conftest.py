@@ -35,7 +35,7 @@ def is_master():
     return os.environ.get("PYTEST_XDIST_WORKER") is None
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def shared_directory(request):
     """Returns the shared directory for the current process."""
     if is_master():
@@ -43,7 +43,7 @@ def shared_directory(request):
     return request.config.workerinput["shared_directory"]
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def solc_binary_path(shared_directory):
     """
     Returns the path to the solc binary for the given version.
@@ -64,10 +64,13 @@ def solc_binary_path(shared_directory):
 @pytest.fixture
 def slither_from_solidity_source(solc_binary_path):
     @contextmanager
-    def inner(source_code: str, solc_version: str | None = None, legacy: bool = False):
+    def inner(
+        source_code: str, solc_version: str | None = None, legacy: bool = False, **slither_kwargs
+    ):
         """Yields a Slither instance using source_code string and solc_version.
         Creates a temporary file and compiles with solc_version.
         The legacy AST is not available from solc 0.8.0, so legacy defaults to solc 0.7.6.
+        slither_kwargs are passed on to Slither, for example generate_patches=True.
         """
         if solc_version is None:
             solc_version = "0.7.6" if legacy else "0.8.19"
@@ -78,7 +81,7 @@ def slither_from_solidity_source(solc_binary_path):
                 fname = f.name
                 f.write(source_code)
             solc_path = solc_binary_path(solc_version)
-            yield Slither(fname, solc=solc_path, solc_force_legacy_json=legacy)
+            yield Slither(fname, solc=solc_path, solc_force_legacy_json=legacy, **slither_kwargs)
         finally:
             Path(fname).unlink()
 
