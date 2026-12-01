@@ -153,6 +153,17 @@ The `backdoor` example detector is no longer registered by default, so `--detect
 fails. It stays in `slither.detectors.examples.backdoor` as an example: register it with
 `Slither.register_detector`.
 
+### Printers
+
+- A contract without a constructor that gives its bases constructor arguments
+  (`contract B is A(1) {}`) has an implicit constructor (see [SlithIR](#slithir)). The
+  `constructor-calls` printer lists it with the arguments as its text, and the `constructors` of
+  the `echidna` printer give `B`'s `constructor()` instead of `A`'s.
+- Every `?:`, and each `&&` or `||` whose right operand may revert or has side effects, is
+  control flow (see [SlithIR](#slithir)), so the cyclomatic complexity of functions using them
+  is higher. `human-summary` flags more contracts
+  as complex code, and the complexity of `function-summary` changes.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
