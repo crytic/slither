@@ -36,7 +36,7 @@ from slither.analyses.storage_pointer.results import (
 )
 from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     Assignment,
     Delete,
@@ -62,8 +62,8 @@ _DEFINITIONS = (Index, Member, Length)
 def _by_variable(points_to: dict[object, PathSet]) -> dict[object, PathSet]:
     versions: dict[object, set[AccessPath]] = {}
     for variable, paths in points_to.items():
-        base = getattr(variable, "non_ssa_version", None)
-        if base is not None:
+        if isinstance(variable, Variable):
+            base = non_ssa(variable)
             versions.setdefault(base, set()).update(paths)
     return {base: normalize(paths) for base, paths in versions.items()}
 
