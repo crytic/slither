@@ -25,7 +25,14 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import EventCall, HighLevelCall, LowLevelCall, NewContract as New
+from slither.slithir.operations import (
+    EventCall,
+    HighLevelCall,
+    LibraryCall,
+    LowLevelCall,
+    NewContract as New,
+)
+from slither.slithir.operations.operation import Operation
 from slither.utils.output import Output
 from slither.visitors.slithir.evaluation_order import (
     WRITING_UNARY,
@@ -65,6 +72,26 @@ def _target(expression: Expression) -> Variable | None:
     if isinstance(expression, Identifier) and isinstance(expression.value, Variable):
         return expression.value
     return None
+
+
+def _is_observable(ir: Operation) -> bool:
+    """Whether ir has an effect outside the contract's storage: an event, a contract creation,
+    or a call that may change state. A view or pure callee, a getter, a staticcall and an
+    internal library function (whose operations are the caller's) have none."""
+    if isinstance(ir, (EventCall, New)):
+        return True
+    if isinstance(ir, LowLevelCall):
+        return ir.function_name != "staticcall"
+    if not isinstance(ir, HighLevelCall):
+        return False
+    if ir.called_getter is not None:
+        return False
+    callee = ir.called_function
+    if callee is None:
+        return True
+    if isinstance(ir, LibraryCall) and callee.visibility in ("internal", "private"):
+        return False
+    return not (callee.view or callee.pure)
 
 
 class EvaluationOrder(AbstractDetector):
@@ -129,10 +156,7 @@ the result."""
         effects = _Effects(
             set(function.all_state_variables_read()), set(function.all_state_variables_written())
         )
-        observable = (EventCall, HighLevelCall, LowLevelCall, New)
-        effects.observable = any(
-            isinstance(ir, observable) for ir in function.all_slithir_operations()
-        )
+        effects.observable = any(_is_observable(ir) for ir in function.all_slithir_operations())
         self._function_effects[function] = effects
         return effects
 
