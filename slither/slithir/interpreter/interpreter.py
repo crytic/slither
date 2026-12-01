@@ -55,6 +55,7 @@ from slither.slithir.interpreter.machine import (
 )
 from slither.slithir.interpreter.precompiles import is_precompile, run_precompile
 from slither.slithir.interpreter.storage import Storage
+from slither.utils.type import library_signature
 from slither.slithir.interpreter.vyper.entry import (
     VyperEntry,
     dispatch as vyper_dispatch,
@@ -464,6 +465,10 @@ class Interpreter:
         entries: dict[bytes, ENTRY] = {}
         for function in contract.functions:
             if _is_entry_point(function) and function.is_implemented:
+                if contract.is_library:
+                    signature = library_signature(function.name, function.parameters)
+                    entries[keccak(text=signature)[:4]] = function
+                    continue
                 types = [type_of(p) for p in function.parameters]
                 entries[selector_of(function.name, types)] = function
         for var in contract.state_variables:

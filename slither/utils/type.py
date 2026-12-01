@@ -1,4 +1,5 @@
 import math
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from slither.core.solidity_types import (
@@ -17,6 +18,7 @@ from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
     from slither.core.declarations import Enum
+    from slither.core.variables.local_variable import LocalVariable
 
 # A type as it appears in a signature: structures are unrolled into (nested) lists of types
 type SignatureType = "Type | list[SignatureType]"
@@ -182,3 +184,31 @@ def is_underlying_type_address(t: "Type") -> bool:
     if isinstance(t, ContractType):
         return True
     return False
+
+
+def _library_type_name(t: Type) -> str:
+    """solc's name of a type in the signature of a library function: structures, enums and user
+    defined value types by their canonical names (L.S), contracts by theirs."""
+    match t:
+        case StructureType() | EnumType():
+            return t.type.canonical_name
+        case ContractType():
+            return t.type.name
+        case TypeAlias():
+            return str(t)
+        case ArrayType():
+            length = "" if t.length_value is None else str(t.length_value)
+            return f"{_library_type_name(t.type)}[{length}]"
+        case MappingType():
+            return f"mapping({_library_type_name(t.type_from)} => {_library_type_name(t.type_to)})"
+    return str(t)
+
+
+def library_signature(name: str, parameters: Sequence["LocalVariable"]) -> str:
+    """The signature of an external or public library function, which names storage pointers
+    `T storage` and does not unroll structures (`f(L.S storage,uint256)`)."""
+    types = [
+        _library_type_name(variable_solidity_type(p)) + (" storage" if p.is_storage else "")
+        for p in parameters
+    ]
+    return f"{name}({','.join(types)})"

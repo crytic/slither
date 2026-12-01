@@ -98,7 +98,7 @@ from slither.slithir.variables.constant import fixed_bytes_size
 from slither.slithir.operations.binary import binary_type_operand
 from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
-from slither.utils.type import export_nested_types_from_variable
+from slither.utils.type import export_nested_types_from_variable, library_signature
 from slither.utils.using_for import (
     USING_FOR,
     USING_FOR_KEY,
@@ -1071,7 +1071,10 @@ def _selector_member(ir: Member, left: object, left_type: Type | None) -> Assign
     if isinstance(left_type, FunctionRefType):
         function = left_type.function
     if function is not None:
-        selector = get_function_id(function.solidity_signature)
+        signature = function.solidity_signature
+        if isinstance(function, FunctionContract) and function.contract.is_library:
+            signature = library_signature(function.name, function.parameters)
+        selector = get_function_id(signature)
         return _constant_member(ir, Constant(str(selector), ElementaryType("bytes4")), "bytes4")
     return None
 
