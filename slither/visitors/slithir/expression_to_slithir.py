@@ -82,7 +82,14 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
-from slither.visitors.expression.constants_folding import ConstantFolding, enum_of_type_argument
+from slither.visitors.expression.constant_evaluation import (
+    ByteString,
+    NotConstant,
+    Rational,
+    enum_of_type_argument,
+    evaluate,
+    keccak256,
+)
 from slither.core.cfg.scope import Scope
 from slither.utils.expression_effects import may_revert_or_have_effects
 from slither.visitors.slithir.evaluation_order import (
@@ -186,7 +193,8 @@ def convert_assignment(
     return operation
 
 
-# Literal-only arithmetic is evaluated by solc on rationals, as a whole (`-5.2 % 3` is -2.2)
+# Literal-only arithmetic is evaluated by solc on rationals, as a whole (`-5.2 % 3` is -2.2,
+# `(1 << 256) - 1` does not overflow)
 _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.ADDITION,
     BinaryOperationType.SUBTRACTION,
@@ -194,7 +202,11 @@ _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.DIVISION,
     BinaryOperationType.MODULO,
     BinaryOperationType.POWER,
+    BinaryOperationType.LEFT_SHIFT,
+    BinaryOperationType.RIGHT_SHIFT,
 )
+
+_HASHES = ("keccak256(bytes)", "keccak256()")
 
 _FOLDED_LITERAL_UNARY = (UnaryOperationType.MINUS_PRE, UnaryOperationType.TILD)
 
@@ -274,13 +286,48 @@ def _has_bitwise_negation(expression: Expression) -> bool:
     return any(o is not None and _has_bitwise_negation(o) for o in operands)
 
 
-def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
+def _fold_literal_expression(expression: Expression) -> Constant | None:
     """A literal-only expression is a rational constant: `-5` is not `0 - 5` in uint256, and
-    `2**256 - 1` does not overflow."""
-    folded = ConstantFolding(expression, "int256").result()
-    value = int(str(folded.converted_value))
-    constant_type = ElementaryType("int256" if value < 0 else "uint256")
-    return Constant(str(value), constant_type, original_value=_literal_text(expression))
+    `2**256 - 1` does not overflow. None when it is not an integer (solc rejects it)."""
+    try:
+        value = evaluate(expression)
+    except NotConstant:
+        return None
+    if not isinstance(value, Rational) or value.value.denominator != 1:
+        return None
+    number = value.value.numerator
+    constant_type = ElementaryType("int256" if number < 0 else "uint256")
+    return Constant(str(number), constant_type, original_value=_literal_text(expression))
+
+
+def _hashed_literal(expression: CallExpression) -> Expression | None:
+    """The argument of `keccak256("..")`, `keccak256(hex"..")` or `keccak256(bytes(".."))`"""
+    called = expression.called
+    if not (isinstance(called, Identifier) and isinstance(called.value, SolidityFunction)):
+        return None
+    if called.value.name not in _HASHES or len(expression.arguments) != 1:
+        return None
+    [argument] = expression.arguments
+    literal = argument
+    if isinstance(argument, TypeConversionExpression):
+        literal = argument.expression
+        if str(argument.type) not in ("bytes", "string"):
+            return None
+    if isinstance(literal, Literal) and str(literal.type) in ("string", "bytes"):
+        return argument
+    return None
+
+
+def _fold_hash(expression: CallExpression) -> Constant | None:
+    """keccak256 of a string or bytes literal: the hash, the call kept as its origin, from which
+    Constant.hash_preimage gives the literal back (crytic/slither#1512)"""
+    argument = _hashed_literal(expression)
+    if argument is None:
+        return None
+    value = evaluate(argument)
+    assert isinstance(value, ByteString)
+    digest = "0x" + keccak256(value.value).hex()
+    return Constant(digest, ElementaryType("bytes32"), original_value=f"keccak256({argument})")
 
 
 def _literal_text(expression: Expression) -> str:
@@ -503,6 +550,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         in_yul = isinstance(scope, Scope) and scope.is_yul
         self._in_yul = in_yul
         self._folds_literal_arithmetic = node.function.compilation_unit.is_solidity and not in_yul
+        self._folded_constants: dict[int, Constant | None] = {}
         self._copies_operands = node.function.compilation_unit.is_vyper
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
@@ -632,13 +680,27 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result.append(operation)
         return snapshot
 
-    def _folds(self, expression: Expression) -> bool:
-        """A literal-only expression is folded as a whole: its literals, such as 1e100 in
-        `(-1) ** 1e100`, need not fit in a uint256. A negative literal is folded in every
-        language, arithmetic on literals only in Solidity outside assembly."""
+    def _folded(self, expression: Expression) -> Constant | None:
+        """The constant a literal-only expression is folded to, as a whole: its literals, such
+        as 1e100 in `(-1) ** 1e100`, need not fit in a uint256. A negative literal is folded in
+        every language, arithmetic on literals and hashes of literals only in Solidity outside
+        assembly."""
+        key = id(expression)
+        if key not in self._folded_constants:
+            self._folded_constants[key] = self._fold(expression)
+        return self._folded_constants[key]
+
+    def _fold(self, expression: Expression) -> Constant | None:
+        if isinstance(expression, CallExpression):
+            return _fold_hash(expression) if self._folds_literal_arithmetic else None
         if not _is_literal_expression(expression):
-            return False
-        return self._folds_literal_arithmetic or _is_negated_constant(expression)
+            return None
+        if self._folds_literal_arithmetic or _is_negated_constant(expression):
+            return _fold_literal_expression(expression)
+        return None
+
+    def _folds(self, expression: Expression) -> bool:
+        return self._folded(expression) is not None
 
     def _visit_unary_operation(self, expression: UnaryOperation) -> None:
         if not self._folds(expression):
@@ -652,6 +714,8 @@ class ExpressionToSlithIR(ExpressionVisitor):
             super()._visit_binary_operation(expression)
 
     def _visit_call_expression(self, expression: CallExpression) -> None:
+        if self._folds(expression):
+            return
         if expression.binds_option:
             # The function value, as SlithIR has no function values with options
             called = expression.called
@@ -887,8 +951,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._result.append(call)
 
     def _post_binary_operation(self, expression: BinaryOperation) -> None:
-        if self._folds(expression):
-            set_val(expression, _fold_literal_expression(expression))
+        folded = self._folded(expression)
+        if folded is not None:
+            set_val(expression, folded)
             return
         left = get(expression.expression_left)
         right = get(expression.expression_right)
@@ -935,6 +1000,10 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
     def _post_call_expression(self, expression: CallExpression) -> None:
         assert isinstance(expression, CallExpression)
+        folded = self._folded(expression)
+        if folded is not None:
+            set_val(expression, folded)
+            return
         expression_called = expression.called
         if expression.binds_option:
             assert isinstance(expression_called, MemberAccess)
@@ -1332,8 +1401,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
         set_val(expression, val)
 
     def _post_unary_operation(self, expression: UnaryOperation) -> None:
-        if self._folds(expression):
-            set_val(expression, _fold_literal_expression(expression))
+        folded = self._folded(expression)
+        if folded is not None:
+            set_val(expression, folded)
             return
         value = get(expression.expression)
         operation: Operation

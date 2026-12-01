@@ -135,8 +135,11 @@ Detectors and scripts that match IR patterns may see different operations:
   ternary is split on its own condition.
 - The right-hand side of an assignment is evaluated before the left-hand side, and tuple
   assignments read every component before assigning any.
-- Negative literals are `int256` constants, and Solidity's literal-only arithmetic is folded to
-  constants.
+- Negative literals are `int256` constants, and Solidity's literal-only arithmetic (shifts
+  included) is folded to constants, with solc's rational semantics.
+- `keccak256` of a string or hex literal is a `bytes32` constant, not a `SolidityCall`: its
+  `original_value` is the call (`keccak256("x")`), and `Constant.hash_preimage` is the literal
+  hashed (crytic/slither#1512).
 - New operations: `IndexRange` (calldata slices), `Catch`, `Placeholder` (SSA only).
 - The constructor arguments a contract gives its bases in the inheritance list
   (`contract B is A(1)`) are `InternalCall`s at the start of its constructor. A contract
@@ -302,7 +305,7 @@ from its expression:
 | `ir.expression` is a `pop()` or `push()` call, `type(C).creationCode`, `x++`, `-x` | `ir.origin` (`slither.slithir.operations.Origin`) |
 | `ir.expression.common_type` | `Binary.common_type` |
 | `ir.expression.type` of `a += b` | `Binary.assignment_operator` (`"+="`) |
-| `ConstantFolding(variable.expression, t).result()` | `slither.analyses.constant_value.fold_initializer(variable, t)` |
+| `ConstantFolding(variable.expression, t).result()` | `slither.analyses.constant_value.fold_initializer(variable, t)`; `slither.visitors.expression.constant_evaluation.evaluate(expression)` for an expression |
 | `isinstance(variable.expression, Literal)` | `variable.initializer_is_literal`, `literal_initializer(variable)` |
 | `ExportValues(state_variable.expression)` | the operations of `state_variable.initializer_irs` |
 | `slither.analyses.storage_pointer.propagation.folded_constant` | `slither.analyses.constant_value.folded_constant` |
