@@ -578,6 +578,7 @@ def _parse_assignment(
         parse_expression(expression.right_hand_side, caller_context),
         AssignmentOperationType.get_type(expression.operator),
         expression.type_string,
+        expression.type_string,
     )
     assignment.set_offset(expression.src, caller_context.compilation_unit)
     return assignment

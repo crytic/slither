@@ -460,7 +460,7 @@ class _Lowering:
     def _store(self, cursor: _Cursor, target: Expression, value: Expression) -> None:
         # Typed like solc's assignments: by the type of the target
         assignment = AssignmentOperation(
-            target, value, AssignmentOperationType.ASSIGN, target.type_string
+            target, value, AssignmentOperationType.ASSIGN, target.type_string, target.type_string
         )
         if value.source_mapping is not None:
             assignment.set_offset(value.source_mapping, self.function.compilation_unit)

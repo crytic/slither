@@ -206,7 +206,7 @@ the result."""
             target = _target(expression.expression_left)
             if target is not None:
                 effects.writes.add(target)
-                if expression.type is not AssignmentOperationType.ASSIGN:
+                if expression.operator is not AssignmentOperationType.ASSIGN:
                     effects.reads.add(target)
         elif isinstance(expression, UnaryOperation) and expression.operator in WRITING_UNARY:
             target = _target(expression.expression)

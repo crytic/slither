@@ -308,7 +308,7 @@ def _list_element(node: ASTNode, ctx: ExpressionContext) -> Expression:
 # region Operators
 
 
-def _result_type(node: ASTNode, ctx: ExpressionContext) -> str | None:
+def annotated_type(node: ASTNode, ctx: ExpressionContext) -> str | None:
     result = value_type(node, ctx)
     return None if result is None else str(result)
 
@@ -316,13 +316,15 @@ def _result_type(node: ASTNode, ctx: ExpressionContext) -> str | None:
 def _parse_unary(node: UnaryOp, ctx: ExpressionContext) -> Expression:
     operand = parse_expression(node.operand, ctx)
     operator = UnaryOperationType.get_type(node.op, isprefix=True)
-    return UnaryOperation(operand, operator, _result_type(node, ctx))
+    return UnaryOperation(operand, operator, annotated_type(node, ctx))
 
 
 def _parse_binary(node: BinOp, ctx: ExpressionContext) -> Expression:
     lhs = parse_expression(node.left, ctx)
     rhs = parse_expression(node.right, ctx)
-    return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op), _result_type(node, ctx))
+    return BinaryOperation(
+        lhs, rhs, BinaryOperationType.get_type(node.op), annotated_type(node, ctx)
+    )
 
 
 # Builtins that neither revert nor have side effects
@@ -485,7 +487,9 @@ def _parse_compare(node: Compare, ctx: ExpressionContext) -> Expression:
         return _membership(node, ctx)
     lhs = parse_expression(node.left, ctx)
     rhs = parse_expression(node.right, ctx)
-    return BinaryOperation(lhs, rhs, BinaryOperationType.get_type(node.op), _result_type(node, ctx))
+    return BinaryOperation(
+        lhs, rhs, BinaryOperationType.get_type(node.op), annotated_type(node, ctx)
+    )
 
 
 def _parse_if_exp(node: IfExp, ctx: ExpressionContext) -> Expression:

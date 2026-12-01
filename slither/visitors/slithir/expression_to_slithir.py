@@ -860,7 +860,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 # The type of the tuple, as `tuple()` for `(a, b) = (b, a)`, is not the type of
                 # a component. A reference target is only typed later, as its value
                 component_type = target.type if target.type is not None else value.type
-                operation = convert_assignment(target, value, expression.type, component_type)
+                operation = convert_assignment(target, value, expression.operator, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
 
@@ -903,7 +903,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._structure_from_tuple(left, left.type.type, right, expression)
         else:
             operation = convert_assignment(
-                left, right, expression.type, expression.expression_return_type
+                left, right, expression.operator, expression.expression_return_type
             )
             operation.set_expression(expression)
             self._result.append(operation)
