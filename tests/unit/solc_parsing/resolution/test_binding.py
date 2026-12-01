@@ -307,7 +307,7 @@ def test_named_arguments_of_same_named_structs_2217(solc_binary_path) -> None:
 
 
 def _operands(ir: Operation) -> list[object]:
-    values = list(ir.read)
+    values: list[object] = list(ir.read)
     if isinstance(ir, OperationWithLValue):
         values.append(ir.lvalue)
     return values
