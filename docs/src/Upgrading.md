@@ -170,6 +170,10 @@ from its expression:
 `slither.visitors.expression.expression_printer.ExpressionPrinter`, which nothing used, is
 removed.
 
+`slither-read-storage` still matches the expression shapes of storage-slot constants and of
+`sload`/`sstore` in assembly; it reads them through `Variable.expression` and `Node.expression`,
+which stay available.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
