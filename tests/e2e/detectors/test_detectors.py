@@ -2382,6 +2382,7 @@ ALL_TESTS = [
     ),
     Test(all_detectors.ReadOnlyReentrancy, "guard_unguarded_function.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "guard_unguarded_function.sol", "0.8.28"),
+    Test(all_detectors.ReentrancyEth, "namespaced_keccak_slots.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "sailfish_cream_hook.sol", "0.8.28"),
     Test(all_detectors.ReentrancyEth, "sailfish_cream_hook.sol", "0.8.28", options=UNTRUSTED_FIXED),
     Test(all_detectors.ReentrancyReadBeforeWritten, "sailfish_cream_hook.sol", "0.8.28"),

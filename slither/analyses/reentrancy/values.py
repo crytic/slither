@@ -24,6 +24,7 @@ from slither.analyses.access_path import (
     Top,
     keys_may_alias,
 )
+from slither.analyses.storage_pointer.propagation import folded_constant
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityVariableComposed,
@@ -230,12 +231,18 @@ def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymVa
 
 
 def literal_value(variable: StateVariable) -> SymValue:
-    """Value of a constant state variable initialized with a literal."""
+    """Value of a constant state variable: a literal, or an expression that folds to an
+    integer, as the storage-pointer analysis folds it (a keccak256 namespace, bytes32 read
+    as a number)."""
     expression = variable.expression
+    if isinstance(expression, Literal) and isinstance(expression.type, ElementaryType):
+        if expression.type.name == "bool":
+            return Const(expression.value == "true")
+    folded = folded_constant(variable)
+    if folded is not None:
+        return Const(folded)
     if not isinstance(expression, Literal):
         return TOP
-    if isinstance(expression.type, ElementaryType) and expression.type.name == "bool":
-        return Const(expression.value == "true")
     value = expression.converted_value
     if isinstance(value, bytes):
         return TOP
