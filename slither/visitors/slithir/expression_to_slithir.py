@@ -294,6 +294,25 @@ def _targets_may_alias(targets: list[Any]) -> bool:
     return any(a is b for i, a in enumerate(locations) for b in locations[i + 1 :])
 
 
+def _is_storage_reference(value: Any) -> bool:
+    """Whether value is a storage array, struct, bytes or string, read through a storage
+    pointer when it is assigned: its components are copied then, not when evaluated"""
+    if not isinstance(value, Variable) or value.type is None or _is_value_type(value.type):
+        return False
+    location = _location(value)
+    if isinstance(location, StateVariable):
+        return not (location.is_constant or location.is_immutable)
+    return isinstance(location, LocalVariable) and location.is_storage
+
+
+def _stored_right_to_left(targets: list[Any]) -> bool:
+    """Whether the store order of a tuple assignment shows. solc stores the components right
+    to left: it shows when two targets may alias (`(y, y) = (1, 2)` leaves y = 1), and when a
+    storage target is copied from a storage reference another component writes (after
+    `(xs, ys) = (ys, xs)` on storage arrays, both hold the old xs)"""
+    return _targets_may_alias(targets) or any(_is_storage_reference(t) for t in targets)
+
+
 def _may_be_overwritten(value: Any, earlier_targets: list[Any]) -> bool:
     """True if assigning earlier_targets may change value: the same variable, or a reference
     (which may point to what a target writes)"""
@@ -614,6 +633,13 @@ class ExpressionToSlithIR(ExpressionVisitor):
             expression, self._copy(value, expression) if _may_change(value, assignments) else value
         )
 
+    def _store_order_shows(self, targets: list[Any]) -> bool:
+        """Whether a tuple assignment is stored right to left (Vyper copies its operands, so
+        only aliasing targets show the order)"""
+        if self._copies_operands:
+            return _targets_may_alias(targets)
+        return _stored_right_to_left(targets)
+
     def _snapshot_tuple_components(
         self, left: list[Any], right: list[Any], expression: AssignmentOperation
     ) -> list[Any]:
@@ -625,6 +651,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
         values = list(right)
         for idx in range(1, len(values)):
             value = values[idx]
+            # A storage reference is a pointer: solc copies through it when it assigns
+            if _is_storage_reference(value) and not self._copies_operands:
+                continue
             if _may_be_overwritten(value, left[:idx]):
                 snapshot = TemporaryVariable(self._node)
                 operation = Assignment(snapshot, value, value.type)
@@ -677,7 +706,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         `(y, y) = (1, 2)`, y is 1.
         """
         left, right = self._component_pairs(left, right, expression)
-        if _targets_may_alias(left):
+        if self._store_order_shows(left):
             left, right = left[::-1], right[::-1]
         right = self._snapshot_tuple_components(left, right, expression)
         return_type = expression.expression_return_type
@@ -747,7 +776,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
     ) -> None:
         # Stored right to left (see _convert_unbox_assignment)
         indices = list(range(len(left)))
-        if _targets_may_alias(left):
+        if self._store_order_shows(left):
             indices.reverse()
         for index in indices:
             if left[index] is not None:
