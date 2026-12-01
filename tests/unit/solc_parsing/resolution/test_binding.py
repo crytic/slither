@@ -23,7 +23,17 @@ from slither.core.expressions.identifier import Identifier
 from slither.core.solidity_types import UserDefinedType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
-from slither.slithir.operations import InternalCall, LibraryCall, Member, NewStructure
+from slither.core.declarations.import_directive import Import
+from slither.slithir.operations import (
+    EventCall,
+    InternalCall,
+    LibraryCall,
+    Member,
+    NewStructure,
+    Operation,
+    OperationWithLValue,
+    SolidityCall,
+)
 from slither.visitors.expression.expression import ExpressionVisitor
 from tests.unit.solc_parsing.resolution.solc_oracle import split_sources
 
@@ -113,6 +123,20 @@ def _slither(paths: list[Path], solc: str) -> Slither:
     return Slither(CryticCompile(standard_json, solc=solc), disallow_partial=True)
 
 
+def _write_case(case: Path, directory: Path) -> list[Path]:
+    """Write the sources of a case to directory; their paths relative to it"""
+    if case.is_dir():
+        shutil.copytree(case, directory, dirs_exist_ok=True)
+        return sorted(p.relative_to(directory) for p in directory.rglob("*.sol"))
+    paths = []
+    for name, content in split_sources(case.read_text()).items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        paths.append(Path(name))
+    return paths
+
+
 CASES = sorted((TEST_DATA / "cases").glob("*.sol")) + sorted(ISSUES.iterdir())
 
 
@@ -122,18 +146,8 @@ def test_identifiers_bind_to_solc_declarations(
 ) -> None:
     # solc only reads the files of its working directory
     monkeypatch.chdir(tmp_path)
-    if case.is_dir():
-        shutil.copytree(case, tmp_path, dirs_exist_ok=True)
-        paths = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*.sol"))
-    else:
-        paths = []
-        for name, content in split_sources(case.read_text()).items():
-            path = tmp_path / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-            paths.append(Path(name))
     version = "0.8.24" if case.name == "pr3166" else "0.8.33"
-    slither = _slither(paths, solc_binary_path(version))
+    slither = _slither(_write_case(case, tmp_path), solc_binary_path(version))
     assert slither.crytic_compile is not None
     expected = _solc_references(slither.crytic_compile)
     bound = _slither_bindings(slither)
@@ -290,3 +304,40 @@ def test_named_arguments_of_same_named_structs_2217(solc_binary_path) -> None:
         for ir in _calls(_function(slither, "Book", "take"), NewStructure)
     ]
     assert built == [("structs", ["a", "msg.sender", "True"]), ("base", ["msg.sender", "a"])]
+
+
+def _operands(ir: Operation) -> list[object]:
+    values = list(ir.read)
+    if isinstance(ir, OperationWithLValue):
+        values.append(ir.lvalue)
+    return values
+
+
+def test_module_aliases_bind_at_resolution(solc_binary_path, tmp_path, monkeypatch) -> None:
+    """A name qualified by a module alias (import "f" as M, import * as M), possibly through
+    another alias (M.N.X), denotes the declaration of the imported file: no Import reaches the
+    IR to be looked up later"""
+    monkeypatch.chdir(tmp_path)
+    paths = _write_case(TEST_DATA / "cases" / "module_aliases.sol", tmp_path)
+    slither = _slither(paths, solc_binary_path("0.8.33"))
+    main = slither.get_contract_from_name("Main")[0]
+    assert [base.name for base in main.inheritance] == ["Base"]
+    origin = main.get_state_variable_from_name("origin")
+    assert origin is not None and isinstance(origin.type, UserDefinedType)
+    assert isinstance(origin.type.type, Structure)
+    assert origin.type.type.source_mapping.filename.short == "inner.sol"
+    run = main.get_function_from_signature("run(uint256)")
+    assert run is not None
+    irs = [ir for node in run.nodes for ir in node.irs]
+    assert not [ir for ir in irs for value in _operands(ir) if isinstance(value, Import)]
+    assert [(c.destination.name, c.function.name) for c in _calls(run, LibraryCall)] == [
+        ("Math", "double"),
+        ("Math", "double"),
+    ]
+    assert [ir.structure.name for ir in _calls(run, NewStructure)] == ["Point"]
+    errors = [ir.function.name for ir in _calls(run, SolidityCall) if "revert" in ir.function.name]
+    assert errors == ["revert Denied(uint256)"]
+    assert [ir.name for ir in _calls(run, EventCall)] == ["Moved"]
+    hook = main.get_function_from_signature("hook()")
+    assert hook is not None
+    assert [str(v) for v in hook.variables_read] == ["LIMIT"]
