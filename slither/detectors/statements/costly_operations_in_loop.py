@@ -5,7 +5,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.core.cfg.node import Node
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.call_path import call_path_info
 from slither.utils.loops import operations_in_loops
 from slither.utils.output import Output
@@ -13,7 +13,7 @@ from slither.slithir.operations import Operation
 from slither.core.variables.state_variable import StateVariable
 
 
-def _writes_state(ir: Operation) -> bool:
+def _writes_state(_: Function, ir: Operation) -> bool:
     # Ignore Array/Mapping/Struct types for now
     return isinstance(ir.lvalue, StateVariable)
 

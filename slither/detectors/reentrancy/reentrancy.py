@@ -171,7 +171,7 @@ class AbstractState:
                     father.context[detector.KEY].high_level_custom_calls_prior_calls,
                 )
 
-    def analyze_node(self, node: Node, detector: "Reentrancy") -> bool:
+    def analyze_node(self, binding: Function, node: Node, detector: "Reentrancy") -> bool:
         state_vars_read: dict[Variable, set[Node]] = defaultdict(
             set, {v: {node} for v in node.state_variables_read}
         )
@@ -180,7 +180,9 @@ class AbstractState:
         state_vars_written: dict[Variable, set[Node]] = defaultdict(
             set, {v: {node} for v in node.state_variables_written}
         )
-        slithir_operations = _add_callee_accesses(node, state_vars_read, state_vars_written)
+        slithir_operations = _add_callee_accesses(
+            binding, node, state_vars_read, state_vars_written
+        )
 
         contains_call = False
 
@@ -242,12 +244,14 @@ class AbstractState:
 
 
 def _add_callee_accesses(
-    node: Node, reads: dict[Variable, set[Node]], writes: dict[Variable, set[Node]]
+    binding: Function,
+    node: Node,
+    reads: dict[Variable, set[Node]],
+    writes: dict[Variable, set[Node]],
 ) -> list[Operation]:
     """Add the state variables accessed in the node's internal and library calls to reads and
     writes, and return the operations of the callees."""
     operations: list[Operation] = []
-    binding = node.function
     calls = binding.calls_at(node)
     # Internal calls first, then library calls
     inline = [c for c in calls if c.kind is CallKind.INTERNAL]
@@ -290,6 +294,8 @@ def _filter_if(node: Node) -> bool:
 class Reentrancy(AbstractDetector):
     ANALYSES = (STORAGE_POINTERS,)
     KEY = "REENTRANCY"
+    # The binding whose nodes _explore walks
+    _binding: Function
 
     # can_callback and can_send_eth are static method
     # allowing inherited classes to define different behaviors
@@ -328,10 +334,7 @@ class Reentrancy(AbstractDetector):
         send ether (the arguments of the call may contain other calls)
         """
         call = try_call(try_node)
-        operations = list(try_node.irs)
-        for internal_call in try_node.internal_calls:
-            if isinstance(internal_call.function, Function):
-                operations += internal_call.function.all_slithir_operations()
+        operations = self._binding.operations_at(try_node)
         return all(
             ir is call or not (self.can_callback(ir) or self.can_send_eth(ir)) for ir in operations
         )
@@ -377,7 +380,7 @@ class Reentrancy(AbstractDetector):
 
         node.context[self.KEY] = fathers_context
 
-        contains_call = fathers_context.analyze_node(node, self)
+        contains_call = fathers_context.analyze_node(self._binding, node, self)
         node.context[self.KEY] = fathers_context
 
         sons = self._explore_try_catch_clauses(node)
@@ -400,6 +403,7 @@ class Reentrancy(AbstractDetector):
                 if function.is_implemented:
                     if self.KEY in function.context:
                         continue
+                    self._binding = function
                     self._explore(function.entry_point)
                     function.context[self.KEY] = True
 

@@ -12,7 +12,7 @@ from slither.utils.call_path import CallPath
 LoopMatches = list[tuple[Function, Node, CallPath]]
 # What a walk from one entry point looks for, where it puts the matches, and the nodes it has
 # visited
-_Search = tuple[Callable[[Operation], bool], LoopMatches, set[tuple[Node, bool]]]
+_Search = tuple[Callable[[Function, Operation], bool], LoopMatches, set[tuple[Node, bool]]]
 
 
 def loop_depth_change(node: Node) -> int:
@@ -53,7 +53,9 @@ def step_into_loops(node: Node, depth: int, path: CallPath) -> tuple[int, CallPa
 
 
 def operations_in_loops(
-    contract: Contract, is_match: Callable[[Operation], bool], payable_only: bool = False
+    contract: Contract,
+    is_match: Callable[[Function, Operation], bool],
+    payable_only: bool = False,
 ) -> LoopMatches:
     """The operations satisfying is_match that run inside a loop of an entry point of contract.
 
@@ -81,7 +83,7 @@ def _walk(
     depth, path = step_into_loops(node, depth, path)
 
     for ir in node.irs:
-        if depth > 0 and is_match(ir):
+        if depth > 0 and is_match(binding, ir):
             matches.append((binding, ir.node, path))
         call = call_of(binding, ir)
         callee = call.inline_callee if call is not None and call.kind is CallKind.INTERNAL else None

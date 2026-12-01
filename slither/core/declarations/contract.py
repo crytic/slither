@@ -557,10 +557,10 @@ class Contract(SourceMapping):
             reentrant_functions = [f for f in self.functions_entry_points if f.is_reentrant]
             variables_used: dict[StateVariable, set[StateVariable | Function]] = defaultdict(set)
             for function in reentrant_functions:
-                for ir in function.all_slithir_operations():
-                    state_variables = [v for v in ir.used if isinstance(v, StateVariable)]
-                    for state_variable in state_variables:
-                        variables_used[state_variable].add(ir.node.function)
+                for binding, node in function.all_bound_nodes():
+                    for ir in node.irs:
+                        for state_variable in [v for v in ir.used if isinstance(v, StateVariable)]:
+                            variables_used[state_variable].add(binding)
             for variable in [v for v in self.state_variables if v.visibility == "public"]:
                 variables_used[variable].add(variable)
             self._state_variables_used_in_reentrant_targets = variables_used

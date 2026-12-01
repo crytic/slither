@@ -1,4 +1,4 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -18,7 +18,7 @@ from slither.utils.call_path import call_path_info
 from slither.utils.loops import operations_in_loops
 
 
-def _is_external_call(ir: Operation) -> bool:
+def _is_external_call(_: Function, ir: Operation) -> bool:
     return isinstance(ir, (LowLevelCall, HighLevelCall, Send, Transfer)) and not isinstance(
         ir, LibraryCall
     )

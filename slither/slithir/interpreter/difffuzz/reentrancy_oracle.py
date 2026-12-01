@@ -63,6 +63,8 @@ class Plan:
     data: bytes
     value: int
     chain: tuple[Operation, ...] = ()
+    # The binding the transaction entered, which ran the first operation of chain
+    entry: Function | None = None
     reentered: bool = False
     succeeded: bool = False
     # R returned, and the state variables A wrote after
@@ -161,6 +163,7 @@ class ReentrancyOracle(Interpreter):
             return False, b""
         plan.reentered = True
         plan.chain = tuple(ir for _, ir in self._stack)
+        plan.entry = self._stack[0][0].function if self._stack else None
         reentry = Message(to, plan.value, plan.data, message.origin)
         plan.succeeded, _ = super().message_call(reentry, self._victim, static)
         plan.returned = True
@@ -194,10 +197,10 @@ class ReentrancyOracle(Interpreter):
     # region Checks
 
     def _compare(self, plan: Plan, reentrant: State, serial: set[State]) -> None:
-        if not plan.chain:
+        entry = plan.entry
+        if not plan.chain or entry is None:
             return
         call = plan.chain[-1]
-        entry = plan.chain[0].node.function
         self._attempts.add((entry, call, plan.function))
         self.report.checked += 1
         if reentrant in serial:
