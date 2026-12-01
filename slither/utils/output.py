@@ -410,6 +410,7 @@ _FLOW_LABELS = {
     "call": "call: ",
     "return": "return: ",
     "store": "store: ",
+    "loop": "loop: ",
 }
 
 

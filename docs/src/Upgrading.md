@@ -171,6 +171,13 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+`calls-loop`, `costly-loop`, `delegatecall-loop` and `msg-value-loop` replace the "Calls stack
+containing the loop" lines of a finding reached through internal calls with its call path from
+the entry point: the loop's condition, then each call site, as `loop:` and `call:` steps in the
+format of the taint flows. The JSON has it in `additional_fields.call_path` (`source`, the entry
+point; `steps`, node elements with a `flow_kind`; `sink`), built with
+`slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is

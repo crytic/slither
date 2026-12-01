@@ -9,6 +9,7 @@ CostlyOperationsInLoopBase.bad_base() (tests/e2e/detectors/test_data/costly-loop
 
 CostlyOperationsInLoop.bad3_internal() (tests/e2e/detectors/test_data/costly-loop/0.6.11/multiple_costly_operations_in_loop.sol#41-43) has costly operations inside a loop:
 	- state_variable ++ (tests/e2e/detectors/test_data/costly-loop/0.6.11/multiple_costly_operations_in_loop.sol#42)
-	Calls stack containing the loop:
-		CostlyOperationsInLoop.bad3()
+	call path from CostlyOperationsInLoop.bad3():
+		loop: i < loop_count (tests/e2e/detectors/test_data/costly-loop/0.6.11/multiple_costly_operations_in_loop.sol#36)
+		call: bad3_internal() (tests/e2e/detectors/test_data/costly-loop/0.6.11/multiple_costly_operations_in_loop.sol#37)
 

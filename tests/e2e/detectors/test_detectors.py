@@ -867,6 +867,7 @@ ALL_TESTS = [
     Test(all_detectors.Timestamp, "timestamp.sol", "0.6.11"),
     Test(all_detectors.Timestamp, "timestamp.sol", "0.7.6"),
     Test(all_detectors.Timestamp, "timestamp_flow.sol", "0.8.28"),
+    Test(all_detectors.MultipleCallsInLoop, "call_path.sol", "0.8.20"),
     Test(
         all_detectors.MultipleCallsInLoop,
         "multiple_calls_in_loop.sol",
