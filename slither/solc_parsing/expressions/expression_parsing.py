@@ -477,7 +477,7 @@ def _parse_unary_operation(
         return _user_defined_op_call(caller_context, expression, expression.function, [operand])
 
     operation_type = UnaryOperationType.get_type(expression.operator, expression.prefix)
-    unary_op = UnaryOperation(operand, operation_type)
+    unary_op = UnaryOperation(operand, operation_type, expression.type_string)
     unary_op.set_offset(expression.src, caller_context.compilation_unit)
     return unary_op
 
@@ -492,7 +492,7 @@ def _parse_binary_operation(
         return _user_defined_op_call(caller_context, expression, expression.function, [left, right])
 
     operation_type = BinaryOperationType.get_type(expression.operator)
-    binary_op = BinaryOperation(left, right, operation_type)
+    binary_op = BinaryOperation(left, right, operation_type, expression.type_string)
     binary_op.common_type = _elementary_common_type(expression.common_type)
     binary_op.set_offset(expression.src, caller_context.compilation_unit)
     return binary_op

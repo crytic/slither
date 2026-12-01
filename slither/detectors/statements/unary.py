@@ -23,7 +23,7 @@ class InvalidUnaryExpressionDetector(ExpressionVisitor):
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
         if isinstance(expression.expression_right, UnaryOperation):
-            if expression.expression_right.type == UnaryOperationType.PLUS_PRE:
+            if expression.expression_right.operator == UnaryOperationType.PLUS_PRE:
                 self.result = True
 
 
@@ -33,7 +33,7 @@ class InvalidUnaryStateVariableDetector(ExpressionVisitor):
         super().__init__(expression)
 
     def _post_unary_operation(self, expression: UnaryOperation) -> None:
-        if expression.type == UnaryOperationType.PLUS_PRE:
+        if expression.operator == UnaryOperationType.PLUS_PRE:
             self.result = True
 
 

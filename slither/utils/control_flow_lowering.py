@@ -189,7 +189,7 @@ class _Lowering:
         expression = _unwrap(expression)
         if isinstance(expression, ConditionalExpression):
             return True
-        if isinstance(expression, BinaryOperation) and expression.type in _SHORT_CIRCUITS:
+        if isinstance(expression, BinaryOperation) and expression.operator in _SHORT_CIRCUITS:
             return may_revert_or_have_effects(expression.expression_right, self._checked())
         return False
 
@@ -315,11 +315,11 @@ class _Lowering:
         self, expression: Expression, cursor: _Cursor, true: _Target, false: _Target
     ) -> None:
         expression = _unwrap(expression)
-        if isinstance(expression, BinaryOperation) and expression.type in _SHORT_CIRCUITS:
+        if isinstance(expression, BinaryOperation) and expression.operator in _SHORT_CIRCUITS:
             if self._contains_control(expression):
                 left, right = expression.expression_left, expression.expression_right
                 rest = _Target(build=lambda c: self._branch(right, c, true, false))
-                if expression.type is BinaryOperationType.ANDAND:
+                if expression.operator is BinaryOperationType.ANDAND:
                     self._branch(left, cursor, rest, false)
                 else:
                     self._branch(left, cursor, true, rest)
@@ -340,7 +340,7 @@ class _Lowering:
     def _is_negated_control(self, expression: Expression) -> bool:
         return (
             isinstance(expression, UnaryOperation)
-            and expression.type is UnaryOperationType.BANG
+            and expression.operator is UnaryOperationType.BANG
             and self._contains_control(expression.expression)
         )
 
@@ -474,7 +474,7 @@ class _Lowering:
         branch = self._node(NodeType.IF, self._reference(result, operation))
         cursor.append(branch)
         merge = self._node(NodeType.ENDIF, None)
-        evaluates_right_when = operation.type is BinaryOperationType.ANDAND
+        evaluates_right_when = operation.operator is BinaryOperationType.ANDAND
         for taken in (True, False):
             arm = _Cursor([branch])
             if taken == evaluates_right_when:

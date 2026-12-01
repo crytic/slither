@@ -82,18 +82,21 @@ class UnaryOperationType(Enum):
 
 
 class UnaryOperation(Expression):
-    __slots__ = ("expression", "type")
+    __slots__ = ("expression", "operator", "type")
 
     def __init__(
         self,
         expression: Expression,
-        expression_type: UnaryOperationType,
+        operator: UnaryOperationType,
+        result_type: str | None = None,
     ) -> None:
         assert isinstance(expression, Expression)
         super().__init__()
         self.expression = expression
-        self.type = expression_type
-        if expression_type in [
+        self.operator = operator
+        # The type of the result: solc's typeString, Vyper's annotation; None when unknown
+        self.type = result_type
+        if operator in [
             UnaryOperationType.DELETE,
             UnaryOperationType.PLUSPLUS_PRE,
             UnaryOperationType.MINUSMINUS_PRE,
@@ -104,9 +107,9 @@ class UnaryOperation(Expression):
 
     @property
     def is_prefix(self) -> bool:
-        return UnaryOperationType.is_prefix(self.type)
+        return UnaryOperationType.is_prefix(self.operator)
 
     def __str__(self) -> str:
         if self.is_prefix:
-            return str(self.type) + " " + str(self.expression)
-        return str(self.expression) + " " + str(self.type)
+            return str(self.operator) + " " + str(self.expression)
+        return str(self.expression) + " " + str(self.operator)

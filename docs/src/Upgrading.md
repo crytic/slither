@@ -334,6 +334,7 @@ before, and can be assigned). The fields that changed:
 | `call.member_options` (`.value(v).gas(g)`) | `call.options.members` |
 | `call.skip_contract_check`, `default_return_value`, `max_outsize`, `revert_on_failure` | the same fields of `VyperCall`, the `CallExpression` of the Vyper calls that take them |
 | `NewContract.call_value`, `NewContract.call_salt` (never set) | removed: the options are on the call |
+| `BinaryOperation.type`, `UnaryOperation.type` (the operator) | `.operator` (`BinaryOperationType`, `UnaryOperationType`); `.type` is the type of the result: solc's `typeString`, Vyper's annotation, `None` when unknown (Yul) |
 
 `slither-read-storage` finds the type stored in an unstructured storage slot from the IR: the
 `sload`/`sstore` builtins and the StorageSlot getters called with the slot, and locals whose
