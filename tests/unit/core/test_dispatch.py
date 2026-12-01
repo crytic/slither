@@ -3,7 +3,8 @@ body runs in has a dispatch site (slither.core.declarations.dispatch); each site
 copy's target, and the IR of each inherited copy is its declaration's once references are
 replaced by their sites."""
 
-from slither.core.declarations.dispatch import Dispatch, declaration_of, resolve
+from slither.core.declarations.dispatch import Dispatch, declaration_of
+from slither.core.declarations.dispatch import _resolve as resolve_site
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations import HighLevelCall, InternalCall
 from slither.slithir.utils.dispatch_check import check_dispatch, copy_differences
@@ -117,4 +118,4 @@ def test_dispatch_sites(slither_from_solidity_source):
         assert super_call.dispatch.kind is Dispatch.SUPER
         assert super_call.function.contract_declarer is left
         assert super_call.dispatch.target.contract_declarer is top
-        assert resolve(super_call.dispatch, right) is super_call.dispatch.target
+        assert resolve_site(super_call.dispatch, right) is super_call.dispatch.target

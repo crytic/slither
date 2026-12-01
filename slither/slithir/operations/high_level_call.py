@@ -12,6 +12,7 @@ from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
 from slither.slithir.variables.reference import ReferenceVariable
 from typing import TYPE_CHECKING
+import warnings
 from weakref import WeakKeyDictionary
 
 if TYPE_CHECKING:
@@ -120,7 +121,16 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     def destination_contract(self) -> Contract | None:
         """The contract the call targets: the library of a library call, the calling contract
         for `this`, or the contract type of the destination. None when the destination is not
-        a contract (for example `this` in a top level function)."""
+        a contract (for example `this` in a top level function).
+
+        Deprecated: use `Call.target_contract` (slither.core.declarations.binding), which takes
+        `this` from the binding the call runs in, not from the node's function."""
+        warnings.warn(
+            "HighLevelCall.destination_contract is deprecated: use Call.target_contract "
+            "(slither.core.declarations.binding)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         destination = self._destination
         if isinstance(destination, Contract):
             return destination

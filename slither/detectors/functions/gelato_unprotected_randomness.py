@@ -55,9 +55,10 @@ The function `bad` is uprotected and requests randomness."""
             for function in contract.functions_entry_points:
                 if not function.is_protected() and (
                     nodes_request := [
-                        ir.node
-                        for ir in function.all_internal_calls()
-                        if ir.function_name == "_requestRandomness"
+                        call.node
+                        for call in function.all_calls()
+                        if isinstance(call.operation, InternalCall)
+                        and call.operation.function_name == "_requestRandomness"
                     ]
                 ):
                     # Sort so output is deterministic

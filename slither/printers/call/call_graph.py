@@ -10,10 +10,12 @@ from collections import defaultdict
 from collections.abc import Sequence
 
 from slither.core.declarations import Contract, FunctionContract
+from slither.core.declarations.binding import Call
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.slithir.operations import HighLevelCall, InternalCall, SolidityCall
 from slither.core.declarations.solidity_variables import SolidityFunction
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.output import Output
@@ -156,19 +158,20 @@ def _render_toplevel_calls(toplevel_functions: set[str], toplevel_calls: set[str
 def _process_external_call(
     contract: Contract,
     function: Function,
-    external_call: tuple[Contract, HighLevelCall],
+    external_call: Call,
     contract_functions: dict[Contract, set[str]],
     external_calls: set[str],
     all_contracts: set[Contract],
 ) -> None:
-    external_contract, ir = external_call
-
-    target = ir.called_function or ir.called_getter
-    if external_contract not in all_contracts or target is None:
+    external_contract = external_call.target_contract
+    target = external_call.target
+    if external_contract is None or external_contract not in all_contracts:
+        return
+    if not isinstance(target, (Function, StateVariable)):
         return
 
     # add variable as node to respective contract
-    getter = ir.called_getter
+    getter = target if isinstance(target, StateVariable) else None
     if getter is not None:
         contract_functions[external_contract].add(
             _node(
@@ -222,7 +225,7 @@ def _process_function(
     # high-level calls to contracts (only low-level calls), and contract=None
     # would crash _process_external_call
     if contract is not None:
-        for external_call in function.high_level_calls:
+        for external_call in [call for call in function.calls if call.is_high_level]:
             _process_external_call(
                 contract,
                 function,

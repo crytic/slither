@@ -63,6 +63,7 @@ from slither.slithir.utils.ssa_form import (
 )
 from slither.slithir.variables import Constant, ReferenceVariable, StateIRVariable
 from slither.utils.output import Output
+from slither.core.declarations.binding import inline_callee
 
 ECRECOVER = SolidityFunction("ecrecover(bytes32,uint8,bytes32,bytes32)")
 
@@ -83,13 +84,13 @@ class _Recovered:
             for ir in node.irs_ssa:
                 if ir.lvalue is None:
                     continue
-                if _is_ecrecover(ir) or self._wrapper_call(ir):
+                if _is_ecrecover(ir) or self._wrapper_call(function, ir):
                     found.add(ir.lvalue)
         return self._copies(function, found)
 
-    def _wrapper_call(self, ir: Operation) -> bool:
-        callee = ir.function if isinstance(ir, (InternalCall, LibraryCall)) else None
-        return isinstance(callee, Function) and self.returns_recovered(callee)
+    def _wrapper_call(self, function: Function, ir: Operation) -> bool:
+        callee = inline_callee(function, ir)
+        return callee is not None and self.returns_recovered(callee)
 
     def returns_recovered(self, function: Function) -> bool:
         if function in self._returns:
@@ -255,10 +256,8 @@ def _arguments_of_parameters(function: Function) -> dict[object, list[object]]:
     arguments: dict[object, list[object]] = {}
     for node in function.all_nodes():
         for ir in node.irs_ssa:
-            if not isinstance(ir, (InternalCall, LibraryCall)):
-                continue
-            callee = ir.function
-            if not isinstance(callee, Function):
+            callee = inline_callee(node.function, ir)
+            if callee is None or not isinstance(ir, (InternalCall, LibraryCall)):
                 continue
             for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
                 arguments.setdefault(parameter, []).append(argument)
@@ -391,10 +390,10 @@ class _Replay:
             for ir in node.irs_ssa:
                 if _is_ecrecover(ir) and isinstance(ir, SolidityCall) and ir.arguments:
                     checks.append((node, [ir.arguments[0]], list(ir.arguments)))
-                elif isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
-                    ir.function, Function
+                elif (callee := inline_callee(function, ir)) is not None and isinstance(
+                    ir, (InternalCall, LibraryCall)
                 ):
-                    digest_params, signature_params = self.verifier(ir.function)
+                    digest_params, signature_params = self.verifier(callee)
                     if not digest_params:
                         continue
                     args = list(ir.arguments)

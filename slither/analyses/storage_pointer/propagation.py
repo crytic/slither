@@ -66,11 +66,11 @@ from slither.analyses.storage_pointer.domain import (
     normalize,
     substitute,
 )
+from slither.core.declarations.binding import inline_callee
 from slither.analyses.storage_pointer.results import (
     EMPTY_SUMMARY,
     FunctionSummary,
     StorageCall,
-    storage_callee,
 )
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -411,7 +411,7 @@ class PointsToSolver:
 
     def _complete_call(self, ir: StorageCall | InternalDynamicCall) -> None:
         """Storage returned by a call whose summary returns nothing (it never returns)."""
-        callee = storage_callee(ir)
+        callee = inline_callee(self.function, ir)
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return
@@ -462,7 +462,7 @@ class PointsToSolver:
         return [] if paths is None else self._join(lvalue, paths)
 
     def _apply_call(self, ir: StorageCall) -> list[object]:
-        callee = storage_callee(ir)
+        callee = inline_callee(self.function, ir)
         lvalue = ir.lvalue
         if callee is None or lvalue is None:
             return []

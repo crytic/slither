@@ -7,6 +7,8 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.core.variables.state_variable import StateVariable
+from slither.slithir.operations import HighLevelCall
 from slither.utils.output import Output
 
 
@@ -52,12 +54,14 @@ contract C {
     @staticmethod
     def _detect_var_read_using_this(func: Function) -> list[Node]:
         results: list[Node] = []
-        for _, ir in func.high_level_calls:
-            target = ir.called_function or ir.called_getter
+        for call in func.calls:
+            ir = call.operation
+            target = call.target
             if (
-                ir.destination == SolidityVariable("this")
+                isinstance(ir, HighLevelCall)
+                and ir.destination == SolidityVariable("this")
                 and ir.is_static_call()
-                and target is not None
+                and isinstance(target, (Function, StateVariable))
                 and target.visibility == "public"
             ):
                 results.append(ir.node)
