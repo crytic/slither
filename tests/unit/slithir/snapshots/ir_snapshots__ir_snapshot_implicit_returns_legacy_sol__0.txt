@@ -100,19 +100,18 @@ slithir.contract @AssemblySwitchCases {
   ssa:
     %5 = slithir.eq %switch_expr_635_136_0_foo_asm_0#1, 1:uint256 : bool
     slithir.cond_br %5, ^bb9, ^bb10
-  ^bb8(%x#3: uint256) end_if {yul}:
-  ssa:
+  ^bb8 end_if {yul}:
     slithir.br ^bb5(%x#3)
   ^bb9 expression {yul}:
     %x = slithir.assign 1:uint256
   ssa:
-    %x#4 = slithir.assign 1:uint256
-    slithir.br ^bb8(%x#4)
+    %x#3 = slithir.assign 1:uint256
+    slithir.br ^bb8
   ^bb10 expression {yul}:
     %6 = slithir.call.builtin "return(uint256,uint256)"(0:uint256 orig("0x0"), 32:uint256) : none
   ssa:
     %6 = slithir.call.builtin "return(uint256,uint256)"(0:uint256 orig("0x0"), 32:uint256) : none
-    slithir.br ^bb8(%x#0)
+    slithir.exit
   ^bb11 end_assembly:
     slithir.br ^bb12
   ^bb12 return:

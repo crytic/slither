@@ -825,8 +825,7 @@ class SSABuilder:
             if ir is tried:
                 self._before_try[node] = dict(states)
             new_ir = copy_ir(ir, SSAInstances(locals_, states, temporaries, references, tuples))
-            if ir.expression is not None:
-                new_ir.set_expression(ir.expression)
+            new_ir.inherit_source(ir)
             self._define(node, position, new_ir, locals_, states)
             node.add_ssa_ir(new_ir)
             if may_modify_state(ir):

@@ -5,10 +5,10 @@ Module detecting deprecated standards.
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.solidity_variables import (
-    SolidityVariableComposed,
     SolidityFunction,
+    SolidityVariable,
+    SolidityVariableComposed,
 )
-from slither.core.expressions.expression import Expression
 from slither.core.variables import StateVariable
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
@@ -16,9 +16,8 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import LowLevelCall
+from slither.slithir.operations import LowLevelCall, Operation, SolidityCall
 from slither.utils.output import Output
-from slither.visitors.expression.export_values import ExportValues
 
 
 # Reference: https://smartcontractsecurity.github.io/SWC-registry/docs/SWC-111
@@ -83,26 +82,24 @@ contract ContractWithDeprecatedReferences {
     DEPRECATED_NODE_TYPES = [(NodeType.THROW, "throw", "revert()")]
     DEPRECATED_LOW_LEVEL_CALLS = [("callcode", "callcode", "delegatecall")]
 
-    def detect_deprecation_in_expression(
-        self, expression: Expression
-    ) -> list[tuple[str, str, str]]:
-        """Detects if an expression makes use of any deprecated standards.
+    def detect_deprecation_in_irs(self, irs: list[Operation]) -> list[tuple[str, str, str]]:
+        """Detects if operations make use of any deprecated standards.
 
         Returns:
             list of tuple: (detecting_signature, original_text, recommended_text)"""
-        # Perform analysis on this expression
-        export = ExportValues(expression)
-        export_values = export.result()
+        used: set[object] = set()
+        for ir in irs:
+            used.update(value for value in ir.read if isinstance(value, SolidityVariable))
+            if isinstance(ir, SolidityCall):
+                used.add(ir.function)
 
-        # Define our results list
         results = []
 
-        # Check if there is usage of any deprecated solidity variables or functions
         for dep_var in self.DEPRECATED_SOLIDITY_VARIABLE:
-            if SolidityVariableComposed(dep_var[0]) in export_values:
+            if SolidityVariableComposed(dep_var[0]) in used:
                 results.append(dep_var)
         for dep_func in self.DEPRECATED_SOLIDITY_FUNCTIONS:
-            if SolidityFunction(dep_func[0]) in export_values:
+            if SolidityFunction(dep_func[0]) in used:
                 results.append(dep_func)
 
         return results
@@ -117,9 +114,7 @@ contract ContractWithDeprecatedReferences {
         # Define our results list
         results: list[tuple[str | NodeType, str, str]] = []
 
-        # If this node has an expression, we check the underlying expression.
-        if node.expression:
-            results += self.detect_deprecation_in_expression(node.expression)
+        results += self.detect_deprecation_in_irs(node.irs)
 
         # Check if there is usage of any deprecated solidity variables or functions
         for dep_node in self.DEPRECATED_NODE_TYPES:
@@ -144,12 +139,9 @@ contract ContractWithDeprecatedReferences {
         ] = []
 
         for state_variable in contract.state_variables_declared:
-            if state_variable.expression:
-                deprecated_results = self.detect_deprecation_in_expression(
-                    state_variable.expression
-                )
-                if deprecated_results:
-                    results.append((state_variable, deprecated_results))
+            deprecated_results = self.detect_deprecation_in_irs(state_variable.initializer_irs)
+            if deprecated_results:
+                results.append((state_variable, deprecated_results))
 
         # Loop through all functions + modifiers in this contract.
 

@@ -6,7 +6,7 @@ from typing import Optional, TYPE_CHECKING, Union, overload
 
 from slither.core.declarations.visibility import Visibility
 from slither.core.string_enum import member_of
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.exceptions import SlitherException
@@ -84,6 +84,19 @@ class Variable(SourceMapping):
     @expression.setter
     def expression(self, expr: "Expression") -> None:
         self._initial_expression = expr
+
+    @property
+    def initializer_is_literal(self) -> bool:
+        """Whether the variable is initialized with a literal (`uint a = 1;`, not `1 + 1`)"""
+        from slither.core.expressions.literal import Literal
+
+        return isinstance(self._initial_expression, Literal)
+
+    @property
+    def initializer_source(self) -> "Source | None":
+        """The source span of the initial value, if any"""
+        expression = self._initial_expression
+        return None if expression is None else expression.source_mapping
 
     @property
     def initialized(self) -> bool | None:

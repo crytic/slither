@@ -22,7 +22,7 @@ from slither.analyses.dataflow.ssa import (
     result_incoming,
 )
 from slither.analyses.dataflow.values import BOOL, NONZERO, TOP, AbstractValue, Nullness
-from slither.analyses.storage_pointer.propagation import folded_constant
+from slither.analyses.constant_value import folded_constant
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.declarations import SolidityVariable

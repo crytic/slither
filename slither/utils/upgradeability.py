@@ -5,13 +5,6 @@ from slither.core.declarations import (
     Function,
     SolidityVariable,
 )
-from slither.core.expressions.expression import Expression
-from slither.core.expressions import (
-    Literal,
-    Identifier,
-    CallExpression,
-    AssignmentOperation,
-)
 from slither.core.solidity_types import (
     ElementaryType,
 )
@@ -19,14 +12,17 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    Assignment,
     HighLevelCall,
     LowLevelCall,
+    SolidityCall,
 )
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
 from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
 from slither.utils.source_mapping import source_of
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.slithir.variables import Constant, TemporaryVariable
+from slither.analyses.constant_value import constant_state_variable, fold_initializer
 from slither.core.declarations.binding import CallKind
 
 
@@ -394,13 +390,12 @@ def _constant_slot_info(slot_variable: StateVariable) -> SlotInfo | None:
     Slot of the implementation address held by a bytes32 constant, folding a computed slot
     such as bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1).
     """
-    expression = slot_variable.expression
-    if expression is None or slot_variable.name is None:
+    if slot_variable.name is None:
         return None
-    try:
-        slot = coerce_int(ConstantFolding(expression, "bytes32").result().value)
-    except NotConstant:
+    folded = fold_initializer(slot_variable, "bytes32")
+    if folded is None:
         return None
+    slot = coerce_int(folded.value)
     return SlotInfo(name=slot_variable.name, type_string="address", slot=slot, size=160, offset=0)
 
 
@@ -430,6 +425,14 @@ def get_proxy_implementation_var(proxy: Contract) -> Variable | SolidityVariable
     return delegate
 
 
+def _assigned_value(node: Node, value: object) -> object:
+    """The variable node assigns value to (`x := sload(slot)`), or value itself"""
+    for ir in node.irs_of(Assignment):
+        if ir.rvalue is value:
+            return ir.lvalue
+    return value
+
+
 def _slot_loaded_into(local: LocalVariable, proxy: Contract) -> StateVariable | None:
     """A state variable standing for the hardcoded slot an assembly `local := sload(0x..)` (or
     `let local := sload(0x..)`) loads in the proxy's fallback, if any."""
@@ -437,20 +440,18 @@ def _slot_loaded_into(local: LocalVariable, proxy: Contract) -> StateVariable | 
     if fallback is None:
         return None
     for node in fallback.all_nodes():
-        expression = node.expression
-        if not isinstance(expression, AssignmentOperation):
-            continue
-        left = expression.expression_left
-        if not (isinstance(left, Identifier) and left.value is local):
-            continue
-        right = expression.expression_right
-        if isinstance(right, CallExpression) and "sload" in str(right.called) and right.arguments:
-            slot = right.arguments[0]
-            if isinstance(slot, Literal) and isinstance(slot.value, str) and len(slot.value) == 66:
+        for ir in node.irs_of(SolidityCall):
+            if not ir.function.name.startswith("sload(") or not ir.arguments:
+                continue
+            if _assigned_value(node, ir.lvalue) is not local:
+                continue
+            slot = ir.arguments[0]
+            text = str(slot.original_value) if isinstance(slot, Constant) else ""
+            if len(text) == 66:
                 # Named as in the source (the Yul local's name is made unique)
                 source = local.source_mapping
                 name = (source.content if source is not None else None) or local.name
-                return create_state_variable_from_slot(slot.value, name=name)
+                return create_state_variable_from_slot(text, name=name)
     return None
 
 
@@ -482,21 +483,19 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
         ):
             delegate = extract_delegate_from_asm(proxy, binding, node)
         elif node.type == NodeType.EXPRESSION:
-            dest = _delegatecall_destination(node.expression)
-            if isinstance(dest, Identifier):
-                delegate = dest.value if isinstance(dest.value, Variable) else None
-                break
-            if isinstance(dest, Literal) and str(dest.value).isnumeric():
+            found, dest = _yul_delegatecall_destination(node)
+            if not found:
+                continue
+            if isinstance(dest, int):
                 # sload of a slot number: the state variable stored there
-                delegate = _state_variable_at_slot(proxy, int(str(dest.value)))
-                break
-            if (
-                isinstance(dest, Literal) and isinstance(dest.value, str) and len(dest.value) == 66
-            ):  # 32 bytes = 64 chars + "0x" = 66 chars
-                # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
-                # so create a new StateVariable to represent it.
-                delegate = create_state_variable_from_slot(dest.value)
-                break
+                delegate = _state_variable_at_slot(proxy, dest)
+            elif isinstance(dest, str):
+                # Storage slot is not declared as a constant, but rather is hardcoded in the
+                # assembly, so create a new StateVariable to represent it.
+                delegate = create_state_variable_from_slot(dest)
+            else:
+                delegate = dest
+            break
     return delegate
 
 
@@ -509,20 +508,33 @@ def _delegatecall_destination_in_irs(node: Node) -> Variable | None:
     return delegate
 
 
-def _delegatecall_destination(expression: Expression | None) -> Expression | None:
-    """Destination argument of a delegatecall expression (the slot when loaded with sload)"""
-    if isinstance(expression, AssignmentOperation):
-        expression = expression.expression_right
-    if not (
-        isinstance(expression, CallExpression)
-        and "delegatecall" in str(expression.called)
-        and len(expression.arguments) > 1
-    ):
-        return None
-    dest = expression.arguments[1]
-    if isinstance(dest, CallExpression) and "sload" in str(dest.called):
-        dest = dest.arguments[0]
-    return dest
+def _yul_delegatecall_destination(node: Node) -> tuple[bool, Variable | int | str | None]:
+    """Destination of a Yul `delegatecall(gas(), dest, ...)` of the node: (found, the variable,
+    the slot number or the hardcoded bytes32 slot `dest` loads with sload, None when it is
+    neither)"""
+    for ir in node.irs_of(SolidityCall):
+        if not ir.function.name.startswith("delegatecall(") or len(ir.arguments) < 2:
+            continue
+        dest = _loaded_slot(node, ir.arguments[1])
+        if isinstance(dest, Constant):
+            slot = str(dest.original_value)
+            if slot.isnumeric():
+                return True, int(slot)
+            # 32 bytes = 64 chars + "0x" = 66 chars
+            return (True, slot) if len(slot) == 66 else (False, None)
+        if isinstance(dest, TemporaryVariable):
+            # A computed destination
+            return False, None
+        return True, dest if isinstance(dest, Variable) else None
+    return False, None
+
+
+def _loaded_slot(node: Node, value: object) -> object:
+    """The slot operand of the sload of the node defining value, or value itself"""
+    for ir in node.irs_of(SolidityCall):
+        if ir.lvalue is value and ir.function.name.startswith("sload("):
+            return ir.arguments[0]
+    return value
 
 
 def extract_delegate_from_asm(contract: Contract, binding: Function, node: Node) -> Variable | None:
@@ -554,16 +566,28 @@ def extract_delegate_from_asm(contract: Contract, binding: Function, node: Node)
             return _state_variable_at_slot(contract, slot_idx)
         for v in binding.variables_read_or_written:
             if v.name == dest:
-                if isinstance(v, LocalVariable) and v.expression is not None:
-                    e = v.expression
-                    if isinstance(e, Identifier) and isinstance(e.value, StateVariable):
-                        v = e.value
+                if isinstance(v, LocalVariable):
+                    initial = _state_variable_initializer(node.function, v)
+                    if initial is not None:
+                        v = initial
                         # Fall through, return constant storage slot
                 if isinstance(v, StateVariable) and v.is_constant:
                     return v
     if "_fallback_asm" in dest or "_slot" in dest:
         dest = dest.split("_")[0]
     return find_delegate_from_name(contract, dest, binding)
+
+
+def _state_variable_initializer(function: Function, local: LocalVariable) -> StateVariable | None:
+    """The state variable local is declared with, as in `bytes32 slot = SLOT;`"""
+    for node in function.nodes:
+        if node.variable_declaration is not local:
+            continue
+        assignments = [ir for ir in node.irs if isinstance(ir, Assignment) and ir.lvalue is local]
+        if len(node.irs) == 1 and len(assignments) == 1:
+            rvalue = assignments[0].rvalue
+            return rvalue if isinstance(rvalue, StateVariable) else None
+    return None
 
 
 def find_delegate_from_name(
@@ -639,14 +663,7 @@ def create_state_variable_from_slot(slot: str, name: str | None = None) -> State
     if len(slot) == 66 and slot.startswith("0x"):  # 32 bytes = 64 chars + "0x" = 66 chars
         # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
         # so create a new StateVariable to represent it.
-        v = StateVariable()
-        v.is_constant = True
-        v.expression = Literal(slot, ElementaryType("bytes32"))
-        if name is not None:
-            v.name = name
-        else:
-            v.name = slot
-        v.type = ElementaryType("bytes32")
-        return v
+        variable_name = slot if name is None else name
+        return constant_state_variable(variable_name, slot, ElementaryType("bytes32"))
     # This should probably also handle hashed strings, but for now return None
     return None

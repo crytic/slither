@@ -1,4 +1,3 @@
-from slither.core.expressions import Literal
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.variable import Variable
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
@@ -33,16 +32,16 @@ def _remove_initialization(
     line_source: SourceMapping | None,
     literal: bool,
 ) -> None:
-    expression = variable.expression
-    if variable.initialized is not True or expression is None:
+    initializer = variable.initializer_source
+    if variable.initialized is not True or initializer is None:
         return
-    if isinstance(expression, Literal) is not literal or line_source is None:
+    if variable.initializer_is_literal is not literal or line_source is None:
         return
     line_no = source_of(line_source).lines[0]
     if line_no in mutator.dont_mutate_line:
         return
     start = source_of(variable).start
     old_str = source_of(variable).content
-    end = source_of(expression).start + source_of(expression).length
+    end = initializer.start + initializer.length
     new_str = old_str[: old_str.find("=")]
     create_patch_with_line(result, mutator.in_file, start, end, old_str, new_str, line_no)
