@@ -100,6 +100,8 @@ class ArbitrarySendErc20:
         function: FunctionContract, results: list[tuple[FunctionContract, Node]]
     ) -> None:
         """Finds instances of (safe)transferFrom that do not use msg.sender or address(this) as from parameter."""
+        # The dependencies in the contract the binding runs in (a node names its declaration's)
+        context = function.contract
         for call in function.calls:
             ir = call.operation
             if not isinstance(ir, HighLevelCall):
@@ -108,8 +110,8 @@ class ArbitrarySendErc20:
             if argument is None:
                 continue
             if not (
-                is_dependent(argument, SolidityVariableComposed("msg.sender"), ir.node)
-                or is_dependent(argument, SolidityVariable("this"), ir.node)
+                is_dependent(argument, SolidityVariableComposed("msg.sender"), context)
+                or is_dependent(argument, SolidityVariable("this"), context)
             ):
                 results.append((function, ir.node))
 

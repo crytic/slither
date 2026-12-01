@@ -7,6 +7,7 @@ from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityFunction,
@@ -43,6 +44,8 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
         (nodes)
     """
     ret = set()
+    # The contract the binding runs in (a node names its declaration's)
+    context = func.contract if isinstance(func, FunctionContract) else func
 
     for node in func.nodes:
         for ir in node.irs_ssa_of(Binary):
@@ -51,13 +54,13 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
                 if not isinstance(var_left, (Variable, SolidityVariable)):
                     continue
                 if is_dependent_ssa(
-                    var_left, SolidityVariableComposed("block.timestamp"), node
-                ) or is_dependent_ssa(var_left, SolidityVariable("now"), node):
+                    var_left, SolidityVariableComposed("block.timestamp"), context
+                ) or is_dependent_ssa(var_left, SolidityVariable("now"), context):
                     ret.add(node)
                     break
 
                 for ret_val in blockhash_ret_values:
-                    if is_dependent_ssa(var_left, ret_val, node):
+                    if is_dependent_ssa(var_left, ret_val, context):
                         ret.add(node)
                         break
     return list(ret)
