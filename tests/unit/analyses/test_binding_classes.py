@@ -170,3 +170,31 @@ def test_storage_parameter_bindings_share_a_body(slither_from_solidity_source):
             "Plain": {"quorumHistory"},
             "Super": {"quorumHistory", "superHistory"},
         }
+
+
+LIBRARY_STORAGE = """
+pragma solidity 0.8.19;
+
+library Lib {
+    function bump(mapping(uint => uint) storage map) internal { map[1] += 1; }
+}
+
+contract Pool {
+    mapping(uint => uint) internal reserves;
+    function withdraw() public virtual { Lib.bump(reserves); }
+}
+
+contract L2Pool is Pool {}
+"""
+
+
+def test_library_writes_through_storage_parameters(slither_from_solidity_source):
+    """A library function runs on the storage its callers pass: what its nodes write through
+    a storage parameter is kept, though the library declares no state variable."""
+    from slither.analyses.reentrancy.pointer_accesses import _node_accesses
+
+    with slither_from_solidity_source(LIBRARY_STORAGE, "0.8.19") as slither:
+        unit = slither.compilation_units[0]
+        bump = _function(unit.get_contract_from_name("Lib")[0], "bump")
+        writes = {v.name for node in bump.nodes for v in _node_accesses(bump, node).writes}
+        assert writes == {"reserves"}

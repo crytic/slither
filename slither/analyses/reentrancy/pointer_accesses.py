@@ -115,7 +115,8 @@ def _node_accesses(binding: Function, node: Node) -> NodeAccesses:
 
 
 def _contract_state(binding: Function) -> Callable[[StateVariable], bool]:
-    if not isinstance(binding, FunctionContract):
+    # A library function (or a top level one) runs on the storage of its callers
+    if not isinstance(binding, FunctionContract) or binding.contract.is_library:
         return lambda _: True
     variables = set(binding.contract.state_variables)
     return lambda variable: variable in variables
