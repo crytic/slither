@@ -401,10 +401,8 @@ def _use_balance(contracts: list[Contract]) -> dict[str, list[str]]:
     ret: dict[str, list[str]] = defaultdict(list)
     for contract in contracts:
         for function in contract.functions_entry_points:
-            for ir in function.all_slithir_operations():
-                if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
-                    "balance(address)"
-                ):
+            for ir in function.all_solidity_calls():
+                if ir.function == SolidityFunction("balance(address)"):
                     ret[contract.name].append(_get_name(function))
         if contract.name in ret:
             ret[contract.name] = list(set(ret[contract.name]))
