@@ -621,7 +621,6 @@ vault, because the digest contains no nonce."""
         driver = value_analysis(self.compilation_unit)
         recovered = _Recovered()
         replay = _Replay()
-        malleability = _Malleability(driver)
         reported: set[tuple[str, str]] = set()
         # Functions are analyzed in the most derived contracts, where virtual calls (a nonce
         # helper implemented by a child) resolve; an inherited function is reported once
@@ -638,11 +637,6 @@ vault, because the digest contains no nonce."""
                         replay.unprotected(function, contract),
                         " verifies a signature without replay protection:\n",
                     ),
-                    (
-                        malleability.unchecked(function),
-                        " accepts malleable signatures (s is not checked to be at most "
-                        "secp256k1n / 2):\n",
-                    ),
                 ):
                     key = (function.canonical_name, message)
                     if not nodes or key in reported:
@@ -652,4 +646,84 @@ vault, because the digest contains no nonce."""
                     for node in nodes:
                         info += ["\t- ", node, "\n"]
                     results.append(self.generate_result(info))
+        return results
+
+
+class EcrecoverMalleable(AbstractDetector):
+    """
+    Detect signature checks that accept malleable (high s) signatures
+    """
+
+    ANALYSES = (VALUE_ANALYSIS,)
+
+    ARGUMENT = "ecrecover-malleable"
+    HELP = "ecrecover accepts malleable signatures (s above secp256k1n / 2)"
+    IMPACT = DetectorClassification.LOW
+    CONFIDENCE = DetectorClassification.HIGH
+
+    WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#ecrecover-malleable"
+    WIKI_TITLE = "Malleable ecrecover signatures"
+    WIKI_DESCRIPTION = (
+        "For each valid signature `(r, s, v)`, `(r, secp256k1n - s, v ^ 1)` recovers the same "
+        "address. `ecrecover` accepts both, unlike transactions, which EIP-2 restricts to "
+        "`s <= secp256k1n / 2`. A contract that identifies a signature by its bytes (a "
+        "used-signature mapping, a signature hash as an id) accepts the second signature as a "
+        "new one.\n\n"
+        "The detector reports the `ecrecover` calls whose `s` the value-set analysis does not "
+        "bound by `secp256k1n / 2` where the call runs, the bound being on `s` or on its "
+        "conversion to an integer (`if (uint256(s) > 0x7FFF...20A0) revert`). An internal or "
+        "library function passing its `s` parameter to `ecrecover` is decided at each call "
+        "site, so a check in the caller counts. OpenZeppelin's ECDSA checks `s` and is not "
+        "reported; solady's ECDSA calls the precompile from assembly, does not check `s` (by "
+        "design, see its documentation) and is not reported either."
+    )
+
+    # region wiki_exploit_scenario
+    WIKI_EXPLOIT_SCENARIO = """
+```solidity
+contract Claims {
+    mapping(bytes => bool) claimed;
+    address signer;
+    function claim(uint amount, bytes32 r, bytes32 s, uint8 v) external {
+        bytes memory signature = abi.encodePacked(r, s, v);
+        require(!claimed[signature]);
+        claimed[signature] = true;
+        bytes32 digest = keccak256(abi.encode(msg.sender, amount));
+        require(ecrecover(digest, v, r, s) == signer);
+        payable(msg.sender).transfer(amount);
+    }
+}
+```
+Bob claims once, then claims again with `(r, secp256k1n - s, v ^ 1)`: a different signature for
+the same digest, which `claimed` has not seen."""
+    # endregion wiki_exploit_scenario
+
+    WIKI_RECOMMENDATION = (
+        "Reject `s > secp256k1n / 2` "
+        "(`0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0`), "
+        "or use OpenZeppelin's ECDSA. Identify signed messages by their digest or a nonce, "
+        "not by the signature's bytes."
+    )
+
+    def _detect(self) -> list[Output]:
+        results = []
+        malleability = _Malleability(value_analysis(self.compilation_unit))
+        reported: set[str] = set()
+        # As for Ecrecover: in the most derived contracts, an inherited function once
+        for contract in self.compilation_unit.contracts_derived:
+            for function in contract.functions_and_modifiers:
+                if not function.is_implemented or function.canonical_name in reported:
+                    continue
+                nodes = malleability.unchecked(function)
+                if not nodes:
+                    continue
+                reported.add(function.canonical_name)
+                info: DETECTOR_INFO = [
+                    function,
+                    " accepts malleable signatures (s is not checked to be at most "
+                    "secp256k1n / 2):\n",
+                ]
+                for node in nodes:
+                    info += ["\t- ", node, "\n"]
+                results.append(self.generate_result(info))
         return results

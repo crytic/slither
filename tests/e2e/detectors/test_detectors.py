@@ -1838,6 +1838,8 @@ ALL_TESTS = [
         "encode_packed_collision.sol",
         "0.7.6",
     ),
+    Test(all_detectors.EcrecoverMalleable, "malleable.sol", "0.8.20"),
+    Test(all_detectors.EcrecoverMalleable, "malleable.sol", "0.4.25"),
     Test(
         all_detectors.Ecrecover,
         "ecrecover.sol",
