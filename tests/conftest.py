@@ -35,7 +35,7 @@ def is_master():
     return os.environ.get("PYTEST_XDIST_WORKER") is None
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def shared_directory(request):
     """Returns the shared directory for the current process."""
     if is_master():
@@ -43,7 +43,7 @@ def shared_directory(request):
     return request.config.workerinput["shared_directory"]
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def solc_binary_path(shared_directory):
     """
     Returns the path to the solc binary for the given version.
