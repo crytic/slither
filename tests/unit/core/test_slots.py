@@ -1,4 +1,4 @@
-"""The IR and CFG objects declare __slots__: an instance has no __dict__."""
+"""The IR, CFG and expression objects declare __slots__: an instance has no __dict__."""
 
 import importlib
 import pathlib
@@ -7,6 +7,7 @@ import pytest
 
 import slither
 from slither.core.cfg.node import Node
+from slither.core.expressions.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.operation import Operation
@@ -37,7 +38,7 @@ _import_ir_modules()
 _SLOTTED = sorted(
     {
         cls
-        for root in (Node, Operation, Variable, Source)
+        for root in (Expression, Node, Operation, Variable, Source)
         for cls in _subclasses(root)
         if cls.__module__.startswith("slither.")
     },

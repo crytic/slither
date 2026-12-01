@@ -7,19 +7,12 @@ from slither.core.solidity_types.type import Type
 
 
 class ElementaryTypeNameExpression(Expression):
+    __slots__ = ("type",)
+
     def __init__(self, t: Type) -> None:
         assert isinstance(t, Type)
         super().__init__()
-        self._type = t
-
-    @property
-    def type(self) -> Type:
-        return self._type
-
-    @type.setter
-    def type(self, new_type: Type):
-        assert isinstance(new_type, Type)
-        self._type = new_type
+        self.type = t
 
     def __str__(self) -> str:
-        return str(self._type)
+        return str(self.type)

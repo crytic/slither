@@ -2,5 +2,7 @@ from slither.core.expressions.identifier import Identifier
 
 
 class SelfIdentifier(Identifier):
-    def __str__(self):
-        return "self." + str(self._value)
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        return "self." + str(self.value)

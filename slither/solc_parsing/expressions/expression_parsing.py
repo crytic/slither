@@ -17,6 +17,7 @@ from slither.core.declarations.solidity_variables import (
 )
 from slither.core.expressions import (
     CallExpression,
+    CallOptions,
     ConditionalExpression,
     ElementaryTypeNameExpression,
     Identifier,
@@ -345,13 +346,17 @@ def parse_call(
     if isinstance(expression.expression, n.FunctionCallOptions):
         options = _call_options(expression.expression, caller_context)
     call_expression.binds_option = binds_option
-    call_expression.member_options = [
+    members = tuple(
         (name, parse_expression(value, caller_context)) for name, value in member_options
-    ]
-    options.update(call_expression.member_options)
-    call_expression.call_gas = options.get("gas")
-    call_expression.call_value = options.get("value")
-    call_expression.call_salt = options.get("salt")
+    )
+    options.update(members)
+    if options:
+        call_expression.options = CallOptions(
+            value=options.get("value"),
+            gas=options.get("gas"),
+            salt=options.get("salt"),
+            members=members,
+        )
     return call_expression
 
 

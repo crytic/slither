@@ -3,14 +3,12 @@ from slither.core.solidity_types.elementary_type import ElementaryType
 
 
 class NewElementaryType(Expression):
-    def __init__(self, new_type):
+    __slots__ = ("type",)
+
+    def __init__(self, new_type: ElementaryType) -> None:
         assert isinstance(new_type, ElementaryType)
         super().__init__()
-        self._type = new_type
+        self.type = new_type
 
-    @property
-    def type(self) -> ElementaryType:
-        return self._type
-
-    def __str__(self):
-        return "new " + str(self._type)
+    def __str__(self) -> str:
+        return "new " + str(self.type)

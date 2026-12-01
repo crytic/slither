@@ -22,7 +22,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityCustomError,
     SolidityCustomRevert,
 )
-from slither.core.expressions import CallExpression, Identifier, Literal
+from slither.core.expressions import Identifier, Literal, VyperCall
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
@@ -1587,7 +1587,7 @@ def convert_to_low_level(
             # The value of Vyper's raw_call depends on its options (see vyper_parsing): the
             # data is bounded by max_outsize
             expression = ir.expression
-            outsize = expression.max_outsize if isinstance(expression, CallExpression) else None
+            outsize = expression.max_outsize if isinstance(expression, VyperCall) else None
             data_type = ElementaryType("bytes", outsize)
             vyper_types: dict[str, list[Type]] = {
                 "tuple(bool,bytes)": [ElementaryType("bool"), data_type],

@@ -26,6 +26,7 @@ from slither.core.expressions import (
     MemberAccess,
     ConditionalExpression,
     NewElementaryType,
+    VyperCall,
     as_any_expression,
 )
 from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
@@ -219,7 +220,7 @@ def _foldable_operands(expression: Expression) -> list[Expression | None] | None
             return [node.expression] if is_folded else None
         case BinaryOperation():
             is_folded = node.type in _FOLDED_LITERAL_OPERATIONS
-            return list(node.expressions) if is_folded else None
+            return [node.expression_left, node.expression_right] if is_folded else None
         case TupleExpression():
             return list(node.expressions) if len(node.expressions) == 1 else None
         case (
@@ -341,7 +342,7 @@ def _literal_text(expression: Expression) -> str:
         case UnaryOperation():
             return f"{node.type}{_literal_text(node.expression)}"
         case BinaryOperation():
-            left, right = node.expressions
+            left, right = node.expression_left, node.expression_right
             return f"{_literal_text(left)} {node.type} {_literal_text(right)}"
         case TupleExpression():
             # A literal-only tuple has a single component
@@ -452,8 +453,12 @@ def _children(expression: Expression) -> list[Expression | None]:
     """The operands may_change_state looks into (a call's arguments are handled by it)"""
     node = as_any_expression(expression)
     match node:
-        case TupleExpression() | BinaryOperation() | ConditionalExpression():
+        case TupleExpression():
             return list(node.expressions)
+        case BinaryOperation():
+            return [node.expression_left, node.expression_right]
+        case ConditionalExpression():
+            return [node.if_expression, node.then_expression, node.else_expression]
         case UnaryOperation() | MemberAccess() | TypeConversionExpression():
             return [node.expression]
         case IndexAccess():
@@ -570,9 +575,11 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 return
         self._visit_expression(called)
         self._visit_operands(expression.arguments)
-        for option in (expression.call_value, expression.call_gas, expression.call_salt):
+        options = expression.options
+        for option in (options.value, options.gas, options.salt):
             self._visit_expression(option)
-        self._visit_expression(expression.default_return_value)
+        if isinstance(expression, VyperCall):
+            self._visit_expression(expression.default_return_value)
 
     def _visit_operands(self, operands: list[Expression | None] | list[Expression]) -> None:
         """Visit operands left to right. Vyper reads a variable operand when it evaluates it:
@@ -845,7 +852,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         # Vyper's tuple assignments are untyped: each component has the type of its target
         untyped = return_type is None or return_type == ""
         typed_by_target = self._copies_operands and untyped
-        if not expression.type or (untyped and not typed_by_target):
+        if untyped and not typed_by_target:
             return
         for target, value in zip(left, right, strict=True):
             if target is not None:
@@ -1114,21 +1121,18 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 called, len(args), val, expression.type_call, names=expression.names
             )
             message_call.set_expression(expression)
-            # Gas/value are only accessible here if the syntax {gas: , value: }
-            # Is used over .gas().value()
-            if expression.call_gas:
-                call_gas = get(expression.call_gas)
-                message_call.call_gas = call_gas
-            if expression.call_value:
-                call_value = get(expression.call_value)
-                message_call.call_value = call_value
-            if expression.call_salt:
-                call_salt = get(expression.call_salt)
-                message_call.call_salt = call_salt
-            if expression.default_return_value is not None:
-                message_call.call_default = get(expression.default_return_value)
-            message_call.skip_contract_check = expression.skip_contract_check
-            message_call.revert_on_failure = expression.revert_on_failure
+            options = expression.options
+            if options.gas:
+                message_call.call_gas = get(options.gas)
+            if options.value:
+                message_call.call_value = get(options.value)
+            if options.salt:
+                message_call.call_salt = get(options.salt)
+            if isinstance(expression, VyperCall):
+                if expression.default_return_value is not None:
+                    message_call.call_default = get(expression.default_return_value)
+                message_call.skip_contract_check = expression.skip_contract_check
+                message_call.revert_on_failure = expression.revert_on_failure
             self._result.append(message_call)
             set_val(expression, val)
 
@@ -1353,13 +1357,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
         val = TemporaryVariable(self._node)
         operation = TmpNewContract(expression.contract_type, val)
         operation.set_expression(expression)
-        if expression.call_value:
-            call_value = get(expression.call_value)
-            operation.call_value = call_value
-        if expression.call_salt:
-            call_salt = get(expression.call_salt)
-            operation.call_salt = call_salt
-
         self._result.append(operation)
         set_val(expression, val)
 

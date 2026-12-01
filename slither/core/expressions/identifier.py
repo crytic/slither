@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Union
 
 from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.top_level import TopLevel
@@ -43,6 +43,8 @@ IdentifierValue = Union[
 
 
 class Identifier(Expression):
+    __slots__ = ("dispatch", "type", "value")
+
     def __init__(
         self,
         value: "IdentifierValue",
@@ -65,26 +67,10 @@ class Identifier(Expression):
             ),
         )
 
-        self._value: IdentifierValue = value
-        self._type: Type | None = None
+        self.value: IdentifierValue = value
+        self.type: Type | None = None
         # The binding-invariant form of value when it is a contract's function or modifier
         self.dispatch: DispatchSite | None = None
 
-    @property
-    def type(self) -> Optional["Type"]:
-        return self._type
-
-    @type.setter
-    def type(self, new_type: "Type") -> None:
-        self._type = new_type
-
-    @property
-    def value(self) -> "IdentifierValue":
-        return self._value
-
     def __str__(self) -> str:
-        return str(self._value)
-
-    @property
-    def expression(self) -> "Identifier":
-        return self
+        return str(self.value)

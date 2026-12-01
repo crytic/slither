@@ -1,11 +1,7 @@
-import logging
 from enum import Enum
 
 from slither.core.expressions.expression import Expression
 from slither.core.exceptions import SlitherCoreError
-
-
-logger = logging.getLogger("UnaryOperation")
 
 
 class UnaryOperationType(Enum):
@@ -86,6 +82,8 @@ class UnaryOperationType(Enum):
 
 
 class UnaryOperation(Expression):
+    __slots__ = ("expression", "type")
+
     def __init__(
         self,
         expression: Expression,
@@ -93,8 +91,8 @@ class UnaryOperation(Expression):
     ) -> None:
         assert isinstance(expression, Expression)
         super().__init__()
-        self._expression: Expression = expression
-        self._type: UnaryOperationType = expression_type
+        self.expression = expression
+        self.type = expression_type
         if expression_type in [
             UnaryOperationType.DELETE,
             UnaryOperationType.PLUSPLUS_PRE,
@@ -102,21 +100,13 @@ class UnaryOperation(Expression):
             UnaryOperationType.PLUSPLUS_POST,
             UnaryOperationType.MINUSMINUS_POST,
         ]:
-            expression.set_lvalue()
-
-    @property
-    def expression(self) -> Expression:
-        return self._expression
-
-    @property
-    def type(self) -> UnaryOperationType:
-        return self._type
+            expression.is_lvalue = True
 
     @property
     def is_prefix(self) -> bool:
-        return UnaryOperationType.is_prefix(self._type)
+        return UnaryOperationType.is_prefix(self.type)
 
     def __str__(self) -> str:
         if self.is_prefix:
-            return str(self.type) + " " + str(self._expression)
-        return str(self._expression) + " " + str(self.type)
+            return str(self.type) + " " + str(self.expression)
+        return str(self.expression) + " " + str(self.type)

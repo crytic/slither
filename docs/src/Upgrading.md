@@ -311,6 +311,21 @@ from its expression:
 `slither.visitors.expression.expression_printer.ExpressionPrinter`, which nothing used, is
 removed.
 
+The expression classes keep their data in typed `__slots__` fields instead of private attributes
+behind properties (`literal.value`, `identifier.value`, `member_access.expression` read as
+before, and can be assigned). The fields that changed:
+
+| Before | Now |
+| --- | --- |
+| `expression.set_lvalue()` | `expression.is_lvalue = True` |
+| `identifier.expression` (the identifier itself) | `identifier` |
+| `expressions` of `BinaryOperation`, `AssignmentOperation` and `IndexAccess` | `expression_left`, `expression_right` |
+| `conditional.expressions` | `if_expression`, `then_expression`, `else_expression` |
+| `call.call_value`, `call.call_gas`, `call.call_salt` | `call.options.value`, `.gas`, `.salt` (`CallOptions`) |
+| `call.member_options` (`.value(v).gas(g)`) | `call.options.members` |
+| `call.skip_contract_check`, `default_return_value`, `max_outsize`, `revert_on_failure` | the same fields of `VyperCall`, the `CallExpression` of the Vyper calls that take them |
+| `NewContract.call_value`, `NewContract.call_salt` (never set) | removed: the options are on the call |
+
 `slither-read-storage` finds the type stored in an unstructured storage slot from the IR: the
 `sload`/`sstore` builtins and the StorageSlot getters called with the slot, and locals whose
 initial value folds to the slot (before, only locals initialized with the same text counted).

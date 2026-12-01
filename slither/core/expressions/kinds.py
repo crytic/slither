@@ -20,7 +20,7 @@ from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.unary_operation import UnaryOperation
 
-# SuperCallExpression is a CallExpression; SelfIdentifier and SuperIdentifier are Identifiers
+# SuperCallExpression and VyperCall are CallExpressions; SelfIdentifier and SuperIdentifier are Identifiers
 AnyExpression = (
     AssignmentOperation
     | BinaryOperation

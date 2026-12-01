@@ -1,14 +1,11 @@
-import logging
 from enum import Enum
-from typing import Optional, TYPE_CHECKING, Union
+from typing import TYPE_CHECKING
 
 from slither.core.expressions.expression import Expression
 from slither.core.exceptions import SlitherCoreError
 
 if TYPE_CHECKING:
     from slither.core.solidity_types.type import Type
-
-logger = logging.getLogger("AssignmentOperation")
 
 
 class AssignmentOperationType(Enum):
@@ -78,41 +75,24 @@ class AssignmentOperationType(Enum):
 
 
 class AssignmentOperation(Expression):
+    __slots__ = ("expression_left", "expression_return_type", "expression_right", "type")
+
     def __init__(
         self,
         left_expression: Expression,
         right_expression: Expression,
         expression_type: AssignmentOperationType,
-        expression_return_type: Union["Type", str, None],
+        expression_return_type: "Type | str | None",
     ) -> None:
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
         super().__init__()
-        left_expression.set_lvalue()
-        self._expressions = [left_expression, right_expression]
-        self._type: AssignmentOperationType = expression_type
+        left_expression.is_lvalue = True
+        self.expression_left = left_expression
+        self.expression_right = right_expression
+        self.type = expression_type
         # Type from the node parsers, typeString (str) from the solc/yul AST parsers
-        self._expression_return_type: Type | str | None = expression_return_type
-
-    @property
-    def expressions(self) -> list[Expression]:
-        return self._expressions
-
-    @property
-    def expression_return_type(self) -> Union["Type", str, None]:
-        return self._expression_return_type
-
-    @property
-    def expression_left(self) -> Expression:
-        return self._expressions[0]
-
-    @property
-    def expression_right(self) -> Expression:
-        return self._expressions[1]
-
-    @property
-    def type(self) -> Optional["AssignmentOperationType"]:
-        return self._type
+        self.expression_return_type: Type | str | None = expression_return_type
 
     def __str__(self) -> str:
         return str(self.expression_left) + " " + str(self.type) + " " + str(self.expression_right)
