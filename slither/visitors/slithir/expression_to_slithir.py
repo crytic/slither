@@ -54,7 +54,9 @@ from slither.core.variables.local_variable_init_from_tuple import (
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
+
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -153,36 +155,33 @@ _signed_to_unsigned = {
 }
 
 
+_compound_to_binary = {
+    AssignmentOperationType.ASSIGN_OR: BinaryType.OR,
+    AssignmentOperationType.ASSIGN_CARET: BinaryType.CARET,
+    AssignmentOperationType.ASSIGN_AND: BinaryType.AND,
+    AssignmentOperationType.ASSIGN_LEFT_SHIFT: BinaryType.LEFT_SHIFT,
+    AssignmentOperationType.ASSIGN_RIGHT_SHIFT: BinaryType.RIGHT_SHIFT,
+    AssignmentOperationType.ASSIGN_ADDITION: BinaryType.ADDITION,
+    AssignmentOperationType.ASSIGN_SUBTRACTION: BinaryType.SUBTRACTION,
+    AssignmentOperationType.ASSIGN_MULTIPLICATION: BinaryType.MULTIPLICATION,
+    AssignmentOperationType.ASSIGN_DIVISION: BinaryType.DIVISION,
+    AssignmentOperationType.ASSIGN_MODULO: BinaryType.MODULO,
+}
+
+
 def convert_assignment(
     left: LocalVariable | StateVariable | ReferenceVariable,
     right: LocalVariable | StateVariable | ReferenceVariable,
     t: AssignmentOperationType | None,
     return_type: Type | list[Type] | Function | str | None,
 ) -> Binary | Assignment:
-    if t == AssignmentOperationType.ASSIGN:
+    if t is AssignmentOperationType.ASSIGN:
         return Assignment(left, right, return_type)
-    if t == AssignmentOperationType.ASSIGN_OR:
-        return Binary(left, left, right, BinaryType.OR)
-    if t == AssignmentOperationType.ASSIGN_CARET:
-        return Binary(left, left, right, BinaryType.CARET)
-    if t == AssignmentOperationType.ASSIGN_AND:
-        return Binary(left, left, right, BinaryType.AND)
-    if t == AssignmentOperationType.ASSIGN_LEFT_SHIFT:
-        return Binary(left, left, right, BinaryType.LEFT_SHIFT)
-    if t == AssignmentOperationType.ASSIGN_RIGHT_SHIFT:
-        return Binary(left, left, right, BinaryType.RIGHT_SHIFT)
-    if t == AssignmentOperationType.ASSIGN_ADDITION:
-        return Binary(left, left, right, BinaryType.ADDITION)
-    if t == AssignmentOperationType.ASSIGN_SUBTRACTION:
-        return Binary(left, left, right, BinaryType.SUBTRACTION)
-    if t == AssignmentOperationType.ASSIGN_MULTIPLICATION:
-        return Binary(left, left, right, BinaryType.MULTIPLICATION)
-    if t == AssignmentOperationType.ASSIGN_DIVISION:
-        return Binary(left, left, right, BinaryType.DIVISION)
-    if t == AssignmentOperationType.ASSIGN_MODULO:
-        return Binary(left, left, right, BinaryType.MODULO)
-
-    raise SlithIRError("Missing type during assignment conversion")
+    if t is None or t not in _compound_to_binary:
+        raise SlithIRError("Missing type during assignment conversion")
+    operation = Binary(left, left, right, _compound_to_binary[t])
+    operation.assignment_operator = str(t)
+    return operation
 
 
 # Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
@@ -815,6 +814,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
 
             new_final = TemporaryVariable(self._node)
             operation = Binary(new_final, new_left, new_right, _signed_to_unsigned[expression.type])
+            operation.common_type = expression.common_type
             operation.set_expression(expression)
             self._result.append(operation)
 
@@ -824,6 +824,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._result.append(conv_final)
         else:
             operation = Binary(val, left, right, _binary_to_binary[expression.type])
+            operation.common_type = expression.common_type
             _type_from_common_type(operation, expression)
             if self._in_yul and not BinaryType.return_bool(operation.type):
                 # A Yul value is a word, whatever its operands denote: add(arr, 0x20) is an
@@ -1264,29 +1265,35 @@ class ExpressionToSlithIR(ExpressionVisitor):
         elif expression.type in [UnaryOperationType.PLUSPLUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.ADDITION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
         elif expression.type in [UnaryOperationType.MINUSMINUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
         elif expression.type in [UnaryOperationType.PLUSPLUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             operation = Binary(value, value, Constant("1", value.type), BinaryType.ADDITION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.MINUSMINUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             operation = Binary(value, value, Constant("1", value.type), BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
         elif expression.type in [UnaryOperationType.PLUS_PRE]:
@@ -1296,5 +1303,6 @@ class ExpressionToSlithIR(ExpressionVisitor):
             lvalue = TemporaryVariable(self._node)
             operation = Binary(lvalue, Constant("0", value.type), value, BinaryType.SUBTRACTION)
             operation.set_expression(expression)
+            operation.set_origin(Origin.UNARY_MINUS)
             self._result.append(operation)
             set_val(expression, lvalue)

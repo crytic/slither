@@ -47,7 +47,9 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
+from slither.utils import shadow
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -524,7 +526,7 @@ def _drop_void_returned_values(irs: list[Operation], voided: list[Variable]) -> 
         if len(values) == len(ir.values):
             continue
         new_return = Return(values)
-        new_return.set_expression(ir.expression)
+        new_return.inherit_source(ir)
         new_return.set_node(ir.node)
         irs[idx] = new_return
 
@@ -624,7 +626,9 @@ def _code_member(ir: Member, bytecode: str | None) -> Assignment | None:
         ir.lvalue.set_type(ElementaryType("bytes"))
         return None
     value = Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
-    return _constant_member(ir, value, "bytes")
+    assignment = _constant_member(ir, value, "bytes")
+    assignment.set_origin(Origin.CONTRACT_CODE)
+    return assignment
 
 
 def _convert_type_contract(ir: Member) -> Assignment | None:
@@ -1022,7 +1026,7 @@ def _convert_member_of_value(
     if ir.variable_right == "length" and isinstance(left_type, (ElementaryType, ArrayType)):
         new_length = Length(left, lvalue)
         assert ir.expression
-        new_length.set_expression(ir.expression)
+        new_length.inherit_source(ir)
         lvalue.points_to = left
         new_length.set_node(ir.node)
         return new_length
@@ -1040,14 +1044,14 @@ def _convert_member_of_value(
         sol_func = SolidityFunction(ir.variable_right.name + "(address)")
         s = SolidityCall(sol_func, 1, lvalue, sol_func.return_type)
         s.arguments.append(left)
-        s.set_expression(ir.expression)
+        s.inherit_source(ir)
         (return_type,) = sol_func.return_type
         lvalue.set_type(return_type)
         s.set_node(ir.node)
         return s
     if ir.variable_right == "codesize":
         b = CodeSize(left, lvalue)
-        b.set_expression(ir.expression)
+        b.inherit_source(ir)
         b.set_node(ir.node)
         return b
     return None
@@ -1077,7 +1081,7 @@ def _constant_member(ir: Member, value: Constant, value_type: str) -> Assignment
     """Replace a member access by the assignment of its constant value"""
     lvalue = ir.lvalue
     assignment = Assignment(lvalue, value, ElementaryType(value_type))
-    assignment.set_expression(ir.expression)
+    assignment.inherit_source(ir)
     assignment.set_node(ir.node)
     lvalue.set_type(ElementaryType(value_type))
     return assignment
@@ -1182,7 +1186,7 @@ def _extract_internal_dynamic_call(ins: TmpCall, lvalue: LVALUE) -> InternalDyna
     if isinstance(ori, Member) and ori.variable_left == SolidityVariable("this"):
         return None
     call = InternalDynamicCall(lvalue, called, called_type)
-    call.set_expression(ins.expression)
+    call.inherit_source(ins)
     call.call_id = ins.call_id
     # The options of `fs[i]{value: v, gas: g}()`, an external function value
     call.call_value = ins.call_value
@@ -1216,7 +1220,7 @@ def _extract_member_call(
 
 def _event_call(ins: TmpCall, name: Constant | str) -> EventCall:
     eventcall = EventCall(name, ins.names)
-    eventcall.set_expression(ins.expression)
+    eventcall.inherit_source(ins)
     eventcall.call_id = ins.call_id
     return eventcall
 
@@ -1237,7 +1241,7 @@ def _extract_call_to_inherited(
             ins.type_call,
             names=ins.names,
         )
-        internalcall.set_expression(ins.expression)
+        internalcall.inherit_source(ins)
         internalcall.call_id = ins.call_id
         return internalcall
     if str(ori_right) in [f.name for f in contract.events]:
@@ -1265,7 +1269,7 @@ def _extract_call_to_contract_member(
         ins.type_call,
         names=ins.names,
     )
-    libcall.set_expression(ins.expression)
+    libcall.inherit_source(ins)
     libcall.call_id = ins.call_id
     return libcall
 
@@ -1313,7 +1317,7 @@ def _extract_library_call_on_function(
         "d",
         names=ins.names,
     )
-    lib_call.set_expression(ins.expression)
+    lib_call.inherit_source(ins)
     lib_call.set_node(ins.node)
     lib_call.call_gas = ins.call_gas
     lib_call.call_id = ins.call_id
@@ -1378,7 +1382,7 @@ def _extract_concat(ins: TmpCall, ori: Member, lvalue: LVALUE) -> SolidityCall |
                 lvalue,
                 ins.type_call,
             )
-            s.set_expression(ins.expression)
+            s.inherit_source(ins)
             return s
     return None
 
@@ -1403,7 +1407,7 @@ def _extract_high_level_call(ins: TmpCall, ori: Member, lvalue: LVALUE) -> HighL
         msgcall.call_value = ins.call_value
     msgcall.call_default = ins.call_default
     msgcall.skip_contract_check = ins.skip_contract_check
-    msgcall.set_expression(ins.expression)
+    msgcall.inherit_source(ins)
 
     return msgcall
 
@@ -1417,7 +1421,7 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
 
     if isinstance(called, SolidityFunction):
         s = SolidityCall(called, ins.nbr_arguments, lvalue, ins.type_call)
-        s.set_expression(ins.expression)
+        s.inherit_source(ins)
         s.call_value = ins.call_value
         s.call_salt = ins.call_salt
         s.revert_on_failure = ins.revert_on_failure
@@ -1426,7 +1430,7 @@ def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
     if isinstance(called, CustomError):
         sol_function = SolidityCustomRevert(called)
         s = SolidityCall(sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names)
-        s.set_expression(ins.expression)
+        s.inherit_source(ins)
         return s
     return None
 
@@ -1438,12 +1442,12 @@ def _extract_creation(
     ori = ins.ori
     if isinstance(ori, TmpNewElementaryType):
         n = NewElementaryType(ori.type, lvalue)
-        n.set_expression(ins.expression)
+        n.inherit_source(ins)
         return n
 
     if isinstance(ori, TmpNewContract):
         new_contract = NewContract(ori.contract_type, lvalue, names=ins.names)
-        new_contract.set_expression(ins.expression)
+        new_contract.inherit_source(ins)
         new_contract.call_id = ins.call_id
         # The wei bound to a creation function held by a local (see _callable_value)
         call_value = ins.call_value or ori.call_value
@@ -1458,7 +1462,7 @@ def _extract_creation(
         # Checked by NewArray
         assert isinstance(array_type, ArrayType)
         new_array = NewArray(array_type, lvalue)
-        new_array.set_expression(ins.expression)
+        new_array.inherit_source(ins)
         return new_array
     return None
 
@@ -1468,13 +1472,13 @@ def _extract_call_to_declaration(ins: TmpCall, lvalue: LVALUE) -> Call | Nop:
     called = ins.called
     if isinstance(called, Structure):
         new_structure = NewStructure(called, lvalue, names=ins.names)
-        new_structure.set_expression(ins.expression)
+        new_structure.inherit_source(ins)
         new_structure.call_id = ins.call_id
         return new_structure
 
     if isinstance(called, Event):
         e = EventCall(called.name, ins.names)
-        e.set_expression(ins.expression)
+        e.inherit_source(ins)
         return e
 
     if isinstance(called, Contract):
@@ -1506,7 +1510,7 @@ def _extract_base_constructor_call(
         ins.names,
     )
     internalcall.call_id = ins.call_id
-    internalcall.set_expression(ins.expression)
+    internalcall.inherit_source(ins)
     return internalcall
 
 
@@ -1548,7 +1552,7 @@ def convert_to_low_level(
         transfer_value = ir.arguments[0]
         assert isinstance(transfer_value, (Variable, SolidityVariable))
         transfer = Transfer(destination, transfer_value)
-        transfer.set_expression(ir.expression)
+        transfer.inherit_source(ir)
         transfer.set_node(ir.node)
         return transfer
     if ir.function_name == "send":
@@ -1558,7 +1562,7 @@ def convert_to_low_level(
         send_lvalue = ir.lvalue
         assert isinstance(send_lvalue, LVALUE)
         send = Send(destination, send_value, send_lvalue)
-        send.set_expression(ir.expression)
+        send.inherit_source(ir)
         send.set_node(ir.node)
         send_lvalue.set_type(ElementaryType("bool"))
         return send
@@ -1593,7 +1597,7 @@ def convert_to_low_level(
             call_lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
         else:
             call_lvalue.set_type(ElementaryType("bool"))
-        new_ir.set_expression(ir.expression)
+        new_ir.inherit_source(ir)
         new_ir.set_node(ir.node)
         return new_ir
     raise SlithIRError(f"Incorrect conversion to low level {ir}")
@@ -1641,7 +1645,7 @@ def convert_to_solidity_func(
     assert lvalue is None or isinstance(lvalue, LVALUE)
     new_ir = SolidityCall(call, ir.nbr_arguments, lvalue, ir.type_call)
     new_ir.arguments = ir.arguments
-    new_ir.set_expression(ir.expression)
+    new_ir.inherit_source(ir)
     new_ir.set_node(ir.node)
     if lvalue is None:
         return new_ir
@@ -1691,7 +1695,7 @@ def convert_to_push_expand_arr(
     length.set_type(ElementaryType("uint256"))
 
     ir_length = Length(arr, length)
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     ir_length.set_node(ir.node)
     length.points_to = arr
     ret.append(ir_length)
@@ -1699,7 +1703,7 @@ def convert_to_push_expand_arr(
     length_val = TemporaryVariable(node)
     length_val.set_type(ElementaryType("uint256"))
     ir_get_length = Assignment(length_val, length, ElementaryType("uint256"))
-    ir_get_length.set_expression(ir.expression)
+    ir_get_length.inherit_source(ir)
     ir_get_length.set_node(ir.node)
     ret.append(ir_get_length)
 
@@ -1710,12 +1714,12 @@ def convert_to_push_expand_arr(
         Constant("1", ElementaryType("uint256")),
         BinaryType.ADDITION,
     )
-    ir_add_1.set_expression(ir.expression)
+    ir_add_1.inherit_source(ir)
     ir_add_1.set_node(ir.node)
     ret.append(ir_add_1)
 
     ir_assign_length = Assignment(length, new_length_val, ElementaryType("uint256"))
-    ir_assign_length.set_expression(ir.expression)
+    ir_assign_length.inherit_source(ir)
     ir_assign_length.set_node(ir.node)
     ret.append(ir_assign_length)
 
@@ -1751,7 +1755,7 @@ def convert_to_push_set_val(
     element_to_add = ReferenceVariable(node)
     element_to_add.set_type(new_type)
     ir_assign_element_to_add = Index(element_to_add, arr, length_val)
-    ir_assign_element_to_add.set_expression(ir.expression)
+    ir_assign_element_to_add.inherit_source(ir)
     ir_assign_element_to_add.set_node(ir.node)
     ret.append(ir_assign_element_to_add)
 
@@ -1762,7 +1766,7 @@ def convert_to_push_set_val(
             assign_value = TemporaryVariable(node)
             assign_value.set_type(element_to_add.type)
             ir_init_array = InitArray(pushed_values, assign_value)
-            ir_init_array.set_expression(ir.expression)
+            ir_init_array.inherit_source(ir)
             ir_init_array.set_node(ir.node)
             ret.append(ir_init_array)
         else:
@@ -1771,7 +1775,7 @@ def convert_to_push_set_val(
             assign_value = pushed_value
 
         ir_assign_value = Assignment(element_to_add, assign_value, assign_value.type)
-        ir_assign_value.set_expression(ir.expression)
+        ir_assign_value.inherit_source(ir)
         ir_assign_value.set_node(ir.node)
         ret.append(ir_assign_value)
 
@@ -1793,6 +1797,8 @@ def convert_to_push(ir: HighLevelCall, node: "Node") -> list[Operation]:
     _read_pushed_reference(ir, node, ret)
     length_val = convert_to_push_expand_arr(ir, node, ret)
     convert_to_push_set_val(ir, node, length_val, ret)
+    for operation in ret:
+        operation.set_origin(Origin.PUSH)
 
     return ret
 
@@ -1828,7 +1834,7 @@ def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]
     value = TemporaryVariable(node)
     value.set_type(pushed.type)
     read = Assignment(value, pushed, pushed.type)
-    read.set_expression(ir.expression)
+    read.inherit_source(ir)
     read.set_node(ir.node)
     ret.append(read)
     ir.arguments[0] = value
@@ -1853,7 +1859,7 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
 
     ir_length = Length(arr, length)
     assert ir.expression
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     ir_length.set_node(ir.node)
     length.points_to = arr
     ret.append(ir_length)
@@ -1861,14 +1867,14 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     val = TemporaryVariable(node)
 
     ir_sub_1 = Binary(val, length, Constant("1", ElementaryType("uint256")), BinaryType.SUBTRACTION)
-    ir_sub_1.set_expression(ir.expression)
+    ir_sub_1.inherit_source(ir)
     ir_sub_1.set_node(ir.node)
     ret.append(ir_sub_1)
 
     element_to_delete = ReferenceVariable(node)
     ir_assign_element_to_delete = Index(element_to_delete, arr, val)
     element_to_delete.set_type(_array_element_type(arr_type))
-    ir_assign_element_to_delete.set_expression(ir.expression)
+    ir_assign_element_to_delete.inherit_source(ir)
     ir_assign_element_to_delete.set_node(ir.node)
     ret.append(ir_assign_element_to_delete)
 
@@ -1879,29 +1885,31 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
         assert isinstance(popped, LVALUE)
         popped.set_type(element_to_delete.type)
         ir_popped = Assignment(popped, element_to_delete, element_to_delete.type)
-        ir_popped.set_expression(ir.expression)
+        ir_popped.inherit_source(ir)
         ir_popped.set_node(ir.node)
         ret.append(ir_popped)
 
     if not node.compilation_unit.is_vyper:
         # solc clears the popped element; Vyper only decreases the length
         ir_delete = Delete(element_to_delete, element_to_delete)
-        ir_delete.set_expression(ir.expression)
+        ir_delete.inherit_source(ir)
         ir_delete.set_node(ir.node)
         ret.append(ir_delete)
 
     length_to_assign = ReferenceVariable(node)
     length_to_assign.set_type(ElementaryType("uint256"))
     ir_length = Length(arr, length_to_assign)
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     length_to_assign.points_to = arr
     ir_length.set_node(ir.node)
     ret.append(ir_length)
 
     ir_assign_length = Assignment(length_to_assign, val, ElementaryType("uint256"))
-    ir_assign_length.set_expression(ir.expression)
+    ir_assign_length.inherit_source(ir)
     ir_assign_length.set_node(ir.node)
     ret.append(ir_assign_length)
+    for operation in ret:
+        operation.set_origin(Origin.POP)
 
     return ret
 
@@ -1938,7 +1946,7 @@ def _top_level_using_for_call(
     lvalue = ir.lvalue
     assert lvalue is None or isinstance(lvalue, LVALUE)
     internalcall = InternalCall(destination, ir.nbr_arguments, lvalue, ir.type_call)
-    internalcall.set_expression(ir.expression)
+    internalcall.inherit_source(ir)
     internalcall.set_node(ir.node)
     internalcall.arguments = [ir.destination, *ir.arguments]
     if ir.names is not None:
@@ -1970,7 +1978,7 @@ def _library_using_for_call(ir: HighLevelCall, lib_contract: Contract) -> Librar
         ir.type_call,
         names=ir.names,
     )
-    lib_call.set_expression(ir.expression)
+    lib_call.inherit_source(ir)
     lib_call.set_node(ir.node)
     lib_call.call_gas = ir.call_gas
     lib_call.arguments = [ir.destination, *ir.arguments]
@@ -2520,17 +2528,19 @@ def convert_delete(irs: list[Operation]) -> None:
 
 def _find_source_mapping_references(irs: list[Operation]) -> None:
     for ir in irs:
-        expression = ir.expression
-        if expression is None or expression.source_mapping is None:
+        if shadow.ENABLED:
+            shadow.check_operation(ir)
+        source = ir.source
+        if source is None:
             continue
         if isinstance(ir, NewContract):
-            ir.contract_created.references.append(expression.source_mapping)
+            ir.contract_created.references.append(source)
 
         if isinstance(ir, HighLevelCall):
             function = ir.called_function or ir.called_getter
             # None if the target of the call was not resolved
             if function is not None:
-                function.references.append(expression.source_mapping)
+                function.references.append(source)
 
 
 # endregion
@@ -2623,7 +2633,7 @@ def _as_error_value(ir: SolidityCall) -> SolidityCall:
         SolidityCustomError(function.custom_error), ir.nbr_arguments, lvalue, ir.type_call
     )
     error.arguments = ir.arguments
-    error.set_expression(ir.expression)
+    error.inherit_source(ir)
     error.set_node(ir.node)
     lvalue.set_type(ElementaryType("bytes"))
     return error

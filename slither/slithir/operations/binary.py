@@ -2,10 +2,11 @@ import logging
 from enum import Enum
 
 from slither.core.declarations import Function
-from slither.core.solidity_types import ElementaryType
+from slither.core.solidity_types import ElementaryType, Type
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations.lvalue import OperationWithLValue
+from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, LVALUE, RVALUE
 from slither.slithir.variables import ReferenceVariable, TemporaryVariable
 from slither.slithir.variables.constant import Constant
@@ -85,7 +86,7 @@ def binary_type_operand(
 
 
 class Binary(OperationWithLValue[Variable]):
-    __slots__ = ("_type", "_variables")
+    __slots__ = ("_type", "_variables", "assignment_operator", "common_type")
 
     def __init__(
         self,
@@ -102,6 +103,10 @@ class Binary(OperationWithLValue[Variable]):
         self._variables: list[RVALUE | Function] = [left_variable, right_variable]
         self._type = operation_type
         self._lvalue = result
+        # The type solc converts both operands to (BinaryOperation.common_type), if it said
+        self.common_type: Type | None = None
+        # The compound assignment the operation implements (`+=` for `a += b`), if any
+        self.assignment_operator: str | None = None
         # A declared variable keeps its declared type, as in `s &= x` with s an int32
         if result.type is not None and not isinstance(result, TemporaryVariable):
             return
@@ -109,6 +114,12 @@ class Binary(OperationWithLValue[Variable]):
             result.set_type(ElementaryType("bool"))
         else:
             result.set_type(binary_type_operand(left_variable, right_variable, operation_type).type)
+
+    def inherit_source(self, other: Operation) -> None:
+        super().inherit_source(other)
+        if isinstance(other, Binary):
+            self.common_type = other.common_type
+            self.assignment_operator = other.assignment_operator
 
     @property
     def read(self) -> list[RVALUE | LVALUE | Function]:

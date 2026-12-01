@@ -1147,7 +1147,7 @@ class Node(SourceMapping):
 
     def _unresolved_call(self, ir: HighLevelCall, reason: str) -> SlitherException:
         return SlitherException(
-            f"Unresolved call `{ir.expression}` in {self.function.canonical_name} "
+            f"Unresolved call `{ir.source_text}` in {self.function.canonical_name} "
             f"({self.source_mapping}): {reason}. slither could not bind the called function (a "
             "`using for` directive or a member it did not resolve). Please report it with the "
             "source code at https://github.com/crytic/slither/issues"

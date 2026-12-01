@@ -5,6 +5,7 @@ from crytic_compile import CryticCompile, InvalidCompilation
 from crytic_compile.compilation_unit import CompilationUnit
 
 
+from slither.utils import shadow
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.slither_core import SlitherCore
 from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
@@ -143,6 +144,8 @@ class Slither(SlitherCore):
         run_pipeline(SOLIDITY_PIPELINE, solidity, **options)
         vyper = [p for p in self._parsers if isinstance(p, VyperCompilationUnit)]
         run_pipeline(VYPER_PIPELINE, vyper, **options)
+        if shadow.ENABLED:
+            shadow.check_compilation_units(self.compilation_units)
 
     def _compile(self, target: str | CryticCompile, kwargs: dict[str, Any]) -> None:
         try:
