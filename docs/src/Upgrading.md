@@ -149,6 +149,10 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+The `backdoor` example detector is no longer registered by default, so `--detect backdoor`
+fails. It stays in `slither.detectors.examples.backdoor` as an example: register it with
+`Slither.register_detector`.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is

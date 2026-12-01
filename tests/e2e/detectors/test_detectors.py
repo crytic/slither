@@ -11,6 +11,7 @@ from solc_select import solc_select
 from slither import Slither
 from slither.detectors.abstract_detector import AbstractDetector
 from slither.detectors import all_detectors
+from slither.detectors.examples.backdoor import Backdoor
 
 
 class Test:
@@ -326,10 +327,10 @@ ALL_TESTS = [
         "storage_pointer_library.sol",
         "0.8.0",
     ),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.4.25"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.5.16"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.6.11"),
-    Test(all_detectors.Backdoor, "backdoor.sol", "0.7.6"),
+    Test(Backdoor, "backdoor.sol", "0.4.25"),
+    Test(Backdoor, "backdoor.sol", "0.5.16"),
+    Test(Backdoor, "backdoor.sol", "0.6.11"),
+    Test(Backdoor, "backdoor.sol", "0.7.6"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.4.25"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.5.16"),
     Test(all_detectors.Suicidal, "suicidal.sol", "0.6.11"),
