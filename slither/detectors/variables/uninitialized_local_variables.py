@@ -44,7 +44,7 @@ def _candidates(function: FunctionContract) -> list[LocalVariable]:
     ]
 
 
-def _reaches_zero(function: FunctionContract, value: object, seen: set[object]) -> bool:
+def reaches_zero(function: FunctionContract, value: object, seen: set[object]) -> bool:
     """Whether value may be the zero version of its local: version 0, which no step
     defines, possibly through merges."""
     if value in seen or not isinstance(value, LocalIRVariable):
@@ -54,7 +54,7 @@ def _reaches_zero(function: FunctionContract, value: object, seen: set[object]) 
     if step is None:
         return value.index == 0
     if isinstance(step, BlockParameter) and not step.is_entry:
-        return any(_reaches_zero(function, incoming, seen) for incoming in step.read)
+        return any(reaches_zero(function, incoming, seen) for incoming in step.read)
     return False
 
 
@@ -72,7 +72,7 @@ def _read_uninitialized(function: FunctionContract) -> list[LocalVariable]:
                 if (
                     local in candidates
                     and local not in read
-                    and _reaches_zero(function, value, set())
+                    and reaches_zero(function, value, set())
                 ):
                     read.append(local)
     return read
