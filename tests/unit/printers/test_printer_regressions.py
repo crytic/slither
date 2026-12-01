@@ -1,5 +1,6 @@
 """Regressions for printer bugs found while typing slither/printers."""
 
+from slither.printers.summary.data_depenency import DataDependency
 from slither.printers.summary.declaration import Declaration
 from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
 
@@ -42,6 +43,28 @@ contract WithStruct {
 }
 """
 
+TWO_CONTRACTS = """
+contract First {
+    uint a;
+
+    function setA(uint x) external {
+        a = x;
+    }
+
+    function getA() external view returns (uint) {
+        return a;
+    }
+}
+
+contract Second {
+    uint b;
+
+    function setB(uint y) external {
+        b = y;
+    }
+}
+"""
+
 
 def _run_printer(slither, printer_class):
     slither.register_printer(printer_class)
@@ -70,3 +93,19 @@ def test_declaration_printer_with_struct(slither_from_solidity_source) -> None:
         )
         assert "#" in declaration_line  # file#line (start - end)
         assert "uint x" not in declaration_line
+
+
+def test_data_dependency_printer_tables(slither_from_solidity_source) -> None:
+    # The text of every earlier contract was repeated with each contract, and only the last
+    # table of each contract reached the output
+    with slither_from_solidity_source(TWO_CONTRACTS) as slither:
+        output = _run_printer(slither, DataDependency)
+        assert output.data["description"].count("Contract First") == 1
+        tables = [element["name"]["name"] for element in output.elements]
+        assert tables == [
+            "First",
+            "First.setA(uint256)",
+            "First.getA()",
+            "Second",
+            "Second.setB(uint256)",
+        ]
