@@ -57,7 +57,9 @@ def _tokens(source: bytes, offset: int) -> list[_Token]:
     while position < len(source):
         match = _TOKEN.match(source, position)
         if match is None:
-            raise Unsupported(f"unexpected character at byte {offset + position}")
+            # Not Yul: past the end of the block (see parse_assembly), or an error the parser
+            # reports when it reaches the end of the tokens
+            break
         kind = match.lastgroup
         assert kind is not None
         if kind != "space":
@@ -422,10 +424,8 @@ def parse_assembly(source: bytes, src: str) -> JsonDict | None:
         position = 1 if tokens and tokens[0].text == "assembly" else 0
         if position < len(tokens) and tokens[position].kind == "string":
             position += 1
-        parser = _Parser(tokens[position:], file_index)
-        block = parser.block()
-        if parser._peek() is not None:
-            raise Unsupported("text after the assembly block")
+        # solc < 0.5 locates some assembly statements past their end: the block ends them
+        block = _Parser(tokens[position:], file_index).block()
     except Unsupported:
         return None
     return block
