@@ -36,6 +36,7 @@ from slither.analyses.access_path import (
     AccessPath,
     Const,
     Element,
+    PathMap,
     RemoteRoot,
     Root,
     SlotRoot,
@@ -259,16 +260,11 @@ _A = TypeVar("_A", Access, AccessKey)
 
 
 class _PathIndex[A: (Access, AccessKey)]:
-    """Accesses grouped by path, and paths grouped by root and first step: a query compares
-    a path only with the paths that may alias it at their root and first step (see
-    roots_may_alias and steps_may_alias); may_alias decides the rest."""
+    """Accesses grouped by path, in a PathMap: a query compares a path only with the paths
+    that may alias it at their root and first step; may_alias decides the rest."""
 
     def __init__(self, accesses: Iterable[A]) -> None:
-        self.groups: dict[AccessPath, list[A]] = _by_path(accesses)
-        self._buckets: dict[Hashable, dict[Hashable, list[AccessPath]]] = {}
-        for path in self.groups:
-            by_step = self._buckets.setdefault(_root_bucket(path.root), {})
-            by_step.setdefault(_step_bucket(path), []).append(path)
+        self.groups: PathMap[list[A]] = PathMap(_by_path(accesses))
         self._kinds: dict[AccessPath, frozenset[AccessKind]] = {}
 
     def kinds(
@@ -293,57 +289,7 @@ class _PathIndex[A: (Access, AccessKey)]:
         return kinds
 
     def aliasing(self, path: AccessPath) -> list[A]:
-        if path.root is ANY_ROOT:
-            candidates: Iterable[AccessPath] = self.groups
-        else:
-            candidates = (
-                *_candidates(self._buckets.get(_root_bucket(path.root)), path),
-                *_candidates(self._buckets.get(ANY_ROOT), path),
-            )
-        return [a for p in candidates if p.may_alias(path) for a in self.groups[p]]
-
-
-_NO_STEP = "<no step>"
-_OTHER_ELEMENT = "<element>"
-
-
-def _root_bucket(root: Root) -> Hashable:
-    """Roots that may alias share a bucket (see roots_may_alias), the any-root has its own."""
-    if isinstance(root, SlotRoot):
-        return (SlotRoot, root.transient)
-    if isinstance(root, RemoteRoot):
-        return (RemoteRoot, root.variable)
-    return root
-
-
-def _step_bucket(path: AccessPath) -> Hashable:
-    """A field, the length, an element at a constant key: steps only aliasing themselves
-    among these. Elements at other keys share a bucket."""
-    if not path.steps:
-        return _NO_STEP
-    step = path.steps[0]
-    if isinstance(step, Element) and not isinstance(step.key, Const):
-        return _OTHER_ELEMENT
-    return step
-
-
-def _candidates(
-    by_step: dict[Hashable, list[AccessPath]] | None, path: AccessPath
-) -> Iterable[AccessPath]:
-    if by_step is None:
-        return ()
-    if not path.steps:
-        return [p for paths in by_step.values() for p in paths]
-    step = path.steps[0]
-    if isinstance(step, Element) and not isinstance(step.key, Const):
-        keys = [
-            k for k in by_step if k is _NO_STEP or k is _OTHER_ELEMENT or isinstance(k, Element)
-        ]
-    elif isinstance(step, Element):
-        keys = [_NO_STEP, step, _OTHER_ELEMENT]
-    else:
-        keys = [_NO_STEP, step]
-    return [p for key in keys for p in by_step.get(key, ())]
+        return [a for p in self.groups.aliasing(path) for a in self.groups[p]]
 
 
 @dataclass
