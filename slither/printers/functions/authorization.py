@@ -6,6 +6,7 @@ from slither.printers.abstract_printer import AbstractPrinter
 from slither.core.declarations.function import Function
 from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
 class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
@@ -17,7 +18,9 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
     @staticmethod
     def get_msg_sender_checks(function: Function) -> list[str]:
         all_functions = [
-            ir.function for ir in function.all_internal_calls() if isinstance(ir.function, Function)
+            call.target
+            for call in function.all_calls()
+            if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
         ] + [function]
 
         all_nodes_ = [f.nodes for f in all_functions]

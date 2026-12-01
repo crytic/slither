@@ -43,6 +43,7 @@ from slither.slithir.variables import (
     TemporaryVariableSSA,
     TupleVariableSSA,
 )
+from slither.core.declarations.binding import inline_callee
 
 if TYPE_CHECKING:
     from slither.analyses.data_dependency.context_sensitive import ContractTable
@@ -255,10 +256,9 @@ def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
     for caller in unit.functions_and_modifiers:
         for node in caller.nodes:
             for ir in node.irs_ssa:
-                if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
-                    ir.function, Function
-                ):
-                    sites.setdefault(ir.function, []).append((node, ir))
+                callee = inline_callee(caller, ir)
+                if callee is not None and isinstance(ir, (InternalCall, LibraryCall)):
+                    sites.setdefault(callee, []).append((node, ir))
     return sites
 
 

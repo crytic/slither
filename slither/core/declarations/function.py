@@ -4,6 +4,7 @@ Function module
 
 import builtins
 import logging
+import warnings
 from abc import abstractmethod, ABCMeta
 from collections import namedtuple
 from enum import Enum
@@ -51,10 +52,21 @@ if TYPE_CHECKING:
         Operation,
     )
     from slither.slithir.utils.ssa_form import IncomingValue, SSALinks, SSAStep
+    from slither.core.declarations.binding import Call
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
 
 LOGGER = logging.getLogger("Function")
+
+
+def _warn_deprecated(name: str, replacement: str) -> None:
+    warnings.warn(
+        f"{name} is deprecated: use {replacement} (slither.core.declarations.binding)",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 ReacheableNode = namedtuple("ReacheableNode", ["node", "ir"])
 
 # A modifier call (Function) or an explicit base constructor call (Contract)
@@ -206,11 +218,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         # sets of the function and its nodes: reading one computes the storage pointer
         # analysis (slither.pipeline sets it once the SSA is built)
         self.read_write_pending = False
-        self._internal_calls: list[InternalCall] = []
+        self._calls: dict[Node, list[Call]] | None = None
         self._solidity_calls: list[SolidityCall] = []
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
-        self._library_calls: list[LibraryCall] = []
         self._external_calls_as_expressions: list[CallExpression] = []
         self._expression_vars_read: list[Expression] = []
         self._expression_vars_written: list[Expression] = []
@@ -225,6 +236,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         self._all_expressions: list[Expression] | None = None
         self._all_slithir_operations: list[Operation] | None = None
+        self._all_calls: list[Call] | None = None
         self._all_internals_calls: list[InternalCall] | None = None
         self._all_high_level_calls: list[tuple[Contract, HighLevelCall]] | None = None
         self._all_library_calls: list[LibraryCall] | None = None
@@ -966,11 +978,44 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
+    def function(self) -> "Function":
+        """The declaration this binding runs (itself, unless it is an inherited copy)."""
+        return self
+
+    def _calls_by_node(self) -> "dict[Node, list[Call]]":
+        if self._calls is None:
+            from slither.core.declarations.binding import call_of
+
+            calls: dict[Node, list[Call]] = {}
+            for node in self.nodes:
+                found = [call for ir in node.irs if (call := call_of(self, ir)) is not None]
+                if found:
+                    calls[node] = found
+            self._calls = calls
+        return self._calls
+
+    @property
+    def calls(self) -> list["Call"]:
+        """The calls of this binding, in node and IR order (slither.core.declarations.binding)"""
+        return [call for calls in self._calls_by_node().values() for call in calls]
+
+    def calls_at(self, node: "Node") -> list["Call"]:
+        """The calls of this binding at node, in IR order."""
+        return list(self._calls_by_node().get(node, ()))
+
+    def all_calls(self) -> list["Call"]:
+        """The calls of this binding and of the functions it reaches through internal and
+        library calls and modifiers (see _explore_functions)."""
+        if self._all_calls is None:
+            self._all_calls = self._explore_functions(lambda x: x.calls)
+        return self._all_calls
+
+    @property
     def internal_calls(self) -> list["InternalCall"]:
-        """
-        list(InternalCall): List of IR operations for internal calls (including SolidityCall)
-        """
-        return list(self._internal_calls)
+        """The internal call operations (to functions and modifiers), in IR order"""
+        from slither.slithir.operations import InternalCall
+
+        return [c.operation for c in self.calls if isinstance(c.operation, InternalCall)]
 
     @property
     def solidity_calls(self) -> list["SolidityCall"]:
@@ -985,15 +1030,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         list(Tuple(Contract, "HighLevelCall")): List of call target contract and IR of the high level call
         A variable is called in case of call to a public state variable
         Include library calls
+
+        Deprecated: use `calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
         """
+        _warn_deprecated("Function.high_level_calls", "Function.calls")
         return list(self._high_level_calls)
 
     @property
     def library_calls(self) -> list["LibraryCall"]:
-        """
-        list(LibraryCall): List of IR operations for library calls
-        """
-        return list(self._library_calls)
+        """The library call operations, in IR order"""
+        from slither.slithir.operations import LibraryCall
+
+        return [c.operation for c in self.calls if isinstance(c.operation, LibraryCall)]
 
     @property
     def low_level_calls(self) -> list["LowLevelCall"]:
@@ -1228,12 +1276,17 @@ class Function(SourceMapping, metaclass=ABCMeta):
         Functions are explored breadth-first in call order and the values keep their first
         position, so the result does not depend on object hashes (it is the same in every run).
         """
+        from slither.core.declarations.binding import CallKind
+
         values: dict[_T, None] = {}
         explored: dict[Function, None] = {self: None}
         to_explore: list[Function] = [self]
         for f in to_explore:
             values.update(dict.fromkeys(f_new_values(f)))
-            callees = [ir.function for ir in f.internal_calls + f.library_calls]
+            calls = f.calls
+            # Internal calls first, then library calls (the order of the first values)
+            callees = [c.inline_callee for c in calls if c.kind is CallKind.INTERNAL]
+            callees += [c.inline_callee for c in calls if c.kind is CallKind.LIBRARY]
             for callee in [*callees, *f.modifiers]:
                 if isinstance(callee, Function) and callee not in explored:
                     explored[callee] = None
@@ -1332,9 +1385,19 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_low_level_calls
 
     def all_high_level_calls(self) -> list[tuple["Contract", "HighLevelCall"]]:
-        """recursive version of high_level calls"""
+        """recursive version of high_level calls
+
+        Deprecated: use `all_calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
+        """
+        _warn_deprecated("Function.all_high_level_calls", "Function.all_calls")
+        return self._all_high_level_call_pairs()
+
+    def _all_high_level_call_pairs(self) -> list[tuple["Contract", "HighLevelCall"]]:
+        """all_high_level_calls without the deprecation warning, for the deprecated callers"""
         if self._all_high_level_calls is None:
-            self._all_high_level_calls = self._explore_functions(lambda x: x.high_level_calls)
+            self._all_high_level_calls = self._explore_functions(
+                lambda x: list(x._high_level_calls)
+            )
         return self._all_high_level_calls
 
     def all_library_calls(self) -> list["LibraryCall"]:
@@ -1741,7 +1804,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         calls = [item for sublist in calls for item in sublist]
         self._expression_calls = list(set(calls))
 
-        self._internal_calls = list({ir: None for node in self.nodes for ir in node.internal_calls})
+        self._calls = None
         self._solidity_calls = list({ir: None for node in self.nodes for ir in node.solidity_calls})
 
         low_level_calls = [x.low_level_calls for x in self.nodes]
@@ -1749,15 +1812,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         low_level_calls = [item for sublist in low_level_calls for item in sublist]
         self._low_level_calls = list(set(low_level_calls))
 
-        high_level_calls = [x.high_level_calls for x in self.nodes]
+        high_level_calls = [x._high_level_calls for x in self.nodes]
         high_level_calls = [x for x in high_level_calls if x]
         high_level_calls = [item for sublist in high_level_calls for item in sublist]
         self._high_level_calls = list(set(high_level_calls))
-
-        library_calls = [x.library_calls for x in self.nodes]
-        library_calls = [x for x in library_calls if x]
-        library_calls = [item for sublist in library_calls for item in sublist]
-        self._library_calls = list(set(library_calls))
 
         external_calls_as_expressions = [x.external_calls_as_expressions for x in self.nodes]
         external_calls_as_expressions = [x for x in external_calls_as_expressions if x]

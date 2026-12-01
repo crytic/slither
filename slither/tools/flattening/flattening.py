@@ -308,7 +308,15 @@ class Flattening:
         # Find all the external contracts called
         # High level calls already includes library calls
         # We also filter call to itself to avoid infilite loop
-        externals = list({e[0] for e in contract.all_high_level_calls if e[0] != contract})
+        externals = list(
+            {
+                call.target_contract
+                for call in contract.all_calls()
+                if call.is_high_level
+                and call.target_contract is not None
+                and call.target_contract != contract
+            }
+        )
 
         for inherited in externals:
             self._export_list_used_contracts(inherited, exported, list_contract, list_top_level)

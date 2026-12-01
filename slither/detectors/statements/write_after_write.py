@@ -39,7 +39,7 @@ def _forget_if_read(var: object, written: dict[Variable, Node]) -> None:
 
 
 def _handle_internal_call(function: Function, written: dict[Variable, Node]) -> None:
-    if function.all_high_level_calls() or function.all_library_calls():
+    if any(call.is_high_level for call in function.all_calls()):
         _remove_states(written)
 
     for read in function.all_state_variables_read():

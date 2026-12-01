@@ -9,6 +9,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
 def _can_be_destroyed(contract: Contract) -> list[Function]:
@@ -41,9 +42,11 @@ def _has_initializing_protection(functions: Sequence[Function]) -> bool:
         for m in f.modifiers:
             if m.name == "initializer":
                 return True
-        for ir in f.all_internal_calls():
-            if ir.function is not None and ir.function.name == "_disableInitializers":
-                return True
+        for call in f.all_calls():
+            target = call.target
+            if call.kind is CallKind.INTERNAL and target is not None:
+                if target.name == "_disableInitializers":
+                    return True
 
     # to avoid future FPs in different modifier + function naming implementations, we can also implement a broader check for state var "_initialized" being written to in the constructor
     #   though this is still subject to naming false positives...

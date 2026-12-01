@@ -90,8 +90,11 @@ Callee unexpectedly makes the caller OOG.
     def get_nodes_for_function(self, function: Function, contract: Contract) -> list[Node]:
         nodes: list[Node] = []
 
-        calls: list[HighLevelCall | LowLevelCall] = [ir for _, ir in function.high_level_calls]
-        calls += function.low_level_calls
+        calls = [
+            call.operation
+            for call in function.calls
+            if isinstance(call.operation, (HighLevelCall, LowLevelCall))
+        ]
         for ir in calls:
             destination = ir.destination
             # A contract destination (library call) cannot be tainted
