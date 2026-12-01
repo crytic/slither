@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 
 from slither import Slither
-from slither.core.expressions import Literal
+from slither.hir import Literal
 from slither.utils.upgradeability import (
     compare,
     get_proxy_implementation_var,

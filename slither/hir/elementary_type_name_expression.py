@@ -2,7 +2,7 @@
 This expression does nothing, if a contract used it, its probably a bug
 """
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.solidity_types.type import Type
 
 

@@ -2,8 +2,8 @@ import math
 from typing import Any
 
 from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.literal import Literal
+from slither.hir.expression import Expression
+from slither.hir.literal import Literal
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 

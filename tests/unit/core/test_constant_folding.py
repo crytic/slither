@@ -5,7 +5,7 @@ from Crypto.Hash import keccak
 
 from slither import Slither
 from slither.visitors.expression.constant_evaluation import Integer, NotConstant, convert, evaluate
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.solidity_types.elementary_type import ElementaryType
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"

@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, Union
 
 from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.top_level import TopLevel
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.variables.variable import Variable
 
 

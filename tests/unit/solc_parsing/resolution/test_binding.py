@@ -18,8 +18,8 @@ from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
 from slither.core.declarations import Contract, Enum, Function, Structure
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
 from slither.core.solidity_types import UserDefinedType
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth

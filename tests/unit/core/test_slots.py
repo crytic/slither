@@ -7,7 +7,7 @@ import pytest
 
 import slither
 from slither.core.cfg.node import Node
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.source_mapping.source_mapping import Source
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.operation import Operation
@@ -21,7 +21,7 @@ from slither.core.variables.local_variable import LocalVariable
 def _import_ir_modules() -> None:
     """Import every module that can define a subclass of the slotted roots."""
     root = pathlib.Path(slither.__path__[0])
-    for package in ("core", "slithir"):
+    for package in ("core", "hir", "slithir"):
         for path in sorted((root / package).rglob("*.py")):
             parts = ("slither", *path.relative_to(root).with_suffix("").parts)
             importlib.import_module(".".join(parts).removesuffix(".__init__"))

@@ -1,4 +1,4 @@
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 
 
 class IndexRangeAccess(Expression):

@@ -5,8 +5,8 @@ Module detecting redundant statements.
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
-from slither.core.expressions.identifier import Identifier
+from slither.hir.elementary_type_name_expression import ElementaryTypeNameExpression
+from slither.hir.identifier import Identifier
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,

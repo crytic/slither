@@ -44,8 +44,8 @@ if TYPE_CHECKING:
 
     # The SlithIR variables of the non SSA form that are not source variables
     NonSSAIRVariable = ReferenceVariable | TemporaryVariable | TupleVariable
-    from slither.core.expressions.expression import Expression
-    from slither.core.expressions.call_expression import CallExpression
+    from slither.hir.expression import Expression
+    from slither.hir.call_expression import CallExpression
     from slither.slithir.operations import (
         HighLevelCall,
         InternalCall,

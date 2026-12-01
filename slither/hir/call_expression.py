@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 
 if TYPE_CHECKING:
     from slither.core.declarations.function import Function

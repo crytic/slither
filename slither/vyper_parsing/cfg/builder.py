@@ -15,18 +15,18 @@ from typing import TYPE_CHECKING
 from slither.core.cfg.node import Node, NodeType, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import SolidityFunction
-from slither.core.expressions.assignment_operation import (
+from slither.hir.assignment_operation import (
     AssignmentOperation,
     AssignmentOperationType,
 )
-from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.tuple_expression import TupleExpression
+from slither.hir.binary_operation import BinaryOperation, BinaryOperationType
+from slither.hir.call_expression import CallExpression
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
+from slither.hir.index_access import IndexAccess
+from slither.hir.literal import Literal
+from slither.hir.member_access import MemberAccess
+from slither.hir.tuple_expression import TupleExpression
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType

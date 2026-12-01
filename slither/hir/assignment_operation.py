@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.exceptions import SlitherCoreError
 
 if TYPE_CHECKING:

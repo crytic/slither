@@ -15,14 +15,14 @@ from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.structure import Structure
-from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
-from slither.core.expressions.call_expression import CallExpression, CallOptions, VyperCall
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.self_identifier import SelfIdentifier
-from slither.core.expressions.type_conversion import TypeConversion
+from slither.hir.binary_operation import BinaryOperation, BinaryOperationType
+from slither.hir.call_expression import CallExpression, CallOptions, VyperCall
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
+from slither.hir.literal import Literal
+from slither.hir.member_access import MemberAccess
+from slither.hir.self_identifier import SelfIdentifier
+from slither.hir.type_conversion import TypeConversion
 from slither.core.solidity_types.elementary_type import ElementaryType, MaxValues, MinValues
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType, ContractType

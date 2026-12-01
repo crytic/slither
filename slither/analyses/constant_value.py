@@ -7,7 +7,7 @@ expressions: callers get plain values, not expressions.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from slither.core.expressions import (
+from slither.hir import (
     BinaryOperation,
     CallExpression,
     Identifier,
@@ -17,7 +17,7 @@ from slither.core.expressions import (
     UnaryOperation,
 )
 from slither.core.solidity_types.elementary_type import ElementaryType
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type

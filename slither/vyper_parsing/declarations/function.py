@@ -10,7 +10,7 @@ from slither.core.declarations.visibility import Visibility
 from slither.core.declarations.function import FunctionType, ModifierStatements
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.vyper_parsing.ast.types import (
     ASTNode,
     Call,

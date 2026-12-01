@@ -20,7 +20,7 @@ from slither.core.declarations.custom_error_contract import CustomErrorContract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types import ElementaryType, TypeAliasContract, UserDefinedType
 from slither.core.variables.state_variable import StateVariable
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.declarations.custom_error import CustomErrorSolc

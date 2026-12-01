@@ -1115,7 +1115,7 @@ def top_level_initializer(var: TopLevelVariable) -> tuple[Node, LocalVariable]:
     slitherConstructorConstantVariables holds the initializers of a contract's constants)."""
     from slither.core.declarations.function import FunctionType
     from slither.core.declarations.function_top_level import FunctionTopLevel
-    from slither.core.expressions import AssignmentOperation, AssignmentOperationType, Identifier
+    from slither.hir import AssignmentOperation, AssignmentOperationType, Identifier
 
     source = var.source_mapping
     if var.expression is None or source is None:

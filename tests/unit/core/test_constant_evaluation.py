@@ -13,7 +13,7 @@ from slither.visitors.expression.constant_evaluation import (
     evaluate,
     variable_value,
 )
-from slither.core.expressions import BinaryOperation
+from slither.hir import BinaryOperation
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations import Binary, Unary

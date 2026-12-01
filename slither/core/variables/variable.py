@@ -12,7 +12,7 @@ from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
-    from slither.core.expressions.expression import Expression
+    from slither.hir.expression import Expression
     from slither.core.declarations import Function
 
 
@@ -88,7 +88,7 @@ class Variable(SourceMapping):
     @property
     def initializer_is_literal(self) -> bool:
         """Whether the variable is initialized with a literal (`uint a = 1;`, not `1 + 1`)"""
-        from slither.core.expressions.literal import Literal
+        from slither.hir.literal import Literal
 
         return isinstance(self._initial_expression, Literal)
 

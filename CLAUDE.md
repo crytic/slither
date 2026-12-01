@@ -9,6 +9,7 @@ slither/
 ├── analyses/       # Dataflow framework, data dependency, access paths, storage pointers, reentrancy
 ├── core/           # Core classes: SlitherCore, Contract, Function, Node
 ├── detectors/      # Security checks (subclass AbstractDetector)
+├── hir/            # Frontend expression tree, lowered to SlithIR; only producers and lowering import it
 ├── printers/       # Output formatters (subclass AbstractPrinter)
 ├── slithir/        # IR: lowering (convert.py), SSA (utils/ssa_builder.py), text format, interpreter
 ├── solc_parsing/   # Solidity frontend; ast/ holds the typed AST of both solc JSON flavors
@@ -16,7 +17,7 @@ slither/
 └── tools/          # CLI tools (slither-read-storage, slither-mutate, etc.)
 ```
 
-Stages: compiler AST -> core model -> SlithIR -> SSA with block arguments -> analyses -> detectors.
+Stages: compiler AST -> core model and expression tree (`slither.hir`) -> SlithIR -> SSA with block arguments -> analyses -> detectors.
 See [docs/src/api/Architecture.md](docs/src/api/Architecture.md) for the stages and
 [CONTRIBUTING.md](CONTRIBUTING.md) for how to add detectors.
 
