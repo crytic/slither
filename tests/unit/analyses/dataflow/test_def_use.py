@@ -6,6 +6,8 @@ from slither.slithir.operations import Assignment, Binary, Index, InternalCall, 
 from slither.slithir.operations.ssa_result import ResultKind, SSAResult
 from slither.slithir.utils.ssa_form import BlockParameter, ssa_sequence
 from slither.slithir.variables import ReferenceVariable
+from tests.utils import find_function
+
 
 SOURCE = """
 contract C {
@@ -23,10 +25,6 @@ contract C {
 """
 
 
-def _function(slither, signature: str) -> Function:
-    return slither.get_contract_from_name("C")[0].get_function_from_signature(signature)
-
-
 def _ssa_values(function: Function) -> list[Variable]:
     values = []
     for node in function.nodes:
@@ -39,7 +37,7 @@ def _ssa_values(function: Function) -> list[Variable]:
 
 def test_every_ssa_value_has_its_definition(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE, "0.8.28") as slither:
-        f = _function(slither, "f(uint256,bool)")
+        f = find_function(slither, "f(uint256,bool)")
         for value in _ssa_values(f):
             step = f.ssa_definition(value)
             assert step is not None and getattr(step, "lvalue", None) is value, value
@@ -51,7 +49,7 @@ def test_every_ssa_value_has_its_definition(slither_from_solidity_source) -> Non
 
 def test_entry_merge_and_call_result_definitions(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE, "0.8.28") as slither:
-        f = _function(slither, "f(uint256,bool)")
+        f = find_function(slither, "f(uint256,bool)")
         x, _ = f.parameters
         y = next(v for v in f.local_variables if v.name == "y")
         [x_entry] = [v for v in _ssa_values(f) if getattr(v, "non_ssa_version", None) is x]
@@ -78,7 +76,7 @@ def test_entry_merge_and_call_result_definitions(slither_from_solidity_source) -
 
 def test_uses_in_execution_order(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE, "0.8.28") as slither:
-        f = _function(slither, "f(uint256,bool)")
+        f = find_function(slither, "f(uint256,bool)")
         x = f.parameters[0]
         [x_entry] = [v for v in _ssa_values(f) if getattr(v, "non_ssa_version", None) is x]
         uses = f.ssa_uses(x_entry)
@@ -97,7 +95,7 @@ def test_uses_in_execution_order(slither_from_solidity_source) -> None:
 
 def test_write_through_a_reference_is_a_use(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE, "0.8.28") as slither:
-        f = _function(slither, "f(uint256,bool)")
+        f = find_function(slither, "f(uint256,bool)")
         [ref] = [v for v in _ssa_values(f) if isinstance(v, ReferenceVariable)]
         assert isinstance(f.ssa_definition(ref), Index)
         assert any(isinstance(step, Assignment) for step in f.ssa_uses(ref))
@@ -105,11 +103,11 @@ def test_write_through_a_reference_is_a_use(slither_from_solidity_source) -> Non
 
 def test_definitions_of_a_variable(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE, "0.8.28") as slither:
-        f = _function(slither, "f(uint256,bool)")
+        f = find_function(slither, "f(uint256,bool)")
         y = next(v for v in f.local_variables if v.name == "y")
         # y = x and y = x + 1 (whose value is a temporary): no merge
         steps = f.ssa_definitions(y)
         assert [type(step) for step in steps] == [Assignment, Assignment]
-        bump = _function(slither, "_bump()")
+        bump = find_function(slither, "_bump()")
         total = slither.get_contract_from_name("C")[0].get_state_variable_from_name("total")
         assert [type(step) for step in bump.ssa_definitions(total)] == [Binary]

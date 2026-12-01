@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from slither.analyses.dataflow.engine import Strategy, solve
 from slither.analyses.dataflow.graph import Direction
 from slither.core.cfg.node import Node
-
 from tests.unit.analyses.dataflow.test_wto import LOOPS
+from tests.utils import find_function
+
 
 INFINITY = float("inf")
 
@@ -42,13 +43,9 @@ class CountSteps:
         return state
 
 
-def _function(slither):
-    return slither.get_contract_from_name("L")[0].get_function_from_signature("loops(uint256)")
-
-
 def test_widening_terminates_and_strategies_agree(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(LOOPS) as slither:
-        function = _function(slither)
+        function = find_function(slither, "loops(uint256)", "L")
         wto = solve(CountSteps(), function, Strategy.WTO)
         worklist = solve(CountSteps(), function, Strategy.WORKLIST)
         assert wto.stats.widenings > 0

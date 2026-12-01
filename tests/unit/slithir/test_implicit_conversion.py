@@ -26,6 +26,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.utils.implicit_conversion import value_before_widening
+from tests.utils import find_function
 
 
 TEST_FILE = Path(__file__).resolve().parent / "test_data" / "ir" / "implicit_conversions.sol"
@@ -40,10 +41,6 @@ def _slither(solc_path: str) -> Slither:
 @pytest.fixture(name="contract")
 def fixture_contract(solc_binary_path) -> Contract:
     return _slither(solc_binary_path("0.8.28")).get_contract_from_name("C")[0]
-
-
-def _function(contract: Contract, name: str) -> Function:
-    return next(f for f in contract.functions_declared if f.name == name)
 
 
 def _type(value: object) -> str:
@@ -107,6 +104,6 @@ def test_ir_is_type_correct(contract: Contract) -> None:
 
 def test_value_before_widening(contract: Contract) -> None:
     """solc converts both operands of x < 512 to uint16: x is the value before the conversion"""
-    comparison = _node(_function(contract, "binaries"), "c = x < 512")
+    comparison = _node(find_function(contract, "binaries", declared=True), "c = x < 512")
     [binary] = [ir for ir in comparison.irs if isinstance(ir, Binary)]
     assert str(value_before_widening(binary.variable_left, comparison)) == "x"

@@ -9,8 +9,8 @@ locations.
 """
 
 import shutil
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 import pytest
 from crytic_compile import CryticCompile
@@ -26,6 +26,8 @@ from slither.detectors.reentrancy.reentrancy_eth import ReentrancyEth
 from slither.slithir.operations import InternalCall, LibraryCall, Member, NewStructure
 from slither.visitors.expression.expression import ExpressionVisitor
 from tests.unit.solc_parsing.resolution.solc_oracle import split_sources
+from tests.utils import find_function
+
 
 TEST_DATA = Path(__file__).resolve().parent / "test_data"
 ISSUES = TEST_DATA / "issues"
@@ -225,10 +227,6 @@ def _issue(name: str, solc_binary_path) -> Slither:
     return _slither(sorted((ISSUES / name).rglob("*.sol")), solc_binary_path("0.8.33"))
 
 
-def _function(slither: Slither, contract: str, name: str) -> Function:
-    return next(f for f in slither.get_contract_from_name(contract)[0].functions if f.name == name)
-
-
 def _directory(declaration: SourceMapping) -> str:
     assert declaration.source_mapping is not None
     return Path(declaration.source_mapping.filename.absolute).parent.name
@@ -238,7 +236,7 @@ def test_aliased_contract_named_like_the_importer_2954(solc_binary_path) -> None
     """The struct members are typed with the structs of their own files (crytic/slither#2954:
     'Type not found struct Structs.UserSupplyData')"""
     slither = _issue("i2954", solc_binary_path)
-    members = _calls(_function(slither, "FluidDexResolver", "shifts"), Member)
+    members = _calls(find_function(slither, "shifts", "FluidDexResolver"), Member)
     structures = [
         m.lvalue.type.type
         for m in members
@@ -253,9 +251,9 @@ def test_aliased_contract_named_like_the_importer_2954(solc_binary_path) -> None
 def test_two_libraries_named_math_2650(solc_binary_path) -> None:
     """crytic/slither#2650: 'Impossible to generate IR for Zaros.g'"""
     slither = _issue("i2650", solc_binary_path)
-    calls = _calls(_function(slither, "Zaros", "g"), LibraryCall)
+    calls = _calls(find_function(slither, "g", "Zaros"), LibraryCall)
     assert [(c.function.name, _directory(c.function)) for c in calls] == [("abs", "other")]
-    convert = _function(slither, "VaultBase", "_convert")
+    convert = find_function(slither, "_convert", "VaultBase")
     rounding = convert.parameters[1].type
     assert isinstance(rounding, UserDefinedType) and isinstance(rounding.type, Enum)
     assert _directory(rounding.type) == "oz"
@@ -264,7 +262,7 @@ def test_two_libraries_named_math_2650(solc_binary_path) -> None:
 def test_interface_named_like_a_base_library_2562(solc_binary_path) -> None:
     """crytic/slither#2562: the call of the base resolved in the interface named Checkpoints"""
     slither = _issue("i2562", solc_binary_path)
-    calls = _calls(_function(slither, "VotesBase", "_len"), LibraryCall)
+    calls = _calls(find_function(slither, "_len", "VotesBase"), LibraryCall)
     assert [(c.function.name, c.destination.contract_kind) for c in calls] == [
         ("length", "library")
     ]
@@ -287,6 +285,6 @@ def test_named_arguments_of_same_named_structs_2217(solc_binary_path) -> None:
     slither = _issue("i2217", solc_binary_path)
     built = [
         (_directory(ir.structure), [str(a) for a in ir.arguments])
-        for ir in _calls(_function(slither, "Book", "take"), NewStructure)
+        for ir in _calls(find_function(slither, "take", "Book"), NewStructure)
     ]
     assert built == [("structs", ["a", "msg.sender", "True"]), ("base", ["msg.sender", "a"])]

@@ -10,6 +10,8 @@ from slither import Slither
 from slither.core.cfg.node import NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.declarations import Function
+from tests.utils import find_function
+
 
 TEST_DATA = Path(__file__).resolve().parent / "test_data"
 
@@ -25,12 +27,6 @@ def _assembly_expressions(function: Function) -> list[str]:
     ]
 
 
-def _function(slither: Slither, name: str) -> Function:
-    function = slither.get_contract_from_name("C")[0].get_function_from_signature(name)
-    assert function is not None
-    return function
-
-
 def test_assembly_references(solc_binary_path) -> None:
     slither = Slither(
         (TEST_DATA / "external_references.sol").as_posix(),
@@ -39,23 +35,23 @@ def test_assembly_references(solc_binary_path) -> None:
         disallow_partial=True,
     )
     # The inner x, which slither renames as it shadows the outer one
-    assert _assembly_expressions(_function(slither, "shadowed()")) == ["r = x_scope_0"]
-    assert _assembly_expressions(_function(slither, "suffixes(uint256[])")) == [
+    assert _assembly_expressions(find_function(slither, "shadowed()")) == ["r = x_scope_0"]
+    assert _assembly_expressions(find_function(slither, "suffixes(uint256[])")) == [
         "s = x",
         "o = 0",
         "n = c.length",
         "co = c.offset",
     ]
-    assert _assembly_expressions(_function(slither, "pointer()")) == [
+    assert _assembly_expressions(find_function(slither, "pointer()")) == [
         "addr = fp.address",
         "sel = fp.selector",
     ]
-    assert _assembly_expressions(_function(slither, "writes(uint256[])")) == [
+    assert _assembly_expressions(find_function(slither, "writes(uint256[])")) == [
         "fp.address = 0",
         "c.length = 1",
     ]
     # basefee is the Yul function, prevrandao the Yul variable, not the builtins of later EVMs
-    builtin_names = _function(slither, "builtinNames()")
+    builtin_names = find_function(slither, "builtinNames()")
     assert _assembly_expressions(builtin_names) == [
         "prevrandao_builtinNames_asm_0 = sload(uint256)(0)",
         "r = basefee() + prevrandao_builtinNames_asm_0",
