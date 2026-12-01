@@ -14,7 +14,7 @@ the same in all of them; what differs is the function or modifier some reference
 
 A `DispatchSite` records such a reference in a form that is the same for every contract
 inheriting the body: what solc binds the name to (seen from D), the kind of dispatch, and D.
-`_resolve` gives the target of a site in a given contract. It is the only place where these
+`resolve` gives the target of a site in a given contract. It is the only place where these
 rules live: the parser binds references through it, and the IR keeps the site of each call
 target (`InternalCall.dispatch`, `HighLevelCall.dispatch` for `this.f()`) and of each function
 value (`Node.dispatch_sites`). Clients do not resolve sites: the calls of a binding carry their
@@ -50,6 +50,19 @@ class DispatchSite:
     target: "FunctionContract"
     kind: Dispatch
     declarer: "Contract"
+
+
+def resolve(site: DispatchSite, contract: "Contract | None") -> "FunctionContract":
+    """The function or modifier site reaches when its body runs in contract (memoized by the
+    contract)."""
+    if contract is None:
+        return site.target
+    targets = contract.dispatch_targets
+    target = targets.get(site)
+    if target is None:
+        target = _resolve(site, contract)
+        targets[site] = target
+    return target
 
 
 def _resolve(site: DispatchSite, contract: "Contract | None") -> "FunctionContract":

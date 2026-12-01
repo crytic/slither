@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     )
     from slither.slithir.operations import HighLevelCall, LibraryCall, Operation
     from slither.core.declarations.binding import Call
+    from slither.core.declarations.dispatch import DispatchSite
     from slither.slithir.variables import (
         ReferenceVariable,
         StateIRVariable,
@@ -125,6 +126,8 @@ class Contract(SourceMapping):
         self._is_incorrectly_parsed: bool = False
 
         self._available_functions_as_dict: dict[str, Function] | None = None
+        # What each dispatch site reaches in this contract (dispatch.resolve)
+        self.dispatch_targets: dict[DispatchSite, FunctionContract] = {}
         self._all_functions_called: list[Function] | None = None
 
         self.compilation_unit: SlitherCompilationUnit = compilation_unit
