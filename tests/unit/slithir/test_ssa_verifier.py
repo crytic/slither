@@ -183,8 +183,8 @@ def test_parameter_without_entry_parameter_is_reported(slither_from_solidity_sou
         entry = f.entry_point
         assert entry is not None
         params = entry.ssa_block_params
-        entry_args = entry.ssa_entry_args or []
-        kept = [(p, a) for p, a in zip(params, entry_args, strict=True) if p.name != "p"]
+        links = f.ssa_links
+        kept = [(p, a) for p, a in zip(params, links.entry_args, strict=True) if p.name != "p"]
         entry.set_ssa_block_params([p for p, _ in kept])
-        entry.set_ssa_entry_args([a for _, a in kept])
+        links.entry_args = [a for _, a in kept]
         assert "undefined-version" in _kinds(f)

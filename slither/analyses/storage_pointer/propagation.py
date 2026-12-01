@@ -222,7 +222,10 @@ class PointsToSolver:
         # Memory location -> the memory references stored there
         self._heap: dict[AccessPath, PathSet] = {}
         self._heap_changed = False
-        self.operations: list[SSAStep] = [step for n in function.nodes for step in ssa_sequence(n)]
+        self.links = function.ssa_links
+        self.operations: list[SSAStep] = [
+            step for n in function.nodes for step in ssa_sequence(n, self.links)
+        ]
         self._seed_parameters()
 
     def _seed_parameters(self) -> None:
@@ -368,7 +371,7 @@ class PointsToSolver:
     def _users(self) -> dict[object, list[int]]:
         users: dict[object, list[int]] = {}
         for index, ir in enumerate(self.operations):
-            for variable in ir.read:
+            for variable in self.links.read(ir):
                 users.setdefault(variable, []).append(index)
         return users
 

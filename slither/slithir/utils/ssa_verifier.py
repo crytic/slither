@@ -129,6 +129,7 @@ def _defined_version_of(variable: SSAVariable) -> tuple[Family, int]:
 class _FunctionVerifier:
     def __init__(self, function: Function) -> None:
         self._function = function
+        self._links = function.ssa_links
         self._violations: list[SSAViolation] = []
         entry = function.entry_point
         self._nodes = [] if entry is None else reachable_nodes(entry)
@@ -139,7 +140,7 @@ class _FunctionVerifier:
         self._flow: ForwardFlow[int] = ForwardFlow()
         # The block parameters, operations and results of each node, in order
         self._steps: dict[Node, list[SSAStep]] = {
-            node: list(ssa_sequence(node)) for node in self._nodes
+            node: list(ssa_sequence(node, self._links)) for node in self._nodes
         }
 
     def _report(self, kind: str, node: Node, message: str) -> None:
@@ -257,7 +258,7 @@ class _FunctionVerifier:
             # The sources are versions of other functions (see Function.link_ssa)
             self._check_use(node, position, ir.previous, state)
             return
-        for used in unroll(ir.read):
+        for used in unroll(self._links.read(ir)):
             self._check_use(node, position, used, state)
 
     def _check_foreign_local(self, node: Node, variable: object) -> None:

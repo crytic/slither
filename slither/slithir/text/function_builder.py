@@ -429,7 +429,13 @@ class FunctionBodyBuilder:
             raise IRTextBuildError(
                 f"the {kind} result {version} needs its previous version", values.line
             )
-        return SSAResult(ResultKind(kind), version, previous, incoming[1:])
+        result_kind = ResultKind(kind)
+        if result_kind is not ResultKind.STATE:
+            return SSAResult(result_kind, version, previous, incoming[1:])
+        # The sources of a state result are those of the function's binding
+        result = SSAResult(result_kind, version, previous)
+        self.function.ssa_links.state_sources[result] = incoming[1:]
+        return result
 
     # endregion
     ###############################################################################
@@ -512,7 +518,9 @@ class FunctionBodyBuilder:
             if len(entry_args) != len(params):
                 message = f"{len(params)} entry parameters, {len(entry_args)} entry_args"
                 raise IRTextBuildError(message, syntax.line)
-            node.set_ssa_entry_args(entry_args)
+            links = self.function.ssa_links
+            links.entry = node
+            links.entry_args = entry_args
         elif syntax.entry_args is not None:
             raise IRTextBuildError("entry_args outside of the entry block", syntax.line)
 
