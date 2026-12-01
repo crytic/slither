@@ -84,3 +84,47 @@ previous analysis merged both calls to `id` and returned `True`.
 
 The previous, faster analysis is still available with `--context-insensitive-data-dependency`
 on the command line, or `Slither(target, context_insensitive_data_dependency=True)` from Python.
+
+## Returned values
+
+`slither.analyses.returned_values` answers which values a function returns are a given source:
+`msg.sender`, `tx.origin` or one of the function's parameters (crytic/slither#2755).
+
+- `returned_values(binding)` gives, for each return value, the one value it is on every path that
+  returns: a `SolidityVariable`, a parameter of the function, or `None` when it is something else
+  or differs between paths.
+- `returns_source(binding, source)` lists the indices of the return values that are `source`.
+  With `exact=False` it lists those whose value depends on `source` (the data dependency above).
+
+The default is equality: "returns msg.sender" means that the returned address is the caller,
+which is what an access check on it relies on. The pass follows copies, casts between address
+types, merges, tuples, and internal and library calls. Calls are resolved in the contract the
+binding runs in, so the same inherited function can return `msg.sender` in one contract and not in
+another:
+
+```solidity
+abstract contract Context {
+    function _msgSender() internal view virtual returns (address) { return msg.sender; }
+}
+contract C is Context {
+    function caller() public view returns (address) { return _msgSender(); }
+}
+contract Forwarded is C, ERC2771Context {
+    function _msgSender() internal view override(Context, ERC2771Context) returns (address) {
+        return ERC2771Context._msgSender();
+    }
+}
+```
+
+```python
+from slither.analyses.returned_values import returns_source
+from slither.core.declarations.solidity_variables import SolidityVariableComposed
+
+sender = SolidityVariableComposed("msg.sender")
+returns_source(c_caller, sender)  # [0]
+returns_source(forwarded_caller, sender)  # []: the forwarder may pass another sender
+returns_source(forwarded_caller, sender, exact=False)  # [0]: msg.sender on one path
+```
+
+`ERC2771Context` is OpenZeppelin's; `c_caller` and `forwarded_caller` are the `caller` function
+of `C` and of `Forwarded` (`contract.get_function_from_signature("caller()")`).

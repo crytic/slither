@@ -126,6 +126,9 @@ Modernization targets:
 - Use `source_mapping.content` for source code access (handles byte/char offsets)
 - Use `is` / `is not` for enum comparisons (`NodeType.X`, not `== NodeType.X`)
 - CLI features should have Python API equivalents in the `Slither` class
+- Whether a function returns msg.sender (`_msgSender()`, a copy, a call returning it):
+  `returns_source(binding, msg_sender)` from `slither.analyses.returned_values`, not the
+  function's name; `exact=False` for a data dependency instead of equality
 
 ### Traversal patterns
 Detectors declare a traversal scope instead of iterating by hand (`slither/detectors/scope.py`,

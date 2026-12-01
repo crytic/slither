@@ -411,6 +411,10 @@ node when first read:
 - A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and
   an interprocedural storage pointer analysis (see [Architecture](./api/Architecture.md)).
 - `verify_function_ssa`, an SSA verifier.
+- `returns_source(binding, source)` and `returned_values(binding)`
+  (`slither.analyses.returned_values`): the return values of a function that are `msg.sender`,
+  `tx.origin` or a parameter, through copies and internal calls such as `_msgSender()` (see
+  [Data dependency](./api/Data-dependency.md#returned-values)).
 - `Operation.lvalue`: None on the operations that write nothing, so reading it needs no
   `isinstance(ir, OperationWithLValue)`.
 - `ContractType`, `StructureType` and `EnumType` (in `slither.core.solidity_types`), the
