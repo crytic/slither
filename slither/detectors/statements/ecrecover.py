@@ -22,7 +22,7 @@ from slither.analyses.data_dependency.data_dependency import (
 )
 from slither.analyses.dataflow.storage_values import value_with_storage
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
-from slither.analyses.dataflow.values import Nullness
+from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import (
     Contract,
@@ -31,6 +31,7 @@ from slither.core.declarations import (
     SolidityFunction,
     SolidityVariableComposed,
 )
+from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
@@ -433,10 +434,8 @@ def _restricts_caller(function: Function) -> bool:
     it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
     nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
-    nodes = list(function.all_nodes())
-    for modifier in function.modifiers:
-        nodes += modifier.all_nodes()
-    for node in nodes:
+    # all_nodes reaches the modifiers and the callees, each node once
+    for node in function.all_nodes():
         for ir in node.irs:
             if not isinstance(ir, Binary) or ir.type not in (
                 BinaryType.EQUAL,
@@ -478,6 +477,139 @@ def _parameter_indices(function: Function, values: list[object]) -> set[int]:
         for source in {value, *get_dependencies_ssa(value, function)}:
             bases.add(getattr(source, "non_ssa_version", None) or source)
     return {i for i, parameter in enumerate(function.parameters) if parameter in bases}
+
+
+# secp256k1n / 2: the largest s EIP-2 accepts. For each signature (r, s, v), (r, n - s, v')
+# recovers the same address, so a verifier accepting both admits a second signature.
+HALF_ORDER = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0
+
+
+def _at_most_half_order(value: AbstractValue | None) -> bool:
+    return value is not None and value.high is not None and value.high <= HALF_ORDER
+
+
+def _base(value: object) -> object:
+    return getattr(value, "non_ssa_version", None) or value
+
+
+def _keys_or_stores(
+    function: Function, contract: Contract, values: list[object], recovered: _Recovered
+) -> bool:
+    """True if a state write of function or of its callees is keyed by a value computed from
+    values (`used[keccak256(signature)] = true`, `used[r][s]`), or stores one (`last = sig`,
+    `signatures.push(sig)`). Keys and values computed from the digest only do not count: a
+    second signature of the same digest hits the same entry."""
+    arguments = _arguments_of_parameters(function)
+    # s, and what it is computed from (the packed signature, vs)
+    bases = {_base(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
+    signers = {
+        _base(ir.lvalue)
+        for node in function.all_nodes()
+        for ir in node.irs_ssa
+        if ir.lvalue is not None and (_is_ecrecover(ir) or recovered._wrapper_call(ir))
+    }
+
+    def from_values(value: object) -> bool:
+        sources = {_base(src) for src in _flow_sources(value, contract, arguments)}
+        # The signer (nonces[signer]++) depends on s through ecrecover, but a second
+        # signature recovers the same signer
+        return bool(sources & bases) and not sources & signers
+
+    for node in function.all_nodes():
+        for ir, _, keys in _state_writes(node):
+            if any(from_values(key) for key in keys) or any(map(from_values, ir.read)):
+                return True
+        for ir in node.irs_ssa:
+            if isinstance(ir.lvalue, StateIRVariable) and any(map(from_values, ir.read)):
+                return True
+    return False
+
+
+class _Malleability:
+    """Signature checks that accept a high s.
+
+    A check is an ecrecover call, or a call to an internal or library function that passes
+    the s it receives to such a check. Its s is low when the value-set analysis bounds it,
+    or a conversion of it to an integer (`uint256(s) > HALF_ORDER` reverting, as in
+    OpenZeppelin's ECDSA), by secp256k1n / 2 where the check runs. An internal or library
+    function's s taken from its parameters is decided at each of its call sites, so the
+    bound can be in the caller.
+    """
+
+    def __init__(self, driver: ValueDriver) -> None:
+        self._driver = driver
+        self._recovered = _Recovered()
+        self._parameters: dict[Function, frozenset[int]] = {}
+        self._conversions: dict[Function, list[TypeConversion]] = {}
+
+    def exploitable(self, function: Function, contract: Contract) -> list[Node]:
+        """The nodes of function whose check accepts a high s (one it does not take from a
+        parameter passing it on) that function, or a function it calls, keys or stores in
+        state: the second signature is then a new entry"""
+        passes_on = _passes_digest_on(function)
+        nodes: list[Node] = []
+        for node, ir, values in self._checks(function):
+            unbounded = [v for v in values if not self._low(function, node, ir, v)]
+            if passes_on:
+                unbounded = [v for v in unbounded if not _parameter_indices(function, [v])]
+            if node in nodes or not unbounded:
+                continue
+            if _keys_or_stores(function, contract, unbounded, self._recovered):
+                nodes.append(node)
+        return nodes
+
+    def parameters(self, function: Function) -> frozenset[int]:
+        """Indices of the parameters an internal or library function passes to a check
+        accepting a high s"""
+        known = self._parameters.get(function)
+        if known is not None:
+            return known
+        self._parameters[function] = frozenset()
+        if not _passes_digest_on(function) or not function.is_implemented:
+            return self._parameters[function]
+        indices: set[int] = set()
+        for node, ir, values in self._checks(function):
+            unbounded = [v for v in values if not self._low(function, node, ir, v)]
+            indices |= _parameter_indices(function, unbounded)
+        self._parameters[function] = frozenset(indices)
+        return self._parameters[function]
+
+    def _checks(self, function: Function) -> list[tuple[Node, Operation, list[object]]]:
+        """(node, operation, s values) of each check in function"""
+        checks: list[tuple[Node, Operation, list[object]]] = []
+        for node in function.nodes:
+            for ir in node.irs_ssa:
+                if _is_ecrecover(ir) and isinstance(ir, SolidityCall) and len(ir.arguments) == 4:
+                    checks.append((node, ir, [ir.arguments[3]]))
+                elif isinstance(ir, (InternalCall, LibraryCall)) and isinstance(
+                    ir.function, Function
+                ):
+                    args = list(ir.arguments)
+                    indices = sorted(i for i in self.parameters(ir.function) if i < len(args))
+                    if indices:
+                        checks.append((node, ir, [args[i] for i in indices]))
+        return checks
+
+    def _low(self, function: Function, node: Node, ir: Operation, s: object) -> bool:
+        if _at_most_half_order(self._driver.value_before(node, ir, s)):
+            return True
+        return any(
+            _at_most_half_order(self._driver.value_before(node, ir, conversion.lvalue))
+            for conversion in self._integer_conversions(function)
+            if conversion.variable is s
+        )
+
+    def _integer_conversions(self, function: Function) -> list[TypeConversion]:
+        if function not in self._conversions:
+            self._conversions[function] = [
+                ir
+                for node in function.nodes
+                for ir in node.irs_ssa
+                if isinstance(ir, TypeConversion)
+                and isinstance(ir.type, ElementaryType)
+                and ir.type.type in Uint + Int
+            ]
+        return self._conversions[function]
 
 
 class Ecrecover(AbstractDetector):
@@ -561,4 +693,89 @@ vault, because the digest contains no nonce."""
                     for node in nodes:
                         info += ["\t- ", node, "\n"]
                     results.append(self.generate_result(info))
+        return results
+
+
+class EcrecoverMalleable(AbstractDetector):
+    """
+    Detect signature checks that accept malleable (high s) signatures
+    """
+
+    ANALYSES = (VALUE_ANALYSIS,)
+
+    ARGUMENT = "ecrecover-malleable"
+    HELP = "Malleable signatures (s above secp256k1n / 2) accepted where the signature is a key"
+    IMPACT = DetectorClassification.MEDIUM
+    CONFIDENCE = DetectorClassification.MEDIUM
+
+    WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#ecrecover-malleable"
+    WIKI_TITLE = "Malleable ecrecover signatures used as keys"
+    WIKI_DESCRIPTION = (
+        "For each valid signature `(r, s, v)`, `(r, secp256k1n - s, v ^ 1)` recovers the same "
+        "address. `ecrecover` accepts both, unlike transactions, which EIP-2 restricts to "
+        "`s <= secp256k1n / 2`. A contract that identifies a signature by its bytes accepts "
+        "the second signature as a new one.\n\n"
+        "The detector reports an `ecrecover` call whose `s` the value-set analysis does not "
+        "bound by `secp256k1n / 2` where the call runs (the bound on `s` or on its conversion "
+        "to an integer: `if (uint256(s) > 0x7FFF...20A0) revert`), when the function or a "
+        "function it calls writes state keyed by a value computed from `s` or from what `s` is "
+        "computed from (`used[keccak256(signature)]`, `used[r][s]`), or stores such a value. "
+        "Keys computed from the digest or from the recovered signer (a nonce of the signer, a "
+        "nonce in the digest, a used-digest set) are not reported: a second signature of the "
+        "same digest hits the same entry.\n\n"
+        "An internal or library function passing its `s` parameter to `ecrecover` is decided "
+        "at each call site, so a check in the caller counts. OpenZeppelin's ECDSA checks `s` "
+        "and is not reported; solady's ECDSA calls the precompile from assembly, does not check "
+        "`s` (by design, see its documentation) and is not reported either. A check against a "
+        "file-level constant is not seen: the value-set analysis does not fold those."
+    )
+
+    # region wiki_exploit_scenario
+    WIKI_EXPLOIT_SCENARIO = """
+```solidity
+contract Claims {
+    mapping(bytes => bool) claimed;
+    address signer;
+    function claim(uint amount, bytes32 r, bytes32 s, uint8 v) external {
+        bytes memory signature = abi.encodePacked(r, s, v);
+        require(!claimed[signature]);
+        claimed[signature] = true;
+        bytes32 digest = keccak256(abi.encode(msg.sender, amount));
+        require(ecrecover(digest, v, r, s) == signer);
+        payable(msg.sender).transfer(amount);
+    }
+}
+```
+Bob claims once, then claims again with `(r, secp256k1n - s, v ^ 1)`: a different signature for
+the same digest, which `claimed` has not seen."""
+    # endregion wiki_exploit_scenario
+
+    WIKI_RECOMMENDATION = (
+        "Reject `s > secp256k1n / 2` "
+        "(`0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0`), "
+        "or use OpenZeppelin's ECDSA. Identify signed messages by their digest or a nonce, "
+        "not by the signature's bytes."
+    )
+
+    def _detect(self) -> list[Output]:
+        results = []
+        malleability = _Malleability(value_analysis(self.compilation_unit))
+        reported: set[str] = set()
+        # As for Ecrecover: in the most derived contracts, an inherited function once
+        for contract in self.compilation_unit.contracts_derived:
+            for function in contract.functions_and_modifiers:
+                if not function.is_implemented or function.canonical_name in reported:
+                    continue
+                nodes = malleability.exploitable(function, contract)
+                if not nodes:
+                    continue
+                reported.add(function.canonical_name)
+                info: DETECTOR_INFO = [
+                    function,
+                    " accepts malleable signatures (s is not checked to be at most "
+                    "secp256k1n / 2) and keys or stores them:\n",
+                ]
+                for node in nodes:
+                    info += ["\t- ", node, "\n"]
+                results.append(self.generate_result(info))
         return results

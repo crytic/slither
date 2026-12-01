@@ -47,7 +47,7 @@ def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
     )
 
     # Check that _all_ignore_comments is populated
-    all_comments = slither._all_ignore_comments
+    all_comments = slither.result_filter.ignore_comments.comments
     assert len(all_comments) > 0, "Expected ignore comments to be tracked"
 
     # Find the test file in the comments
@@ -60,7 +60,7 @@ def test_parse_ignore_comments_tracking(solc_binary_path) -> None:
             assert len(comments) >= 4, "Expected at least 4 ignore comments in test file"
 
             # Check comment types
-            comment_types = set(c[1] for c in comments)
+            comment_types = {c.kind for c in comments}
             assert "next-line" in comment_types, "Expected next-line comments"
             assert "start" in comment_types, "Expected start comments"
 

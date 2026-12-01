@@ -268,7 +268,8 @@ def choose_detectors(
         detectors_to_run = __include_detectors(
             set(detectors_to_run), args.detectors_to_run, detectors
         )
-        return detectors_to_run
+        # Results are listed by impact, also for a list of detectors (crytic/slither#2497)
+        return sorted(detectors_to_run, key=lambda x: x.IMPACT)
 
     classification_map = {
         DetectorClassification.HIGH: args.exclude_high,
@@ -754,6 +755,16 @@ def parse_args(
         action="store",
         dest="filter_paths",
         default=defaults_flag_in_config["filter_paths"],
+    )
+
+    group_filters.add_argument(
+        "--diff",
+        help="Keep only the results with an element on a line changed since a git revision "
+        "(git diff REF in the current directory) e.g. origin/main",
+        action="store",
+        metavar="REF",
+        dest="diff",
+        default=defaults_flag_in_config["diff"],
     )
 
     group_filters.add_argument(

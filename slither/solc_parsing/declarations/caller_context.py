@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 class CallerContextExpression(metaclass=abc.ABCMeta):
@@ -21,5 +21,5 @@ class CallerContextExpression(metaclass=abc.ABCMeta):
 
     @property
     @abc.abstractmethod
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         pass

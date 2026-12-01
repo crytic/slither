@@ -973,7 +973,7 @@ def _propagate_types_member(ir: Member, lvalue: ReferenceVariable) -> Operation 
     """
     left = ir.variable_left
     # Only variables have a type here
-    # Contracts, enums, events, errors, functions, import placeholders or elementary types
+    # Contracts, enums, events, errors, functions or elementary types
     # (e.g. bytes.concat) are handled below.
     left_type = left.type if isinstance(left, (Variable, SolidityVariable)) else None
     if _is_yul_offset(ir):

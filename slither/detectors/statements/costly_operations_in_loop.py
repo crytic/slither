@@ -6,19 +6,20 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.core.declarations import Contract
-from slither.utils.loops import calls_stack_info, loop_depth_change
+from slither.utils.call_path import CallPath, call_path_info
+from slither.utils.loops import step_into_loops
 from slither.utils.output import Output
 from slither.slithir.operations import InternalCall
 from slither.core.variables.state_variable import StateVariable
 
-Result = list[tuple[Node, list[str]]]
+Result = list[tuple[Node, CallPath]]
 
 
 def detect_costly_operations_in_loop(contract: Contract) -> Result:
     ret: Result = []
     for f in contract.functions_entry_points:
         if f.is_implemented:
-            costly_operations_in_loop(f.entry_point, 0, [], [], ret)
+            costly_operations_in_loop(f.entry_point, 0, [], CallPath(f), ret)
 
     return ret
 
@@ -27,7 +28,7 @@ def costly_operations_in_loop(
     node: Node | None,
     in_loop_counter: int,
     visited: list[Node],
-    calls_stack: list[str],
+    path: CallPath,
     ret: Result,
 ) -> None:
     if node is None:
@@ -38,23 +39,21 @@ def costly_operations_in_loop(
     # shared visited
     visited.append(node)
 
-    in_loop_counter += loop_depth_change(node)
+    in_loop_counter, path = step_into_loops(node, in_loop_counter, path)
 
     if in_loop_counter > 0:
         for ir in node.irs:
             # Ignore Array/Mapping/Struct types for now
             if isinstance(ir.lvalue, StateVariable):
-                ret.append((ir.node, calls_stack.copy()))
+                ret.append((ir.node, path))
                 break
             if isinstance(ir, (InternalCall)) and ir.function:
-                calls_stack.append(node.function.canonical_name)
                 costly_operations_in_loop(
-                    ir.function.entry_point, in_loop_counter, visited, calls_stack, ret
+                    ir.function.entry_point, in_loop_counter, visited, path.call(node), ret
                 )
-                calls_stack.pop()
 
     for son in node.sons:
-        costly_operations_in_loop(son, in_loop_counter, visited, calls_stack, ret)
+        costly_operations_in_loop(son, in_loop_counter, visited, path, ret)
 
 
 class CostlyOperationsInLoop(AbstractDetector):
@@ -106,11 +105,10 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
         """"""
         results: list[Output] = []
         values = detect_costly_operations_in_loop(contract)
-        for node, calls_stack in values:
+        for node, path in values:
             func = node.function
             info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
             info += ["\t- ", node, "\n"]
-
-            info += calls_stack_info(calls_stack)
-            results.append(self.generate_result(info))
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

@@ -160,6 +160,40 @@ The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON
 `MultipleVariablesDeclaration` are removed. `slither.solc_parsing.ast.load.is_compact_ast`
 tells the JSON flavors apart.
 
+`SlitherCompilationUnitSolc` is renamed `SolidityCompilationUnit`, after its Vyper counterpart
+`VyperCompilationUnit`. The module (`slither.solc_parsing.slither_compilation_unit_solc`) is
+unchanged. Importing the old name still works but raises a `DeprecationWarning`, and it will be
+removed in a later release.
+
+### Result filtering
+
+Detector results go through one filtering stage, `slither.result_filter`
+(`slither.core.filtering.ResultFilter`), whose `drop_reason(result)` says why a result is
+dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_to_include` and
+`get_unused_ignore_comments` still work and use it. Two behaviors changed:
+
+- A trailing `/` of a `--filter-paths` or `--include-paths` expression is kept: `test/` no
+  longer matches `test_utils/A.sol` or `/home/me/test_project/src/A.sol`. Only the leading
+  `./`, `../` and `/` are stripped.
+- An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
+  instead of logging an error for every result and being ignored.
+- `slither.db.json` entries are `{id, check, description, triage_key}`: no elements, no
+  absolute paths. A result is hidden when its id or its `triage_key` (detector, and the type,
+  name, parent and relative file of its elements) matches one; older databases are read as
+  before and rewritten in the new form.
+- `--warn-unused-ignores` no longer lists comments in files the path filters drop, and a comment
+  that suppressed a path-filtered result counts as used.
+- `slither-disable` comments can be block comments (`/* ... */`).
+- `--detect a,b` runs the detectors by impact, like the default (crytic/slither#2497).
+- `--diff REF` (`diff=` in Python) keeps only the results on lines changed since `REF`.
+- `unused-import` results have the unused directives as elements (type `import`), so path
+  filters and `slither-disable` comments apply to them; they had no elements before, and no
+  filter dropped them. Their descriptions and ids are unchanged.
+
+The private attributes `_paths_to_filter`, `_paths_to_include`, `_exclude_dependencies`,
+`_ignore_ranges`, `_all_ignore_comments`, `_used_ignore_comments` and
+`_previous_results_ids` are gone; their data is in `slither.result_filter`.
+
 ### Data dependency
 
 The data dependency is context- and field-sensitive by default, so `is_dependent`,
@@ -186,6 +220,13 @@ proves the value non-zero, and checks in helpers and modifiers count. `uninitial
 each call site. `uninitialized-local` no longer counts field writes as reads.
 `shadowing-local` and `shadowing-state` don't run on Vyper.
 
+`calls-loop`, `costly-loop`, `delegatecall-loop` and `msg-value-loop` replace the "Calls stack
+containing the loop" lines of a finding reached through internal calls with its call path from
+the entry point: the loop's condition, then each call site, as `loop:` and `call:` steps in the
+format of the taint flows. The JSON has it in `additional_fields.call_path` (`source`, the entry
+point; `steps`, node elements with a `flow_kind`; `sink`), built with
+`slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
+
 ### Typing
 
 Annotations of public APIs are precise (for example, `Node.high_level_calls` is
@@ -199,7 +240,9 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
 ## New features
 
-- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`.
+- solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
+  (see [Usage](./Usage.md#solc-json)).
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`, `ecrecover-malleable`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,

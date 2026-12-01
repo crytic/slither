@@ -232,17 +232,10 @@ class AbstractDetector:
             self.compilation_unit.analyses.get(analysis)
 
     def detect(self) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = []
-
-        # check solc version
         if not self._is_applicable_detector():
-            return results
-
-        # only keep valid result, and remove duplicate
-        # Keep only dictionaries
-        for r in [output.data for output in self._detect()]:
-            if self.compilation_unit.core.valid_result(r) and r not in results:
-                results.append(r)
+            return []
+        result_filter = self.compilation_unit.core.result_filter
+        results = result_filter.apply(output.data for output in self._detect())
         if results and self.logger:
             self._log_result(results)
         if self.compilation_unit.core.generate_patches:
