@@ -87,10 +87,8 @@ def _written_value(
     tuple), None if every assignment is unreachable."""
     assignments = [
         ir
-        for ir in node.irs_ssa
-        if isinstance(ir, Assignment)
-        and isinstance(ir.lvalue, StateIRVariable)
-        and ir.lvalue.non_ssa_version is variable
+        for ir in node.irs_ssa_of(Assignment)
+        if isinstance(ir.lvalue, StateIRVariable) and ir.lvalue.non_ssa_version is variable
     ]
     if not assignments:
         return TOP

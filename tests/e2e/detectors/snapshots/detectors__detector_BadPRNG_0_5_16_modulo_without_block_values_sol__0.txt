@@ -1,2 +1,3 @@
 ModuloSources.lottery() (tests/e2e/detectors/test_data/weak-prng/0.5.16/modulo_without_block_values.sol#19-21) uses a weak PRNG: "block.timestamp % 2 (tests/e2e/detectors/test_data/weak-prng/0.5.16/modulo_without_block_values.sol#20)" 
+		flow from block.timestamp
 

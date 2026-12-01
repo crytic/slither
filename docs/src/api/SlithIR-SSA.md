@@ -118,6 +118,65 @@ for node in function.nodes:
 The values from other functions (entry arguments, the sources of state results) are bound by
 `Function.link_ssa` once every function of the compilation unit has its SSA.
 
+## Definitions and uses
+
+Every SSA value has exactly one definition in its function: an operation (its lvalue), a block
+parameter (a merge, or at the entry node the value received from outside), or an operation's
+result. A reference variable is defined by the operation creating it (an index, a member
+access, a length); an assignment through it writes where it points, and counts as a use of the
+reference. `Function` answers both directions from an index built the first time it is asked
+(`slither/analyses/dataflow/def_use.py`):
+
+- `function.ssa_definition(value)`: the step defining an SSA value, or `None` for a value the
+  function does not define (a constant, a non-SSA variable);
+- `function.ssa_uses(value)`: the operations, block parameters and results reading it, in
+  execution order;
+- `function.ssa_definitions(variable)`: for a non-SSA variable, the operations and results
+  writing any of its versions (block parameters, which only merge or receive versions, left
+  out); for an SSA value, its definition.
+
+Which operations produced this value:
+
+```python
+from slither.slithir.operations import Return
+from slither.slithir.utils.ssa_form import BlockParameter
+
+def producers(function, value, seen=None):
+    """The operations whose results flow into value, through copies and merges."""
+    seen = set() if seen is None else seen
+    if value in seen:
+        return []
+    seen.add(value)
+    step = function.ssa_definition(value)
+    if step is None or (isinstance(step, BlockParameter) and step.is_entry):
+        return []  # a constant, a parameter or the state at entry
+    if isinstance(step, BlockParameter):
+        return [op for incoming in step.read for op in producers(function, incoming, seen)]
+    return [step]
+
+for node in function.nodes:
+    for ir in node.irs_ssa:
+        if isinstance(ir, Return):
+            for value in ir.values:
+                print(value, "<-", [str(op) for op in producers(function, value)])
+```
+
+Where this value is used:
+
+```python
+amount = function.parameters[0]
+entry = next(v for v in function.parameters_ssa if v.non_ssa_version is amount)
+for step in function.ssa_uses(entry):
+    print(step.node.source_text, "uses", entry, "in", step)
+```
+
+The cross-function view, data flowing into callees, back from returns and through storage, is
+the data flow graph (`slither.analyses.dataflow.flow_graph.data_flow_graph(compilation_unit)`):
+`graph.incoming(value)` lists the edges into a value, `graph.definitions(variable)` the
+definitions in every function, and `graph.explain(sink, source)` a shortest chain of edges from
+a source to a sink. Detector findings that rest on a dependency print such a chain under the
+finding (see [JSON output](JSON-output.md)).
+
 ## Verifier
 
 `verify_function_ssa(function)` (`slither/slithir/utils/ssa_verifier.py`) returns the

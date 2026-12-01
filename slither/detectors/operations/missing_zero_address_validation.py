@@ -12,8 +12,13 @@ comparison with a constant equal to zero.
 from collections import defaultdict
 
 from slither.analyses.dataflow.value_analysis import VALUE_ANALYSIS
-from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
-from slither.analyses.data_dependency.data_dependency import get_dependencies_ssa, is_tainted
+from slither.analyses.data_dependency.data_dependency import (
+    DATA_DEPENDENCY,
+    get_dependencies_ssa,
+    is_tainted,
+    taint_sources,
+)
+from slither.analyses.dataflow.explain import Flow, FlowRules, chain, explain
 from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
@@ -37,7 +42,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, StateIRVariable
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 
 
 def _address_like(type_: object) -> bool:
@@ -187,6 +192,22 @@ def _reported_variables(function: Function, value: Variable) -> list[LocalVariab
     ]
 
 
+def _attribution_flow(
+    function: Function, var: LocalVariable, value: Variable, node: Node
+) -> Flow | None:
+    """How value, used at node, comes from var in the function's own table (storage reads
+    depend on the variable read); for a local, prefixed with how var came to depend on
+    caller input, as _reported_variables decided."""
+    rules = FlowRules(resolve_storage=False)
+    attribution = explain(value, [var], function, rules, at=node)
+    if attribution is None or var in function.parameters:
+        return attribution
+    sources = taint_sources(function.compilation_unit, ignore_generic_taint=True)
+    taint_rules = FlowRules(expand_parameters=True, resolve_storage=False)
+    taint = explain(var, sources, function, taint_rules)
+    return attribution if taint is None else chain(taint, attribution)
+
+
 class MissingZeroAddressValidation(AbstractDetector):
     """
     Missing zero address validation
@@ -241,17 +262,24 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
         results = []
         for function in self._entry_points():
             var_sinks: defaultdict[LocalVariable, dict[Node, tuple[Node, ...]]] = defaultdict(dict)
+            sink_values: dict[tuple[LocalVariable, Node], Variable] = {}
             for node, value, inner in sinks.unchecked(function):
                 for var in _reported_variables(function, value):
                     reached = var_sinks[var].get(node, ())
                     var_sinks[var][node] = reached + tuple(n for n in inner if n not in reached)
+                    sink_values.setdefault((var, node), value)
             for var, nodes in var_sinks.items():
                 info: DETECTOR_INFO = [var, " lacks a zero-check on ", ":\n"]
+                flows = []
                 for node, inner in nodes.items():
                     info += ["\t\t- ", node, "\n"]
                     for sink in inner:
                         info += ["\t\t\t- ", sink, "\n"]
-                results.append(self.generate_result(info))
+                    flow = _attribution_flow(function, var, sink_values[(var, node)], node)
+                    if flow is not None:
+                        info += [flow_description(flow, "\t\t\t")]
+                        flows.append(flow_element(flow, node))
+                results.append(self.generate_result(info, {"flow": flows} if flows else None))
         return results
 
     def _entry_points(self) -> list[Function]:

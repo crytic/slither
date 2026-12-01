@@ -4,7 +4,8 @@ Binding of resolved names to slither's declarations.
 The resolver (slither.solc_parsing.resolution.resolver) gives every name the AST id of the
 declaration it denotes. Binding maps that id to the slither object created for the declaration
 (DeclarationTable), then applies the two rules that depend on the contract a body is analyzed in,
-and that are not name resolution:
+and that are not name resolution (slither.core.declarations.dispatch implements them; the
+parser records the DispatchSite of each reference so the IR can keep it):
 
 - Virtual dispatch. slither analyzes an inherited function once per contract inheriting it. solc
   binds a call to "f" to the most derived "f" visible from the contract declaring the body, while
@@ -24,8 +25,13 @@ from typing import TYPE_CHECKING
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.contract_level import ContractLevel
+from slither.core.declarations.dispatch import (
+    Dispatch,
+    DispatchSite,
+    resolve,
+    super_target,
+)
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.declarations.modifier import Modifier
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_FUNCTIONS,
     SOLIDITY_VARIABLES,
@@ -66,16 +72,24 @@ def bind(reference: int | None, name: str | None, caller_context: CallerContextE
     The declaration a resolved name denotes, in the context it is analyzed in.
     name is only used for builtins, which have no declaration.
     """
+    return bind_with_site(reference, name, caller_context)[0]
+
+
+def bind_with_site(
+    reference: int | None, name: str | None, caller_context: CallerContextExpression
+) -> tuple[Bound, DispatchSite | None]:
+    """bind, and the dispatch site of the name if it denotes a function or modifier of a
+    contract (see slither.core.declarations.dispatch)."""
     local = _local_variable(reference, caller_context)
     if local is not None:
-        return local
+        return local, None
     declaration = caller_context.slither_parser.declarations.get(reference)
     if declaration is not None:
-        return dispatch(declaration, caller_context)
+        return dispatch(declaration, caller_context), dispatch_site(declaration, caller_context)
     if name is not None:
         builtin = builtin_of(name)
         if builtin is not None:
-            return builtin
+            return builtin, None
     raise VariableNotFound(
         f"{name} (declaration {reference}) is not declared in the context of "
         f"{_describe(caller_context)}"
@@ -129,6 +143,36 @@ def analyzed_contract(caller_context: CallerContextExpression) -> Contract | Non
     return None
 
 
+def body_declarer(caller_context: CallerContextExpression) -> Contract | None:
+    """The contract declaring the body being analyzed (the contract itself outside functions)."""
+    from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    if isinstance(caller_context, ContractSolc):
+        return caller_context.underlying_contract
+    if isinstance(caller_context, FunctionSolc):
+        function = caller_context.underlying_function
+        if isinstance(function, FunctionContract):
+            return function.contract_declarer
+    return None
+
+
+def dispatch_site(
+    declaration: object, caller_context: CallerContextExpression, kind: Dispatch = Dispatch.VIRTUAL
+) -> DispatchSite | None:
+    """The site of a reference to declaration, if it is a function or modifier of a contract
+    referenced from a contract's body."""
+    if not isinstance(declaration, FunctionContract):
+        return None
+    declarer = body_declarer(caller_context)
+    if declarer is None:
+        return None
+    if declaration.visibility == "private":
+        # A private function is never overridden
+        kind = Dispatch.STATIC
+    return DispatchSite(declaration, kind, declarer)
+
+
 def dispatch(declaration: object, caller_context: CallerContextExpression) -> Bound:
     """Rebind a function or modifier to its implementation in the analyzed contract."""
     if not isinstance(declaration, (Variable, TopLevel, ContractLevel, Contract)):
@@ -136,36 +180,44 @@ def dispatch(declaration: object, caller_context: CallerContextExpression) -> Bo
         raise VariableNotFound(
             f"{declaration} is not a value in the context of {_describe(caller_context)}"
         )
-    if not isinstance(declaration, FunctionContract):
+    site = dispatch_site(declaration, caller_context)
+    if site is None:
         return declaration
-    contract = analyzed_contract(caller_context)
-    if contract is None or declaration.contract_declarer not in contract.inheritance:
-        # Not inherited: the body is analyzed in the contract declaring the function
-        return declaration
-    if declaration.visibility == "private":
-        copies = contract.modifiers if isinstance(declaration, Modifier) else contract.functions
-        return next((f for f in copies if f.id == declaration.id), declaration)
-    if isinstance(declaration, Modifier):
-        overrides: dict[str, Function] = dict(contract.available_modifiers_as_dict())
-    else:
-        overrides = contract.available_functions_as_dict()
-    override = overrides.get(declaration.full_name)
-    return override if isinstance(override, FunctionContract) else declaration
+    return resolve(site, analyzed_contract(caller_context))
+
+
+def static_site(
+    reference: int | None, caller_context: CallerContextExpression
+) -> DispatchSite | None:
+    """
+    The site of the function or modifier a qualified path such as `A.m` names: the declaration
+    itself, with no virtual dispatch. None if reference is not a function.
+    """
+    declaration = caller_context.slither_parser.declarations.get(reference)
+    return dispatch_site(declaration, caller_context, Dispatch.STATIC)
 
 
 def bind_static(reference: int | None, caller_context: CallerContextExpression) -> Bound | None:
-    """
-    The function or modifier a qualified path such as `A.m` names, in the analyzed contract:
-    the declaration itself, with no virtual dispatch. None if reference is not a function.
-    """
-    declaration = caller_context.slither_parser.declarations.get(reference)
-    if not isinstance(declaration, FunctionContract):
+    """The function or modifier a qualified path such as `A.m` names, in the analyzed contract."""
+    site = static_site(reference, caller_context)
+    if site is None:
+        declaration = caller_context.slither_parser.declarations.get(reference)
+        return declaration if isinstance(declaration, FunctionContract) else None
+    return resolve(site, analyzed_contract(caller_context))
+
+
+def super_site(full_name: str, caller_context: CallerContextExpression) -> DispatchSite | None:
+    """The site of "super.<full_name>": its target is what it reaches in the declaring contract."""
+    from slither.solc_parsing.declarations.function import FunctionSolc
+
+    assert isinstance(caller_context, FunctionSolc)
+    function = caller_context.underlying_function
+    assert isinstance(function, FunctionContract)
+    declarer = function.contract_declarer
+    target = super_target(full_name, declarer, declarer)
+    if target is None:
         return None
-    contract = analyzed_contract(caller_context)
-    if contract is None:
-        return declaration
-    copies = contract.modifiers if isinstance(declaration, Modifier) else contract.functions
-    return next((f for f in copies if f.id == declaration.id), declaration)
+    return DispatchSite(target, Dispatch.SUPER, declarer)
 
 
 def bind_super(full_name: str, caller_context: CallerContextExpression) -> FunctionContract | None:
@@ -175,14 +227,7 @@ def bind_super(full_name: str, caller_context: CallerContextExpression) -> Funct
     assert isinstance(caller_context, FunctionSolc)
     function = caller_context.underlying_function
     assert isinstance(function, FunctionContract)
-    linearization = function.contract.inheritance
-    declarer = function.contract_declarer
-    start = linearization.index(declarer) + 1 if declarer in linearization else 0
-    for base in linearization[start:]:
-        for candidate in base.functions_declared + base.modifiers_declared:
-            if candidate.full_name == full_name:
-                return candidate
-    return None
+    return super_target(full_name, function.contract, function.contract_declarer)
 
 
 def _describe(caller_context: CallerContextExpression) -> str:

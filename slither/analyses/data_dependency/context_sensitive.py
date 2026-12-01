@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeVar
 
 from slither.analyses.manager import Analysis
-from slither.analyses.access_path import AccessPath, SlotRoot, StateRoot
+from slither.analyses.access_path import AccessPath, PathMap, SlotRoot, StateRoot
 from slither.analyses.dataflow.markers import Formal, StorageRead
 from slither.analyses.dataflow.dependency import Binding, DependencyDriver, substitute
 from slither.analyses.dataflow.dependency_transfer import Dep, Deps, Replay, Source
@@ -311,6 +311,11 @@ class ContractTable(LazyTable[Variable, set[Source]]):
             values |= _finish(key, instance.deps(key), self._storage, instance.function)
         return values
 
+    @property
+    def storage(self) -> "_StorageResolver":
+        """How the table resolves storage reads: through the writes of these functions."""
+        return self._storage
+
     def sources(self, deps: Iterable[Dep], function: Function) -> set[Source]:
         """deps of a variable of function with the storage reads resolved through the
         contract's writes, formals dropped."""
@@ -363,11 +368,16 @@ class _StorageResolver:
     def __init__(self, members: list[_Instance], formals: "_Formals") -> None:
         self._members = members
         self._formals = formals
-        self._writes: dict[AccessPath, set[Dep]] | None = None
+        self._writes: PathMap[set[Dep]] | None = None
         self._callers: dict[Function, list[tuple[Function, dict[AccessPath, Deps]]]] | None = None
-        self._entries: dict[Function, dict[AccessPath, set[Dep]]] = {}
+        self._entries: dict[Function, PathMap[set[Dep]]] = {}
         self._direct: dict[tuple[StorageRead, Function | None], DirectSources] = {}
         self._resolved: dict[tuple[StorageRead, Function | None], set[Source]] = {}
+
+    @property
+    def writers(self) -> list[Function]:
+        """The functions whose writes the storage reads resolve against."""
+        return [instance.function for instance in self._members]
 
     def resolved(self, marker: StorageRead, function: Function | None = None) -> set[Source]:
         key = (marker, function)
@@ -398,9 +408,9 @@ class _StorageResolver:
             self._direct[key] = direct
         return direct
 
-    def _storage_writes(self) -> dict[AccessPath, set[Dep]]:
+    def _storage_writes(self) -> PathMap[set[Dep]]:
         if self._writes is None:
-            writes: dict[AccessPath, set[Dep]] = {}
+            writes: PathMap[set[Dep]] = PathMap()
             for instance in self._members:
                 for path, deps in instance.exit_paths.items():
                     root = path.root
@@ -411,7 +421,7 @@ class _StorageResolver:
             self._writes = writes
         return self._writes
 
-    def _entry(self, function: Function) -> dict[AccessPath, set[Dep]]:
+    def _entry(self, function: Function) -> PathMap[set[Dep]]:
         """The storage written before the calls reaching function, by any chain of callers
         among the members."""
         cached = self._entries.get(function)
@@ -423,7 +433,7 @@ class _StorageResolver:
                 for callee, written in instance.entry_paths:
                     callers.setdefault(callee, []).append((instance.function, written))
             self._callers = callers
-        entry: dict[AccessPath, set[Dep]] = {}
+        entry: PathMap[set[Dep]] = PathMap()
         # Placed first so that recursive calls end
         self._entries[function] = entry
         pending = [function]
@@ -487,14 +497,12 @@ def _finish(
     return values
 
 
-def _direct_sources(marker: StorageRead, writes: dict[AccessPath, set[Dep]]) -> DirectSources:
+def _direct_sources(marker: StorageRead, writes: PathMap[set[Dep]]) -> DirectSources:
     """What the writes overlapping a storage read stored: sources and further storage reads."""
     variables: set[Source] = set()
     nested: set[StorageRead] = set()
-    for path, deps in writes.items():
-        if not marker.path.may_alias(path):
-            continue
-        for dep in deps:
+    for path in writes.aliasing(marker.path):
+        for dep in writes[path]:
             if isinstance(dep, StorageRead):
                 nested.add(dep)
             elif not isinstance(dep, Formal):
@@ -604,6 +612,15 @@ def ssa_versions(function: Function) -> Mapping[Variable, list[Variable]]:
         if isinstance(original, Variable) and original is not variable:
             versions.setdefault(original, []).append(variable)
     return versions
+
+
+def replay_of(function: Function, through_external_calls: bool = True) -> Replay | None:
+    """The analysis of function the dependency tables were built from, or, without
+    through_external_calls, the one in which external call results depend on nothing."""
+    if not through_external_calls:
+        return _opaque_replay(function)
+    driver = driver_of(function.compilation_unit)
+    return driver.results.get(function) if driver is not None else None
 
 
 def driver_of(compilation_unit: "SlitherCompilationUnit") -> DependencyDriver | None:

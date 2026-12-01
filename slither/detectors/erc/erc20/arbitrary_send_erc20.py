@@ -1,10 +1,35 @@
 from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, SolidityVariableComposed, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
-from slither.slithir.operations import LibraryCall
+from slither.slithir.operations import HighLevelCall, LibraryCall
+
+
+def _from_argument(node: Node) -> Variable | None:
+    """The `from` argument of node's transferFrom or safeTransferFrom."""
+    for ir in node.irs:
+        if not isinstance(ir, HighLevelCall) or ir.called_function is None:
+            continue
+        signature = ir.called_function.solidity_signature
+        if signature == "safeTransferFrom(address,address,address,uint256)":
+            argument = ir.arguments[1]
+        elif signature == "transferFrom(address,address,uint256)":
+            argument = ir.arguments[0]
+        else:
+            continue
+        if isinstance(argument, Variable):
+            return argument
+    return None
+
+
+def origin_of_from(node: Node) -> Flow | None:
+    """Where the `from` of node's transfer comes from: the finding rests on it not depending
+    on msg.sender or this, so this is the user input it depends on, if any."""
+    argument = _from_argument(node)
+    return None if argument is None else explain_tainted(argument, node)
 
 
 class ArbitrarySendErc20:

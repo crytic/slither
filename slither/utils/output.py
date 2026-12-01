@@ -29,6 +29,7 @@ from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.source_mapping import source_of
 
 if TYPE_CHECKING:
+    from slither.analyses.dataflow.explain import Flow
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.detectors.abstract_detector import AbstractDetector
 
@@ -397,6 +398,84 @@ def _function_element(function: Function) -> JsonDict:
     return _create_base_element(
         "function", function.name, source_of(function).to_json(), type_specific_fields
     )
+
+
+# region Flow
+###################################################################################
+
+
+_FLOW_LABELS = {
+    "source": "",
+    "flow": "",
+    "call": "call: ",
+    "return": "return: ",
+    "store": "store: ",
+}
+
+
+def _produced(flow: "Flow") -> bool:
+    """Whether the source is a value an operation produces (a balance read), read at origin."""
+    from slither.slithir.variables import ReferenceVariable, TemporaryVariable
+
+    return flow.origin is not None and isinstance(
+        flow.source, (TemporaryVariable, ReferenceVariable)
+    )
+
+
+def flow_source_name(flow: "Flow") -> str:
+    """A flow's source as a reader names it: a parameter with its function, a value an
+    operation produces with the node producing it."""
+    source = flow.source
+    if isinstance(source, LocalVariable) and source in source.function.parameters:
+        return f"{source.name} (parameter of {source.function.canonical_name})"
+    if _produced(flow) and flow.origin is not None:
+        origin = _format_with_location(flow.origin.source_text, flow.origin.source_mapping)
+        return f"the value read at {origin}"
+    return str(source)
+
+
+def flow_description(flow: "Flow", indent: str = "\t\t", heading: str = "flow from ") -> str:
+    """The lines a finding prints under the value a flow reaches: the source, then each
+    step's source text and location (a call or return names the call site)."""
+    steps = list(flow.steps)
+    if _produced(flow) and steps and steps[0].node is flow.origin:
+        # Named in the first line
+        steps = steps[1:]
+    colon = ":" if steps else ""
+    lines = [f"{indent}{heading}{flow_source_name(flow)}{colon}\n"]
+    for step in steps:
+        location = _format_with_location(step.node.source_text, step.node.source_mapping)
+        lines.append(f"{indent}\t{_FLOW_LABELS.get(step.kind, '')}{location}\n")
+    return "".join(lines)
+
+
+def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
+    """A flow as JSON: the source, the node it reaches and each step as a node element
+    (with its kind in additional_fields)."""
+    steps = [
+        _create_base_element(
+            "node",
+            step.node.source_text,
+            source_of(step.node).to_json(),
+            {"parent": _create_parent_element(step.node)},
+            {"flow_kind": step.kind},
+        )
+        for step in flow.steps
+    ]
+    element: JsonDict = {"source": flow_source_name(flow), "steps": steps}
+    if sink is not None:
+        element["sink"] = _create_base_element(
+            "node",
+            sink.source_text,
+            source_of(sink).to_json(),
+            {"parent": _create_parent_element(sink)},
+        )
+    return element
+
+
+# endregion
+###################################################################################
+###################################################################################
 
 
 class Output:

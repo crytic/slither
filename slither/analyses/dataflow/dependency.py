@@ -66,8 +66,7 @@ class DependencyDriver:
         record_flow: bool = False,
         opaque_calls: bool = False,
     ) -> None:
-        """record_flow: record the flow edges and definitions of each function, for the data
-        flow graph (they are not needed for the dependency tables).
+        """record_flow: record the flow edges of each function, for the data flow graph (they are not needed for the dependency tables).
 
         opaque_calls: an external call's results (return values, success flag, returndata)
         depend on nothing, not on the call's arguments. Unsound for taint, which the
@@ -291,8 +290,7 @@ class DependencyDriver:
             cached: list[Variable] = [
                 value
                 for node in function.nodes
-                for ir in node.irs_ssa
-                if isinstance(ir, Return)
+                for ir in node.irs_ssa_of(Return)
                 for value in ir.values
                 if isinstance(value, Variable) and not isinstance(value, Constant)
             ]
@@ -303,8 +301,7 @@ class DependencyDriver:
         """Free the summaries once the dependency tables are set up.
 
         Each function's table and exit paths are kept for the dependency tables, which
-        compute their entries when first read, and its flow edges and definitions for the
-        data flow graph.
+        compute their entries when first read, and its flow edges for the data flow graph.
         """
         self._released = True
         self.engine = SummaryEngine(self, k=0)

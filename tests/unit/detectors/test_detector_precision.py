@@ -776,7 +776,7 @@ def test_timestamp_call_site_in_inherited_copy(slither_from_solidity_source) -> 
     with slither_from_solidity_source(TIMESTAMP_OVERRIDE, "0.8.30") as slither:
         descriptions = _descriptions(slither, Timestamp)
     assert [d.split("(")[0] for d in descriptions] == ["Base._isLatest"]
-    assert descriptions[0].count("_isLatest(clock())") == 1
+    assert descriptions[0].count("argument passed at _isLatest(clock())") == 1
 
 
 TIMESTAMP_LIBRARY_CHAIN = """
@@ -988,3 +988,48 @@ def test_reentrancy_cheatcode_calls_do_not_reenter(slither_from_solidity_source)
         slither.register_detector(ReentrancyReadBeforeWritten)
         descriptions = [r["description"] for rs in slither.run_detectors() for r in rs]
     assert descriptions == []
+
+
+DIVIDE_BEFORE_MULTIPLY = """
+pragma solidity 0.8.28;
+contract DM {
+    uint256 total;
+    function siblings(uint256 a, uint256 b, bool c) external pure returns (uint256 x) {
+        if (c) { x = x * 2; } else { x = a / b; }
+    }
+    function loopCarried(uint256 a, uint256 b) external pure returns (uint256 y) {
+        uint256 x = 1;
+        for (uint256 i = 0; i < 3; i++) { y = x * 2; x = a / b; }
+    }
+    function overwritten(uint256 a, uint256 b, bool c) external pure returns (uint256) {
+        uint256 x = a / b;
+        if (c) { x = 3; } else { x = 4; }
+        return x * 2;
+    }
+    function merged(uint256 a, uint256 b, bool c) external pure returns (uint256) {
+        uint256 x = a / b;
+        if (c) { x = 3; }
+        return x * 2;
+    }
+    function acrossCall(uint256 a, uint256 b) external returns (uint256) {
+        total = a / b;
+        touch();
+        return total * 2;
+    }
+    function touch() public { total += 1; }
+}
+"""
+
+
+def test_divide_before_multiply_follows_the_division_reaching_the_multiplication(
+    slither_from_solidity_source,
+) -> None:
+    """The multiplication reads a division result where one reaches it: not from a sibling
+    branch, but from the previous iteration of a loop, through a merge, and across a call
+    that may leave the state variable as it was."""
+    from slither.detectors.statements.divide_before_multiply import DivideBeforeMultiply
+
+    with slither_from_solidity_source(DIVIDE_BEFORE_MULTIPLY, "0.8.28") as slither:
+        descriptions = _descriptions(slither, DivideBeforeMultiply)
+    reported = sorted(d.split("(")[0] for d in descriptions)
+    assert reported == ["DM.acrossCall", "DM.loopCarried", "DM.merged"]

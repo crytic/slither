@@ -32,7 +32,14 @@ Queries: `may_alias` (the two paths may overlap: one may be a prefix of the othe
 path denotes one location at a program point, so a write through it is a strong update).
 """
 
-from collections.abc import Hashable
+from collections.abc import (
+    Hashable,
+    ItemsView,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+)
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -419,3 +426,117 @@ def param_path(function: Function, index: int) -> AccessPath:
 
 
 ANY_PATH = AccessPath(ANY_ROOT)
+
+
+# region Index
+
+_NO_STEP = "<no step>"
+_OTHER_ELEMENT = "<element>"
+
+
+def _root_bucket(root: Root) -> Hashable:
+    """Roots that may alias share a bucket (see roots_may_alias), the any-root has its own."""
+    if isinstance(root, SlotRoot):
+        return (SlotRoot, root.transient)
+    if isinstance(root, RemoteRoot):
+        return (RemoteRoot, root.variable)
+    return root
+
+
+def _step_bucket(path: AccessPath) -> Hashable:
+    """A field, the length, an element at a constant key: steps aliasing only themselves
+    among these. Elements at other keys share a bucket."""
+    if not path.steps:
+        return _NO_STEP
+    step = path.steps[0]
+    if isinstance(step, Element) and not isinstance(step.key, Const):
+        return _OTHER_ELEMENT
+    return step
+
+
+def _step_buckets(path: AccessPath, buckets: Iterable[Hashable]) -> list[Hashable]:
+    """The step buckets whose paths may alias path at their first step."""
+    if not path.steps:
+        return list(buckets)
+    step = path.steps[0]
+    if isinstance(step, Element) and not isinstance(step.key, Const):
+        return [
+            b for b in buckets if b is _NO_STEP or b is _OTHER_ELEMENT or isinstance(b, Element)
+        ]
+    if isinstance(step, Element):
+        return [_NO_STEP, step, _OTHER_ELEMENT]
+    return [_NO_STEP, step]
+
+
+class PathMap[V](MutableMapping[AccessPath, V]):
+    """A mapping from paths that finds the paths that may alias a path without comparing it
+    with all of them: paths are grouped by root and first step, and only the groups that may
+    alias at both are compared (`aliasing`). Iterates in insertion order, as a dict."""
+
+    def __init__(self, items: Mapping[AccessPath, V] | None = None) -> None:
+        self._values: dict[AccessPath, V] = {}
+        # Insertion rank of each path, to give aliasing paths in the order of iteration
+        self._rank: dict[AccessPath, int] = {}
+        self._next_rank = 0
+        # Root bucket -> step bucket -> paths (as an ordered set)
+        self._buckets: dict[Hashable, dict[Hashable, dict[AccessPath, None]]] = {}
+        if items is not None:
+            for path, value in items.items():
+                self[path] = value
+
+    def __getitem__(self, path: AccessPath) -> V:
+        return self._values[path]
+
+    def __setitem__(self, path: AccessPath, value: V) -> None:
+        if path not in self._values:
+            self._rank[path] = self._next_rank
+            self._next_rank += 1
+            by_step = self._buckets.setdefault(_root_bucket(path.root), {})
+            by_step.setdefault(_step_bucket(path), {})[path] = None
+        self._values[path] = value
+
+    def __delitem__(self, path: AccessPath) -> None:
+        del self._values[path]
+        del self._rank[path]
+        by_step = self._buckets[_root_bucket(path.root)]
+        bucket = by_step[_step_bucket(path)]
+        del bucket[path]
+        if not bucket:
+            del by_step[_step_bucket(path)]
+
+    def __iter__(self) -> Iterator[AccessPath]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __contains__(self, path: object) -> bool:
+        return path in self._values
+
+    def items(self) -> ItemsView[AccessPath, V]:
+        return self._values.items()
+
+    def aliasing(self, path: AccessPath) -> list[AccessPath]:
+        """The paths of the map that may alias path, in the order of iteration."""
+        if path.root is ANY_ROOT:
+            return [p for p in self._values if p.may_alias(path)]
+        candidates = [
+            *self._candidates(_root_bucket(path.root), path),
+            *self._candidates(ANY_ROOT, path),
+        ]
+        found = [p for p in candidates if p.may_alias(path)]
+        if len(found) > 1:
+            found.sort(key=self._rank.__getitem__)
+        return found
+
+    def as_dict(self) -> dict[AccessPath, V]:
+        return dict(self._values)
+
+    def _candidates(self, root_bucket: Hashable, path: AccessPath) -> list[AccessPath]:
+        by_step = self._buckets.get(root_bucket)
+        if by_step is None:
+            return []
+        return [p for b in _step_buckets(path, by_step) for p in by_step.get(b, ())]
+
+
+# endregion

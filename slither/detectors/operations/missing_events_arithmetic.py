@@ -3,8 +3,12 @@ Module detecting missing events for critical contract parameters set by owners a
 
 """
 
-from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
-from slither.analyses.data_dependency.data_dependency import is_tainted
+from slither.analyses.data_dependency.data_dependency import (
+    DATA_DEPENDENCY,
+    is_tainted,
+    taint_sources,
+)
+from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
@@ -17,7 +21,16 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations.event_call import EventCall
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
+
+
+def _written_flow(sv: StateVariable, node: Node) -> Flow | None:
+    """explain for is_tainted(sv, function): how the value node writes to sv depends on
+    user input within the function."""
+    function = node.function
+    sources = taint_sources(function.compilation_unit)
+    rules = FlowRules(expand_parameters=True, resolve_storage=False)
+    return explain(sv, sources, function, rules, at=node)
 
 
 class MissingEventsArithmetic(AbstractDetector):
@@ -78,7 +91,11 @@ contract C {
 
     def _detect_missing_events(
         self, contract: Contract
-    ) -> list[tuple[FunctionContract, list[tuple[Node, list[tuple[Node, FunctionContract]]]]]]:
+    ) -> list[
+        tuple[
+            FunctionContract, list[tuple[Node, StateVariable, list[tuple[Node, FunctionContract]]]]
+        ]
+    ]:
         """
         Detects if critical contract parameters set by owners and used in arithmetic are missing events
         :param contract: The contract to check
@@ -113,7 +130,7 @@ contract C {
                     ):
                         used_nodes = self._detect_unprotected_use(contract, sv)
                         if used_nodes:
-                            nodes.append((node, used_nodes))
+                            nodes.append((node, sv, used_nodes))
 
             if nodes:
                 results.append((function, nodes))
@@ -128,8 +145,13 @@ contract C {
         missing_events = self._detect_missing_events(contract)
         for function, nodes in missing_events:
             info: DETECTOR_INFO = [function, " should emit an event for: \n"]
-            for node, _ in nodes:
+            flows = []
+            for node, sv, _ in nodes:
                 info += ["\t- ", node, " \n"]
-            res = self.generate_result(info)
+                flow = _written_flow(sv, node)
+                if flow is not None:
+                    info += [flow_description(flow)]
+                    flows.append(flow_element(flow, node))
+            res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)
         return results

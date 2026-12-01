@@ -470,6 +470,7 @@ ALL_TESTS = [
         "arbitrary_send_eth_sender_argument.sol",
         "0.8.28",
     ),
+    Test(all_detectors.ArbitrarySendEth, "arbitrary_send_eth_flow.sol", "0.8.28"),
     Test(
         all_detectors.Assembly,
         "inline_assembly_contract.sol",
@@ -730,6 +731,7 @@ ALL_TESTS = [
         "controlled_delegatecall.sol",
         "0.7.6",
     ),
+    Test(all_detectors.ControlledDelegateCall, "controlled_delegatecall_flow.sol", "0.8.28"),
     Test(
         all_detectors.UninitializedLocalVars,
         "uninitialized_local_variable.sol",
@@ -864,6 +866,7 @@ ALL_TESTS = [
     Test(all_detectors.Timestamp, "timestamp.sol", "0.5.16"),
     Test(all_detectors.Timestamp, "timestamp.sol", "0.6.11"),
     Test(all_detectors.Timestamp, "timestamp.sol", "0.7.6"),
+    Test(all_detectors.Timestamp, "timestamp_flow.sol", "0.8.28"),
     Test(
         all_detectors.MultipleCallsInLoop,
         "multiple_calls_in_loop.sol",

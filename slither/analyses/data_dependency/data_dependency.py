@@ -266,7 +266,8 @@ def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
 INTERNAL_CALL_SITES: Analysis[CallSites] = Analysis("internal-call-sites", _call_sites)
 
 
-def _calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
+def calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
+    """The internal and library calls to function in its compilation unit (SSA)."""
     return function.compilation_unit.analyses.get(INTERNAL_CALL_SITES).get(function, [])
 
 
@@ -278,7 +279,7 @@ def _tainting_call_sites(
     through_calls: bool,
 ) -> list[Node]:
     sites: list[Node] = []
-    for node, ir in _calls_to(function):
+    for node, ir in calls_to(function):
         caller = node.function
         found: set[object] = set()
         caller_formals: set[Formal] = set()
@@ -377,14 +378,27 @@ def is_tainted(
     assert isinstance(only_unprotected, bool)
     if isinstance(variable, Constant):
         return False
-    compilation_unit = context.compilation_unit
-    taints = compilation_unit.context[KEY_INPUT]
+    taints = taint_sources(
+        context.compilation_unit, ignore_generic_taint, ignore_constructor_parameters
+    )
+    key = KEY_NON_SSA_UNPROTECTED if only_unprotected else KEY_NON_SSA
+    return variable in taints or _depends_on_any(variable, taints, context, key)
+
+
+def taint_sources(
+    compilation_unit: "SlitherCompilationUnit",
+    ignore_generic_taint: bool = False,
+    ignore_constructor_parameters: bool = False,
+) -> set[SUPPORTED_TYPES]:
+    """What is_tainted counts as user input: the parameters of public and external functions
+    and, unless ignore_generic_taint, msg.sender, msg.value, msg.data, tx.origin and
+    tx.gasprice."""
+    taints: set[SUPPORTED_TYPES] = set(compilation_unit.context[KEY_INPUT])
     if ignore_constructor_parameters:
         taints = {t for t in taints if not _is_constructor_parameter(t)}
     if not ignore_generic_taint:
         taints = taints | GENERIC_TAINT
-    key = KEY_NON_SSA_UNPROTECTED if only_unprotected else KEY_NON_SSA
-    return variable in taints or _depends_on_any(variable, taints, context, key)
+    return taints
 
 
 def _depends_on_any(

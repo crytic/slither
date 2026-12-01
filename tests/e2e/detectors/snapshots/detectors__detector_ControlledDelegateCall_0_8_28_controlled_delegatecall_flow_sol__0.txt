@@ -1,0 +1,10 @@
+Proxy.forward(bytes) (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#6-10) uses delegatecall to a input-controlled function id
+	- (ok,None) = target.delegatecall(data[32:]) (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#8)
+		flow from data (parameter of Proxy.forward(bytes)):
+			target = _target(data) (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#7)
+
+Proxy.forwardMsgData() (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#11-15) uses delegatecall to a input-controlled function id
+	- (ok,None) = target.delegatecall("") (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#13)
+		flow from msg.data:
+			target = abi.decode(msg.data[4:36],(address)) (tests/e2e/detectors/test_data/controlled-delegatecall/0.8.28/controlled_delegatecall_flow.sol#12)
+

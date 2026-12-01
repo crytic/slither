@@ -92,9 +92,7 @@ def _returned_hash(callee: Function, seen: set[Function]) -> Operation | None:
     seen.add(callee)
     hashes: list[Operation] = []
     for node in callee.nodes:
-        for ir in node.irs_ssa:
-            if not isinstance(ir, Return):
-                continue
+        for ir in node.irs_ssa_of(Return):
             values = ir.values
             found = _hash_of_value(values[0], callee, seen) if len(values) == 1 else None
             if found is None:

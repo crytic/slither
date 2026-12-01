@@ -5,6 +5,7 @@ Module detecting dangerous use of block.timestamp
 
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import dependency_in_function
+from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
 from slither.core.declarations.solidity_variables import (
@@ -26,7 +27,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.variables import Constant, TemporaryVariable
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 
 
 _CHECKS = ("require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)")
@@ -116,15 +117,34 @@ class _Uses:
 
     def __init__(self) -> None:
         self.functions: dict[str, Function] = {}
-        self.comparisons: dict[str, dict[str, tuple[Node, dict[str, Node]]]] = {}
+        self.comparisons: dict[str, dict[str, _Comparison]] = {}
 
-    def add(self, function: Function, node: Node, call_sites: tuple[Node, ...]) -> None:
+    def add(
+        self, function: Function, node: Node, value: object, call_sites: tuple[Node, ...]
+    ) -> None:
         key = function.canonical_name
         self.functions.setdefault(key, function)
         nodes = self.comparisons.setdefault(key, {})
-        _, sites = nodes.setdefault(str(node.source_mapping), (node, {}))
+        comparison = nodes.setdefault(str(node.source_mapping), _Comparison(node, function, value))
         for site in call_sites:
-            sites.setdefault(str(site.source_mapping), site)
+            comparison.sites.setdefault(str(site.source_mapping), site)
+
+
+class _Comparison:
+    """A reported comparison, the function and the compared value that decided it (to
+    explain the decision), and the call sites passing the timestamp."""
+
+    def __init__(self, node: Node, function: Function, value: object) -> None:
+        self.node = node
+        self.function = function
+        self.value = value
+        self.sites: dict[str, Node] = {}
+
+    def flow(self) -> Flow | None:
+        if not isinstance(self.value, Variable):
+            return None
+        rules = FlowRules(through_external_calls=False)
+        return explain(self.value, _TIMESTAMP, self.function, rules, tuple(self.sites.values()))
 
 
 def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
@@ -142,11 +162,11 @@ def _timestamp_uses(contract: Contract, uses: _Uses) -> None:
                     value, _TIMESTAMP, function, through_external_calls=False
                 )
                 if dependency.direct and declared:
-                    uses.add(function, node, ())
+                    uses.add(function, node, value, ())
                 elif dependency.call_sites and not function.pure:
                     # A pure function's comparisons guard arithmetic on its inputs: what
                     # its callers decide with the result is reported in the callers
-                    uses.add(function, node, dependency.call_sites)
+                    uses.add(function, node, value, dependency.call_sites)
 
 
 class Timestamp(AbstractDetector):
@@ -180,11 +200,17 @@ class Timestamp(AbstractDetector):
             info: DETECTOR_INFO = [func, " uses timestamp for comparisons\n"]
             info += ["\tDangerous comparisons:\n"]
             # sort the nodes to get deterministic results
-            comparisons = sorted(uses.comparisons[key].values(), key=lambda x: x[0].node_id)
-            for node, sites in comparisons:
-                info += ["\t- ", node, "\n"]
-                for site in sorted(sites.values(), key=_location):
+            comparisons = sorted(uses.comparisons[key].values(), key=lambda x: x.node.node_id)
+            flows = []
+            for comparison in comparisons:
+                info += ["\t- ", comparison.node, "\n"]
+                for site in sorted(comparison.sites.values(), key=_location):
                     info += ["\t\t- timestamp-dependent argument passed at ", site, "\n"]
-            results.append(self.generate_result(info))
+                flow = comparison.flow()
+                if flow is not None:
+                    info += [flow_description(flow)]
+                    flows.append(flow_element(flow, comparison.node))
+            additional_fields = {"flow": flows} if flows else None
+            results.append(self.generate_result(info, additional_fields))
 
         return results

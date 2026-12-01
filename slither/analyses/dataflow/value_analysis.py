@@ -276,10 +276,8 @@ def _normal_exits(
 
 
 def _returned(node: Node) -> list[object]:
-    for ir in node.irs_ssa:
-        if isinstance(ir, Return):
-            return list(ir.values)
-    return []
+    returns = node.irs_ssa_of(Return)
+    return list(returns[0].values) if returns else []
 
 
 # The value-set analysis of a compilation unit: the driver analyzes each function when first

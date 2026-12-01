@@ -115,3 +115,34 @@ def test_memory_roots() -> None:
     assert str(path) == "x.a"
     assert str(AccessPath(LocalRoot(local), (ANY_ELEMENT,), truncated=True)) == "x[*]..."
     assert not path.may_alias(_path(S, Field("a")))
+
+
+def test_path_map_finds_exactly_the_aliasing_paths() -> None:
+    """PathMap.aliasing compares a path only with the groups that may alias it, and finds
+    the same paths, in the same order, as comparing it with every path."""
+    from itertools import product
+
+    from slither.analyses.access_path import ANY_ROOT, FRESH, LENGTH, PathMap
+
+    keys = [Const(1), Const(2), CALLER, OTHER_CALLER, TOP, FRESH, Opaque("o"), Hashed("h")]
+    roots = [
+        StateRoot(M),
+        StateRoot(S),
+        SlotRoot(Const(0)),
+        SlotRoot(TOP),
+        SlotRoot(Const(0), transient=True),
+        RemoteRoot(M, CALLER),
+        RemoteRoot(M, TOP),
+        ANY_ROOT,
+    ]
+    firsts: list[tuple] = [(), (Field("a"),), (Field("b"),), (LENGTH,)]
+    firsts += [(Element(k),) for k in keys]
+    paths = [AccessPath(r, s) for r, s in product(roots, firsts)]
+    paths += [AccessPath(StateRoot(M), (Element(k), Field("a"))) for k in keys]
+    index: PathMap[int] = PathMap()
+    for position, path in enumerate(reversed(paths)):
+        index[path] = position
+    del index[paths[3]]
+    index[paths[3]] = -1
+    for query in paths:
+        assert index.aliasing(query) == [p for p in index if p.may_alias(query)], query

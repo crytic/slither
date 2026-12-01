@@ -11,6 +11,7 @@ from crytic_compile.platform.solc_standard_json import SolcStandardJson
 from slither import Slither
 from slither.printers.call.call_graph import PrinterCallGraph
 from slither.printers.functions.cfg import CFG
+from slither.printers.functions.pdg import PDG
 from slither.printers.guidance.echidna import Echidna
 from slither.printers.inheritance.inheritance import PrinterInheritance
 from slither.printers.inheritance.inheritance_graph import PrinterInheritanceGraph
@@ -272,3 +273,35 @@ def test_echidna_printer_receive_fallback(solc_binary_path) -> None:
 
     payable = json.loads(output.data["description"])["payable"]
     assert sorted(payable["ReceiveFallback"]) == ["deposit()", "fallback()", "receive()"]
+
+
+def test_pdg_printer(solc_binary_path, tmp_path, monkeypatch) -> None:
+    """Data dependence from the def-use index (through the merge of y), control dependence
+    from post-dominance: only the assignment inside the if depends on the condition."""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(Path(TEST_DATA_DIR, "test_printer_pdg", "pdg.sol").as_posix(), solc=solc_path)
+    monkeypatch.chdir(tmp_path)
+    slither.register_printer(PDG)
+    output = slither._printers[0].output("")
+
+    assert "Export C-f(uint256,bool).pdg.dot" in output.data["description"]
+    dot = Path(tmp_path, "C-f(uint256,bool).pdg.dot").read_text()
+    assert dot.startswith("digraph{")
+    [graph] = output.data["additional_fields"]["graphs"]
+    assert graph["function"] == "C.f(uint256,bool)"
+    label = {
+        node["id"]: "return" if node["type"] == "RETURN" else node["source"]
+        for node in graph["nodes"]
+    }
+    by_label = {text: node_id for node_id, text in label.items()}
+    data = {(label[e["from"]], label[e["to"]], e["variable"]) for e in graph["data"]}
+    # total = y and return y read both definitions of y, merged after the if
+    assert {edge for edge in data if edge[2] == "y"} == {
+        ("y = x", "total = y", "y"),
+        ("y = x + 1", "total = y", "y"),
+        ("y = x", "return", "y"),
+        ("y = x + 1", "return", "y"),
+    }
+    control = {(label[e["from"]], label[e["to"]]) for e in graph["control"]}
+    assert control == {("up", "y = x + 1")}
+    assert f"{by_label['up']}->{by_label['y = x + 1']}[style=dashed];" in dot

@@ -10,7 +10,11 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
+from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
+
+if TYPE_CHECKING:
+    from slither.core.declarations.dispatch import DispatchSite
 
 
 class HighLevelCall(Call, OperationWithLValue[Variable | None]):
@@ -27,6 +31,7 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
         "_nbr_arguments",
         "_type_call",
         "call_default",
+        "dispatch",
         "skip_contract_check",
     )
 
@@ -56,6 +61,8 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
         self._type_call = type_call
         self._lvalue = result
         self._function_instance: Function | StateVariable | None = None
+        # this.f(): the binding-invariant form of the target (slither.core.declarations.dispatch)
+        self.dispatch: DispatchSite | None = None
 
         self._call_value: Variable | SolidityVariable | None = None
         self._call_gas: Variable | SolidityVariable | None = None

@@ -50,6 +50,7 @@ if TYPE_CHECKING:
         SolidityCall,
         Operation,
     )
+    from slither.slithir.utils.ssa_form import SSAStep
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
 
@@ -1776,6 +1777,27 @@ class Function(SourceMapping, metaclass=ABCMeta):
     # region SlithIr and SSA
     ###################################################################################
     ###################################################################################
+
+    def ssa_definition(self, value: "Variable | SolidityVariable") -> "SSAStep | None":
+        """The step defining an SSA value of this function: an operation, a block parameter
+        (a merge, or the value received at entry) or a result of an operation. None for a
+        value the function does not define (a constant, a non-SSA variable)."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.definition(self, value)
+
+    def ssa_uses(self, value: "Variable | SolidityVariable") -> list["SSAStep"]:
+        """The steps of this function reading an SSA value, in execution order."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.uses(self, value)
+
+    def ssa_definitions(self, variable: "Variable") -> list["SSAStep"]:
+        """The operations and results of this function writing a variable: the definition of
+        an SSA value, or the writes of every version of a non-SSA variable."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.definitions(self, variable)
 
     def _get_last_ssa_variable_instances(
         self, target: builtins.type[_IRVarT]

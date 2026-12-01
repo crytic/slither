@@ -1,32 +1,43 @@
+Child.constructor(address).p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#190) lacks a zero-check on :
+		- parent = p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#191)
+			flow from p (parameter of Child.constructor(address))
+
+ZeroCheckSinks.bad_library_result(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#160) lacks a zero-check on :
+		- owner = Lib.f(a) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#161)
+			flow from a (parameter of ZeroCheckSinks.bad_library_result(address))
+
 ZeroCheckSinks.bad_issue1544(address).addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#54) lacks a zero-check on :
 		- owner = addr (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#56)
-
-ZeroCheckSinks.bad_token(IToken).t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#141) lacks a zero-check on :
-		- token = t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#142)
-
-ZeroCheckSinks.bad_public_setter(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#74) lacks a zero-check on :
-		- pending = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#75)
+			flow from addr (parameter of ZeroCheckSinks.bad_issue1544(address))
 
 ZeroCheckSinks.bad_low_level_call(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#135) lacks a zero-check on :
 		- (ok,None) = a.call{value: 1}("") (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#136)
-
-ZeroCheckSinks.bad_ternary(address,bool).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#126) lacks a zero-check on :
-		- owner = if c then a else msg.sender (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#127)
+			flow from a (parameter of ZeroCheckSinks.bad_low_level_call(address))
 
 ZeroCheckSinks.bad_nested_helper(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#69) lacks a zero-check on :
 		- _forward(a) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#70)
 			- owner = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#36)
-
-Child.constructor(address).p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#190) lacks a zero-check on :
-		- parent = p (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#191)
+			flow from a (parameter of ZeroCheckSinks.bad_nested_helper(address))
 
 ZeroCheckSinks.bad_copy(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#130) lacks a zero-check on :
 		- pending = b (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#132)
-
-ZeroCheckSinks.bad_library_result(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#160) lacks a zero-check on :
-		- owner = Lib.f(a) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#161)
+			flow from a (parameter of ZeroCheckSinks.bad_copy(address)):
+				b = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#131)
 
 ZeroCheckSinks.bad_internal_sink(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#60) lacks a zero-check on :
 		- _setOwner(a) (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#61)
 			- owner = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#36)
+			flow from a (parameter of ZeroCheckSinks.bad_internal_sink(address))
+
+ZeroCheckSinks.bad_public_setter(address).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#74) lacks a zero-check on :
+		- pending = a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#75)
+			flow from a (parameter of ZeroCheckSinks.bad_public_setter(address))
+
+ZeroCheckSinks.bad_ternary(address,bool).a (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#126) lacks a zero-check on :
+		- owner = if c then a else msg.sender (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#127)
+			flow from a (parameter of ZeroCheckSinks.bad_ternary(address,bool))
+
+ZeroCheckSinks.bad_token(IToken).t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#141) lacks a zero-check on :
+		- token = t (tests/e2e/detectors/test_data/missing-zero-check/0.8.0/zero_check_sinks.sol#142)
+			flow from t (parameter of ZeroCheckSinks.bad_token(IToken))
 

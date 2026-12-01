@@ -1,0 +1,19 @@
+T.direct() (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#14-17) uses timestamp for comparisons
+	Dangerous comparisons:
+	- t > 7 (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#16)
+		flow from block.timestamp:
+			block.timestamp (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#4)
+			return: n = _now() (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#6)
+			n + d (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#7)
+			return: t = _later(5) (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#15)
+
+T.expired() (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#10-13) uses timestamp for comparisons
+	Dangerous comparisons:
+	- limit < 100 (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#12)
+		flow from block.timestamp:
+			block.timestamp (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#4)
+			return: n = _now() (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#6)
+			n + d (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#7)
+			store: deadline = _later(d) (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#9)
+			limit = deadline (tests/e2e/detectors/test_data/timestamp/0.8.28/timestamp_flow.sol#11)
+

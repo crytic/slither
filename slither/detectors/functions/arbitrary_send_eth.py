@@ -12,8 +12,13 @@ TODO: dont report if the value is tainted by msg.value
 
 from typing import Any
 
-from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
-from slither.analyses.data_dependency.data_dependency import is_tainted, is_dependent
+from slither.analyses.data_dependency.data_dependency import (
+    DATA_DEPENDENCY,
+    is_dependent,
+    is_tainted,
+    taint_sources,
+)
+from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
 from slither.core.declarations.function_contract import FunctionContract
@@ -36,7 +41,7 @@ from slither.slithir.operations import (
 from slither.core.variables.state_variable import StateVariable
 
 
-from slither.utils.output import Output
+from slither.utils.output import Output, flow_description, flow_element
 
 
 def arbitrary_send(func: Function) -> bool | list[Node]:
@@ -86,6 +91,22 @@ def arbitrary_send(func: Function) -> bool | list[Node]:
                         ret.append(node)
 
     return ret
+
+
+def _destination_flow(node: Node) -> Flow | None:
+    """How the destination of node's ether transfer came to depend on user input, under the
+    rules of is_tainted with the node as context."""
+    function = node.function
+    sources = taint_sources(function.compilation_unit)
+    rules = FlowRules(expand_parameters=True)
+    for ir in node.irs:
+        if isinstance(ir, (HighLevelCall, LowLevelCall, Transfer, Send)) and ir.call_value:
+            destination = ir.destination
+            if isinstance(destination, Variable):
+                flow = explain(destination, sources, function, rules, at=node)
+                if flow is not None:
+                    return flow
+    return None
 
 
 def detect_arbitrary_send(
@@ -149,10 +170,14 @@ Bob calls `setDestination` and `withdraw`. As a result he withdraws the contract
             # sort the nodes to get deterministic results
             nodes.sort(key=lambda x: x.node_id)
 
+            flows = []
             for node in nodes:
                 info += ["\t- ", node, "\n"]
+                flow = _destination_flow(node)
+                if flow is not None:
+                    info += [flow_description(flow)]
+                    flows.append(flow_element(flow, node))
 
-            res = self.generate_result(info)
-
+            res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)
         return results

@@ -15,6 +15,7 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.dispatch import Dispatch, DispatchSite, declaration_of
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.solidity_variables import (
@@ -740,6 +741,10 @@ def _resolve_internal_call(ir: InternalCall, node: "Node") -> None:
     # the target contract might be None if its a top level function
     function_contract = func.contract if isinstance(func, FunctionContract) else None
     convert_type_of_high_and_internal_level_call(ir, function_contract)
+    target = ir.function
+    if isinstance(func, FunctionContract) and isinstance(target, FunctionContract):
+        # Base.f(): that declaration, bound to the contract the body runs in
+        ir.dispatch = DispatchSite(declaration_of(target), Dispatch.STATIC, func.contract_declarer)
 
 
 def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
@@ -921,6 +926,17 @@ def _convert_using_for_call(
     return None
 
 
+def _set_self_call_dispatch(ir: HighLevelCall, caller: FunctionContract) -> None:
+    """this.f(): the override of f in the contract the body runs in"""
+    target = ir.called_function
+    if not isinstance(target, FunctionContract):
+        return
+    declarer = caller.contract_declarer
+    static = declarer.available_functions_as_dict().get(target.full_name)
+    if isinstance(static, FunctionContract):
+        ir.dispatch = DispatchSite(declaration_of(static), Dispatch.VIRTUAL, declarer)
+
+
 def _convert_call_to_address(ir: HighLevelCall, node: "Node") -> Operation | None:
     """Convert a call on an address: a call to the contract itself, or a low level call"""
     if ir.destination.name == "this":
@@ -928,7 +944,10 @@ def _convert_call_to_address(ir: HighLevelCall, node: "Node") -> Operation | Non
         # Cannot be a top level function with this.
         assert isinstance(node_function, FunctionContract)
         # the target contract is the contract itself
-        return convert_type_of_high_and_internal_level_call(ir, node_function.contract)
+        converted = convert_type_of_high_and_internal_level_call(ir, node_function.contract)
+        if converted is None:
+            _set_self_call_dispatch(ir, node_function)
+        return converted
     if can_be_low_level(ir):
         return convert_to_low_level(ir)
     return None

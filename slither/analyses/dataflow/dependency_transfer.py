@@ -25,6 +25,7 @@ from slither.analyses.access_path import (
     Field,
     LocalRoot,
     ParamRoot,
+    PathMap,
     SlotRoot,
     StateRoot,
     state_path,
@@ -155,7 +156,6 @@ class Replay:
     exit_paths: dict[AccessPath, Deps] = field(default_factory=dict)
     call_sites: list[CallSite] = field(default_factory=list)
     edges: list[FlowEdge] = field(default_factory=list)
-    definitions: dict[Variable, list[SSAStep]] = field(default_factory=dict)
     # Per internal call: the callee and the storage this transaction wrote before the call,
     # which the callee's storage reads see
     entry_paths: list[tuple[Function, dict[AccessPath, Deps]]] = field(default_factory=list)
@@ -166,10 +166,12 @@ class Work:
 
     def __init__(self, state: DepState) -> None:
         self.variables: dict[Variable, Deps] = dict(state.variables.mapping)
-        self.paths: dict[AccessPath, Deps] = dict(state.paths.mapping)
+        # Indexed by root and first step: reads compare a path only with the paths that may
+        # alias it (comparing with every path was most of the analysis time on Aave)
+        self.paths: PathMap[Deps] = PathMap(state.paths.mapping)
 
     def freeze(self) -> DepState:
-        return DepState(SetMap(self.variables), SetMap(self.paths))
+        return DepState(SetMap(self.variables), SetMap(self.paths.as_dict()))
 
 
 class FunctionDependency:
@@ -265,9 +267,8 @@ class FunctionDependency:
     def read_paths(self, paths: Iterable[AccessPath], work: Work) -> Deps:
         result: set[Dep] = set()
         for path in paths:
-            for written, deps in work.paths.items():
-                if path.may_alias(written):
-                    result |= deps
+            for written in work.paths.aliasing(path):
+                result |= work.paths[written]
             result |= _origin(path)
         return frozenset(result)
 
@@ -332,7 +333,11 @@ class FunctionDependency:
         else:
             deps = self.operand(base, work)
         work.variables[lvalue] = deps
-        loaded = [w for w in work.paths for p in paths if p.may_alias(w)]
+        loaded: list[AccessPath] = []
+        if self.replay is not None and self.driver.record_flow:
+            # The flow edges only: what the paths may load, in the order of work.paths
+            aliasing = [set(work.paths.aliasing(p)) for p in paths]
+            loaded = [w for w in work.paths for found in aliasing if w in found]
         self.record(ir, lvalue, work, [base, *paths, *loaded])
 
     def _opaque_call(self, ir: Operation, work: Work) -> None:
@@ -573,7 +578,6 @@ class FunctionDependency:
         replay.table[lvalue] = work.variables.get(lvalue, EMPTY)
         if not self.driver.record_flow:
             return
-        replay.definitions.setdefault(lvalue, []).append(ir)
         for source in sources:
             if isinstance(source, AccessPath):
                 replay.edges.append(FlowEdge(source, lvalue, ir, "load"))
