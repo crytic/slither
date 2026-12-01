@@ -292,6 +292,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.IncorrectERC721InterfaceDetection,
+        "erc721_partial.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.UninitializedStateVarsDetection,
         "uninitialized.sol",
         "0.4.25",
