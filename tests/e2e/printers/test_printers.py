@@ -231,6 +231,11 @@ def test_c3_linearization_printer(solc_binary_path) -> None:
     d_constructors = linearizations["D"]["constructor_order"]
     assert d_constructors == ["A", "B", "C", "D"]
 
+    # A contract without a constructor of its own does not have one
+    e_order = linearizations["E"]["order"]
+    assert [entry["has_constructor"] for entry in e_order] == [False, True, True]
+    assert linearizations["E"]["constructor_order"] == ["A", "B"]
+
 
 def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
     solc_path = solc_binary_path("0.8.0")
