@@ -73,7 +73,7 @@ Additionally, the for-loop uses the variable `max`, which is declared in a previ
         declared = set(function.parameters + function.returns)
         results: list[tuple[Node, LocalVariable]] = []
         for node in function.nodes:
-            for variable in set(node.local_variables_read + node.local_variables_written):
+            for variable in dict.fromkeys(node.local_variables_read + node.local_variables_written):
                 if variable in declared:
                     continue
                 if not any(d in node.dominators for d in declarations.get(variable, [])):

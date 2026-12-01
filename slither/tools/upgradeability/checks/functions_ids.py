@@ -18,7 +18,7 @@ def get_signatures(c):
     variables = [
         variable.name + "()" for variable in variables if variable.visibility in ["public"]
     ]
-    return list(set(functions + variables))
+    return list(dict.fromkeys(functions + variables))
 
 
 def _get_function_or_variable(contract, signature):

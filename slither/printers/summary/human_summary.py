@@ -186,7 +186,7 @@ class PrinterHumanSummary(AbstractPrinter):
         ercs = []
         for contract in self.contracts:
             ercs += contract.ercs()
-        return list(set(ercs))
+        return list(dict.fromkeys(ercs))
 
     def _get_features(self, contract):
         has_payable = False

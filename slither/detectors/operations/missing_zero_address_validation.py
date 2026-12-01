@@ -25,7 +25,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Function
 from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.local_variable import LocalVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
@@ -142,12 +142,8 @@ def _bases(function: Function, value: Variable) -> set[object]:
     keys: `owner = registry[addr]` does not depend on `addr`.
     """
     sources: set[object] = {value, *get_dependencies_ssa(value, function)}
-    bases = {_base(source) for source in sources}
-    return bases - _only_called(function, sources, _base(value))
-
-
-def _base(variable: object) -> object:
-    return getattr(variable, "non_ssa_version", None) or variable
+    bases = {non_ssa(source) for source in sources}
+    return bases - _only_called(function, sources, non_ssa(value))
 
 
 def _only_called(function: Function, sources: set[object], sink: object) -> set[object]:
@@ -163,7 +159,7 @@ def _only_called(function: Function, sources: set[object], sink: object) -> set[
             if isinstance(ir, LibraryCall):
                 target = None
             for read in ir.read:
-                reads.setdefault(_base(read), []).append((_base(ir.lvalue), read is target))
+                reads.setdefault(non_ssa(read), []).append((non_ssa(ir.lvalue), read is target))
     # the greatest set closed under: every read is a call target or a copy into the set
     called = set(reads) - {sink}
     changed = True

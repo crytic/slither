@@ -593,7 +593,7 @@ class SlitherReadStorage:
                 for f in c.functions
                 if any(str(v.expression) == str(var.expression) for v in f.variables)
             )
-            c_funcs = list(set(c_funcs))
+            c_funcs = list(dict.fromkeys(c_funcs))
             funcs.extend(c_funcs)
         fallback = [f for f in var.contract.functions if f.is_fallback]
         funcs += fallback

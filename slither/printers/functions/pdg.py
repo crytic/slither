@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from slither.core.variables.variable import non_ssa
 from slither.analyses.dataflow.pdg import ProgramDependenceGraph, program_dependence_graph
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function
@@ -19,8 +20,7 @@ def _escape(text: str) -> str:
 
 
 def _value_name(value: object) -> str:
-    base = getattr(value, "non_ssa_version", None)
-    return str(base if base is not None else value)
+    return str(non_ssa(value))
 
 
 def pdg_to_dot(pdg: ProgramDependenceGraph) -> str:

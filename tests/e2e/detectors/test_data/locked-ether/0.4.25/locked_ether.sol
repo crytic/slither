@@ -23,7 +23,7 @@ contract Unlocked is Locked, Send{
 
 }
 
-// Still reported because solidity < 0.6.0 doesn't have assembly in the AST
+// Not reported: Slither parses the assembly of solidity < 0.6.0 from its text
 contract UnlockedAssembly is Locked{
 
     function withdraw() public {

@@ -38,7 +38,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     HighLevelCall,
     Index,
@@ -62,6 +62,7 @@ from slither.slithir.variables import (
 from slither.core.declarations.binding import inline_callee
 
 _MAX_DEPTH = 64
+_NO_CYCLE = 1 << 30
 _SSA_VERSIONS = (
     LocalIRVariable,
     StateIRVariable,
@@ -132,7 +133,7 @@ def explain(
         # decision
         written = [getattr(ir, "lvalue", None) for ir in at.irs_ssa]
         read = [v for ir in at.irs_ssa for v in ir.read]
-        here = [v for v in [*written, *read] if v is not None and _non_ssa(v) is sink]
+        here = [v for v in [*written, *read] if v is not None and non_ssa(v) is sink]
         versions = list(dict.fromkeys([*here, *versions]))
     for version in [sink, *versions]:
         found = witness.walk(function, version, 0)
@@ -140,7 +141,7 @@ def explain(
             path, source = found
             if call_sites and not witness.entered_through_site:
                 return None
-            return _flow(_non_ssa(source), _collapse(path), at)
+            return _flow(non_ssa(source), _collapse(path), at)
     return None
 
 
@@ -190,13 +191,19 @@ class _Witness:
     call_sites: frozenset[Node]
     entered_through_site: bool = False
     _contains: dict[tuple[Function, object], bool] = field(default_factory=dict)
-    _walking: set[tuple[Function, object]] = field(default_factory=set)
+    # The values being walked, with their depth in the walk
+    _walking: dict[tuple[Function, object], int] = field(default_factory=dict)
     # Each value walked: the path found (or None) and whether it entered through a reported
     # call site. A value is walked once: failing again on every path reaching it is
     # exponential in the number of merges and storage writers
     _walked: dict[tuple[Function, object], tuple[tuple[list[FlowStep], object] | None, bool]] = (
         field(default_factory=dict)
     )
+    # The lowest depth of a value being walked that the current walk reached (a cycle)
+    _low: int = _NO_CYCLE
+    # Failures that reached a value still being walked, with the lowest depth reached: they
+    # hold only once that value fails too (Tarjan's strongly connected components)
+    _provisional: dict[tuple[Function, object], int] = field(default_factory=dict)
 
     # region dependencies
 
@@ -215,22 +222,40 @@ class _Witness:
         return deps
 
     def _is_source(self, value: object) -> bool:
-        return value in self.sources or _non_ssa(value) in self.sources
+        return value in self.sources or non_ssa(value) in self.sources
 
     def contains(self, function: Function, value: object) -> bool:
-        """Whether value of function depends on a source under the rules."""
-        key = (function, value)
-        cached = self._contains.get(key)
+        """Whether value of function depends on a source under the rules.
+
+        A search over the values reachable from value through the tables and the call sites
+        of the parameters it depends on. It caches only answers it proved: True for value,
+        False for every value it reached (none reaches a source), never an answer assumed on
+        a cycle, so the answers do not depend on the order of the queries."""
+        start = (function, value)
+        cached = self._contains.get(start)
         if cached is not None:
             return cached
-        # A cycle (recursion, a value read in its own loop) adds no source
-        self._contains[key] = False
-        deps = sorted(self._raw(function, value), key=_dependency_key)
-        result = any(self._dep_contains(function, dep) for dep in deps)
-        self._contains[key] = result
-        return result
+        seen = {start}
+        pending = [start]
+        while pending:
+            current_function, current = pending.pop()
+            for dep in sorted(self._raw(current_function, current), key=_dependency_key):
+                if self._dep_is_source(current_function, dep):
+                    self._contains[start] = True
+                    return True
+                for argument in self._arguments(current_function, dep):
+                    known = self._contains.get(argument)
+                    if known is True:
+                        self._contains[start] = True
+                        return True
+                    if known is None and argument not in seen:
+                        seen.add(argument)
+                        pending.append(argument)
+        for reached in seen:
+            self._contains[reached] = False
+        return False
 
-    def _dep_contains(self, function: Function, dep: object) -> bool:
+    def _dep_is_source(self, function: Function, dep: object) -> bool:
         if self._is_source(dep):
             return True
         if isinstance(dep, StorageRead):
@@ -238,16 +263,18 @@ class _Witness:
             return storage is not None and not self.sources.isdisjoint(
                 _with_non_ssa(storage.storage.resolved(dep, function))
             )
-        if isinstance(dep, Formal) and dep.function is function:
-            return any(self._site_contains(node, ir, dep) for node, ir in self._callers(dep))
         return False
 
-    def _site_contains(self, node: Node, ir: Operation, formal: Formal) -> bool:
-        caller = node.function
-        arguments = getattr(ir, "arguments", [])
-        if formal.index >= len(arguments):
-            return False
-        return self.contains(caller, arguments[formal.index])
+    def _arguments(self, function: Function, dep: object) -> list[tuple[Function, object]]:
+        """The (caller, argument) a parameter dependency of function stands for."""
+        if not isinstance(dep, Formal) or dep.function is not function:
+            return []
+        found: list[tuple[Function, object]] = []
+        for node, ir in self._callers(dep):
+            arguments = getattr(ir, "arguments", [])
+            if dep.index < len(arguments):
+                found.append((node.function, arguments[dep.index]))
+        return found
 
     def _callers(self, formal: Formal) -> list[tuple[Node, Operation]]:
         if not self.rules.expand_parameters and not self.call_sites:
@@ -285,19 +312,54 @@ class _Witness:
             found, entered = self._walked[key]
             self.entered_through_site = self.entered_through_site or entered
             return found
-        if depth > _MAX_DEPTH or key in self._walking or not self.contains(function, value):
+        if key in self._walking:
+            self._low = min(self._low, self._walking[key])
             return None
-        self._walking.add(key)
-        entered_before = self.entered_through_site
-        self.entered_through_site = False
+        if key in self._provisional:
+            # Failed while a value it reached was being walked, which is still the case: it
+            # fails again (as Tarjan's algorithm visits each value of a component once)
+            self._low = min(self._low, self._provisional[key])
+            return None
+        if depth > _MAX_DEPTH:
+            # A failure of the depth bound holds for no value of the walk
+            self._low = -1
+            return None
+        if not self.contains(function, value):
+            return None
+        position = len(self._walking)
+        self._walking[key] = position
+        entered_before, low_before = self.entered_through_site, self._low
+        self.entered_through_site, self._low = False, _NO_CYCLE
         try:
             found = self._walk_definition(function, value, depth)
         finally:
-            self._walking.discard(key)
-        entered = self.entered_through_site
+            del self._walking[key]
+        entered, low = self.entered_through_site, self._low
         self.entered_through_site = entered_before or entered
-        self._walked[key] = (found, entered)
+        self._low = min(low_before, low)
+        self._settle(key, position, found, entered, low)
         return found
+
+    def _settle(
+        self,
+        key: tuple[Function, object],
+        position: int,
+        found: tuple[list[FlowStep], object] | None,
+        entered: bool,
+        low: int,
+    ) -> None:
+        """Cache what the walk of key proved: a path, or a failure that reached no value still
+        being walked below key (with the failures that only reached key or values above it)."""
+        inner = [k for k, at in self._provisional.items() if at >= position]
+        for k in inner:
+            del self._provisional[k]
+        if found is not None:
+            self._walked[key] = (found, entered)
+        elif low >= position:
+            for failed in [*inner, key]:
+                self._walked[failed] = (None, False)
+        else:
+            self._provisional[key] = low
 
     def _walk_definition(
         self, function: Function, value: object, depth: int
@@ -326,7 +388,7 @@ class _Witness:
         if self._is_source(value):
             return [], value
         for index, parameter in enumerate(function.parameters):
-            if _non_ssa(value) is parameter:
+            if non_ssa(value) is parameter:
                 return self._walk_caller(Formal(function, index), depth)
         return self._walk_storage(function, value, depth)
 
@@ -473,15 +535,8 @@ def _coarse(path: AccessPath) -> AccessPath:
     return map_keys(path, lambda key: key if isinstance(key, Const) else TOP)
 
 
-def _non_ssa(value: object) -> object:
-    if isinstance(value, (*_SSA_VERSIONS, ReferenceVariable)):
-        base = getattr(value, "non_ssa_version", None)
-        return base if base is not None else value
-    return value
-
-
 def _with_non_ssa(values: Collection[object]) -> set[object]:
-    return {*values, *(_non_ssa(v) for v in values)}
+    return {*values, *(non_ssa(v) for v in values)}
 
 
 def _location(node: Node) -> tuple[str, int, int]:

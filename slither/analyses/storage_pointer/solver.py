@@ -106,13 +106,15 @@ def storage_pointer_functions(compilation_unit: "SlitherCompilationUnit") -> lis
     return sorted(functions, key=lambda f: (f.canonical_name, str(f.source_mapping)))
 
 
-def _callees(functions: list[Function]) -> dict[Function, list[Function]]:
+def callees_among(functions: list[Function], ssa: bool = True) -> dict[Function, list[Function]]:
+    """The callees of each function among functions whose storage the call may touch, in the
+    order of the calls (the SSA operations, or the non-SSA ones before SSA is built)."""
     known = set(functions)
     callees: dict[Function, list[Function]] = {}
     for function in functions:
         found: dict[Function, None] = {}
         for node in function.nodes:
-            for ir in node.irs_ssa:
+            for ir in node.irs_ssa if ssa else node.irs:
                 callee = inline_callee(function, ir)
                 if callee is not None and callee in known:
                     found[callee] = None
@@ -186,7 +188,7 @@ def conservative_summary(function: Function) -> FunctionSummary:
 def solve_summaries(
     functions: list[Function],
 ) -> dict[Function, FunctionPointsTo]:
-    callees = _callees(functions)
+    callees = callees_among(functions)
     summaries: dict[Function, FunctionSummary] = {}
     infos: dict[Function, FunctionPointsTo] = {}
     for component in strongly_connected_components(functions, callees):
