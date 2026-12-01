@@ -1,7 +1,5 @@
 """The flow a finding prints explains the dependency that decided it (crytic/slither#2563)."""
 
-from typing import cast
-
 from slither.analyses.data_dependency.data_dependency import dependency_in_function
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
@@ -128,7 +126,7 @@ def test_reported_timestamp_flows(slither_from_solidity_source) -> None:
         ]
 
 
-def test_walk_visits_each_value_of_a_cycle_once(monkeypatch) -> None:
+def test_walk_visits_each_value_of_a_cycle_once(slither_from_solidity_source, monkeypatch) -> None:
     """A layered graph whose values all lead back to the root, still being walked, and to both
     values of the next layer: without the failures that reached the root kept until the root
     fails, each layer doubles the walks of the next (2^LAYERS)."""
@@ -156,10 +154,11 @@ def test_walk_visits_each_value_of_a_cycle_once(monkeypatch) -> None:
     monkeypatch.setattr(module._Witness, "_walk_definition", walk_definition)
     monkeypatch.setattr(module._Witness, "contains", lambda self, function, value: True)
     witness = module._Witness(frozenset(), FlowRules(), frozenset())
-    # The graph stands for one function's values
-    function = cast("Function", None)
-    assert witness.walk(function, "root", 0) is None
-    assert max(visits.values()) == 1, visits.most_common(3)
-    # The component failed as a whole: every value is cached, none is walked again
-    assert witness.walk(function, "b5", 0) is None
-    assert visits["b5"] == 1
+    with slither_from_solidity_source("contract C { function f() public {} }") as slither:
+        # The graph stands for the values of f
+        function = slither.get_contract_from_name("C")[0].functions[0]
+        assert witness.walk(function, "root", 0) is None
+        assert max(visits.values()) == 1, visits.most_common(3)
+        # The component failed as a whole: every value is cached, none is walked again
+        assert witness.walk(function, "b5", 0) is None
+        assert visits["b5"] == 1
