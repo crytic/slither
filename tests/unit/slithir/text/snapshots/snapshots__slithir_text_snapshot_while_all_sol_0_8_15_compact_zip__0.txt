@@ -1,0 +1,33 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.contract @C {
+  slithir.func public @f() {
+    slithir.var %go: bool
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %go}:
+    %go = slithir.assign true:bool
+    slithir.br ^bb2
+  ^bb2 start_loop:
+    slithir.br ^bb3
+  ^bb3 if_loop:
+    slithir.cond_br %go, ^bb4, ^bb5
+  ^bb4 expression:
+    %go = slithir.assign false:bool {rtype = "bool"}
+    slithir.br ^bb3
+  ^bb5 end_loop:
+    slithir.br ^bb6
+  ^bb6 expression:
+    %go = slithir.assign true:bool {rtype = "bool"}
+    slithir.br ^bb7
+  ^bb7 start_loop:
+    slithir.br ^bb8
+  ^bb8 if_loop:
+    slithir.cond_br %go, ^bb9, ^bb10
+  ^bb9 expression:
+    %go = slithir.assign false:bool {rtype = "bool"}
+    slithir.br ^bb8
+  ^bb10 end_loop:
+    slithir.exit
+  }
+}

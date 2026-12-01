@@ -4,18 +4,21 @@ from slither.core.solidity_types.type_alias import TypeAlias
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
-class TypeConversion(OperationWithLValue):
+class TypeConversion(OperationWithLValue[Variable]):
+    __slots__ = ("_type", "_variable")
+
     def __init__(
         self,
         result: TemporaryVariableSSA | TemporaryVariable,
         variable: SourceMapping,
-        variable_type: TypeAlias | UserDefinedType | ElementaryType,
+        variable_type: TypeAlias | UserDefinedType | ElementaryType | ArrayType,
     ) -> None:
         super().__init__()
         assert is_valid_rvalue(variable) or isinstance(variable, Contract)
@@ -33,7 +36,7 @@ class TypeConversion(OperationWithLValue):
     @property
     def type(
         self,
-    ) -> TypeAlias | UserDefinedType | ElementaryType:
+    ) -> TypeAlias | UserDefinedType | ElementaryType | ArrayType:
         return self._type
 
     @property

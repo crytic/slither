@@ -7,6 +7,8 @@ if TYPE_CHECKING:
 
 
 class StructureVariable(Variable):
+    __slots__ = ("_structure",)
+
     def __init__(self) -> None:
         super().__init__()
         self._structure: Structure | None = None
@@ -16,4 +18,5 @@ class StructureVariable(Variable):
 
     @property
     def structure(self) -> "Structure":
+        assert self._structure is not None, "Structure of the variable accessed before being set"
         return self._structure

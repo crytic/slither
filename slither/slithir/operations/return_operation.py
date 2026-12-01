@@ -1,7 +1,6 @@
 from typing import Any
 
 from slither.core.declarations import Function
-from slither.core.variables.variable import Variable
 from slither.slithir.operations.operation import Operation
 from slither.slithir.utils.utils import is_valid_rvalue, RVALUE
 from slither.slithir.variables.tuple import TupleVariable
@@ -13,7 +12,16 @@ class Return(Operation):
     Only present as last operation in RETURN node
     """
 
-    def __init__(self, values: RVALUE | TupleVariable | Function | list[RVALUE] | None) -> None:
+    __slots__ = ("_values",)
+
+    def __init__(
+        self,
+        values: RVALUE
+        | TupleVariable
+        | Function
+        | list[RVALUE | TupleVariable | Function | None]
+        | None,
+    ) -> None:
         # Note: Can return None
         # ex: return call()
         # where call() dont return
@@ -45,11 +53,11 @@ class Return(Operation):
         return True
 
     @property
-    def read(self) -> list[Variable]:
+    def read(self) -> list[RVALUE | TupleVariable | Function]:
         return self._unroll(self.values)
 
     @property
-    def values(self) -> list[Variable]:
+    def values(self) -> list[RVALUE | TupleVariable | Function]:
         return self._unroll(self._values)
 
     def __str__(self) -> str:

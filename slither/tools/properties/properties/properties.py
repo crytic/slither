@@ -35,5 +35,5 @@ class Property(NamedTuple):
     description: str
 
 
-def property_to_solidity(p: Property):
+def property_to_solidity(p: Property) -> str:
     return f"\tfunction {p.name} public returns(bool){{{p.content}\n\t}}\n"

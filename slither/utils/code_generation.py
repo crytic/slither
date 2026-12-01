@@ -1,13 +1,18 @@
 # Functions for generating Solidity code
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from slither.utils.type import (
     convert_type_for_solidity_signature_to_string,
     export_nested_types_from_variable,
     export_return_type_from_variable,
+    variable_solidity_type,
 )
 from slither.core.solidity_types import (
     Type,
+    ContractType,
+    EnumType,
+    StructureType,
     UserDefinedType,
     MappingType,
     ArrayType,
@@ -48,7 +53,8 @@ def generate_interface(
     if include_events:
         for event in contract.events:
             name, args = event.signature
-            interface += f"    event {name}({', '.join(args)});\n"
+            anonymous = " anonymous" if event.anonymous else ""
+            interface += f"    event {name}({', '.join(args)}){anonymous};\n"
     if include_errors:
         for error in contract.custom_errors:
             interface += f"    error {generate_custom_error_interface(error, unroll_structs)};\n"
@@ -56,42 +62,8 @@ def generate_interface(
         for enum in contract.enums:
             interface += f"    enum {enum.name} {{ {', '.join(enum.values)} }}\n"
     if include_structs:
-        # Include structures defined in this contract and at the top level
-        structs = contract.structures + contract.compilation_unit.structures_top_level
-        # Function signatures may reference other structures as well
-        # Include structures defined in libraries used for them
-        for _for in contract.using_for:
-            if (
-                isinstance(_for, UserDefinedType)
-                and isinstance(_for.type, StructureContract)
-                and _for.type not in structs
-            ):
-                structs.append(_for.type)
-        # Include any other structures used as function arguments/returns
-        for func in contract.functions_entry_points:
-            for arg in func.parameters + func.returns:
-                _type = arg.type
-                if isinstance(_type, ArrayType):
-                    _type = _type.type
-                while isinstance(_type, MappingType):
-                    _type = _type.type_to
-                if isinstance(_type, UserDefinedType):
-                    _type = _type.type
-                if isinstance(_type, Structure) and _type not in structs:
-                    structs.append(_type)
-        for struct in structs:
-            interface += generate_struct_interface_str(struct, indent=4)
-            for elem in struct.elems_ordered:
-                if (
-                    isinstance(elem.type, UserDefinedType)
-                    and isinstance(elem.type.type, StructureContract)
-                    and elem.type.type not in structs
-                ):
-                    structs.append(elem.type.type)
+        interface += _generate_interface_structs(contract)
     for var in contract.state_variables_entry_points:
-        # if any(func.name == var.name for func in contract.functions_entry_points):
-        #     # ignore public variables that override a public function
-        #     continue
         var_sig = generate_interface_variable_signature(var, unroll_structs)
         if var_sig is not None and var_sig != "":
             interface += f"    function {var_sig};\n"
@@ -110,7 +82,7 @@ def generate_interface_variable_signature(
 ) -> str | None:
     if var.visibility in ["private", "internal"]:
         return None
-    if isinstance(var.type, UserDefinedType) and isinstance(var.type.type, Structure):
+    if isinstance(var.type, StructureType):
         for elem in var.type.type.elems_ordered:
             if isinstance(elem.type, MappingType):
                 return ""
@@ -146,6 +118,69 @@ def generate_interface_variable_signature(
     return f"{var.name}({','.join(params)}) external returns ({', '.join(returns)})"
 
 
+def _append_new_structures(
+    structs: list[Structure], candidates: Iterable[Structure | None]
+) -> None:
+    for candidate in candidates:
+        if candidate is not None and candidate not in structs:
+            structs.append(candidate)
+
+
+def _parameter_structure(parameter_type: object) -> Structure | None:
+    """Structure used by a parameter of this type (through arrays and mapping values)"""
+    if isinstance(parameter_type, ArrayType):
+        parameter_type = parameter_type.type
+    while isinstance(parameter_type, MappingType):
+        parameter_type = parameter_type.type_to
+    if isinstance(parameter_type, StructureType):
+        return parameter_type.type
+    return None
+
+
+def _structs_definitions(structs: list[Structure]) -> str:
+    """Definitions of the structures, adding the contract structures their fields use"""
+    interface = ""
+    for struct in structs:
+        interface += generate_struct_interface_str(struct, indent=4)
+        _append_new_structures(
+            structs,
+            [
+                elem.type.type
+                for elem in struct.elems_ordered
+                if isinstance(elem.type, UserDefinedType)
+                and isinstance(elem.type.type, StructureContract)
+            ],
+        )
+    return interface
+
+
+def _generate_interface_structs(contract: "Contract") -> str:
+    """Struct definitions an interface of the contract needs"""
+    # Include structures defined in this contract and at the top level
+    structs: list[Structure] = [
+        *contract.structures,
+        *contract.compilation_unit.structures_top_level,
+    ]
+    # Function signatures may reference other structures as well
+    # Include structures defined in libraries used for them
+    library_structs = [
+        _for.type
+        for _for in contract.using_for
+        if isinstance(_for, UserDefinedType) and isinstance(_for.type, StructureContract)
+    ]
+    _append_new_structures(structs, library_structs)
+    # Include any other structures used as function arguments/returns
+    _append_new_structures(
+        structs,
+        [
+            _parameter_structure(arg.type)
+            for func in contract.functions_entry_points
+            for arg in func.parameters + func.returns
+        ],
+    )
+    return _structs_definitions(structs)
+
+
 def generate_interface_function_signature(
     func: "FunctionContract", unroll_structs: bool = True
 ) -> str | None:
@@ -163,33 +198,35 @@ def generate_interface_function_signature(
     """
 
     def format_var(var: "LocalVariable", unroll: bool) -> str:
+        var_type = variable_solidity_type(var)
         if unroll:
             return (
-                convert_type_for_solidity_signature_to_string(var.type)
+                convert_type_for_solidity_signature_to_string(var_type)
                 .replace("(", "")
                 .replace(")", "")
             )
-        if var.type.is_dynamic:
-            return f"{_handle_dynamic_struct_elem(var.type)} {var.location}"
-        if isinstance(var.type, ArrayType) and isinstance(
-            var.type.type, (UserDefinedType, ElementaryType)
+        if var_type.is_dynamic:
+            return f"{_handle_dynamic_struct_elem(var_type)} {var.location}"
+        if isinstance(var_type, ArrayType) and isinstance(
+            var_type.type, (UserDefinedType, ElementaryType)
         ):
             return (
-                convert_type_for_solidity_signature_to_string(var.type)
+                convert_type_for_solidity_signature_to_string(var_type)
                 .replace("(", "")
                 .replace(")", "")
                 + f" {var.location}"
             )
-        if isinstance(var.type, UserDefinedType):
-            if isinstance(var.type.type, Structure):
-                return f"{var.type.type!s} memory"
-            if isinstance(var.type.type, Enum):
-                return str(var.type.type)
-            if isinstance(var.type.type, Contract):
+        match var_type:
+            case StructureType():
+                return f"{var_type.type!s} memory"
+            case EnumType():
+                return str(var_type.type)
+            case ContractType():
                 return "address"
-        if isinstance(var.type, TypeAlias):
-            return str(var.type.type)
-        return str(var.type)
+            case TypeAlias():
+                return str(var_type.type)
+            case _:
+                return str(var_type)
 
     name, _, _ = func.signature
     if (
@@ -204,7 +241,7 @@ def generate_interface_function_signature(
     payable = " payable" if func.payable else ""
     # Make sure the function doesn't return a struct with nested mappings
     for ret in func.returns:
-        if isinstance(ret.type, UserDefinedType) and isinstance(ret.type.type, Structure):
+        if isinstance(ret.type, StructureType):
             for elem in ret.type.type.elems_ordered:
                 if isinstance(elem.type, MappingType):
                     return ""
@@ -238,17 +275,18 @@ def generate_struct_interface_str(struct: "Structure", indent: int = 0) -> str:
         spaces += " "
     definition = f"{spaces}struct {struct.name} {{\n"
     for elem in struct.elems_ordered:
-        if elem.type.is_dynamic:
-            definition += f"{spaces}    {_handle_dynamic_struct_elem(elem.type)} {elem.name};\n"
-        elif isinstance(elem.type, UserDefinedType):
-            if isinstance(elem.type.type, Structure):
-                definition += f"{spaces}    {elem.type.type} {elem.name};\n"
+        elem_type = variable_solidity_type(elem)
+        if elem_type.is_dynamic:
+            definition += f"{spaces}    {_handle_dynamic_struct_elem(elem_type)} {elem.name};\n"
+        elif isinstance(elem_type, UserDefinedType):
+            if isinstance(elem_type.type, Structure):
+                definition += f"{spaces}    {elem_type.type} {elem.name};\n"
             else:
-                definition += f"{spaces}    {convert_type_for_solidity_signature_to_string(elem.type)} {elem.name};\n"
-        elif isinstance(elem.type, TypeAlias):
-            definition += f"{spaces}    {elem.type.type} {elem.name};\n"
+                definition += f"{spaces}    {convert_type_for_solidity_signature_to_string(elem_type)} {elem.name};\n"
+        elif isinstance(elem_type, TypeAlias):
+            definition += f"{spaces}    {elem_type.type} {elem.name};\n"
         else:
-            definition += f"{spaces}    {elem.type} {elem.name};\n"
+            definition += f"{spaces}    {elem_type} {elem.name};\n"
     definition += f"{spaces}}}\n"
     return definition
 
@@ -259,17 +297,19 @@ def _handle_dynamic_struct_elem(elem_type: Type) -> str:
         return f"{elem_type}"
     if isinstance(elem_type, ArrayType):
         base_type = elem_type.type
-        if isinstance(base_type, UserDefinedType):
-            if isinstance(base_type.type, Contract):
+        match base_type:
+            case ContractType():
                 return "address[]"
-            if isinstance(base_type.type, Enum):
+            case EnumType():
                 return convert_type_for_solidity_signature_to_string(elem_type)
-            return f"{base_type.type.name}[]"
-        return f"{base_type}[]"
+            case StructureType():
+                return f"{base_type.type.name}[]"
+            case _:
+                return f"{base_type}[]"
     if isinstance(elem_type, MappingType):
         type_to = elem_type.type_to
         type_from = elem_type.type_from
-        if isinstance(type_from, UserDefinedType) and isinstance(type_from.type, Contract):
+        if isinstance(type_from, ContractType):
             type_from = ElementaryType("address")
         if isinstance(type_to, MappingType):
             return f"mapping({type_from} => {_handle_dynamic_struct_elem(type_to)})"
@@ -285,10 +325,12 @@ def generate_custom_error_interface(
     error: "CustomErrorContract", unroll_structs: bool = True
 ) -> str:
     args = [
-        convert_type_for_solidity_signature_to_string(arg.type).replace("(", "").replace(")", "")
+        convert_type_for_solidity_signature_to_string(variable_solidity_type(arg))
+        .replace("(", "")
+        .replace(")", "")
         if unroll_structs
         else str(arg.type.type)
-        if isinstance(arg.type, UserDefinedType) and isinstance(arg.type.type, (Structure, Enum))
+        if isinstance(arg.type, (StructureType, EnumType))
         else str(arg.type)
         for arg in error.parameters
     ]

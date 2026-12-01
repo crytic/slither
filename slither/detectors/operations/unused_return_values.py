@@ -4,16 +4,43 @@ Module detecting unused return values from external calls
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
-from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.variable import Variable
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import HighLevelCall, Assignment, Unpack, Operation
-from slither.slithir.variables import TupleVariable
+from slither.slithir.operations import (
+    HighLevelCall,
+    Assignment,
+    Unpack,
+    Operation,
+)
 from slither.utils.output import Output
+
+
+def _reported_node(node: Node) -> Node:
+    # The returns(...) variables of a try are defined in its success clause: report the try
+    if node.type is NodeType.CATCH_NORMAL and node.fathers:
+        return node.fathers[0]
+    return node
+
+
+def _record_returned(
+    ir: Operation,
+    values_returned: list[Variable],
+    nodes_origin: dict[Variable, Operation],
+) -> None:
+    """Track the value returned by ir"""
+    lvalue = ir.lvalue
+    # if a return value is stored in a state variable, it's ok
+    if not lvalue or isinstance(lvalue, StateVariable):
+        return
+    values_returned.append(lvalue)
+    nodes_origin[lvalue] = ir
 
 
 class UnusedReturnValues(AbstractDetector):
@@ -21,6 +48,7 @@ class UnusedReturnValues(AbstractDetector):
     If the return value of a function is never used, it's likely to be bug
     """
 
+    SCOPE = Scope.REACHABLE_FUNCTIONS
     ARGUMENT = "unused-return"
     HELP = "Unused return values"
     IMPACT = DetectorClassification.MEDIUM
@@ -30,7 +58,9 @@ class UnusedReturnValues(AbstractDetector):
 
     WIKI_TITLE = "Unused return"
     WIKI_DESCRIPTION = (
-        "The return value of an external call is not stored in a local or state variable."
+        "The return value of an external call is not stored in a local or state variable. "
+        "Elements left out of a destructuring assignment (`(a, ) = c.f()`) are discarded on "
+        "purpose and not reported."
     )
 
     # region wiki_exploit_scenario
@@ -53,15 +83,15 @@ contract MyConc{
             isinstance(ir, HighLevelCall)
             and (
                 (
-                    isinstance(ir.function, Function)
-                    and ir.function.solidity_signature
+                    ir.called_function is not None
+                    and ir.called_function.solidity_signature
                     not in ["transfer(address,uint256)", "transferFrom(address,address,uint256)"]
                 )
-                or not isinstance(ir.function, Function)
+                or ir.called_function is None
             )
-        ) or (ir.node.type == NodeType.TRY and isinstance(ir, (Assignment, Unpack)))
+        ) or (ir.node.type is NodeType.CATCH_NORMAL and isinstance(ir, (Assignment, Unpack)))
 
-    def detect_unused_return_values(self, f: FunctionContract) -> list[Node]:
+    def detect_unused_return_values(self, f: Function) -> list[Node]:
         """
             Return the nodes where the return value of a call is unused
         Args:
@@ -69,49 +99,29 @@ contract MyConc{
         Returns:
             list(Node)
         """
-        values_returned = []
-        nodes_origin = {}
+        values_returned: list[Variable] = []
+        nodes_origin: dict[Variable, Operation] = {}
 
         for n in f.nodes:
             for ir in n.irs:
                 if self._is_instance(ir):
-                    # if a return value is stored in a state variable, it's ok
-                    if ir.lvalue and not isinstance(ir.lvalue, StateVariable):
-                        values_returned.append((ir.lvalue, None))
-                        nodes_origin[ir.lvalue] = ir
-                        if isinstance(ir.lvalue, TupleVariable):
-                            # we iterate the number of elements the tuple has
-                            # and add a (variable, index) in values_returned for each of them
-                            for index in range(len(ir.lvalue.type)):
-                                values_returned.append((ir.lvalue, index))
-                for read in ir.read:
-                    remove = (read, ir.index) if isinstance(ir, Unpack) else (read, None)
-                    if remove in values_returned:
-                        # this is needed to remove the tuple variable when the first time one of its element is used
-                        if remove[1] is not None and (remove[0], None) in values_returned:
-                            values_returned.remove((remove[0], None))
-                        values_returned.remove(remove)
-                        # When a tuple is used as a whole (e.g., return A()), remove all
-                        # individual tuple element entries to avoid false positives
-                        if remove[1] is None and isinstance(read, TupleVariable) and read.type:
-                            for index in range(len(read.type)):
-                                tuple_elem = (read, index)
-                                if tuple_elem in values_returned:
-                                    values_returned.remove(tuple_elem)
-        return [nodes_origin[value].node for (value, _) in values_returned]
+                    _record_returned(ir, values_returned, nodes_origin)
+                # Destructuring a returned tuple uses it: an element left out of the
+                # pattern, as in `(a, ) = f()`, is an explicit discard
+                for read in ir.read_variables:
+                    if read in values_returned:
+                        values_returned.remove(read)
+        return [_reported_node(nodes_origin[value].node) for value in values_returned]
 
-    def _detect(self) -> list[Output]:
+    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
         """Detect high level calls which return a value that are never used"""
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            for f in c.functions_and_modifiers:
-                unused_return = self.detect_unused_return_values(f)
-                if unused_return:
-                    for node in unused_return:
-                        info: DETECTOR_INFO = [f, " ignores return value by ", node, "\n"]
+        results: list[Output] = []
+        unused_return = self.detect_unused_return_values(function)
+        if unused_return:
+            for node in unused_return:
+                info: DETECTOR_INFO = [function, " ignores return value by ", node, "\n"]
 
-                        res = self.generate_result(info)
+                res = self.generate_result(info)
 
-                        results.append(res)
-
+                results.append(res)
         return results

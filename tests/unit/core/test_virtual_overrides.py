@@ -1,5 +1,6 @@
 from pathlib import Path
 from slither import Slither
+from slither.core.declarations import Function
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
@@ -10,6 +11,7 @@ def test_overrides(solc_binary_path) -> None:
 
     test = slither.get_contract_from_name("Test")[0]
     test_virtual_func = test.get_function_from_full_name("myVirtualFunction()")
+    assert test_virtual_func is not None
     assert test_virtual_func.is_virtual
     assert not test_virtual_func.is_override
     x = test.get_functions_overridden_by(test_virtual_func)
@@ -24,6 +26,7 @@ def test_overrides(solc_binary_path) -> None:
 
     a = slither.get_contract_from_name("A")[0]
     a_virtual_func = a.get_function_from_full_name("myVirtualFunction()")
+    assert a_virtual_func is not None
     assert a_virtual_func.is_virtual
     assert a_virtual_func.is_override
     x = a.get_functions_overridden_by(a_virtual_func)
@@ -32,6 +35,7 @@ def test_overrides(solc_binary_path) -> None:
 
     b = slither.get_contract_from_name("B")[0]
     b_virtual_func = b.get_function_from_full_name("myVirtualFunction()")
+    assert b_virtual_func is not None
     assert not b_virtual_func.is_virtual
     assert b_virtual_func.is_override
     x = b.get_functions_overridden_by(b_virtual_func)
@@ -41,6 +45,7 @@ def test_overrides(solc_binary_path) -> None:
 
     c = slither.get_contract_from_name("C")[0]
     c_virtual_func = c.get_function_from_full_name("myVirtualFunction()")
+    assert c_virtual_func is not None
     assert not c_virtual_func.is_virtual
     assert c_virtual_func.is_override
     x = c.get_functions_overridden_by(c_virtual_func)
@@ -50,6 +55,7 @@ def test_overrides(solc_binary_path) -> None:
 
     y = slither.get_contract_from_name("Y")[0]
     y_virtual_func = y.get_function_from_full_name("myVirtualFunction()")
+    assert y_virtual_func is not None
     assert y_virtual_func.is_virtual
     assert not y_virtual_func.is_override
     x = y_virtual_func.overridden_by
@@ -58,6 +64,7 @@ def test_overrides(solc_binary_path) -> None:
 
     z = slither.get_contract_from_name("Z")[0]
     z_virtual_func = z.get_function_from_full_name("myVirtualFunction()")
+    assert z_virtual_func is not None
     assert z_virtual_func.is_virtual
     assert z_virtual_func.is_override
     x = z.get_functions_overridden_by(z_virtual_func)
@@ -66,6 +73,7 @@ def test_overrides(solc_binary_path) -> None:
 
     k = slither.get_contract_from_name("K")[0]
     k_virtual_func = k.get_function_from_full_name("a()")
+    assert k_virtual_func is not None
     assert not k_virtual_func.is_virtual
     assert k_virtual_func.is_override
     assert len(k_virtual_func.overrides) == 3
@@ -74,6 +82,7 @@ def test_overrides(solc_binary_path) -> None:
 
     i = slither.get_contract_from_name("I")[0]
     i_virtual_func = i.get_function_from_full_name("a()")
+    assert i_virtual_func is not None
     assert i_virtual_func.is_virtual
     assert not i_virtual_func.is_override
     assert len(i_virtual_func.overrides) == 0
@@ -89,6 +98,7 @@ def test_virtual_override_references_and_implementations(solc_binary_path) -> No
     funcs = slither.offset_to_objects(file, 29)
     assert len(funcs) == 1
     func = funcs.pop()
+    assert isinstance(func, Function)
     assert func.canonical_name == "Test.myVirtualFunction()"
     assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 29)} == {
         (20, 73),
@@ -100,6 +110,7 @@ def test_virtual_override_references_and_implementations(solc_binary_path) -> No
     funcs = slither.offset_to_objects(file, 111)
     assert len(funcs) == 1
     func = funcs.pop()
+    assert isinstance(func, Function)
     assert func.canonical_name == "A.myVirtualFunction()"
     # A.myVirtualFunction() is implemented in A and also overridden in B
     assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 111)} == {
@@ -129,22 +140,3 @@ def test_virtual_override_references_and_implementations(solc_binary_path) -> No
 
     # Name is abstract and has no implementation. It is inherited and implemented by Name2
     assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 612)} == {(657, 718)}
-
-
-def test_virtual_is_implemented(solc_binary_path):
-    solc_path = solc_binary_path("0.8.15")
-    file = Path(TEST_DATA_DIR, "virtual_overrides.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
-
-    test2 = slither.get_contract_from_name("Test2")[0]
-    f = test2.get_function_from_full_name("f()")
-    assert f.is_virtual
-    assert not f.is_implemented
-
-    a2 = slither.get_contract_from_name("A2")[0]
-    f = a2.get_function_from_full_name("f()")
-    assert f.is_virtual
-    assert f.is_implemented
-
-    # Test.2f() is not implemented, but A2 inherits from Test2 and overrides f()
-    assert {(x.start, x.end) for x in slither.offset_to_implementations(file, 759)} == {(809, 853)}

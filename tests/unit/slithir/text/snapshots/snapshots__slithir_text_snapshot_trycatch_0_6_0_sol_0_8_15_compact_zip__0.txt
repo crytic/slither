@@ -1,0 +1,169 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.contract @ERC20 {
+  slithir.func public @balanceOf(address) -> (uint256) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 0:uint256
+  }
+}
+
+slithir.contract @C {
+  slithir.func public @tryCatchFunctionCall() {
+    slithir.var %actualBalance: uint256
+    slithir.var %balance: uint256
+    slithir.var %err: string memory
+    slithir.var %balance_scope_0: uint256
+    slithir.var %err_scope_1: bytes memory
+    slithir.var %balance_scope_2: uint256
+    slithir.var %err_scope_3: string memory
+    slithir.var %err_scope_4: bytes memory
+    slithir.var %balance_scope_5: uint256
+    slithir.var %c: uint256
+    slithir.var %i: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %actualBalance}:
+    slithir.br ^bb2
+  ^bb2 try:
+    %0 = slithir.convert msg.sender to ERC20 : ERC20
+    %1 = slithir.convert this to address : address
+    %2 = slithir.call.external %0, "balanceOf"(%1) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb3, ^bb5
+  ^bb3 catch_normal {clause = success(%balance)}:
+    %balance = slithir.assign %2
+    slithir.br ^bb4
+  ^bb4 expression:
+    %actualBalance = slithir.assign %balance {rtype = "uint256"}
+    slithir.br ^bb7
+  ^bb5 catch_error {clause = error(%err)}:
+    %err = slithir.catch Error
+    slithir.br ^bb6
+  ^bb6 expression:
+    %3 = slithir.call.builtin "revert(string)"(%err) : none
+    slithir.exit
+  ^bb7 end_try:
+    slithir.br ^bb8
+  ^bb8 try:
+    %4 = slithir.convert msg.sender to ERC20 : ERC20
+    %5 = slithir.convert this to address : address
+    %6 = slithir.call.external %4, "balanceOf"(%5) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb9, ^bb11
+  ^bb9 catch_normal {clause = success(%balance_scope_0)}:
+    %balance_scope_0 = slithir.assign %6
+    slithir.br ^bb10
+  ^bb10 expression:
+    %actualBalance = slithir.assign %balance_scope_0 {rtype = "uint256"}
+    slithir.br ^bb13
+  ^bb11 catch_error {clause = any(%err_scope_1)}:
+    %err_scope_1 = slithir.catch any
+    slithir.br ^bb12
+  ^bb12 expression:
+    %7 = slithir.convert %err_scope_1 to string : string
+    %8 = slithir.call.builtin "revert(string)"(%7) : none
+    slithir.exit
+  ^bb13 end_try:
+    slithir.br ^bb14
+  ^bb14 try:
+    %9 = slithir.convert msg.sender to ERC20 : ERC20
+    %10 = slithir.convert this to address : address
+    %11 = slithir.call.external %9, "balanceOf"(%10) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb15, ^bb17, ^bb19
+  ^bb15 catch_normal {clause = success(%balance_scope_2)}:
+    %balance_scope_2 = slithir.assign %11
+    slithir.br ^bb16
+  ^bb16 expression:
+    %actualBalance = slithir.assign %balance_scope_2 {rtype = "uint256"}
+    slithir.br ^bb21
+  ^bb17 catch_error {clause = error(%err_scope_3)}:
+    %err_scope_3 = slithir.catch Error
+    slithir.br ^bb18
+  ^bb18 expression:
+    %12 = slithir.call.builtin "revert(string)"(%err_scope_3) : none
+    slithir.exit
+  ^bb19 catch_error {clause = any(%err_scope_4)}:
+    %err_scope_4 = slithir.catch any
+    slithir.br ^bb20
+  ^bb20 expression:
+    %13 = slithir.convert %err_scope_4 to string : string
+    %14 = slithir.call.builtin "revert(string)"(%13) : none
+    slithir.exit
+  ^bb21 end_try:
+    slithir.br ^bb22
+  ^bb22 try:
+    %15 = slithir.convert msg.sender to ERC20 : ERC20
+    %16 = slithir.convert this to address : address
+    %17 = slithir.call.external %15, "balanceOf"(%16) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb23, ^bb24
+  ^bb23 catch_normal {clause = success(none)}:
+    slithir.br ^bb26
+  ^bb24 catch_error {clause = any()}:
+    slithir.catch any
+    slithir.br ^bb25
+  ^bb25 expression:
+    %actualBalance = slithir.assign 0:uint256 {rtype = "uint256"}
+    slithir.br ^bb26
+  ^bb26 end_try:
+    slithir.br ^bb27
+  ^bb27 try:
+    %18 = slithir.convert msg.sender to ERC20 : ERC20
+    %19 = slithir.convert this to address : address
+    %20 = slithir.call.external %18, "balanceOf"(%19) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb28, ^bb36
+  ^bb28 catch_normal {clause = success(%balance_scope_5)}:
+    %balance_scope_5 = slithir.assign %20
+    slithir.br ^bb29
+  ^bb29 variable {decl = %c}:
+    slithir.br ^bb32
+  ^bb30 start_loop:
+    slithir.br ^bb33
+  ^bb31 end_loop:
+    slithir.br ^bb37
+  ^bb32 variable {decl = %i}:
+    slithir.br ^bb30
+  ^bb33 if_loop:
+    %21 = slithir.lt %i, %balance_scope_5 : bool
+    slithir.cond_br %21, ^bb34, ^bb31
+  ^bb34 expression:
+    %22 = slithir.assign %c : uint256
+    %c = slithir.add %c, 1:uint256
+    slithir.br ^bb35
+  ^bb35 expression:
+    %23 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+    slithir.br ^bb33
+  ^bb36 catch_error {clause = any()}:
+    slithir.catch any
+    slithir.br ^bb37
+  ^bb37 end_try:
+    slithir.exit
+  }
+  slithir.func public @tryCatchContractDeployment() {
+    slithir.var %deployed: ERC20
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 try:
+    %25 = slithir.new_contract @ERC20() : ERC20
+    slithir.br ^bb2, ^bb7
+  ^bb2 catch_normal {clause = success(%deployed)}:
+    %deployed = slithir.assign %25
+    slithir.br ^bb3
+  ^bb3 try:
+    %26 = slithir.convert this to address : address
+    %27 = slithir.call.external %deployed, "balanceOf"(%26) {target = func @ERC20.balanceOf(address)} : uint256
+    slithir.br ^bb4, ^bb5
+  ^bb4 catch_normal {clause = success(none)}:
+    slithir.br ^bb6
+  ^bb5 catch_error {clause = any()}:
+    slithir.catch any
+    slithir.br ^bb6
+  ^bb6 end_try:
+    slithir.br ^bb8
+  ^bb7 catch_error {clause = any()}:
+    slithir.catch any
+    slithir.br ^bb8
+  ^bb8 end_try:
+    slithir.exit
+  }
+}

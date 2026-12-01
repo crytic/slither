@@ -1,0 +1,64 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: IF 1
+
+EXPRESSION:
+uint256(x) & uint256(in.Roles(1) | in.Roles(2)) != 0
+
+IRs:
+TMP_0 = CONVERT x to uint256
+TMP_1 = CONVERT 1 to in.Roles
+TMP_2 = CONVERT 2 to in.Roles
+TMP_3(in.Roles) = TMP_1 | TMP_2
+TMP_4 = CONVERT TMP_3 to uint256
+TMP_5(uint256) = TMP_0 & TMP_4
+TMP_6(bool) = TMP_5 != 0
+CONDITION TMP_6"];
+1->3[label="True"];
+1->2[label="False"];
+2[label="Node Type: END_IF 2
+"];
+2->4;
+3[label="Node Type: RETURN 3
+
+EXPRESSION:
+true
+
+IRs:
+RETURN True"];
+4[label="Node Type: IF 4
+
+EXPRESSION:
+uint256(x) & uint256(in.Roles(1) | in.Roles(2)) == 0
+
+IRs:
+TMP_7 = CONVERT x to uint256
+TMP_8 = CONVERT 1 to in.Roles
+TMP_9 = CONVERT 2 to in.Roles
+TMP_10(in.Roles) = TMP_8 | TMP_9
+TMP_11 = CONVERT TMP_10 to uint256
+TMP_12(uint256) = TMP_7 & TMP_11
+TMP_13(bool) = TMP_12 == 0
+CONDITION TMP_13"];
+4->6[label="True"];
+4->5[label="False"];
+5[label="Node Type: END_IF 5
+"];
+5->7;
+6[label="Node Type: RETURN 6
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+7[label="Node Type: RETURN 7
+
+EXPRESSION:
+false
+
+IRs:
+RETURN False"];
+}

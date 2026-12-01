@@ -1,14 +1,41 @@
 """
 Module detecting uninitialized storage variables
 
-Recursively explore the CFG to only report uninitialized storage variables that are
-written before being read
+A storage pointer declared without a value (a local, or a named return) points to slot 0. It is
+reported if an operation uses it, reading or writing through it, where it may still be its
+declaration: in SSA, where the version used may be version 0 of the pointer.
 """
 
-from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.variables.local_variable import LocalVariable
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.detectors.variables.uninitialized_local_variables import reaches_zero
+from slither.slithir.variables import LocalIRVariable
 from slither.utils.output import Output
+
+
+def _used_uninitialized(function: FunctionContract) -> list[LocalVariable]:
+    """The storage pointers declared without a value that an operation of function uses
+    while they may still be their declaration."""
+    candidates = {
+        v
+        for v in function.variables
+        if v not in function.parameters and v.is_storage and v.uninitialized
+    }
+    used: list[LocalVariable] = []
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            for value in ir.read:
+                if not isinstance(value, LocalIRVariable):
+                    continue
+                pointer = value.non_ssa_version
+                if (
+                    pointer in candidates
+                    and pointer not in used
+                    and reaches_zero(function, value, set())
+                ):
+                    used.append(pointer)
+    return used
 
 
 class UninitializedStorageVars(AbstractDetector):
@@ -44,71 +71,20 @@ Bob calls `func`. As a result, `owner` is overridden to `0`.
 
     WIKI_RECOMMENDATION = "Initialize all storage variables."
 
-    # node.context[self.key] contains the uninitialized storage variables
-    key = "UNINITIALIZEDSTORAGE"
-
-    def _detect_uninitialized(
-        self, function: FunctionContract, node: Node, visited: list[Node]
-    ) -> None:
-        if node in visited:
-            return
-
-        visited = visited + [node]
-
-        fathers_context = []
-
-        for father in node.fathers:
-            if self.key in father.context:
-                fathers_context += father.context[self.key]
-
-        # Exclude paths that dont bring further information
-        if node in self.visited_all_paths:
-            if all(f_c in self.visited_all_paths[node] for f_c in fathers_context):
-                return
-        else:
-            self.visited_all_paths[node] = []
-
-        self.visited_all_paths[node] = list(set(self.visited_all_paths[node] + fathers_context))
-
-        if self.key in node.context:
-            fathers_context += node.context[self.key]
-
-        variables_read = node.variables_read
-        for uninitialized_storage_variable in fathers_context:
-            if uninitialized_storage_variable in variables_read:
-                self.results.append((function, uninitialized_storage_variable))
-
-        # Only save the storage variables that are not yet written
-        uninitialized_storage_variables = list(set(fathers_context) - set(node.variables_written))
-        node.context[self.key] = uninitialized_storage_variables
-
-        for son in node.sons:
-            self._detect_uninitialized(function, son, visited)
-
     def _detect(self) -> list[Output]:
-        """Detect uninitialized storage variables
-
-        Recursively visit the calls
-        Returns:
-            dict: [contract name] = set(storage variable uninitialized)
-        """
+        """The storage pointers used where they may not be initialized"""
         results = []
-
-        self.results = []
-        self.visited_all_paths = {}
-
+        found: list[LocalVariable] = []
         for contract in self.compilation_unit.contracts:
             for function in contract.functions:
-                if function.is_implemented and function.entry_point:
-                    locals_except_params = set(function.variables) - set(function.parameters)
-                    uninitialized_storage_variables = [
-                        v for v in locals_except_params if v.is_storage and v.uninitialized
-                    ]
+                if (
+                    function.is_implemented
+                    and function.contract_declarer == contract
+                    and function.entry_point
+                ):
+                    found += [v for v in _used_uninitialized(function) if v not in found]
 
-                    function.entry_point.context[self.key] = uninitialized_storage_variables
-                    self._detect_uninitialized(function, function.entry_point, [])
-
-        for function, uninitialized_storage_variable in self.results:
+        for uninitialized_storage_variable in found:
             info = [
                 uninitialized_storage_variable,
                 " is a storage variable never initialized\n",

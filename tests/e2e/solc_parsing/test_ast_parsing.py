@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from typing import Any
 from pathlib import Path
 
 from crytic_compile import CryticCompile, save_to_zip
@@ -30,7 +31,7 @@ class Test:
         self.test_file = test_file
         self.disable_legacy = disable_legacy
 
-        versions_with_flavors: list[tuple[str, str, str]] = []
+        versions_with_flavors: list[tuple[str, str, str | None]] = []
         flavors = ["compact"]
         if not self.disable_legacy:
             flavors += ["legacy"]
@@ -91,12 +92,9 @@ ALL_TESTS = [
     Test("function-0.4.22.sol", ["0.4.22"]),
     Test("function-0.4.23.sol", make_version(4, 23, 26)),
     Test("function-0.5.0.sol", VERSIONS_05),
-    # TODO: legacy is failing
-    Test("function-0.6.0.sol", VERSIONS_06, disable_legacy=True),
-    # TODO: failing
-    # Test("function-0.7.0.sol", ["0.7.0"]),
-    # TODO: legacy failing with 0.7
-    Test("function-0.7.1.sol", make_version(7, 1, 6), disable_legacy=True),
+    Test("function-0.6.0.sol", VERSIONS_06),
+    Test("function-0.7.0.sol", ["0.7.0"]),
+    Test("function-0.7.1.sol", make_version(7, 1, 6)),
     Test("function-0.7.1.sol", VERSIONS_08),
     Test(
         "top-level-import-bis-0.4.0.sol",
@@ -118,7 +116,6 @@ ALL_TESTS = [
     Test(
         "variabledeclaration-0.5.0.sol",
         VERSIONS_05 + VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("functioncall-0.4.0.sol", VERSIONS_04),
     Test(
@@ -192,22 +189,14 @@ ALL_TESTS = [
         ALL_VERSIONS,
     ),
     Test("struct-0.4.0.sol", VERSIONS_04 + VERSIONS_05),
-    # TODO: legacy failing
     Test(
         "struct-0.6.0.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     # TODO: currently failing
     # Test("emit-0.4.0.sol", VERSIONS_04),
-    # Test(
-    #     "emit-0.4.8.sol",
-    #     make_version(4, 8, 20)
-    # ),
-    # Test(
-    #     "emit-0.4.21.sol",
-    #     make_version(4, 21, 26)
-    # ),
+    Test("emit-0.4.8.sol", make_version(4, 8, 20)),
+    Test("emit-0.4.21.sol", make_version(4, 21, 26)),
     Test(
         "emit-0.5.0.sol",
         VERSIONS_05 + VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
@@ -235,21 +224,17 @@ ALL_TESTS = [
         "memberaccess-0.5.3.sol",
         make_version(5, 3, 9),
     ),
-    # TODO:  Legacy failing from 0.6
     Test(
         "memberaccess-0.5.3.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test(
         "memberaccess-0.6.7.sol",
         ["0.6.7"],
-        disable_legacy=True,
     ),
     Test(
         "memberaccess-0.6.8.sol",
         ["0.6.8"] + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("throw-0.4.0.sol", VERSIONS_04),
     Test(
@@ -274,16 +259,13 @@ ALL_TESTS = [
         "event-all.sol",
         ALL_VERSIONS,
     ),
-    # TODO: legacy not working
     Test(
         "indexrangeaccess-0.4.0.sol",
         VERSIONS_04 + VERSIONS_05 + ["0.6.0"],
     ),
-    Test("indexrangeaccess-0.4.0.sol", ["0.6.0"], disable_legacy=True),
     Test(
         "indexrangeaccess-0.6.1.sol",
         make_version(6, 1, 12) + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test("variable-0.4.0.sol", VERSIONS_04),
     Test("variable-0.4.5.sol", make_version(4, 5, 13)),
@@ -382,11 +364,9 @@ ALL_TESTS = [
         ALL_VERSIONS,
     ),
     Test("trycatch-0.4.0.sol", VERSIONS_04 + VERSIONS_05),
-    # TODO: legacy failing
     Test(
         "trycatch-0.6.0.sol",
         VERSIONS_06 + VERSIONS_07 + VERSIONS_08,
-        disable_legacy=True,
     ),
     Test(
         "unchecked-0.4.0.sol",
@@ -615,9 +595,12 @@ def _generate_compile(test_item: Test, skip_existing=False):
 
         set_solc(version)
         print(f"Compiled to {expected_file}")
-        cc = CryticCompile(
-            test_file, solc_force_legacy_json=flavor == "legacy", solc_args=solc_args
-        )
+        # CryticCompile's **kwargs are annotated as str, but it reads typed options
+        cc_kwargs: dict[str, Any] = {
+            "solc_force_legacy_json": flavor == "legacy",
+            "solc_args": solc_args,
+        }
+        cc = CryticCompile(test_file, **cc_kwargs)
 
         Path(expected_file).parents[0].mkdir(parents=True, exist_ok=True)
 

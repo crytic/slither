@@ -4,7 +4,7 @@ Module printing all the state-changing entry point functions and their variables
 
 from pathlib import Path
 from slither.printers.abstract_printer import AbstractPrinter
-from slither.core.declarations.function_contract import FunctionContract
+from slither.utils.source_mapping import source_of
 from slither.utils.colors import Colors
 from slither.utils.output import Output
 from slither.utils.myprettytable import MyPrettyTable
@@ -17,11 +17,11 @@ class PrinterEntryPoints(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#entry-points"
 
-    def output(self, _filename) -> Output:
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
         all_contracts = []
 
@@ -31,7 +31,7 @@ class PrinterEntryPoints(AbstractPrinter):
                 for c in self.slither.contracts_derived
                 if not c.is_test
                 and not c.is_from_dependency()
-                and not is_test_file(Path(c.source_mapping.filename.absolute))
+                and not is_test_file(Path(source_of(c).filename.absolute))
                 and not c.is_interface
                 and not c.is_library
                 and not c.is_abstract
@@ -43,7 +43,6 @@ class PrinterEntryPoints(AbstractPrinter):
                 for f in contract.functions
                 if (
                     f.visibility in ["public", "external"]
-                    and isinstance(f, FunctionContract)
                     and not f.view
                     and not f.pure
                     and not f.is_shadowed

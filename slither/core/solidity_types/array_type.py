@@ -1,39 +1,39 @@
-from typing import Union, Any, TYPE_CHECKING
+import math
+from typing import Any
 
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.literal import Literal
+from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
+from slither.hir.expression import Expression
+from slither.hir.literal import Literal
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
-from slither.visitors.expression.constants_folding import ConstantFolding
 
-if TYPE_CHECKING:
-    from slither.core.expressions.binary_operation import BinaryOperation
-    from slither.core.expressions.identifier import Identifier
+
+def _length(length: Expression) -> int:
+    """The length as an int, whether it is written 3, 0x3, 3e0 or a constant folded to 3"""
+    value = integer_value(evaluate(length))
+    if value < 0:
+        raise NotConstant(f"negative array length {value}")
+    return value
 
 
 class ArrayType(Type):
     def __init__(
         self,
         t: Type,
-        length: Union["Identifier", Literal, "BinaryOperation", int] | None,
+        length: Expression | int | None,
     ) -> None:
         assert isinstance(t, Type)
-        if length:
-            if isinstance(length, int):
-                length = Literal(length, ElementaryType("uint256"))
+        if isinstance(length, int):
+            length = Literal(length, ElementaryType("uint256"))
 
         super().__init__()
         self._type: Type = t
         assert length is None or isinstance(length, Expression)
         self._length: Expression | None = length
 
+        self._length_value: Literal | None = None
         if length:
-            if not isinstance(length, Literal):
-                cf = ConstantFolding(length, "uint256")
-                length = cf.result()
-            self._length_value: Literal | None = length
-        else:
-            self._length_value = None
+            self._length_value = Literal(_length(length), ElementaryType("uint256"))
 
     @property
     def type(self) -> Type:
@@ -62,8 +62,13 @@ class ArrayType(Type):
     @property
     def storage_size(self) -> tuple[int, bool]:
         if self._length_value:
-            elem_size, _ = self._type.storage_size
-            return elem_size * int(str(self._length_value)), True
+            elem_size, elem_new_slot = self._type.storage_size
+            length = int(self._length_value.value)
+            if elem_new_slot:
+                return math.ceil(elem_size / 32) * 32 * length, True
+            # Packed elements never straddle slots: a slot holds 32 // elem_size of them
+            per_slot = 32 // elem_size
+            return math.ceil(length / per_slot) * 32, True
         return 32, True
 
     def __str__(self) -> str:

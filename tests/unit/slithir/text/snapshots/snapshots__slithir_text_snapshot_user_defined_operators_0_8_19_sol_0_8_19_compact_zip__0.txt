@@ -1,0 +1,90 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19"}
+
+slithir.pragma ["solidity", "^", "0.8", ".19"]
+slithir.alias @Int = int256
+slithir.using [func @add(Int, Int), func @Lib.f(Int)] for Int
+
+slithir.library @Lib {
+  slithir.func internal @f(%r: Int) {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @T {
+  slithir.func public @add_function_call(%b: Int, %c: Int) -> (Int) {
+    slithir.var %res: Int
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %res}:
+    %0 = slithir.call @add(Int, Int)(%b, %c) : Int
+    %res = slithir.assign %0
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %res
+  }
+  slithir.func public @add_op(%b: Int, %c: Int) -> (Int) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.call @add(Int, Int)(%b, %c) : Int
+    slithir.return %1
+  }
+  slithir.func public @lib_call(%b: Int) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.call.library contract @Lib, "f"(%b) {nargs = 0, target = func @Lib.f(Int)}
+    slithir.return
+  }
+  slithir.func public @neg_usertype(%b: Int) -> (Int) {
+    slithir.var %res: Int
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %res}:
+    %3 = slithir.call @neg(Int)(%b) : Int
+    %res = slithir.assign %3
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %res
+  }
+  slithir.func public @neg_int(%b: int256) -> (int256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %4 = slithir.sub 0:int256, %b : int256
+    slithir.return %4
+  }
+  slithir.func public @eq_op(%b: Int, %c: Int) -> (bool) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %5 = slithir.call @eq(Int, Int)(%b, %c) : bool
+    slithir.return %5
+  }
+}
+
+slithir.func internal @add(%a: Int, %b: Int) -> (Int) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 return:
+  %6 = slithir.convert %b to int256 : int256
+  %7 = slithir.convert %a to int256 : int256
+  %8 = slithir.add %7, %6 : int256
+  %9 = slithir.convert %8 to Int : Int
+  slithir.return %9
+}
+
+slithir.func internal @eq(%a: Int, %b: Int) -> (bool) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 return:
+  slithir.return true:bool
+}
+
+slithir.func internal @neg(%a: Int) -> (Int) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 return:
+  slithir.return %a
+}

@@ -1,0 +1,10 @@
+Reentrancy in Bank.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#18-22):
+	External calls:
+	- Payments.pay(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#20)
+		- (ok,None) = to.call{value: amount}("") (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#6)
+	State variables written after the call(s):
+	- credit[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#21)
+	Bank.credit (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#12) can be used in cross function reentrancies:
+	- Bank.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#14-16)
+	- Bank.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/library_internal_call.sol#18-22)
+

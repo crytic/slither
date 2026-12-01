@@ -4,10 +4,10 @@ Detect deletion on structure containing a mapping
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Structure
-from slither.core.declarations.contract import Contract
 from slither.core.variables.variable import Variable
-from slither.core.declarations.function_contract import FunctionContract
-from slither.core.solidity_types import MappingType, UserDefinedType
+from slither.core.declarations.function import Function
+from slither.core.solidity_types import MappingType, StructureType
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -22,6 +22,7 @@ class MappingDeletionDetection(AbstractDetector):
     Mapping deletion detector
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "mapping-deletion"
     HELP = "Deletion on mapping containing a structure"
     IMPACT = DetectorClassification.MEDIUM
@@ -55,32 +56,30 @@ The mapping `balances` is never deleted, so `remove` does not work as intended."
 
     @staticmethod
     def detect_mapping_deletion(
-        contract: Contract,
-    ) -> list[tuple[FunctionContract, Structure, Node]]:
+        f: Function,
+    ) -> list[tuple[Function, Structure, Node]]:
         """Detect deletion on structure containing a mapping
 
         Returns:
             list (function, structure, node)
         """
-        ret: list[tuple[FunctionContract, Structure, Node]] = []
+        ret: list[tuple[Function, Structure, Node]] = []
 
-        for f in contract.functions:
-            for node in f.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, Delete):
-                        value = ir.variable
-                        MappingDeletionDetection.check_if_mapping(value, ret, f, node)
+        for node in f.nodes:
+            for ir in node.irs_of(Delete):
+                value = ir.variable
+                MappingDeletionDetection.check_if_mapping(value, ret, f, node)
 
         return ret
 
     @staticmethod
     def check_if_mapping(
         value: Variable,
-        ret: list[tuple[FunctionContract, Structure, Node]],
-        f: FunctionContract,
+        ret: list[tuple[Function, Structure, Node]],
+        f: Function,
         node: Node,
     ):
-        if isinstance(value.type, UserDefinedType) and isinstance(value.type.type, Structure):
+        if isinstance(value.type, StructureType):
             st = value.type.type
             if any(isinstance(e.type, MappingType) for e in st.elems.values()):
                 ret.append((f, st, node))
@@ -88,20 +87,18 @@ The mapping `balances` is never deleted, so `remove` does not work as intended."
             for e in st.elems.values():
                 MappingDeletionDetection.check_if_mapping(e, ret, f, node)
 
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """Detect mapping deletion
 
         Returns:
             list: {'vuln', 'filename,'contract','func','struct''}
         """
-        results = []
-        for c in self.contracts:
-            mapping = MappingDeletionDetection.detect_mapping_deletion(c)
-            for func, struct, node in mapping:
-                info: DETECTOR_INFO = [func, " deletes ", struct, " which contains a mapping:\n"]
-                info += ["\t-", node, "\n"]
+        results: list[Output] = []
+        mapping = MappingDeletionDetection.detect_mapping_deletion(function)
+        for func, struct, node in mapping:
+            info: DETECTOR_INFO = [func, " deletes ", struct, " which contains a mapping:\n"]
+            info += ["\t-", node, "\n"]
 
-                res = self.generate_result(info)
-                results.append(res)
-
+            res = self.generate_result(info)
+            results.append(res)
         return results

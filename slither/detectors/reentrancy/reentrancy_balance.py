@@ -7,13 +7,18 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 
 from collections import namedtuple, defaultdict
 
-from slither.detectors.abstract_detector import DetectorClassification
-from slither.detectors.reentrancy.reentrancy import Reentrancy
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+from slither.analyses.storage_pointer import STORAGE_POINTERS
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
+from slither.detectors.abstract_detector import DetectorClassification, DETECTOR_INFO
+from slither.detectors.reentrancy.reentrancy import CustomCall, Reentrancy
 from slither.utils.output import Output
 from slither.slithir.operations import Binary, SolidityCall, HighLevelCall
 from slither.core.declarations.function import Function
-from slither.core.cfg.node import Node
+from slither.core.cfg.node import Node, node_order_key
 from slither.analyses.data_dependency.data_dependency import is_dependent
+from slither.slithir.variables import ReferenceVariable, TemporaryVariable, TupleVariable
 
 # function: the vulnerable function
 # call_node: the external call allowing reentrancy (may be internal function containing external call)
@@ -25,7 +30,27 @@ FindingKey = namedtuple("FindingKey", ["function", "call_node", "external_calls"
 FindingValue = namedtuple("FindingValue", ["variable", "guard_node"])
 
 
+def _dependent_read(node: Node, balance_call: CustomCall) -> Variable | SolidityVariable | None:
+    """The first source variable read by a binary operation of node that depends on the
+    result of the balance call.
+
+    A value read before the call reaches the node through a source variable: a SlithIR
+    temporary is computed in the node itself, from a balance read again after the call (in a
+    loop, the balance call of the next iteration)."""
+    balance = balance_call.lvalue
+    if balance is None:
+        return None
+    for ir in node.irs_of(Binary):
+        for v in ir.read:
+            if isinstance(v, (TemporaryVariable, ReferenceVariable, TupleVariable)):
+                continue
+            if isinstance(v, (Variable, SolidityVariable)) and is_dependent(v, balance, node):
+                return v
+    return None
+
+
 class ReentrancyBalance(Reentrancy):
+    ANALYSES = (STORAGE_POINTERS, DATA_DEPENDENCY)
     ARGUMENT = "reentrancy-balance"
     HELP = "Reentrancy vulnerabilities leading to outdated balance checks"
     IMPACT = DetectorClassification.HIGH
@@ -81,8 +106,8 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
         if node.contains_if():
             for son in node.sons:
                 # Check for revert() call in the son node
-                for ir in son.irs:
-                    if isinstance(ir, SolidityCall) and ir.function.name.startswith("revert"):
+                for ir in son.irs_of(SolidityCall):
+                    if ir.function.name.startswith("revert"):
                         return True
 
         return False
@@ -97,46 +122,35 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
                         continue
                     if not node.context[self.KEY].high_level_custom_calls_prior_calls:
                         continue
-                    if not self._is_guard_node(node):
-                        continue
-
-                    # Check for external calls that could allow reentrancy
-                    for call_node, external_call_nodes in node.context[self.KEY].calls.items():
-                        prior_calls = node.context[
-                            self.KEY
-                        ].high_level_custom_calls_prior_calls.get(call_node, set())
-                        for prior_ir in prior_calls:
-                            found = False
-                            for ir in node.irs:
-                                if found:
-                                    break
-                                if isinstance(ir, Binary):
-                                    for v in ir.read:
-                                        if is_dependent(v, prior_ir.lvalue, node):
-                                            # Sort external calls by node_id for deterministic output
-                                            sorted_ext_calls = tuple(
-                                                sorted(external_call_nodes, key=lambda x: x.node_id)
-                                            )
-                                            finding_key = FindingKey(
-                                                function=f,
-                                                call_node=call_node,
-                                                external_calls=sorted_ext_calls,
-                                                balance_node=prior_ir.node,
-                                            )
-                                            finding_value = FindingValue(
-                                                variable=v,
-                                                guard_node=node,
-                                            )
-                                            result[finding_key].add(finding_value)
-                                            found = True
-                                            break
-                                    if found:
-                                        break
+                    if self._is_guard_node(node):
+                        self._add_guard_findings(f, node, result)
         return result
+
+    def _add_guard_findings(
+        self, f: Function, node: Node, result: defaultdict[FindingKey, set[FindingValue]]
+    ) -> None:
+        """Add the external calls that could allow reentrancy before the guard node."""
+        context = node.context[self.KEY]
+        for call_node, external_call_nodes in context.calls.items():
+            prior_calls = context.high_level_custom_calls_prior_calls.get(call_node, set())
+            for prior_ir in prior_calls:
+                variable = _dependent_read(node, prior_ir)
+                if variable is None:
+                    continue
+                # Sort external calls by node_id for deterministic output
+                sorted_ext_calls = tuple(sorted(external_call_nodes, key=node_order_key))
+                finding_key = FindingKey(
+                    function=f,
+                    call_node=call_node,
+                    external_calls=sorted_ext_calls,
+                    balance_node=prior_ir.node,
+                )
+                result[finding_key].add(FindingValue(variable=variable, guard_node=node))
 
     @staticmethod
     def custom_read_high_level_call(ir: HighLevelCall) -> bool:
-        if isinstance(ir.function, Function) and ir.function.full_name == "balanceOf(address)":
+        called = ir.called_function
+        if called is not None and called.full_name == "balanceOf(address)":
             return True
 
         return False
@@ -145,16 +159,22 @@ The `balanceBefore` variable could be outdated if the external call reenter the 
         super()._detect()
         reentrancies = self.find_reentrancies()
 
-        results = []
+        results: list[Output] = []
 
         result_sorted = sorted(
             reentrancies.items(),
-            key=lambda x: (x[0].function.name, x[0].call_node.node_id),
+            key=lambda x: (
+                x[0].function.canonical_name,
+                node_order_key(x[0].call_node),
+                node_order_key(x[0].balance_node),
+            ),
         )
         for (func, call_node, external_calls, balance_node), findings in result_sorted:
-            findings = sorted(findings, key=lambda x: (x.variable.name, x.guard_node.node_id))
+            findings = sorted(
+                findings, key=lambda x: (x.variable.name, node_order_key(x.guard_node))
+            )
 
-            info: list = ["Reentrancy in ", func, ":\n"]
+            info: DETECTOR_INFO = ["Reentrancy in ", func, ":\n"]
 
             info += ["\tExternal call allowing reentrancy:\n"]
             info += ["\t- ", call_node, "\n"]

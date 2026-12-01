@@ -41,7 +41,7 @@ The following code uses `ExpressionVisitor` to detect if an expression contains 
 
 ```python
 from slither.visitors.expression.expression import ExpressionVisitor
-from slither.core.expressions.binary_operation import BinaryOperationType
+from slither.hir.binary_operation import BinaryOperationType
 
 class HasAddition(ExpressionVisitor):
 
@@ -49,7 +49,7 @@ class HasAddition(ExpressionVisitor):
         return self._result
 
     def _post_binary_operation(self, expression):
-        if expression.type == BinaryOperationType.ADDITION:
+        if expression.operator is BinaryOperationType.ADDITION:
             self._result = True
 
 visitor = HasAddition(expression) # expression is the expression to be tested

@@ -1,0 +1,10 @@
+setU(uint256[]) should be declared external:
+	- Base.setU(uint256[]) (tests/e2e/detectors/test_data/external-function/0.6.8/external_function_abstract.sol#15-17)
+Moreover, the following function parameters should change its data location:
+a location should be calldata
+
+setW(uint256[]) should be declared external:
+	- Concrete.setW(uint256[]) (tests/e2e/detectors/test_data/external-function/0.6.8/external_function_abstract.sol#24-26)
+Moreover, the following function parameters should change its data location:
+a location should be calldata
+

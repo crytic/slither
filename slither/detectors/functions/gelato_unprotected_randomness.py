@@ -1,4 +1,6 @@
 from slither.slithir.operations.internal_call import InternalCall
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -12,6 +14,7 @@ class GelatoUnprotectedRandomness(AbstractDetector):
     Unprotected Gelato VRF requests
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "gelato-unprotected-randomness"
     HELP = "Call to _requestRandomness within an unprotected function"
     IMPACT = DetectorClassification.MEDIUM
@@ -46,31 +49,28 @@ The function `bad` is uprotected and requests randomness."""
         "Function that request randomness should be allowed only to authorized users."
     )
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        if "GelatoVRFConsumerBase" in [c.name for c in contract.inheritance]:
+            for function in contract.functions_entry_points:
+                if not function.is_protected() and (
+                    nodes_request := [
+                        call.node
+                        for call in function.all_calls()
+                        if isinstance(call.operation, InternalCall)
+                        and call.operation.function_name == "_requestRandomness"
+                    ]
+                ):
+                    # Sort so output is deterministic
+                    nodes_request.sort(key=lambda x: (x.node_id, x.function.full_name))
 
-        for contract in self.compilation_unit.contracts_derived:
-            if "GelatoVRFConsumerBase" in [c.name for c in contract.inheritance]:
-                for function in contract.functions_entry_points:
-                    if not function.is_protected() and (
-                        nodes_request := [
-                            ir.node
-                            for ir in function.all_internal_calls()
-                            if isinstance(ir, InternalCall)
-                            and ir.function_name == "_requestRandomness"
+                    for node in nodes_request:
+                        info: DETECTOR_INFO = [
+                            function,
+                            " is unprotected and request randomness from Gelato VRF\n\t- ",
+                            node,
+                            "\n",
                         ]
-                    ):
-                        # Sort so output is deterministic
-                        nodes_request.sort(key=lambda x: (x.node_id, x.function.full_name))
-
-                        for node in nodes_request:
-                            info: DETECTOR_INFO = [
-                                function,
-                                " is unprotected and request randomness from Gelato VRF\n\t- ",
-                                node,
-                                "\n",
-                            ]
-                            res = self.generate_result(info)
-                            results.append(res)
-
+                        res = self.generate_result(info)
+                        results.append(res)
         return results

@@ -2,7 +2,8 @@
 Module detecting storage signed integer array bug
 """
 
-from slither.core.declarations import Function, Contract
+from slither.core.declarations import Function, FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -12,9 +13,8 @@ from slither.detectors.abstract_detector import (
 from slither.core.cfg.node import NodeType, Node
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.elementary_type import Int, ElementaryType
-from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import Operation, OperationWithLValue
+from slither.slithir.operations import Operation
 from slither.slithir.operations.assignment import Assignment
 from slither.slithir.operations.init_array import InitArray
 from slither.utils.output import Output
@@ -25,6 +25,7 @@ class StorageSignedIntegerArray(AbstractDetector):
     Storage signed integer array
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "storage-array"
     HELP = "Signed storage integer array compiler bug"
     IMPACT = DetectorClassification.HIGH
@@ -70,69 +71,74 @@ contract A {
         """
         # Storage allocation
         # Base type is signed integer
-        if not isinstance(ir, OperationWithLValue):
+        lvalue = ir.lvalue
+        if not (
+            isinstance(lvalue, StateVariable) or (lvalue is not None and lvalue.is_storage_pointer)
+        ):
             return False
-
+        lvalue_type = lvalue.type
         return (
-            (
-                isinstance(ir.lvalue, StateVariable)
-                or (isinstance(ir.lvalue, LocalVariable) and ir.lvalue.is_storage)
-            )
-            and isinstance(ir.lvalue.type.type, ElementaryType)  # type: ignore
-            and ir.lvalue.type.type.type in Int  # type: ignore
+            isinstance(lvalue_type, ArrayType)
+            and isinstance(lvalue_type.type, ElementaryType)
+            and lvalue_type.type.type in Int
         )
 
     def detect_storage_signed_integer_arrays(
-        self, contract: Contract
+        self, function: Function
     ) -> set[tuple[Function, Node]]:
         """
         Detects and returns all nodes with storage-allocated signed integer array init/assignment
-        :param contract: Contract to detect within
+        :param function: Function or modifier to detect within
         :return: A list of tuples with (function, node) where function node has storage-allocated signed integer array init/assignment
         """
         # Create our result set.
         results: set[tuple[Function, Node]] = set()
 
-        # Loop for each function and modifier.
-        for function in contract.functions_and_modifiers_declared:
-            # Loop for every node in this function, looking for storage-allocated
-            # signed integer array initializations/assignments
-            for node in function.nodes:
-                if node.type == NodeType.EXPRESSION:
-                    for ir in node.irs:
-                        # Storage-allocated signed integer array initialization expression
-                        if isinstance(ir, InitArray) and self._is_vulnerable_type(ir):
-                            results.add((function, node))
-                        # Assignment expression with lvalue being a storage-allocated signed integer array and
-                        # rvalue being a signed integer array of different base type than lvalue
+        # Loop for every node in this function, looking for storage-allocated
+        # signed integer array initializations/assignments
+        for node in function.nodes:
+            if node.type == NodeType.EXPRESSION:
+                for ir in node.irs:
+                    # Storage-allocated signed integer array initialization expression
+                    if isinstance(ir, InitArray) and self._is_vulnerable_type(ir):
+                        results.add((function, node))
+                    # Assignment expression with lvalue being a storage-allocated signed integer
+                    # array and
+                    # rvalue being a signed integer array of different base type than lvalue
+                    if isinstance(ir, Assignment):
+                        lvalue_type = ir.lvalue.type
+                        rvalue_type = ir.rvalue.type
                         if (
-                            isinstance(ir, Assignment)
-                            and isinstance(ir.lvalue.type, ArrayType)
+                            isinstance(lvalue_type, ArrayType)
                             and self._is_vulnerable_type(ir)
-                            # Base type is signed integer and lvalue base type is different from rvalue base type
-                            and ir.lvalue.type.type != ir.rvalue.type.type
+                            # Base type is signed integer and lvalue base type is different
+                            # from rvalue base type
+                            and (
+                                not isinstance(rvalue_type, ArrayType)
+                                or lvalue_type.type != rvalue_type.type
+                            )
                         ):
                             results.add((function, node))
 
         # Return the resulting set of tuples
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect storage signed integer array init/assignment
         """
-        results = []
-        for contract in self.contracts:
-            storage_signed_integer_arrays = self.detect_storage_signed_integer_arrays(contract)
-            for function, node in storage_signed_integer_arrays:
-                contract_info: DETECTOR_INFO = ["Contract ", contract, " \n"]
-                function_info: DETECTOR_INFO = ["\t- Function ", function, "\n"]
-                node_info: DETECTOR_INFO = [
-                    "\t\t- ",
-                    node,
-                    " has a storage signed integer array assignment\n",
-                ]
-                res = self.generate_result(contract_info + function_info + node_info)
-                results.append(res)
-
+        # FUNCTION_DECLARATIONS visits the declarations of contracts
+        assert isinstance(function, FunctionContract)
+        results: list[Output] = []
+        storage_signed_integer_arrays = self.detect_storage_signed_integer_arrays(function)
+        for _, node in storage_signed_integer_arrays:
+            contract_info: DETECTOR_INFO = ["Contract ", function.contract_declarer, " \n"]
+            function_info: DETECTOR_INFO = ["\t- Function ", function, "\n"]
+            node_info: DETECTOR_INFO = [
+                "\t\t- ",
+                node,
+                " has a storage signed integer array assignment\n",
+            ]
+            res = self.generate_result(contract_info + function_info + node_info)
+            results.append(res)
         return results

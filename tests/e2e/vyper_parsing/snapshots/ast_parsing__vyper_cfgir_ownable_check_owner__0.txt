@@ -1,0 +1,13 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+require(bool,string)(msg.sender == self.owner,"ownable: caller is not the owner")
+
+IRs:
+TMP_20(bool) = msg.sender == owner
+TMP_21(None) = SOLIDITY_CALL require(bool,string)(TMP_20,ownable: caller is not the owner)"];
+}

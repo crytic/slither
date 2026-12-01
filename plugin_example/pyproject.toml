@@ -9,7 +9,7 @@ description = "Example detector and printer plugins for Slither."
 readme = "README.md"
 license = "AGPL-3.0-only"
 authors = [{ name = "Trail of Bits" }]
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 dependencies = ["slither-analyzer>=0.6.0"]
 
 [project.urls]

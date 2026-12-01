@@ -3,7 +3,11 @@ Module detecting constant functions
 Recursively check the called functions
 """
 
+from typing import Any
+
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -19,6 +23,7 @@ class ConstantFunctionsState(AbstractDetector):
     Constant function detector
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "constant-function-state"  # run the detector with slither.py --ARGUMENT
     HELP = "Constant functions changing the state"  # help information
     IMPACT = DetectorClassification.MEDIUM
@@ -59,37 +64,35 @@ All the calls to `get` revert, breaking Bob's smart contract execution."""
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the constant function changing the state
 
         Recursively visit the calls
         Returns:
             list: {'vuln', 'filename,'contract','func','#varsWritten'}
         """
-        results = []
-        for c in self.contracts:
-            for f in c.functions:
-                if f.contract_declarer != c:
-                    continue
-                if f.view or f.pure:
-                    variables_written = f.all_state_variables_written()
-                    if variables_written:
-                        attr = "view" if f.view else "pure"
+        results: list[Output] = []
+        for f in contract.functions:
+            if f.contract_declarer != contract:
+                continue
+            if f.view or f.pure:
+                variables_written = f.all_state_variables_written()
+                if variables_written:
+                    attr = "view" if f.view else "pure"
 
-                        info: DETECTOR_INFO = [
-                            f,
-                            f" is declared {attr} but changes state variables:\n",
-                        ]
+                    info: DETECTOR_INFO = [
+                        f,
+                        f" is declared {attr} but changes state variables:\n",
+                    ]
 
-                        for variable_written in variables_written:
-                            info += ["\t- ", variable_written, "\n"]
+                    for variable_written in variables_written:
+                        info += ["\t- ", variable_written, "\n"]
 
-                        res = self.generate_result(info, {"contains_assembly": False})
+                    res = self.generate_result(info, {"contains_assembly": False})
 
-                        results.append(res)
-
+                    results.append(res)
         return results
 
     @staticmethod
-    def _format(slither: SlitherCompilationUnit, result: dict) -> None:
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

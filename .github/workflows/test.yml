@@ -34,8 +34,8 @@ jobs:
         os: ["ubuntu-latest", "windows-2025"]
         type: ["unit", "integration", "tool"]
         python: >-
-          ${{ (github.event_name == 'pull_request' && fromJSON('["3.10", "3.14"]'))
-          || fromJSON('["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+          ${{ (github.event_name == 'pull_request' && fromJSON('["3.12", "3.14"]'))
+          || fromJSON('["3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -58,27 +58,35 @@ jobs:
           cache: 'npm'
           cache-dependency-path: '**/package-lock.json'
 
+      - name: Install Foundry
+        # anvil is the local node of the slither-read-storage tests
+        if: ${{ matrix.type == 'tool' }}
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf  # v1.9.2
+
       - name: Install test dependencies
         env:
           TEST_TYPE: ${{ matrix.type }}
         run: |
-          if [ "$TEST_TYPE" = "tool" ]; then
-            # Setup Ganache for slither-read-storage tests.
-            npm install --global ganache
-          elif [ "$TEST_TYPE" = "integration" ]; then
+          if [ "$TEST_TYPE" = "integration" ]; then
             # Setup Hardhat for compilation tests.
             pushd tests/e2e/compilation/test_data/test_node_modules/ || exit
             npm install hardhat
             popd || exit
           fi
       - name: Install Vyper
+        env:
+          # Slither supports Vyper >= 0.4.0
+          VYPER_VERSION: "0.4.3"
+          VYPER_COMMIT: "bff19ea2"
         run: |
           INSTALLDIR="$RUNNER_TEMP/vyper-install"
+          RELEASE="$VYPER_VERSION+commit.$VYPER_COMMIT"
+          BASE_URL="https://github.com/vyperlang/vyper/releases/download/v$VYPER_VERSION"
           if [[ "$RUNNER_OS" = "Windows" ]]; then
-              URL="https://github.com/vyperlang/vyper/releases/download/v0.3.7/vyper.0.3.7+commit.6020b8bb.windows.exe"
+              URL="$BASE_URL/vyper.$RELEASE.windows.exe"
               FILENAME="vyper.exe"
           elif [[ "$RUNNER_OS" = "Linux" ]]; then
-              URL="https://github.com/vyperlang/vyper/releases/download/v0.3.7/vyper.0.3.7+commit.6020b8bb.linux"
+              URL="$BASE_URL/vyper.$RELEASE.linux"
               FILENAME="vyper"
           else
               echo "Unknown OS"
@@ -88,6 +96,23 @@ jobs:
           curl "$URL" -o "$INSTALLDIR/$FILENAME" -L
           chmod 755 "$INSTALLDIR/$FILENAME"
           echo "$INSTALLDIR" >> "$GITHUB_PATH"
+      - name: Install Vyper 0.5
+        # The tests of Vyper 0.5 features run with the compiler that SLITHER_TEST_VYPER_05
+        # names; it gets its own venv so it does not shadow the Vyper 0.4 binary in PATH
+        if: ${{ runner.os == 'Linux' && matrix.type == 'unit' }}
+        env:
+          VYPER_05_VERSION: "0.5.0b2"
+        run: |
+          set -euo pipefail
+          VENV="$RUNNER_TEMP/vyper-05-venv"
+          # Only vyper in this directory: the tests put it first in PATH
+          BINDIR="$RUNNER_TEMP/vyper-05"
+          uv venv --python 3.12 "$VENV"
+          uv pip install --python "$VENV/bin/python" "vyper==$VYPER_05_VERSION"
+          mkdir -p "$BINDIR"
+          ln -s "$VENV/bin/vyper" "$BINDIR/vyper"
+          "$BINDIR/vyper" --version
+          echo "SLITHER_TEST_VYPER_05=$BINDIR/vyper" >> "$GITHUB_ENV"
       - name: Run ${{ matrix.type }} tests
         env:
           TEST_TYPE: ${{ matrix.type }}
@@ -106,7 +131,7 @@ jobs:
         uses: ./.github/actions/upload-coverage
         # only aggregate test coverage over linux-based tests to avoid any OS-specific filesystem information stored in
         # coverage metadata.
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.10' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
 
   coverage:
     needs:
@@ -121,7 +146,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa  # v10.3.1
         with:
-          python-version: "3.10"
+          python-version: "3.12"
           activate-environment: true
           enable-cache: true
 

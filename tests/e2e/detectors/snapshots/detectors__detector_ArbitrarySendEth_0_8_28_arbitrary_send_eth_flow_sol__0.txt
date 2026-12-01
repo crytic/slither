@@ -1,0 +1,12 @@
+A.payTo(address) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#7-10) sends eth to arbitrary user
+	Dangerous calls:
+	- chosen.transfer(address(this).balance) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#9)
+		flow from to (parameter of A.payTo(address)):
+			chosen = _pick(to) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#8)
+
+A.pay() (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#5) sends eth to arbitrary user
+	Dangerous calls:
+	- receiver.transfer(address(this).balance) (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#5)
+		flow from r (parameter of A.setReceiver(address)):
+			store: receiver = r (tests/e2e/detectors/test_data/arbitrary-send-eth/0.8.28/arbitrary_send_eth_flow.sol#4)
+

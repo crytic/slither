@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 from pathlib import Path
 
 from slither import Slither
@@ -30,7 +31,7 @@ all_detectors: dict[str, type[AbstractDetector]] = {
 }
 
 
-def slither_format(slither: Slither, **kwargs: dict) -> None:
+def slither_format(slither: Slither, **kwargs: Any) -> None:
     """'
     Keyword Args:
         detectors_to_run (str): Comma-separated list of detectors, defaults to all
@@ -106,57 +107,3 @@ def choose_detectors(
             else:
                 raise Exception(f"Error: {d} is not a detector")
     return cls_detectors_to_run
-
-
-# endregion
-###################################################################################
-###################################################################################
-# region Debug functions
-###################################################################################
-###################################################################################
-
-
-def print_patches(number_of_slither_results: int, patches: dict) -> None:
-    logger.info("Number of Slither results: " + str(number_of_slither_results))
-    number_of_patches = 0
-    for file in patches:
-        number_of_patches += len(patches[file])
-    logger.info("Number of patches: " + str(number_of_patches))
-    for file in patches:
-        logger.info("Patch file: " + file)
-        for patch in patches[file]:
-            logger.info("Detector: " + patch["detector"])
-            logger.info("Old string: " + patch["old_string"].replace("\n", ""))
-            logger.info("New string: " + patch["new_string"].replace("\n", ""))
-            logger.info("Location start: " + str(patch["start"]))
-            logger.info("Location end: " + str(patch["end"]))
-
-
-def print_patches_json(number_of_slither_results: int, patches: dict) -> None:
-    print("{", end="")
-    print('"Number of Slither results":' + '"' + str(number_of_slither_results) + '",')
-    print('"Number of patchlets":' + '"' + str(len(patches)) + '"', ",")
-    print('"Patchlets":' + "[")
-    for index, file in enumerate(patches):
-        if index > 0:
-            print(",")
-        print("{", end="")
-        print('"Patch file":' + '"' + file + '",')
-        print('"Number of patches":' + '"' + str(len(patches[file])) + '"', ",")
-        print('"Patches":' + "[")
-        for inner_index, patch in enumerate(patches[file]):
-            if inner_index > 0:
-                print(",")
-            print("{", end="")
-            print('"Detector":' + '"' + patch["detector"] + '",')
-            print('"Old string":' + '"' + patch["old_string"].replace("\n", "") + '",')
-            print('"New string":' + '"' + patch["new_string"].replace("\n", "") + '",')
-            print('"Location start":' + '"' + str(patch["start"]) + '",')
-            print('"Location end":' + '"' + str(patch["end"]) + '"')
-            if "overlaps" in patch:
-                print('"Overlaps":' + "Yes")
-            print("}", end="")
-        print("]", end="")
-        print("}", end="")
-    print("]", end="")
-    print("}")

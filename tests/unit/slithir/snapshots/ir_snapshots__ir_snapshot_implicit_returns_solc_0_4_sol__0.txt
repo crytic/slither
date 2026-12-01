@@ -1,0 +1,87 @@
+slithir.module {version = 1, language = solidity, compiler = "0.4.1", via_ir = false, ssa}
+
+slithir.contract @NestedIfsWithLoopLegacy {
+  slithir.func public @foo(%a: uint256) -> (%x: uint256) {
+    slithir.var %i: uint256
+    slithir.ssa_signature(%a#0) -> (%x#0)
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %x = slithir.assign %a {rtype = "uint256"}
+  ssa:
+    %x#1 = slithir.assign %a#0 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 if:
+    %0 = slithir.eq %a, 1:uint256 : bool
+    slithir.condition %0
+  ssa:
+    %0 = slithir.eq %a#0, 1:uint256 : bool
+    slithir.cond_br %0, ^bb3, ^bb6
+  ^bb3 return:
+    slithir.return %a
+  ssa:
+    slithir.return %a#0
+  ^bb4 start_loop:
+    slithir.br ^bb7(%x#1, %i#1)
+  ^bb5 end_loop:
+    slithir.br ^bb16
+  ^bb6 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+  ssa:
+    %i#1 = slithir.assign 0:uint256
+    slithir.br ^bb4
+  ^bb7(%x#2: uint256, %i#2: uint256) if_loop:
+    %1 = slithir.lt %i, 10:uint256 : bool
+    slithir.condition %1
+  ssa:
+    %1 = slithir.lt %i#2, 10:uint256 : bool
+    slithir.cond_br %1, ^bb8, ^bb5
+  ^bb8 if:
+    %2 = slithir.gt %x, 10:uint256 : bool
+    slithir.condition %2
+  ssa:
+    %2 = slithir.gt %x#2, 10:uint256 : bool
+    slithir.cond_br %2, ^bb9, ^bb13
+  ^bb9 if:
+    %3 = slithir.lt %a, 0:uint256 : bool
+    slithir.condition %3
+  ssa:
+    %3 = slithir.lt %a#0, 0:uint256 : bool
+    slithir.cond_br %3, ^bb10, ^bb11
+  ^bb10 expression:
+    %4 = slithir.mul 10:uint256, %x : uint256
+    %x = slithir.assign %4 {rtype = "uint256"}
+  ssa:
+    %4 = slithir.mul 10:uint256, %x#2 : uint256
+    %x#3 = slithir.assign %4 {rtype = "uint256"}
+    slithir.br ^bb12
+  ^bb11 throw:
+    slithir.exit
+  ^bb12 end_if:
+    slithir.br ^bb14(%x#3)
+  ^bb13 expression:
+    %5 = slithir.assign %x : uint256
+    %x = slithir.add %x, 1:uint256
+  ssa:
+    %5 = slithir.assign %x#2 : uint256
+    %x#4 = slithir.add %x#2, 1:uint256
+    slithir.br ^bb14(%x#4)
+  ^bb14(%x#5: uint256) end_if:
+  ssa:
+    slithir.br ^bb15
+  ^bb15 expression:
+    %6 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+  ssa:
+    %6 = slithir.assign %i#2 : uint256
+    %i#3 = slithir.add %i#2, 1:uint256
+    slithir.br ^bb7(%x#5, %i#3)
+  ^bb16 end_if:
+    slithir.br ^bb17
+  ^bb17 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#2
+  }
+}

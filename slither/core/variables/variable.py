@@ -2,33 +2,69 @@
 Variable module
 """
 
-from typing import Optional, TYPE_CHECKING, Union
+from typing import Optional, TYPE_CHECKING, Union, overload
 
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.declarations.visibility import Visibility
+from slither.core.string_enum import member_of
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
-    from slither.core.expressions.expression import Expression
+    from slither.hir.expression import Expression
     from slither.core.declarations import Function
 
 
 class Variable(SourceMapping):
+    __slots__ = (
+        "_initial_expression",
+        "_initialized",
+        "_is_constant",
+        "_is_immutable",
+        "_is_reentrant",
+        "_name",
+        "_type",
+        "_visibility",
+        "_write_protection",
+    )
+
     def __init__(self) -> None:
         super().__init__()
         self._name: str | None = None
         self._initial_expression: Expression | None = None
-        self._type: list | Type | Function | str | None = None
+        self._type: Type | None = None
         self._initialized: bool | None = None
-        self._visibility: str | None = None
+        self._visibility: Visibility | None = None
         self._is_constant = False
         self._is_immutable: bool = False
         self._is_reentrant: bool = True
         self._write_protection: list[str] | None = None
 
     @property
+    def is_dynamic(self) -> bool:
+        """True if the size of the variable's value is not known before it runs, as the type
+        says (`bytes`, `uint256[]`); False for an untyped variable"""
+        return self._type is not None and self._type.is_dynamic
+
+    @property
     def is_scalar(self) -> bool:
         return isinstance(self.type, ElementaryType)
+
+    @property
+    def non_ssa_version(self) -> "Variable":
+        """The variable an SSA version is a version of: the variable itself outside SSA"""
+        return self
+
+    @property
+    def is_ssa(self) -> bool:
+        """An SSA version of another variable"""
+        return self.non_ssa_version is not self
+
+    @property
+    def is_storage_pointer(self) -> bool:
+        """A local variable or parameter located in storage, in SSA or not"""
+        return False
 
     @property
     def expression(self) -> Optional["Expression"]:
@@ -50,6 +86,19 @@ class Variable(SourceMapping):
         self._initial_expression = expr
 
     @property
+    def initializer_is_literal(self) -> bool:
+        """Whether the variable is initialized with a literal (`uint a = 1;`, not `1 + 1`)"""
+        from slither.hir.literal import Literal
+
+        return isinstance(self._initial_expression, Literal)
+
+    @property
+    def initializer_source(self) -> "Source | None":
+        """The source span of the initial value, if any"""
+        expression = self._initial_expression
+        return None if expression is None else expression.source_mapping
+
+    @property
     def initialized(self) -> bool | None:
         """
         boolean: True if the variable is initialized at construction
@@ -65,7 +114,7 @@ class Variable(SourceMapping):
         """
         boolean: True if the variable is not initialized
         """
-        return not self._initialized
+        return self._initialized is not True
 
     @property
     def name(self) -> str | None:
@@ -79,7 +128,7 @@ class Variable(SourceMapping):
         self._name = name
 
     @property
-    def type(self) -> Union[list, Type, "Function", str] | None:
+    def type(self) -> Type | None:
         return self._type
 
     @type.setter
@@ -112,21 +161,16 @@ class Variable(SourceMapping):
         self._write_protection = write_protection
 
     @property
-    def visibility(self) -> str | None:
-        """
-        str: variable visibility
-        """
+    def visibility(self) -> Visibility | None:
         return self._visibility
 
     @visibility.setter
-    def visibility(self, v: str) -> None:
-        self._visibility = v
+    def visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
-    def set_type(self, t: Union[list, Type, "Function", str] | None) -> None:
-        if isinstance(t, str):
-            self._type = ElementaryType(t)
-            return
-        assert isinstance(t, (Type, list)) or t is None
+    def set_type(self, t: Type | None) -> None:
+        assert isinstance(t, Type) or t is None, f"{self} cannot have type {t!r}"
         self._type = t
 
     @property
@@ -160,10 +204,13 @@ class Variable(SourceMapping):
             export_return_type_from_variable,
         )
 
+        name = self.name
+        if name is None:
+            raise SlitherException(f"Variable without a name has no signature: {self}")
         return (
-            self.name,
-            [str(x) for x in export_nested_types_from_variable(self)],  # type: ignore
-            [str(x) for x in export_return_type_from_variable(self)],  # type: ignore
+            name,
+            [str(x) for x in export_nested_types_from_variable(self)],
+            [str(x) for x in export_return_type_from_variable(self)],
         )
 
     @property
@@ -184,3 +231,19 @@ class Variable(SourceMapping):
         if self._name is None:
             return ""
         return self._name
+
+
+@overload
+def non_ssa(value: Variable) -> Variable: ...
+
+
+@overload
+def non_ssa(value: object) -> object: ...
+
+
+def non_ssa(value: object) -> object:
+    """The variable an SSA version stands for; any other value (a non-SSA variable, a
+    Solidity variable, a constant) itself."""
+    if isinstance(value, Variable):
+        return value.non_ssa_version
+    return value

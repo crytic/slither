@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.formatters.exceptions import FormatImpossible
@@ -17,7 +18,7 @@ REPLACEMENT_VERSIONS = ["^0.4.25", "^0.5.3"]
 PATTERN = re.compile(r"(\^|>|>=|<|<=)?([ ]+)?(\d+)\.(\d+)\.(\d+)")
 
 
-def custom_format(slither: SlitherCompilationUnit, result: dict) -> None:
+def custom_format(slither: SlitherCompilationUnit, result: dict[str, Any]) -> None:
     elements = result["elements"]
     versions_used: list[str] = []
     for element in elements:
@@ -67,7 +68,7 @@ def _determine_solc_version_replacement(used_solc_version: str) -> str:
 
 def _patch(
     slither: SlitherCompilationUnit,
-    result: dict,
+    result: dict[str, Any],
     in_file: str,
     pragma: str | bytes,
     modify_loc_start: int,

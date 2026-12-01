@@ -5,53 +5,47 @@ from slither.core.declarations import (
     Structure,
     Enum,
     Contract,
+    Function,
 )
 from slither.core import solidity_types
 from slither.slithir import operations
 from slither.slithir import variables as SlitherIRVariable
 
 
-def ntype(_type: solidity_types.Type | str) -> str:
-    if isinstance(_type, solidity_types.ElementaryType):
-        _type = str(_type)
-    elif isinstance(_type, solidity_types.ArrayType):
-        if isinstance(_type.type, solidity_types.ElementaryType):
-            _type = str(_type)
-        else:
-            _type = "user_defined_array"
-    elif isinstance(_type, Structure):
-        _type = str(_type)
-    elif isinstance(_type, Enum):
-        _type = str(_type)
-    elif isinstance(_type, solidity_types.MappingType):
-        _type = str(_type)
-    elif isinstance(_type, solidity_types.UserDefinedType):
-        if isinstance(_type.type, Contract):
-            _type = f"contract({_type.type.name})"
-        elif isinstance(_type.type, Structure):
-            _type = f"struct({_type.type.name})"
-        elif isinstance(_type.type, Enum):
-            _type = f"enum({_type.type.name})"
-    else:
-        _type = str(_type)
+def ntype(
+    _type: solidity_types.Type | list[solidity_types.Type] | Function | str | None,
+) -> str:
+    match _type:
+        case solidity_types.ArrayType() if isinstance(_type.type, solidity_types.ElementaryType):
+            text = str(_type)
+        case solidity_types.ArrayType():
+            text = "user_defined_array"
+        case solidity_types.ContractType():
+            text = f"contract({_type.type.name})"
+        case solidity_types.StructureType():
+            text = f"struct({_type.type.name})"
+        case solidity_types.EnumType():
+            text = f"enum({_type.type.name})"
+        case _:
+            text = str(_type)
 
-    _type = _type.replace(" memory", "")
-    _type = _type.replace(" storage ref", "")
+    text = text.replace(" memory", "")
+    text = text.replace(" storage ref", "")
 
-    if "struct" in _type:
+    if "struct" in text:
         return "struct"
-    if "enum" in _type:
+    if "enum" in text:
         return "enum"
-    if "tuple" in _type:
+    if "tuple" in text:
         return "tuple"
-    if "contract" in _type:
+    if "contract" in text:
         return "contract"
-    if "mapping" in _type:
+    if "mapping" in text:
         return "mapping"
-    return _type.replace(" ", "_")
+    return text.replace(" ", "_")
 
 
-def encode_var_for_compare(var: variables.Variable | SolidityVariable) -> str:
+def encode_var_for_compare(var: variables.Variable | SolidityVariable | Function | None) -> str:
     # variables
     if isinstance(var, SlitherIRVariable.Constant):
         return f"constant({ntype(var.type)},{var.value})"

@@ -1,12 +1,10 @@
 import logging
 from enum import Enum
 
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue
+from slither.slithir.utils.utils import is_valid_lvalue, is_valid_rvalue, RVALUE
 from slither.slithir.exceptions import SlithIRError
-from slither.core.variables.local_variable import LocalVariable
-from slither.slithir.variables.constant import Constant
-from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.temporary import TemporaryVariable
 from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
@@ -28,11 +26,13 @@ class UnaryType(Enum):
         raise SlithIRError(f"get_type: Unknown operation type {operation_type}")
 
 
-class Unary(OperationWithLValue):
+class Unary(OperationWithLValue[Variable]):
+    __slots__ = ("_type", "_variable")
+
     def __init__(
         self,
         result: TemporaryVariableSSA | TemporaryVariable,
-        variable: Constant | LocalIRVariable | LocalVariable,
+        variable: RVALUE,
         operation_type: UnaryType,
     ) -> None:
         assert is_valid_rvalue(variable)
@@ -43,11 +43,11 @@ class Unary(OperationWithLValue):
         self._lvalue = result
 
     @property
-    def read(self) -> list[Constant | LocalIRVariable | LocalVariable]:
+    def read(self) -> list[RVALUE]:
         return [self._variable]
 
     @property
-    def rvalue(self) -> Constant | LocalVariable:
+    def rvalue(self) -> RVALUE:
         return self._variable
 
     @property

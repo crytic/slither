@@ -1,7 +1,9 @@
 import abc
-import json
-from typing import Optional
+from collections.abc import Callable, Sequence
+from typing import Optional, Protocol, assert_never
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import NodeType, Node, link_nodes
 from slither.core.cfg.scope import Scope
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -13,7 +15,7 @@ from slither.core.declarations import (
 from slither.core.declarations.function import FunctionLanguage
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.core.expressions import (
+from slither.hir import (
     Literal,
     AssignmentOperation,
     AssignmentOperationType,
@@ -21,29 +23,34 @@ from slither.core.expressions import (
     CallExpression,
     TupleExpression,
     BinaryOperation,
+    MemberAccess,
     UnaryOperation,
+    TypeConversion,
 )
-from slither.core.expressions.expression import Expression
+from slither.hir.expression import Expression
 from slither.core.scope.scope import FileScope
 from slither.core.solidity_types import ElementaryType
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
+from slither.core.variables.state_variable import StateVariable
 from slither.exceptions import SlitherException
+from slither.solc_parsing.ast import yul_nodes as y
+from slither.solc_parsing.ast.nodes import ExternalReference
+from slither.solc_parsing.cfg.node import assignment_to_variable
 from slither.solc_parsing.yul.evm_functions import (
-    format_function_descriptor,
+    yul_builtin,
     builtins,
     YulBuiltin,
     unary_ops,
     binary_ops,
 )
-from slither.solc_parsing.expressions.find_variable import find_top_level
-from slither.visitors.expression.call_classification import classify_calls
-from slither.visitors.expression.find_calls import FindCalls
-from slither.visitors.expression.read_var import ReadVar
-from slither.visitors.expression.write_var import WriteVar
 
 
 EXTERNAL_YUL_FUNCTIONS = {"call", "callcode", "delegatecall", "staticcall"}
+
+# The Yul nodes parsed into an expression: the expressions, and the statements and declared
+# names a node assigns
+type YulParsed = y.YulExpression | y.YulTypedName | y.YulVariableDeclaration | y.YulAssignment
 
 
 def _is_external_yul_identifier(identifier: Identifier) -> bool:
@@ -57,58 +64,46 @@ def _is_external_yul_identifier(identifier: Identifier) -> bool:
 class YulNode:
     def __init__(self, node: Node, scope: "YulScope") -> None:
         self._node = node
+        node.is_yul = True
         self._scope = scope
-        self._unparsed_expression: dict | None = None
+        # The Yul blocks the node is in, outermost first (see YulScope.block_path)
+        self.block_path = scope.block_path
+        self._unparsed_expression: YulParsed | None = None
 
     @property
     def underlying_node(self) -> Node:
         return self._node
 
-    def add_unparsed_expression(self, expression: dict) -> None:
+    def add_unparsed_expression(self, expression: YulParsed) -> None:
         assert self._unparsed_expression is None
         self._unparsed_expression = expression
 
     def analyze_expressions(self) -> None:
+        self._add_expression()
+        expression = self._node.expression
+        if not expression:
+            return
+        variable_declaration = self._node.variable_declaration
+        if self._node.type == NodeType.VARIABLE and variable_declaration:
+            # Update the expression to be an assignement to the variable
+            expression = assignment_to_variable(
+                variable_declaration, expression, self._node.compilation_unit
+            )
+            self._node.add_expression(expression, bypass_verif_empty=True)
+        self._node.track_expression_uses()
+
+    def _add_expression(self) -> None:
+        """Give the node the initial value of its variable, or its parsed expression"""
         if self._node.type == NodeType.VARIABLE and not self._node.expression:
-            expression = self._node.variable_declaration.expression
+            variable_declaration = self._node.variable_declaration
+            assert variable_declaration is not None
+            expression = variable_declaration.expression
             if expression:
                 self._node.add_expression(expression)
-        if self._unparsed_expression:
+        if self._unparsed_expression is not None:
             expression = parse_yul(self._scope, self, self._unparsed_expression)
             if expression:
                 self._node.add_expression(expression)
-
-        if self._node.expression:
-            if self._node.type == NodeType.VARIABLE:
-                # Update the expression to be an assignement to the variable
-                variable_declaration = self._node.variable_declaration
-                if variable_declaration:
-                    _expression = AssignmentOperation(
-                        Identifier(self._node.variable_declaration),
-                        self._node.expression,
-                        AssignmentOperationType.ASSIGN,
-                        variable_declaration.type,
-                    )
-                    _expression.set_offset(
-                        self._node.expression.source_mapping, self._node.compilation_unit
-                    )
-                    self._node.add_expression(_expression, bypass_verif_empty=True)
-
-            expression = self._node.expression
-            read_var = ReadVar(expression)
-            self._node.variables_read_as_expression = read_var.result()
-
-            write_var = WriteVar(expression)
-            self._node.variables_written_as_expression = write_var.result()
-
-            find_call = FindCalls(expression)
-            self._node.calls_as_expression = find_call.result()
-            internal, external = classify_calls(
-                self._node.calls_as_expression,
-                is_external_identifier=_is_external_yul_identifier,
-            )
-            self._node.internal_calls_as_expressions = internal
-            self._node.external_calls_as_expressions = external
 
 
 def link_underlying_nodes(node1: YulNode, node2: YulNode) -> None:
@@ -133,18 +128,72 @@ def _name_to_yul_name(variable_name: str, yul_id: list[str]) -> str:
 class YulScope(metaclass=abc.ABCMeta):
     __slots__ = [
         "_contract",
+        "_halts",
         "_id",
+        "_leaves",
+        "_loop_jumps",
         "_parent_func",
         "_yul_local_functions",
         "_yul_local_variables",
+        "block_path",
     ]
 
-    def __init__(self, contract: Contract | None, yul_id: list[str], parent_func: Function) -> None:
+    def __init__(
+        self,
+        contract: Contract | None,
+        yul_id: list[str],
+        parent_func: Function,
+        block_path: tuple[str, ...] = (),
+    ) -> None:
         self._contract = contract
         self._id: list[str] = yul_id
         self._yul_local_variables: list[YulLocalVariable] = []
-        self._yul_local_functions: list[YulFunction] = []
+        # Each function with the path of the block declaring it: a Yul function is visible in
+        # its block and the blocks nested in it, so sibling blocks can declare the same name
+        self._yul_local_functions: list[tuple[tuple[str, ...], YulFunction]] = []
+        # The source locations of the Yul blocks being converted, outermost first
+        self.block_path: tuple[str, ...] = block_path
         self._parent_func: Function = parent_func
+        # The break and continue nodes of each for loop being converted, innermost last
+        self._loop_jumps: list[list[YulNode]] = []
+        # The leave nodes of a Yul function
+        self._leaves: list[YulNode] = []
+        # The statements ending the execution (return, revert, stop, invalid, selfdestruct)
+        self._halts: list[YulNode] = []
+
+    def enter_loop(self) -> None:
+        self._loop_jumps.append([])
+
+    def exit_loop(self) -> list["YulNode"]:
+        """The break and continue nodes of the loop whose body was converted."""
+        return self._loop_jumps.pop()
+
+    def add_loop_jump(self, node: "YulNode") -> None:
+        if not self._loop_jumps:
+            raise SlitherException(f"break or continue outside of a loop in {self.parent_func}")
+        self._loop_jumps[-1].append(node)
+
+    def add_leave(self, node: "YulNode") -> None:
+        self._leaves.append(node)
+
+    def add_halt(self, node: "YulNode") -> None:
+        self._halts.append(node)
+
+    @property
+    def halts(self) -> list["YulNode"]:
+        """The statements of the scope that end the execution"""
+        return list(self._halts)
+
+    def end_halting_paths(self) -> None:
+        """A statement ending the execution has no successor: the statements after it were
+        linked to it as if it fell through"""
+        for halt in self._halts:
+            _jump_to(halt, None)
+
+    @property
+    @abc.abstractmethod
+    def nodes(self) -> list["YulNode"]:
+        """The nodes of the scope, in creation order"""
 
     @property
     def id(self) -> list[str]:
@@ -159,7 +208,7 @@ class YulScope(metaclass=abc.ABCMeta):
         return self._parent_func.compilation_unit
 
     @property
-    def parent_func(self) -> Function | None:
+    def parent_func(self) -> Function:
         return self._parent_func
 
     @property
@@ -168,8 +217,13 @@ class YulScope(metaclass=abc.ABCMeta):
         pass
 
     @abc.abstractmethod
-    def new_node(self, node_type: NodeType, src: str | dict) -> YulNode:
+    def new_node(self, node_type: NodeType, src: str) -> YulNode:
         pass
+
+    @property
+    @abc.abstractmethod
+    def block(self) -> "YulBlock":
+        """The inline assembly block this scope is in"""
 
     @property
     def file_scope(self) -> FileScope:
@@ -188,32 +242,43 @@ class YulScope(metaclass=abc.ABCMeta):
             None,
         )
 
-    def add_yul_local_function(self, func: "YulFunction") -> None:
-        self._yul_local_functions.append(func)
+    def add_yul_local_function(self, func: "YulFunction", declared_in: tuple[str, ...]) -> None:
+        self._yul_local_functions.append((declared_in, func))
 
-    def get_yul_local_function_from_name(self, func_name: str) -> Optional["YulFunction"]:
-        return next(
-            (v for v in self._yul_local_functions if v.underlying.name == func_name),
-            None,
-        )
+    def get_declared_yul_local_variable(self, variable_name: str) -> "YulLocalVariable":
+        """Return a yul local variable that must have been declared (converted) already"""
+        variable = self.get_yul_local_variable_from_name(variable_name)
+        if variable is None:
+            raise SlitherException(f"yul local variable {variable_name} was not declared")
+        return variable
+
+    def get_yul_local_function_from_name(
+        self, func_name: str, block_path: tuple[str, ...]
+    ) -> Optional["YulFunction"]:
+        """The function func_name visible in the block at block_path: declared in the innermost
+        block enclosing it"""
+        visible = [
+            (len(declared_in), func)
+            for declared_in, func in self._yul_local_functions
+            if func.underlying.name == func_name and block_path[: len(declared_in)] == declared_in
+        ]
+        return max(visible, key=lambda found: found[0])[1] if visible else None
 
 
 class YulLocalVariable:
     __slots__ = ["_root", "_variable"]
 
-    def __init__(self, var: LocalVariable, root: YulScope, ast: dict) -> None:
-        assert ast["nodeType"] == "YulTypedName"
-
+    def __init__(self, var: LocalVariable, root: YulScope, ast: y.YulTypedName) -> None:
         self._variable = var
         self._root = root
 
         # start initializing the underlying variable
         var.set_function(root.function)
-        var.set_offset(ast["src"], root.compilation_unit)
+        var.set_offset(ast.src, root.compilation_unit)
 
-        var.name = _name_to_yul_name(ast["name"], root.id)
+        var.name = _name_to_yul_name(ast.name, root.id)
         var.set_type(ElementaryType("uint256"))
-        var.set_location("memory")
+        var.set_location(DataLocation.MEMORY)
 
     @property
     def underlying(self) -> LocalVariable:
@@ -224,35 +289,44 @@ class YulFunction(YulScope):
     __slots__ = ["_ast", "_entrypoint", "_function", "_nodes", "_root", "node_scope"]
 
     def __init__(
-        self, func: Function, root: YulScope, ast: dict, node_scope: Function | Scope
+        self,
+        func: Function,
+        root: YulScope,
+        ast: y.YulFunctionDefinition,
+        node_scope: Function | Scope,
     ) -> None:
-        super().__init__(root.contract, root.id + [ast["name"]], parent_func=root.parent_func)
-
-        assert ast["nodeType"] == "YulFunctionDefinition"
+        super().__init__(
+            root.contract,
+            root.id + [ast.name],
+            parent_func=root.parent_func,
+            block_path=root.block_path,
+        )
 
         self._function: Function = func
         self._root: YulScope = root
-        self._ast: dict = ast
+        self._ast = ast
 
         # start initializing the underlying function
 
-        func.name = ast["name"]
-        func.set_visibility("private")
-        if isinstance(func, SourceMapping):
-            func.set_offset(ast["src"], root.compilation_unit)
+        func.name = ast.name
+        func.set_visibility(Visibility.PRIVATE)
+        func.set_offset(ast.src, root.compilation_unit)
         if isinstance(func, FunctionContract):
-            func.set_contract(root.contract)
-            func.set_contract_declarer(root.contract)
+            # yul functions are FunctionContract only within a contract's function
+            contract = root.contract
+            assert contract is not None
+            func.set_contract(contract)
+            func.set_contract_declarer(contract)
         func.compilation_unit = root.compilation_unit
         func.internal_scope = root.id
         func.is_implemented = True
         self.node_scope = node_scope
 
         self._nodes: list[YulNode] = []
-        self._entrypoint = self.new_node(NodeType.ASSEMBLY, ast["src"])
+        self._entrypoint = self.new_node(NodeType.ASSEMBLY, ast.src)
         func.entry_point = self._entrypoint.underlying_node
 
-        self.add_yul_local_function(self)
+        self.add_yul_local_function(self, root.block_path)
 
     @property
     def underlying(self) -> Function:
@@ -263,29 +337,54 @@ class YulFunction(YulScope):
         return self._function
 
     @property
+    def nodes(self) -> list[YulNode]:
+        return self._nodes
+
+    @property
     def root(self) -> YulScope:
         return self._root
 
-    def convert_body(self) -> None:
-        node = self.new_node(NodeType.ENTRYPOINT, self._ast["src"])
+    @property
+    def block(self) -> "YulBlock":
+        return self._root.block
+
+    def convert_signature(self) -> YulNode:
+        """Declare the parameters and return variables; return the last node declaring one.
+
+        It precedes the registration of the function, which keys it by its signature.
+        """
+        node = self.new_node(NodeType.ENTRYPOINT, self._ast.src)
         link_underlying_nodes(self._entrypoint, node)
 
-        for param in self._ast.get("parameters", []):
-            node = convert_yul(self, node, param, self.node_scope)
+        for param in self._ast.parameters:
+            node = convert_yul_typed_name(self, node, param)
             self._function.add_parameters(
-                self.get_yul_local_variable_from_name(param["name"]).underlying
+                self.get_declared_yul_local_variable(param.name).underlying
             )
 
-        for ret in self._ast.get("returnVariables", []):
-            node = convert_yul(self, node, ret, self.node_scope)
-            self._function.add_return(self.get_yul_local_variable_from_name(ret["name"]).underlying)
+        for ret in self._ast.return_variables:
+            node = convert_yul_typed_name(self, node, ret)
+            self._function.add_return(self.get_declared_yul_local_variable(ret.name).underlying)
+        return node
 
-        convert_yul(self, node, self._ast["body"], self.node_scope)
+    def convert_body(self, node: YulNode) -> None:
+        convert_yul(self, node, self._ast.body, self.node_scope)
+        # `leave` ends the function: the statements after it are not its successors
+        for leave in self._leaves:
+            _jump_to(leave, None)
+        self.end_halting_paths()
 
     def parse_body(self) -> None:
         for node in self._nodes:
             node.analyze_expressions()
-        for f in self._yul_local_functions:
+        # Like a Solidity function's, the nodes reachable from the entry (FunctionSolc)
+        worklist = [self._entrypoint.underlying_node]
+        while worklist:
+            current = worklist.pop()
+            if not current.is_reachable:
+                current.set_is_reachable(True)
+                worklist.extend(current.sons)
+        for _, f in self._yul_local_functions:
             if f != self:
                 f.parse_body()
 
@@ -307,7 +406,14 @@ class YulBlock(YulScope):
 
     """
 
-    __slots__ = ["_entrypoint", "_nodes", "_parent_func", "node_scope"]
+    __slots__ = [
+        "_bind_reference",
+        "_entrypoint",
+        "_external_references",
+        "_nodes",
+        "_parent_func",
+        "node_scope",
+    ]
 
     def __init__(
         self,
@@ -315,12 +421,33 @@ class YulBlock(YulScope):
         entrypoint: Node,
         yul_id: list[str],
         node_scope: Scope | Function,
+        references: tuple[dict[str, ExternalReference], Callable[[int], Expression]],
     ) -> None:
+        """
+        references holds solc's external references of the block, by location of the Yul
+        identifier, and the function giving the Identifier of a Solidity declaration id.
+        """
         super().__init__(contract, yul_id, entrypoint.function)
 
         self._entrypoint: YulNode = YulNode(entrypoint, self)
         self._nodes: list[YulNode] = []
         self.node_scope = node_scope
+        self._external_references, self._bind_reference = references
+
+    @property
+    def block(self) -> "YulBlock":
+        return self
+
+    def external_identifier(self, src: str) -> Expression | None:
+        """The Solidity declaration the Yul identifier at src refers to, if any"""
+        reference = self._external_references.get(src)
+        if reference is None:
+            return None
+        identifier = self._bind_reference(reference.declaration)
+        if isinstance(identifier, Identifier) and isinstance(identifier.value, Contract):
+            # A library name denotes the address of the library, as address(L) in Solidity
+            return TypeConversion(identifier, ElementaryType("address"))
+        return _with_suffix(identifier, reference.suffix)
 
     @property
     def entrypoint(self) -> YulNode:
@@ -334,7 +461,7 @@ class YulBlock(YulScope):
     def nodes(self) -> list[YulNode]:
         return self._nodes
 
-    def new_node(self, node_type: NodeType, src: str | dict) -> YulNode:
+    def new_node(self, node_type: NodeType, src: str) -> YulNode:
         if self._parent_func:
             node = self._parent_func.new_node(node_type, src, self.node_scope)
         else:
@@ -344,9 +471,9 @@ class YulBlock(YulScope):
         self._nodes.append(yul_node)
         return yul_node
 
-    def convert(self, ast: dict) -> YulNode:
+    def convert(self, ast: y.YulBlock) -> YulNode:
         yul_node = convert_yul(self, self._entrypoint, ast, self.node_scope)
-        for f in self._yul_local_functions:
+        for _, f in self._yul_local_functions:
             f.parse_body()
         return yul_node
 
@@ -369,25 +496,30 @@ class YulBlock(YulScope):
 # Each function takes three parameters:
 #     1)  root is the current YulScope, where you can find things like local variables
 #     2)  parent is the previous YulNode, which you'll have to link to
-#     3)  ast is a dictionary and is the current node in the Yul ast being converted
+#     3)  ast is the node of the typed Yul AST (slither.solc_parsing.ast.yul_nodes) being
+#         converted
+# and, for the statements holding others, the scope of the nodes created.
 #
 # Each function must return a single parameter:
 #     1)  the new YulNode that the CFG ends at
 #
 # The entrypoint is the function at the end of this region, `convert_yul`, which
-# dispatches to a specialized function based on a lookup dictionary.
+# dispatches to a specialized function on the type of the statement.
 
 
 def convert_yul_block(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulBlock, node_scope: Function | Scope
 ) -> YulNode:
-    for statement in ast["statements"]:
+    outer = root.block_path
+    root.block_path = (*outer, ast.src)
+    for statement in ast.statements:
         parent = convert_yul(root, parent, statement, node_scope)
+    root.block_path = outer
     return parent
 
 
 def convert_yul_function_definition(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulFunctionDefinition, node_scope: Function | Scope
 ) -> YulNode:
     top_node_scope = node_scope
     while not isinstance(top_node_scope, Function):
@@ -405,73 +537,78 @@ def convert_yul_function_definition(
 
     func.function_language = FunctionLanguage.Yul
     yul_function = YulFunction(func, root, ast, node_scope)
+    signature_end = yul_function.convert_signature()
 
-    if root.contract:
+    if root.contract and isinstance(func, FunctionContract):
         root.contract.add_function(func)
 
     root.compilation_unit.add_function(func)
-    root.add_yul_local_function(yul_function)
+    root.add_yul_local_function(yul_function, root.block_path)
 
-    yul_function.convert_body()
+    yul_function.convert_body(signature_end)
 
     return parent
 
 
 def convert_yul_variable_declaration(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulVariableDeclaration
 ) -> YulNode:
-    for variable_ast in ast["variables"]:
-        parent = convert_yul(root, parent, variable_ast, node_scope)
+    for variable_ast in ast.variables:
+        parent = convert_yul_typed_name(root, parent, variable_ast)
 
-    node = root.new_node(NodeType.EXPRESSION, ast["src"])
+    node = root.new_node(NodeType.EXPRESSION, ast.src)
     node.add_unparsed_expression(ast)
     link_underlying_nodes(parent, node)
 
     return node
 
 
-def convert_yul_assignment(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
-) -> YulNode:
-    node = root.new_node(NodeType.EXPRESSION, ast["src"])
+def convert_yul_assignment(root: YulScope, parent: YulNode, ast: y.YulAssignment) -> YulNode:
+    node = root.new_node(NodeType.EXPRESSION, ast.src)
     node.add_unparsed_expression(ast)
     link_underlying_nodes(parent, node)
     return node
 
 
 def convert_yul_expression_statement(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulExpressionStatement
 ) -> YulNode:
-    src = ast["src"]
-    expression_ast = ast["expression"]
-
-    expression = root.new_node(NodeType.EXPRESSION, src)
-    expression.add_unparsed_expression(expression_ast)
+    expression = root.new_node(NodeType.EXPRESSION, ast.src)
+    expression.add_unparsed_expression(ast.expression)
     link_underlying_nodes(parent, expression)
+    if _halts(ast.expression):
+        root.add_halt(expression)
 
     return expression
 
 
-def convert_yul_if(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+# The builtins that end the execution of the transaction (or of the call frame)
+_HALTING_BUILTINS = frozenset({"return", "revert", "stop", "invalid", "selfdestruct"})
+
+
+def _halts(ast: y.YulExpression) -> bool:
+    """Whether the Yul expression statement ends the execution"""
+    return isinstance(ast, y.YulFunctionCall) and ast.function_name.name in _HALTING_BUILTINS
+
+
+def _convert_if(
+    root: YulScope,
+    parent: YulNode,
+    ast: y.YulIf,
+    node_scope: Function | Scope,
+    convert_else: Callable[[YulNode], YulNode] | None = None,
 ) -> YulNode:
-    # we're cheating and pretending that yul supports if/else so we can convert switch cleaner
+    """The if statement, with an else branch for a switch: convert_else converts it from the
+    condition node and returns its last node"""
+    condition = root.new_node(NodeType.IF, ast.src)
+    end = root.new_node(NodeType.ENDIF, ast.src)
 
-    src = ast["src"]
-    condition_ast = ast["condition"]
-    true_body_ast = ast["body"]
-    false_body_ast = ast.get("false_body")
+    condition.add_unparsed_expression(ast.condition)
 
-    condition = root.new_node(NodeType.IF, src)
-    end = root.new_node(NodeType.ENDIF, src)
+    true_body = convert_yul(root, condition, ast.body, node_scope)
 
-    condition.add_unparsed_expression(condition_ast)
-
-    true_body = convert_yul(root, condition, true_body_ast, node_scope)
-
-    if false_body_ast:
-        false_body = convert_yul(root, condition, false_body_ast, node_scope)
-        link_underlying_nodes(false_body, end)
+    if convert_else is not None:
+        link_underlying_nodes(convert_else(condition), end)
     else:
         link_underlying_nodes(condition, end)
 
@@ -482,188 +619,156 @@ def convert_yul_if(
 
 
 def convert_yul_switch(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulSwitch, node_scope: Function | Scope
 ) -> YulNode:
     """
-    This is unfortunate. We don't really want a switch in our IR so we're going to
-    translate it into a series of if/else statements.
+    We don't want a switch in our IR, so it becomes a series of if/else statements, in a block
+    at the location of the switch.
     """
-    cases_ast = ast["cases"]
-    expression_ast = ast["expression"]
-
+    expression_src = ast.expression.src
     # this variable stores the result of the expression so we don't accidentally compute it more than once
-    switch_expr_var = f"switch_expr_{ast['src'].replace(':', '_')}"
+    switch_expr_var = f"switch_expr_{ast.src.replace(':', '_')}"
+    declaration = y.YulVariableDeclaration(
+        src=expression_src,
+        variables=[y.YulTypedName(src=expression_src, name=switch_expr_var)],
+        value=ast.expression,
+    )
 
-    rewritten_switch = {
-        "nodeType": "YulBlock",
-        "src": ast["src"],
-        "statements": [
-            {
-                "nodeType": "YulVariableDeclaration",
-                "src": expression_ast["src"],
-                "variables": [
-                    {
-                        "nodeType": "YulTypedName",
-                        "src": expression_ast["src"],
-                        "name": switch_expr_var,
-                        "type": "",
-                    },
-                ],
-                "value": expression_ast,
-            },
-        ],
-    }
-
-    last_if: dict | None = None
-
-    default_ast = None
-
-    for case_ast in cases_ast:
-        body_ast = case_ast["body"]
-        value_ast = case_ast["value"]
-
-        if value_ast == "default":
-            default_ast = case_ast
-            continue
-
-        current_if = {
-            "nodeType": "YulIf",
-            "src": case_ast["src"],
-            "condition": {
-                "nodeType": "YulFunctionCall",
-                "src": case_ast["src"],
-                "functionName": {
-                    "nodeType": "YulIdentifier",
-                    "src": case_ast["src"],
-                    "name": "eq",
-                },
-                "arguments": [
-                    {
-                        "nodeType": "YulIdentifier",
-                        "src": case_ast["src"],
-                        "name": switch_expr_var,
-                    },
-                    value_ast,
-                ],
-            },
-            "body": body_ast,
-        }
-
-        if last_if:
-            last_if["false_body"] = current_if
+    cases: list[y.YulCase] = []
+    default: y.YulBlock | None = None
+    for case in ast.cases:
+        if case.value is None:
+            default = case.body
         else:
-            rewritten_switch["statements"].append(current_if)
+            cases.append(case)
 
-        last_if = current_if
+    def convert_cases(parent: YulNode, index: int) -> YulNode:
+        if index == len(cases):
+            return parent if default is None else convert_yul(root, parent, default, node_scope)
+        case = cases[index]
+        assert case.value is not None
+        matches = y.YulFunctionCall(
+            src=case.src,
+            function_name=y.YulIdentifier(src=case.src, name="eq"),
+            arguments=[y.YulIdentifier(src=case.src, name=switch_expr_var), case.value],
+        )
+        case_if = y.YulIf(src=case.src, condition=matches, body=case.body)
+        has_else = index + 1 < len(cases) or default is not None
+        convert_else = (lambda condition: convert_cases(condition, index + 1)) if has_else else None
+        return _convert_if(root, parent, case_if, node_scope, convert_else)
 
-    if default_ast:
-        body_ast = default_ast["body"]
-
-        if last_if:
-            last_if["false_body"] = body_ast
-        else:
-            rewritten_switch["statements"].append(body_ast)
-
-    return convert_yul(root, parent, rewritten_switch, node_scope)
+    outer = root.block_path
+    root.block_path = (*outer, ast.src)
+    parent = convert_yul_variable_declaration(root, parent, declaration)
+    parent = convert_cases(parent, 0)
+    root.block_path = outer
+    return parent
 
 
 def convert_yul_for_loop(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulForLoop, node_scope: Function | Scope
 ) -> YulNode:
-    pre_ast = ast["pre"]
-    condition_ast = ast["condition"]
-    post_ast = ast["post"]
-    body_ast = ast["body"]
-
-    start_loop = root.new_node(NodeType.STARTLOOP, ast["src"])
-    end_loop = root.new_node(NodeType.ENDLOOP, ast["src"])
+    start_loop = root.new_node(NodeType.STARTLOOP, ast.src)
+    end_loop = root.new_node(NodeType.ENDLOOP, ast.src)
 
     link_underlying_nodes(parent, start_loop)
 
-    pre = convert_yul(root, start_loop, pre_ast, node_scope)
+    pre = convert_yul(root, start_loop, ast.pre, node_scope)
 
-    condition = root.new_node(NodeType.IFLOOP, condition_ast["src"])
-    condition.add_unparsed_expression(condition_ast)
+    condition = root.new_node(NodeType.IFLOOP, ast.condition.src)
+    condition.add_unparsed_expression(ast.condition)
     link_underlying_nodes(pre, condition)
+
+    # The body is the first son of the condition (son_true), the end of the loop the second
+    root.enter_loop()
+    body = convert_yul(root, condition, ast.body, node_scope)
+    jumps = root.exit_loop()
+
+    nodes = root.nodes
+    post_start = len(nodes)
+    post = convert_yul(root, body, ast.post, node_scope)
+    # continue goes to the post block (to the condition when it is empty)
+    post_entry = nodes[post_start] if len(nodes) > post_start else condition
+
+    link_underlying_nodes(post, condition)
 
     link_underlying_nodes(condition, end_loop)
 
-    body = convert_yul(root, condition, body_ast, node_scope)
-
-    post = convert_yul(root, body, post_ast, node_scope)
-
-    link_underlying_nodes(post, condition)
+    for jump in jumps:
+        _jump_to(jump, end_loop if jump.underlying_node.type is NodeType.BREAK else post_entry)
 
     return end_loop
 
 
-def convert_yul_break(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
+def _jump_to(node: YulNode, target: YulNode | None) -> None:
+    """Make `target` the only successor of the jump `node` (none for `leave`): the statements
+    after a jump were linked to it as if it fell through."""
+    underlying = node.underlying_node
+    for son in underlying.sons:
+        son.remove_father(underlying)
+    underlying.set_sons([])
+    if target is not None:
+        link_underlying_nodes(node, target)
+
+
+def convert_yul_loop_jump(
+    root: YulScope, parent: YulNode, ast: y.YulBreak | y.YulContinue
 ) -> YulNode:
-    break_ = root.new_node(NodeType.BREAK, ast["src"])
-    link_underlying_nodes(parent, break_)
-    return break_
+    node_type = NodeType.BREAK if isinstance(ast, y.YulBreak) else NodeType.CONTINUE
+    jump = root.new_node(node_type, ast.src)
+    link_underlying_nodes(parent, jump)
+    root.add_loop_jump(jump)
+    return jump
 
 
-def convert_yul_continue(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
-) -> YulNode:
-    continue_ = root.new_node(NodeType.CONTINUE, ast["src"])
-    link_underlying_nodes(parent, continue_)
-    return continue_
-
-
-def convert_yul_leave(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
-) -> YulNode:
-    leave = root.new_node(NodeType.RETURN, ast["src"])
+def convert_yul_leave(root: YulScope, parent: YulNode, ast: y.YulLeave) -> YulNode:
+    leave = root.new_node(NodeType.RETURN, ast.src)
     link_underlying_nodes(parent, leave)
+    root.add_leave(leave)
     return leave
 
 
-def convert_yul_typed_name(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
-) -> YulNode:
+def convert_yul_typed_name(root: YulScope, parent: YulNode, ast: y.YulTypedName) -> YulNode:
     local_var = LocalVariable()
 
     var = YulLocalVariable(local_var, root, ast)
     root.add_yul_local_variable(var)
 
-    node = root.new_node(NodeType.VARIABLE, ast["src"])
+    node = root.new_node(NodeType.VARIABLE, ast.src)
     node.underlying_node.add_variable_declaration(local_var)
     link_underlying_nodes(parent, node)
 
     return node
 
 
-def convert_yul_unsupported(
-    root: YulScope, parent: YulNode, ast: dict, _node_scope: Function | Scope
-) -> YulNode:
-    raise SlitherException(
-        f"no converter available for {ast['nodeType']} {json.dumps(ast, indent=2)}"
-    )
-
-
 def convert_yul(
-    root: YulScope, parent: YulNode, ast: dict, node_scope: Function | Scope
+    root: YulScope, parent: YulNode, ast: y.YulStatement, node_scope: Function | Scope
 ) -> YulNode:
-    return converters.get(ast["nodeType"], convert_yul_unsupported)(root, parent, ast, node_scope)
+    """Convert the statement into the nodes following parent; return the last of them."""
+    match ast:
+        case y.YulExpressionStatement():
+            return convert_yul_expression_statement(root, parent, ast)
+        case y.YulAssignment():
+            return convert_yul_assignment(root, parent, ast)
+        case y.YulVariableDeclaration():
+            return convert_yul_variable_declaration(root, parent, ast)
+        case y.YulBlock():
+            return convert_yul_block(root, parent, ast, node_scope)
+        case y.YulIf():
+            return _convert_if(root, parent, ast, node_scope)
+        case y.YulSwitch():
+            return convert_yul_switch(root, parent, ast, node_scope)
+        case y.YulForLoop():
+            return convert_yul_for_loop(root, parent, ast, node_scope)
+        case y.YulFunctionDefinition():
+            return convert_yul_function_definition(root, parent, ast, node_scope)
+        case y.YulBreak() | y.YulContinue():
+            return convert_yul_loop_jump(root, parent, ast)
+        case y.YulLeave():
+            return convert_yul_leave(root, parent, ast)
+        case _:
+            assert_never(ast)
 
-
-converters = {
-    "YulBlock": convert_yul_block,
-    "YulFunctionDefinition": convert_yul_function_definition,
-    "YulVariableDeclaration": convert_yul_variable_declaration,
-    "YulAssignment": convert_yul_assignment,
-    "YulExpressionStatement": convert_yul_expression_statement,
-    "YulIf": convert_yul_if,
-    "YulSwitch": convert_yul_switch,
-    "YulForLoop": convert_yul_for_loop,
-    "YulBreak": convert_yul_break,
-    "YulContinue": convert_yul_continue,
-    "YulLeave": convert_yul_leave,
-    "YulTypedName": convert_yul_typed_name,
-}
 
 # endregion
 ###################################################################################
@@ -687,40 +792,65 @@ Each function must return a single parameter:
     1) The operation that was parsed, or None
 
 The entrypoint is the function at the end of this region, `parse_yul`, which
-dispatches to a specialized function based on a lookup dictionary.
+dispatches to a specialized function on the type of the node.
 """
 
 
+def _parse_yul_expression(root: YulScope, node: YulNode, ast: YulParsed) -> Expression:
+    """Parse a yul AST node that must produce an expression"""
+    expression = parse_yul(root, node, ast)
+    if expression is None:
+        raise SlitherException(f"expected an expression for {type(ast).__name__} at {ast.src}")
+    return expression
+
+
 def _parse_yul_assignment_common(
-    root: YulScope, node: YulNode, ast: dict, key: str
+    root: YulScope,
+    node: YulNode,
+    ast: y.YulVariableDeclaration | y.YulAssignment,
+    targets: Sequence[y.YulTypedName | y.YulIdentifier],
+    value: y.YulExpression,
 ) -> Expression | None:
-    lhs = [parse_yul(root, node, arg) for arg in ast[key]]
-    rhs = parse_yul(root, node, ast["value"])
+    lhs: list[Identifier | MemberAccess] = []
+    for arg in targets:
+        lhs_expression = parse_yul(root, node, arg)
+        # A member for a suffix, as in `fp.address := a` or `c.length := n`
+        if not isinstance(lhs_expression, (Identifier, MemberAccess)):
+            raise SlitherException(
+                f"expected a variable on the left side of {type(ast).__name__} at {arg.src}"
+            )
+        lhs.append(lhs_expression)
+    rhs = _parse_yul_expression(root, node, value)
 
-    return AssignmentOperation(
-        vars_to_val(lhs), rhs, AssignmentOperationType.ASSIGN, vars_to_typestr(lhs)
-    )
+    # The value assigned is a word, or a tuple of words
+    word = ElementaryType("uint256")
+    value_type: Type | str = word if len(lhs) == 1 else types_to_typestr([word] * len(lhs))
+    return AssignmentOperation(vars_to_val(lhs), rhs, AssignmentOperationType.ASSIGN, value_type)
 
 
-def parse_yul_variable_declaration(root: YulScope, node: YulNode, ast: dict) -> Expression | None:
+def parse_yul_variable_declaration(
+    root: YulScope, node: YulNode, ast: y.YulVariableDeclaration
+) -> Expression | None:
     """
     We already created variables in the conversion phase, so just do
     the assignment
     """
 
-    if "value" not in ast or not ast["value"]:
+    if ast.value is None:
         return None
 
-    return _parse_yul_assignment_common(root, node, ast, "variables")
+    return _parse_yul_assignment_common(root, node, ast, ast.variables, ast.value)
 
 
-def parse_yul_assignment(root: YulScope, node: YulNode, ast: dict) -> Expression | None:
-    return _parse_yul_assignment_common(root, node, ast, "variableNames")
+def parse_yul_assignment(root: YulScope, node: YulNode, ast: y.YulAssignment) -> Expression | None:
+    return _parse_yul_assignment_common(root, node, ast, ast.variable_names, ast.value)
 
 
-def parse_yul_function_call(root: YulScope, node: YulNode, ast: dict) -> Expression | None:
-    args = [parse_yul(root, node, arg) for arg in ast["arguments"]]
-    ident = parse_yul(root, node, ast["functionName"])
+def parse_yul_function_call(
+    root: YulScope, node: YulNode, ast: y.YulFunctionCall
+) -> Expression | None:
+    args = [_parse_yul_expression(root, node, arg) for arg in ast.arguments]
+    ident = parse_yul(root, node, ast.function_name)
 
     if not isinstance(ident, Identifier):
         raise SlitherException("expected identifier from parsing function name")
@@ -739,135 +869,83 @@ def parse_yul_function_call(root: YulScope, node: YulNode, ast: dict) -> Express
 
         if name == "stop":
             name = "return"
-            ident = Identifier(SolidityFunction(format_function_descriptor(name)))
+            ident = Identifier(yul_builtin(name))
             args = [
                 Literal("0", ElementaryType("uint256")),
                 Literal("0", ElementaryType("uint256")),
             ]
 
         else:
-            ident = Identifier(SolidityFunction(format_function_descriptor(ident.value.name)))
+            ident = Identifier(yul_builtin(ident.value.name))
 
     if isinstance(ident.value, Function):
         return CallExpression(ident, args, vars_to_typestr(ident.value.returns))
     if isinstance(ident.value, SolidityFunction):
-        return CallExpression(ident, args, vars_to_typestr(ident.value.return_type))
+        return CallExpression(ident, args, types_to_typestr(ident.value.return_type))
 
     raise SlitherException(f"unexpected function call target type {type(ident.value)!s}")
 
 
-def _check_for_state_variable_name(root: YulScope, potential_name: str) -> Identifier | None:
-    root_function = root.function
-    if isinstance(root_function, FunctionContract):
-        var = root_function.contract_declarer.get_state_variable_from_name(potential_name)
-        if var:
-            return Identifier(var)
-    return None
+def _with_suffix(identifier: Expression, suffix: str | None) -> Expression:
+    """
+    "x.length", "fp.address" and "fp.selector" are the members of the same names, and so is
+    "x.offset" of a state variable (its byte offset in its slot, which the storage layout of the
+    contract defines) and of a calldata variable (the offset of its data, which `x.offset := v`
+    changes without changing its length). Otherwise "x.slot" is the variable itself: in Yul, a
+    storage variable denotes its slot. A storage pointer is always at the start of its slot.
+    """
+    if suffix in ("length", "address", "selector"):
+        member_type = {"length": "uint256", "address": "address", "selector": "bytes4"}[suffix]
+        return MemberAccess(suffix, member_type, identifier)
+    if suffix == "offset" and isinstance(identifier, Identifier):
+        variable = identifier.value
+        if isinstance(variable, LocalVariable) and variable.is_storage:
+            return Literal("0", ElementaryType("uint256"))
+        is_calldata = isinstance(variable, LocalVariable) and variable.location == "calldata"
+        if isinstance(variable, StateVariable) or is_calldata:
+            # The offset of a calldata array is one of its two words, with its length
+            return MemberAccess("offset", "uint256", identifier)
+    return identifier
 
 
-def _parse_yul_magic_suffixes(name: str, root: YulScope) -> Expression | None:
-    # check for magic suffixes
-    # TODO: the following leads to wrong IR
-    # Currently SlithIR doesnt support raw access to memory
-    # So things like .offset/.slot will return the variable
-    # Instead of the actual offset/slot
-    if name.endswith(("_slot", ".slot")):
-        potential_name = name[:-5]
-        variable_found = _check_for_state_variable_name(root, potential_name)
-        if variable_found:
-            return variable_found
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.is_storage:
-            return Identifier(var)
-    if name.endswith(("_offset", ".offset")):
-        potential_name = name[:-7]
-        variable_found = _check_for_state_variable_name(root, potential_name)
-        if variable_found:
-            return variable_found
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.location == "calldata":
-            return Identifier(var)
-    if name.endswith(".length"):
-        # TODO: length should create a new IP operation LENGTH var
-        # The code below is an hotfix to allow slither to process length in yul
-        # Until we have a better support
-        potential_name = name[:-7]
-        var = root.function.get_local_variable_from_name(potential_name)
-        if var and var.location == "calldata":
-            return Identifier(var)
-    return None
-
-
-def parse_yul_identifier(root: YulScope, _node: YulNode, ast: dict) -> Expression | None:
-    name = ast["name"]
-
-    if name in builtins:
-        return Identifier(YulBuiltin(name))
-
-    # check yul-scoped variable
+def _yul_declaration(root: YulScope, name: str, block_path: tuple[str, ...]) -> Expression | None:
+    """The Yul variable or function named name, in root or the scopes enclosing it"""
     variable = root.get_yul_local_variable_from_name(name)
     if variable:
         return Identifier(variable.underlying)
-
-    # check yul-scoped function
-    func = root.get_yul_local_function_from_name(name)
-    if func:
-        return Identifier(func.underlying)
-
-    # check yul-block scoped function
-    if isinstance(root, YulFunction):
-        yul_block = root.root
-
-        # Iterate until we searched in all the scopes until the YulBlock scope
-        while not isinstance(yul_block, YulBlock):
-            func = yul_block.get_yul_local_function_from_name(name)
-            if func:
-                return Identifier(func.underlying)
-
-            if isinstance(yul_block, YulFunction):
-                yul_block = yul_block.root
-
-        func = yul_block.get_yul_local_function_from_name(name)
+    scope: YulScope | None = root
+    while scope is not None:
+        func = scope.get_yul_local_function_from_name(name, block_path)
         if func:
             return Identifier(func.underlying)
-
-    # check function-scoped variables
-    parent_func = root.parent_func
-    if parent_func:
-        local_variable = parent_func.get_local_variable_from_name(name)
-        if local_variable:
-            return Identifier(local_variable)
-
-        if isinstance(parent_func, FunctionContract):
-            # Variables must be looked from the contract declarer
-            assert parent_func.contract_declarer
-            state_variable = parent_func.contract_declarer.get_state_variable_from_name(name)
-            if state_variable:
-                return Identifier(state_variable)
-
-    magic_suffix = _parse_yul_magic_suffixes(name, root)
-    if magic_suffix:
-        return magic_suffix
-
-    ret, _ = find_top_level(name, root.file_scope)
-    if ret:
-        return Identifier(ret)
-
-    raise SlitherException(f"unresolved reference to identifier {name}")
+        scope = scope.root if isinstance(scope, YulFunction) else None
+    return None
 
 
-def parse_yul_literal(_root: YulScope, _node: YulNode, ast: dict) -> Expression | None:
-    kind = ast["kind"]
+def parse_yul_identifier(root: YulScope, node: YulNode, ast: y.YulIdentifier) -> Expression:
+    name = ast.name
+    # A Yul declaration can be named like a builtin of a later EVM version
+    declaration = _yul_declaration(root, name, node.block_path)
+    if declaration is not None:
+        return declaration
+    # solc keys the Solidity declarations of the block by the location of the Yul identifier
+    external = root.block.external_identifier(ast.src)
+    if external is not None:
+        return external
+    if name in builtins:
+        return Identifier(YulBuiltin(name))
+    raise SlitherException(
+        f"unresolved reference to identifier {name} at {ast.src} in {root.parent_func}: "
+        "solc reports no Solidity declaration for it"
+    )
 
-    if kind == "string":
-        # Solc 0.8.0 use value, 0.8.16 use hexValue - not sure when this changed was made
-        if "value" in ast:
-            value = ast["value"]
-        else:
-            value = ast["hexValue"]
-    else:
-        # number/bool
-        value = ast["value"]
+
+def parse_yul_literal(ast: y.YulLiteral) -> Expression:
+    kind = ast.kind
+    # A string literal solc (>= 0.8.16) gives only in hex
+    value = ast.hex_value if ast.value is None and kind == "string" else ast.value
+    if value is None:
+        raise SlitherException(f"Yul literal without a value at {ast.src}")
 
     if not kind:
         kind = "bool" if value in ["true", "false"] else "uint256"
@@ -878,33 +956,37 @@ def parse_yul_literal(_root: YulScope, _node: YulNode, ast: dict) -> Expression 
     return Literal(value, ElementaryType(kind))
 
 
-def parse_yul_typed_name(root: YulScope, _node: YulNode, ast: dict) -> Expression | None:
-    var = root.get_yul_local_variable_from_name(ast["name"])
+def parse_yul_typed_name(root: YulScope, ast: y.YulTypedName) -> Expression:
+    var = root.get_declared_yul_local_variable(ast.name)
 
     i = Identifier(var.underlying)
-    i.type = var.underlying.type
+    var_type = var.underlying.type
+    # yul local variables are always typed with an ElementaryType
+    assert var_type is not None, f"{var.underlying} is untyped"
+    i.type = var_type
     return i
 
 
-def parse_yul_unsupported(_root: YulScope, _node: YulNode, ast: dict) -> Expression | None:
-    raise SlitherException(f"no parser available for {ast['nodeType']} {json.dumps(ast, indent=2)}")
-
-
-def parse_yul(root: YulScope, node: YulNode, ast: dict) -> Expression | None:
-    op: Expression = parsers.get(ast["nodeType"], parse_yul_unsupported)(root, node, ast)
-    if op:
-        op.set_offset(ast["src"], root.compilation_unit)
+def parse_yul(root: YulScope, node: YulNode, ast: YulParsed) -> Expression | None:
+    op: Expression | None
+    match ast:
+        case y.YulIdentifier():
+            op = parse_yul_identifier(root, node, ast)
+        case y.YulFunctionCall():
+            op = parse_yul_function_call(root, node, ast)
+        case y.YulLiteral():
+            op = parse_yul_literal(ast)
+        case y.YulAssignment():
+            op = parse_yul_assignment(root, node, ast)
+        case y.YulVariableDeclaration():
+            op = parse_yul_variable_declaration(root, node, ast)
+        case y.YulTypedName():
+            op = parse_yul_typed_name(root, ast)
+        case _:
+            assert_never(ast)
+    if op is not None:
+        op.set_offset(ast.src, root.compilation_unit)
     return op
-
-
-parsers = {
-    "YulVariableDeclaration": parse_yul_variable_declaration,
-    "YulAssignment": parse_yul_assignment,
-    "YulFunctionCall": parse_yul_function_call,
-    "YulIdentifier": parse_yul_identifier,
-    "YulTypedName": parse_yul_typed_name,
-    "YulLiteral": parse_yul_literal,
-}
 
 
 # endregion
@@ -912,17 +994,27 @@ parsers = {
 ###################################################################################
 
 
-def vars_to_typestr(rets: list[Expression]) -> str:
-    if len(rets) == 0:
+class _HasType(Protocol):
+    @property
+    def type(self) -> object: ...
+
+
+def vars_to_typestr(rets: Sequence[_HasType]) -> str:
+    return types_to_typestr([ret.type for ret in rets])
+
+
+def types_to_typestr(types: Sequence[object]) -> str:
+    if len(types) == 0:
         return ""
-    if len(rets) == 1:
-        return str(rets[0].type)
-    return f"tuple({','.join(str(ret.type) for ret in rets)})"
+    if len(types) == 1:
+        return str(types[0])
+    return f"tuple({','.join(str(t) for t in types)})"
 
 
 def vars_to_val(
-    vars_to_convert: list[Identifier],
-) -> Identifier:
+    vars_to_convert: Sequence[Identifier | MemberAccess],
+) -> Identifier | MemberAccess | TupleExpression:
     if len(vars_to_convert) == 1:
         return vars_to_convert[0]
-    return TupleExpression(vars_to_convert)
+    tuple_elements: list[Expression | None] = list(vars_to_convert)
+    return TupleExpression(tuple_elements)

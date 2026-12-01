@@ -3,8 +3,8 @@ Module detecting state changes in assert calls
 """
 
 from slither.core.cfg.node import Node
-from slither.core.declarations.contract import Contract
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -15,11 +15,11 @@ from slither.utils.output import Output
 
 
 def detect_assert_state_change(
-    contract: Contract,
-) -> list[tuple[FunctionContract, Node]]:
+    function: Function,
+) -> list[tuple[Function, Node]]:
     """
     Detects and returns all nodes with assert calls that change contract state from within the invariant
-    :param contract: Contract to detect
+    :param function: Function or modifier to detect
     :return: A list of nodes with assert calls that change contract state from within the invariant
     """
 
@@ -27,24 +27,21 @@ def detect_assert_state_change(
     # List of tuples (function, node)
     results = []
 
-    # Loop for each function and modifier.
-    for function in contract.functions_declared + list(contract.modifiers_declared):
-        for ir_call in function.internal_calls:
-            # Detect assert() calls
-            if ir_call.function.name == "assert(bool)" and (
-                # Detect direct changes to state
-                ir_call.node.state_variables_written
-                or
-                # Detect changes to state via function calls
-                any(
-                    ir
-                    for ir in ir_call.node.irs
-                    if isinstance(ir, InternalCall)
-                    and ir.function
-                    and ir.function.state_variables_written
-                )
-            ):
-                results.append((function, ir_call.node))
+    for ir_call in function.solidity_calls:
+        # Detect assert() calls
+        if ir_call.function.name == "assert(bool)" and (
+            # Detect direct changes to state
+            ir_call.node.state_variables_written
+            or
+            # Detect changes to state via function calls
+            any(
+                callee.all_state_variables_written()
+                for call in function.calls_at(ir_call.node)
+                if isinstance(call.operation, InternalCall)
+                and (callee := call.inline_callee) is not None
+            )
+        ):
+            results.append((function, ir_call.node))
 
     # Return the resulting set of nodes
     return results
@@ -55,6 +52,7 @@ class AssertStateChange(AbstractDetector):
     Assert state change
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "assert-state-change"
     HELP = "Assert state change"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -82,22 +80,19 @@ The assert in `bad()` increments the state variable `s_a` while checking for the
 
     WIKI_RECOMMENDATION = """Use `require` for invariants modifying the state."""
 
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect assert calls that change state from within the invariant
         """
-        results = []
-        for contract in self.contracts:
-            assert_state_change = detect_assert_state_change(contract)
-            for func, node in assert_state_change:
-                info: DETECTOR_INFO = [
-                    func,
-                    " has an assert() call which possibly changes state.\n",
-                ]
-                info += ["\t-", node, "\n"]
-                info += [
-                    "Consider using require() or change the invariant to not modify the state.\n"
-                ]
-                res = self.generate_result(info)
-                results.append(res)
+        results: list[Output] = []
+        assert_state_change = detect_assert_state_change(function)
+        for func, node in assert_state_change:
+            info: DETECTOR_INFO = [
+                func,
+                " has an assert() call which possibly changes state.\n",
+            ]
+            info += ["\t-", node, "\n"]
+            info += ["Consider using require() or change the invariant to not modify the state.\n"]
+            res = self.generate_result(info)
+            results.append(res)
         return results

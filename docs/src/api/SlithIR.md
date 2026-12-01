@@ -16,6 +16,67 @@ Solidity is a quirky language with a number of edge cases, both in terms of synt
 
 Additionally, Slither can include non-trivial variable tracking by default by translating to an IR. This can build richer representations of contracts and allow for deeper analysis of potential vulnerabilities. For example, answering the question “can a user control a variable” is central to uncovering more complex vulnerabilities from a static position. Slither will propagate information from function parameters to program state in an iterative fashion, which captures the control flow of information across potentially multiple transactions. In this way, Slither can enrich information and statically provide a large amount of assurance to contracts that standard vulnerabilities exist and are reachable under certain conditions.
 
+## Compiler pipeline
+
+solc compiles Solidity with one of two pipelines, the legacy code generator or the IR-based one
+(`--via-ir`, `settings.viaIR`), whose semantics differ in a few places
+([IR-based codegen changes](https://docs.soliditylang.org/en/latest/ir-breaking-changes.html)).
+`compilation_unit.via_ir` gives the pipeline of a unit: `True` or `False` as crytic-compile read it
+from the solc arguments, the standard JSON input or the Hardhat/Foundry build-info, and `None`
+when it is unknown (for instance after crytic-compile's standard export) or for Vyper. SlithIR
+follows the unit's pipeline (`compilation_unit.legacy_codegen`); **an unknown pipeline is solc's
+default, the legacy code generator**. The `evaluation-order` detector reports the code whose result
+depends on it.
+
+Operands are evaluated in the order of the pipeline when one of them has side effects
+(assignments, `++`/`--`, `delete`, `new` contracts, events and calls of functions that are not
+`pure` or `view`); code without side effects keeps the source order. Measured with the EVM as the
+oracle (solc 0.4.24 to 0.8.39, `tests/unit/slithir/interpreter/test_data/evaluation_order`):
+
+| Construct | legacy | via-IR |
+| --- | --- | --- |
+| binary operators (arithmetic, bitwise, comparisons, shifts, `**`, checked or not) | right to left | left to right |
+| `addmod`, `mulmod` arguments | right to left | left to right |
+| event arguments | indexed ones right to left, then the others left to right | left to right |
+| named arguments `f({b: .., a: ..})` | parameter order | source order |
+| internal call through a function value (`g()(x)`) or of a function attached with `using for` (`r().f(x)`) | arguments, then the callee | callee, then arguments |
+| assignments, compound assignments (including `push() =`) | right-hand side, then the target's bases and indices | same |
+| external calls, `new`, call options | target, options (source order), arguments | same |
+| other calls, tuples, array literals, `abi.encode*`, custom errors, `return (a, b)`, index bases | left to right | same |
+
+A value read before a later side effect is copied to a temporary, as in `t + f()` when `f`
+writes `t`. With the legacy code generator, operands that can both revert are also evaluated
+in its order, since the first to revert gives the revert data.
+
+## Conditionals and short circuits
+
+`c ? a : b` (Vyper: `a if c else b`) evaluates one branch, and `a && b` / `a || b` (Vyper: `and`,
+`or`) evaluate `b` only when `a` does not decide. Once every declaration of a compilation unit is
+analyzed, each function's CFG is rewritten so that these operators are branches
+(`slither/utils/control_flow_lowering.py`):
+
+- in an `if` or loop condition they become jumps to the node's successors: `if (a && f()) S` is
+  `IF(a) -> IF(f()) -> S`, re-evaluated on each iteration of a loop;
+- in any other statement their value is computed into a variable by nodes before it: `x = a &&
+  f()` is `short_circuit_0 = a; IF(short_circuit_0) -> short_circuit_0 = f(); x =
+  short_circuit_0`, and `x = c ? a : b` is `IF(c) -> ternary_0 = a | ternary_0 = b; x =
+  ternary_0`;
+- the operands the pipeline evaluates before them are computed first, into `operand_N`
+  variables, when the order matters (side effects, or both can revert).
+
+`&&` and `||` stay operators when their right operand can neither have side effects nor revert:
+no call of any kind, assignment, `++`/`--`, `delete`, `new`, conditional, division or modulo by a
+value that can be zero, checked arithmetic, enum conversion, or index access other than into a
+mapping or a fixed array at a literal index in range. No Boolean literal is created. The generated
+nodes keep the statement's source mapping and carry `node.expression_control_flow`, which groups
+them with their statement: cyclomatic complexity counts them as the statement (with the decisions
+the statement's conditionals made in Slither's previous splitting).
+
+The interpreter follows the pipeline for what is not in the IR: the order of state
+variable initializers and base constructors, the parameters and return variables of a body run
+several times by a modifier, `delete` of a `bytes` element and the limit of the free memory
+pointer (see [Interpreter](Interpreter.md)).
+
 ## Example
 
 `$ slither file.sol --print slithir` will output the IR for every function.
@@ -110,6 +171,14 @@ In the following we use:
 
 Note: The reference points to the memory location
 
+#### Index Range
+
+- `LVALUE = INDEX_RANGE RVALUE [ RVALUE? : RVALUE? ]`
+
+A slice of a calldata array or of calldata bytes (`msg.data[4:]`, `data[a:b]`). A missing
+start is 0, a missing end is the length; the slice reverts when start > end or end > length.
+`LVALUE` has the type of the sliced variable (its calldata slice).
+
 #### Member
 
 - `REFERENCE -> LVALUE . RVALUE`
@@ -173,7 +242,9 @@ In the following, `ARG` is a variable as defined in [SlithIR#variables](https://
 - `LVALUE = INTERNAL_CALL FUNCTION [ARG, ..]`
 - `LVALUE = INTERNAL_DYNAMIC_CALL FUNCTION_TYPE [ARG, ..]`
 
-`INTERNAL_DYNAMIC_CALL` represents the pointer of function.
+`INTERNAL_DYNAMIC_CALL` represents the pointer of function. The visibility of its
+`FUNCTION_TYPE` tells an internal pointer (a function of the contract) from an external one (an
+address and a selector, called with a message call).
 
 `FUNCTION_TYPE` is defined in [slither/core/solidity_types/function_type.py](https://github.com/crytic/slither/blob/master/slither/core/solidity_types/function_type.py)
 
@@ -185,6 +256,15 @@ In the following, `ARG` is a variable as defined in [SlithIR#variables](https://
 Optional arguments:
 
 - `GAS` and `VALUE` for `HIGH_LEVEL_CALL` / `LOW_LEVEL_CALL`.
+
+Base constructor calls: the arguments a contract gives to the constructors of its bases, in its
+inheritance list (`contract B is A(1)`) or on its constructor (`constructor() A(1)`), are
+`INTERNAL_CALL`s to the base constructors in the base constructor call nodes at the start of
+its constructor (`explicit_base_constructor_calls_statements`), most derived base first. A
+contract without a constructor that gives such arguments gets an implicit constructor
+(`is_implicit_constructor`) holding them. As in solc, these arguments are all evaluated, from
+the most derived contract to the most base one, before any constructor runs; the constructors
+then run following the linearization, most base first.
 
 #### Return
 

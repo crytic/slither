@@ -74,7 +74,7 @@ def init_parser(parser: ArgumentParser, always_enable_codex: bool = False) -> No
 
 # TODO: investigate how to set the correct return type
 # So that the other modules can work with openai
-def openai_module():  # type: ignore
+def openai_module():
     """
     Return the openai module
     Consider checking the usage of open (slither.codex_enabled) before using this function
@@ -93,7 +93,7 @@ def openai_module():  # type: ignore
             return None
         openai.api_key = api_key
     except ImportError:
-        logger.info("OpenAI was not installed")  # type: ignore
+        logger.info("OpenAI was not installed")
         logger.info('run "pip install openai"')
         return None
     return openai

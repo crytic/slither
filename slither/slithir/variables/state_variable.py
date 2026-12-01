@@ -3,6 +3,8 @@ from slither.slithir.variables.variable import SlithIRVariable
 
 
 class StateIRVariable(StateVariable, SlithIRVariable):
+    __slots__ = ("_index", "_non_ssa_version")
+
     def __init__(self, state_variable: StateVariable) -> None:
         assert isinstance(state_variable, StateVariable)
 
@@ -18,14 +20,12 @@ class StateIRVariable(StateVariable, SlithIRVariable):
         self._initialized = state_variable.initialized
         self._visibility = state_variable.visibility
         self._is_constant = state_variable.is_constant
+        self._is_immutable = state_variable.is_immutable
 
         self._index = 0
 
         # keep un-ssa version
-        if isinstance(state_variable, StateIRVariable):
-            self._non_ssa_version = state_variable.non_ssa_version
-        else:
-            self._non_ssa_version = state_variable
+        self._non_ssa_version = state_variable.non_ssa_version
 
     @property
     def index(self) -> int:

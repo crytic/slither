@@ -1,0 +1,38 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+self.balanceOf[msg.sender] -= amount
+
+IRs:
+REF_0(uint256) -> balanceOf[msg.sender]
+REF_0(-> balanceOf) = REF_0 (c)- amount"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+self.balanceOf[to] += amount
+
+IRs:
+REF_1(uint256) -> balanceOf[to]
+REF_1(-> balanceOf) = REF_1 (c)+ amount"];
+2->3;
+3[label="Node Type: EXPRESSION 3
+
+EXPRESSION:
+Transfer(msg.sender,to,amount)
+
+IRs:
+Emit Transfer(msg.sender,to,amount)"];
+3->4;
+4[label="Node Type: RETURN 4
+
+EXPRESSION:
+true
+
+IRs:
+RETURN True"];
+}

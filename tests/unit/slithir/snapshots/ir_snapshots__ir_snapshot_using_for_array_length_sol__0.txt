@@ -1,0 +1,51 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.library @Lib {
+  slithir.func internal @proj0(%a: uint256[3] memory) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0(%a#0: uint256[3]) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %ref.0 = slithir.index %a[0:uint256] {points_to = %a} : uint256
+    slithir.return %ref.0
+  ssa:
+    %ref.0 = slithir.index %a#0[0:uint256] {points_to = %a#0} : uint256
+    slithir.return %ref.0
+  }
+}
+
+slithir.contract @ArrayLength {
+  slithir.state @NUM_PHASES : uint256 {visibility = internal, constant, value = 3}
+  slithir.func external @constantLength(%z: uint256[3] memory) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%z#0) -> ()
+  ^bb0(%z#0: uint256[3]) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %0 = slithir.call.library contract @Lib, "proj0"(%z) {nargs = 0, target = func @Lib.proj0(uint256[3])} : uint256
+    slithir.return %0
+  ssa:
+    %0 = slithir.call.library contract @Lib, "proj0"(%z#0) {nargs = 0, target = func @Lib.proj0(uint256[3])} : uint256
+    slithir.return %0
+  }
+  slithir.func external @hexLength(%z: uint256[3] memory) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%z#0) -> ()
+  ^bb0(%z#0: uint256[3]) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.call.library contract @Lib, "proj0"(%z) {nargs = 0, target = func @Lib.proj0(uint256[3])} : uint256
+    slithir.return %1
+  ssa:
+    %1 = slithir.call.library contract @Lib, "proj0"(%z#0) {nargs = 0, target = func @Lib.proj0(uint256[3])} : uint256
+    slithir.return %1
+  }
+  slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
+  ^bb0 other_entry_point {dead}:
+    @ArrayLength.NUM_PHASES = slithir.assign 3:uint256
+  ssa:
+    @ArrayLength.NUM_PHASES#1 = slithir.assign 3:uint256
+    slithir.exit
+  }
+}

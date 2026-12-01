@@ -1,6 +1,7 @@
 from slither.slithir.operations import Binary, BinaryType
-from slither.tools.mutator.utils.patch import create_patch_with_line
+from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
+from slither.utils.source_mapping import source_of
 
 bitwise_operators = [
     BinaryType.AND,
@@ -15,37 +16,15 @@ class BOR(AbstractMutator):
     NAME = "BOR"
     HELP = "Bitwise Operator Replacement"
 
-    def _mutate(self) -> dict:
-        result: dict = {}
-
-        for function in self.contract.functions_and_modifiers_declared:
-            if not self.should_mutate_function(function):
-                continue
-            for node in function.nodes:
-                if not self.should_mutate_node(node):
-                    continue
-                for ir in node.irs:
-                    if isinstance(ir, Binary) and ir.type in bitwise_operators:
-                        alternative_ops = bitwise_operators[:]
-                        alternative_ops.remove(ir.type)
-                        for op in alternative_ops:
-                            # Get the string
-                            start = node.source_mapping.start
-                            stop = start + node.source_mapping.length
-                            old_str = node.source_mapping.content
-                            line_no = node.source_mapping.lines
-                            # Replace the expression with true
-                            halves = old_str.split(ir.type.value)
-                            if len(halves) != 2:
-                                continue  # skip if assembly
-                            new_str = f"{halves[0]}{op.value}{halves[1]}"
-                            create_patch_with_line(
-                                result,
-                                self.in_file,
-                                start,
-                                stop,
-                                old_str,
-                                new_str,
-                                line_no[0],
-                            )
+    def _mutate(self) -> MutationResult:
+        result: MutationResult = {}
+        for node in self._mutable_nodes():
+            for ir in node.irs_of(Binary):
+                if ir.type in bitwise_operators:
+                    halves = source_of(node).content.split(ir.type.value)
+                    if len(halves) != 2:
+                        continue  # skip if assembly
+                    for op in bitwise_operators:
+                        if op != ir.type:
+                            self._replace_node(result, node, f"{halves[0]}{op.value}{halves[1]}")
         return result

@@ -1,0 +1,8 @@
+UnsetSentinel.bad1() (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/unset_sentinel.sol#32-36) uses a dangerous strict equality:
+	- address(this).balance == 0 (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/unset_sentinel.sol#33)
+		flow from the value read at address(this).balance == 0 (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/unset_sentinel.sol#33)
+
+UnsetSentinel.bad0(uint256) (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/unset_sentinel.sol#26-29) uses a dangerous strict equality:
+	- require(bool)(extendedDeadlines[id] == block.timestamp) (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/unset_sentinel.sol#27)
+		flow from block.timestamp
+

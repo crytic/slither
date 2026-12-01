@@ -6,11 +6,14 @@ import re
 
 from slither.core.cfg.node import Node
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.slithir.operations import Operation, Origin
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
@@ -29,6 +32,7 @@ class TooManyDigits(AbstractDetector):
     Detect numbers with too many digits
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "too-many-digits"
     HELP = "Conformance to numeric notation best practices"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -65,11 +69,18 @@ Use:
     # endregion wiki_recommendation
 
     @staticmethod
+    def _is_contract_code(ir: Operation) -> bool:
+        """type(C).creationCode/runtimeCode, which Slither replaces by the compiler's bytecode"""
+        return ir.origin is Origin.CONTRACT_CODE
+
+    @staticmethod
     def _detect_too_many_digits(f: FunctionContract) -> list[Node]:
         ret = []
         for node in f.nodes:
             # each node contains a list of IR instruction
             for ir in node.irs:
+                if TooManyDigits._is_contract_code(ir):
+                    continue
                 # iterate over all the variables read by the IR
                 for read in ir.read:
                     # if the variable is a constant
@@ -81,22 +92,18 @@ Use:
                             ret.append(node)
         return ret
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        # iterate over all functions
+        for f in contract.functions:
+            # iterate over all the nodes
+            ret = self._detect_too_many_digits(f)
+            if ret:
+                func_info: DETECTOR_INFO = [f, " uses literals with too many digits:"]
+                for node in ret:
+                    node_info: DETECTOR_INFO = func_info + ["\n\t- ", node, "\n"]
 
-        # iterate over all contracts
-        for contract in self.compilation_unit.contracts_derived:
-            # iterate over all functions
-            for f in contract.functions:
-                # iterate over all the nodes
-                ret = self._detect_too_many_digits(f)
-                if ret:
-                    func_info: DETECTOR_INFO = [f, " uses literals with too many digits:"]
-                    for node in ret:
-                        node_info: DETECTOR_INFO = func_info + ["\n\t- ", node, "\n"]
-
-                        # Add the result in result
-                        res = self.generate_result(node_info)
-                        results.append(res)
-
+                    # Add the result in result
+                    res = self.generate_result(node_info)
+                    results.append(res)
         return results

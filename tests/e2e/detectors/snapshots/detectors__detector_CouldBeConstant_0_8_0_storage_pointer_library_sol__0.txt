@@ -1,0 +1,2 @@
+EIP712Like._version (tests/e2e/detectors/test_data/constable-states/0.8.0/storage_pointer_library.sol#52) should be constant 
+

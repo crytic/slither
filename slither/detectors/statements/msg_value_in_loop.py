@@ -1,72 +1,52 @@
-from slither.core.cfg.node import NodeType, Node
+from functools import partial
+
+from slither.core.declarations import Contract, Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import InternalCall
-from slither.core.declarations import SolidityVariableComposed, Contract
+from slither.analyses.dataflow.value_analysis import VALUE_ANALYSIS, ValueDriver, value_analysis
+from slither.slithir.operations import Operation
+from slither.core.declarations import SolidityVariableComposed
 from slither.utils.output import Output
-from slither.slithir.variables.constant import Constant
-from slither.core.variables import Variable
-from slither.core.expressions.literal import Literal
 
-Result = list[tuple[Node, list[str]]]
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 
 
-def detect_msg_value_in_loop(contract: Contract) -> Result:
-    results: Result = []
-    for f in contract.functions_entry_points:
-        if f.is_implemented and f.payable:
-            msg_value_in_loop(f.entry_point, 0, [], [], results)
-    return results
+_MSG_VALUE = SolidityVariableComposed("msg.value")
 
 
-def msg_value_in_loop(
-    node: Node | None,
-    in_loop_counter: int,
-    visited: list[Node],
-    calls_stack: list[str],
-    results: Result,
-) -> None:
-    if node is None:
-        return
+def _reads_msg_value(ir: Operation) -> bool:
+    return _MSG_VALUE in ir.read
 
-    if node in visited:
-        return
-    # shared visited
-    visited.append(node)
 
-    if node.type == NodeType.STARTLOOP:
-        in_loop_counter += 1
-    elif node.type == NodeType.ENDLOOP:
-        in_loop_counter -= 1
+def _is_msg_value_compared_to_zero(driver: ValueDriver, binding: Function, ir: Operation) -> bool:
+    """ir, in a condition, reads msg.value with a value the analysis proves to be 0 (`if
+    (msg.value == 0)`, a local or a constant holding 0)."""
+    node = ir.node
+    if not node.is_conditional():
+        return False
+    # The SSA operation of ir: the one reading msg.value at the same position
+    reading = [op for op in node.irs if _reads_msg_value(op)]
+    reading_ssa = [op for op in node.irs_ssa if _reads_msg_value(op)]
+    if len(reading) != len(reading_ssa):
+        return False
+    ssa = reading_ssa[reading.index(ir)]
+    others = [value for value in ssa.read if value != _MSG_VALUE]
+    if len(others) != 1:
+        return False
+    value = driver.value_before(binding, node, ssa, others[0])
+    return value is not None and value.constants == frozenset({0})
 
-    for ir in node.irs:
-        if in_loop_counter > 0 and SolidityVariableComposed("msg.value") in ir.read:
-            # If we find a conditional expression with msg.value and is compared to 0 we don't report it
-            if ir.node.is_conditional() and SolidityVariableComposed("msg.value") in ir.read:
-                compared_to = (
-                    ir.read[1]
-                    if ir.read[0] == SolidityVariableComposed("msg.value")
-                    else ir.read[0]
-                )
-                if (isinstance(compared_to, Constant) and compared_to.value == 0) or (
-                    isinstance(compared_to, Variable)
-                    and isinstance(compared_to.expression, Literal)
-                    and str(compared_to.expression.value) == "0"
-                ):
-                    continue
-            results.append((ir.node, calls_stack.copy()))
-        if isinstance(ir, (InternalCall)):
-            calls_stack.append(node.function.canonical_name)
-            msg_value_in_loop(
-                ir.function.entry_point, in_loop_counter, visited, calls_stack, results
-            )
-            calls_stack.pop()
 
-    for son in node.sons:
-        msg_value_in_loop(son, in_loop_counter, visited, calls_stack, results)
+def _is_reportable_msg_value_use(driver: ValueDriver, binding: Function, ir: Operation) -> bool:
+    if not _reads_msg_value(ir):
+        return False
+    # If we find a conditional expression with msg.value and is compared to 0 we don't report it
+    return not _is_msg_value_compared_to_zero(driver, binding, ir)
 
 
 class MsgValueInLoop(AbstractDetector):
@@ -74,6 +54,8 @@ class MsgValueInLoop(AbstractDetector):
     Detect the use of msg.value inside a loop
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
+    ANALYSES = (VALUE_ANALYSIS,)
     ARGUMENT = "msg-value-loop"
     HELP = "msg.value inside a loop"
     IMPACT = DetectorClassification.HIGH
@@ -106,22 +88,14 @@ contract MsgValueInLoop{
 Provide an explicit array of amounts alongside the receivers array, and check that the sum of all amounts matches `msg.value`.
 """
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for c in self.compilation_unit.contracts_derived:
-            values = detect_msg_value_in_loop(c)
-            for node, calls_stack in values:
-                func = node.function
-
-                info: DETECTOR_INFO = [func, " use msg.value in a loop: ", node, "\n"]
-
-                if len(calls_stack) > 0:
-                    info.append("\tCalls stack containing the loop:\n")
-                    for call in calls_stack:
-                        info.extend(["\t\t", call, "\n"])
-
-                res = self.generate_result(info)
-                results.append(res)
-
+        driver = value_analysis(self.compilation_unit)
+        for binding, node, path in operations_in_loops(
+            contract, partial(_is_reportable_msg_value_use, driver), payable_only=True
+        ):
+            info: DETECTOR_INFO = [binding, " use msg.value in a loop: ", node, "\n"]
+            lines, fields = call_path_info(path, node)
+            results.append(self.generate_result(info + lines, fields))
         return results

@@ -1,8 +1,9 @@
 from typing import TYPE_CHECKING
 
+from slither.core.solidity_types.type import Type
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.local_variable import LocalVariable
-from slither.utils.type import is_underlying_type_address
+from slither.utils.type import convert_type_for_solidity_signature_to_string
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -42,12 +43,6 @@ class CustomError(SourceMapping):
     ###################################################################################
     ###################################################################################
 
-    @staticmethod
-    def _convert_type_for_solidity_signature(t: type | None) -> str:
-        if is_underlying_type_address(t):
-            return "address"
-        return str(t)
-
     @property
     def solidity_signature(self) -> str:
         """
@@ -55,13 +50,10 @@ class CustomError(SourceMapping):
         Contract and converted into address
         :return: the solidity signature
         """
-        # Ideally this should be an assert
-        # But due to a logic limitation in the solc parsing (find_variable)
-        # We need to raise an error if the custom error sig was not yet built
-        # (set_solidity_sig was not called before find_variable)
+        # The signature is only known once the parameters are analyzed
         if self._solidity_signature is None:
             raise ValueError("Custom Error not yet built")
-        return self._solidity_signature  # type: ignore
+        return self._solidity_signature
 
     def set_solidity_sig(self) -> None:
         """
@@ -70,13 +62,13 @@ class CustomError(SourceMapping):
         Returns:
 
         """
-        parameters = [x.type for x in self.parameters if x.type]
+        parameters = [x.type for x in self.parameters if x.type is not None]
         self._full_name = self.name + "(" + ",".join(map(str, parameters)) + ")"
-        solidity_parameters = map(self._convert_type_for_solidity_signature, parameters)
+        solidity_parameters = map(convert_type_for_solidity_signature_to_string, parameters)
         self._solidity_signature = self.name + "(" + ",".join(solidity_parameters) + ")"
 
     @property
-    def full_name(self) -> str | None:
+    def full_name(self) -> str:
         """
         Return the error signature without
         converting contract into address

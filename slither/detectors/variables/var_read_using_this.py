@@ -1,14 +1,18 @@
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, SolidityVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
+from slither.core.variables.state_variable import StateVariable
+from slither.slithir.operations import HighLevelCall
 from slither.utils.output import Output
 
 
 class VarReadUsingThis(AbstractDetector):
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "var-read-using-this"
     HELP = "Contract reads its own variable using `this`"
     IMPACT = DetectorClassification.OPTIMIZATION
@@ -31,31 +35,32 @@ contract C {
 
     WIKI_RECOMMENDATION = "Read the variable directly from storage instead of calling the contract."
 
-    def _detect(self) -> list[Output]:
-        results = []
-        for c in self.contracts:
-            for func in c.functions:
-                for node in self._detect_var_read_using_this(func):
-                    info: DETECTOR_INFO = [
-                        "The function ",
-                        func,
-                        " reads ",
-                        node,
-                        " with `this` which adds an extra STATICCALL.\n",
-                    ]
-                    json = self.generate_result(info)
-                    results.append(json)
-
+    def visit_function(self, function: Function) -> list[Output]:
+        results: list[Output] = []
+        for node in self._detect_var_read_using_this(function):
+            info: DETECTOR_INFO = [
+                "The function ",
+                function,
+                " reads ",
+                node,
+                " with `this` which adds an extra STATICCALL.\n",
+            ]
+            json = self.generate_result(info)
+            results.append(json)
         return results
 
     @staticmethod
     def _detect_var_read_using_this(func: Function) -> list[Node]:
         results: list[Node] = []
-        for _, ir in func.high_level_calls:
+        for call in func.calls:
+            ir = call.operation
+            target = call.target
             if (
-                ir.destination == SolidityVariable("this")
+                isinstance(ir, HighLevelCall)
+                and ir.destination == SolidityVariable("this")
                 and ir.is_static_call()
-                and ir.function.visibility == "public"
+                and isinstance(target, (Function, StateVariable))
+                and target.visibility == "public"
             ):
                 results.append(ir.node)
         return sorted(results, key=lambda x: x.node_id)

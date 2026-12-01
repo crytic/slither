@@ -76,7 +76,19 @@ def compute_cyclomatic_complexity(function: "Function") -> int:
     # N number of nodes
     # P number of connected components (always 1 for a function)
 
-    E = compute_number_edges(function)
-    N = len(function.nodes)
+    # The nodes lowered from the control flow inside a statement's expression count as that
+    # statement: the decisions are those of the source-level control flow
+    groups = set()
+    E = 0
+    N = 0
+    for node in function.nodes:
+        group = node.expression_control_flow
+        if group is None:
+            E += len(node.sons)
+            N += 1
+        elif group not in groups:
+            groups.add(group)
+            E += group.sons(function.nodes) + group.decisions
+            N += 1
     P = 1
     return E - N + 2 * P

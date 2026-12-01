@@ -6,35 +6,59 @@ are in the outermost scope, they do not guarantee a revert, so a
 default value can still be returned.
 """
 
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
 from slither.core.cfg.node import Node, NodeType
+from slither.core.declarations import Function
 from slither.utils.output import Output
 
 
+# The Yul builtins ending the call: they neither return the default value nor run `_`
+_YUL_ENDS = (
+    "revert(uint256,uint256)",
+    "return(uint256,uint256)",
+    "stop()",
+    "invalid()",
+)
+
+
 def is_revert(node: Node) -> bool:
-    return node.type == NodeType.THROW or any(
-        ir.function.name == "revert()"
-        or ir.function.name == "revert(string)"
-        or ir.function.name.startswith("revert ")  # SolidityCustomRevert
-        for ir in node.internal_calls
+    return node.type is NodeType.THROW or any(
+        ir.function is not None
+        and (
+            ir.function.name == "revert()"
+            or ir.function.name == "revert(string)"
+            or ir.function.name.startswith("revert ")  # SolidityCustomRevert
+            or (node.is_yul and ir.function.name in _YUL_ENDS)
+        )
+        for ir in node.solidity_calls
     )
 
 
-def _get_false_son(node: Node) -> Node:
-    """Select the son node corresponding to a false branch
-    Following this node stays on the outer scope of the function
-    """
-    if node.type == NodeType.IF:
-        return node.sons[1]
-
-    if node.type == NodeType.IFLOOP:
-        return next(s for s in node.sons if s.type == NodeType.ENDLOOP)
-
-    return None
+def _outer_scope_executes_or_reverts(modifier: Function) -> bool:
+    """True if every path of modifier executes _; or reverts: no node ending the modifier is
+    reachable from its entry without passing a placeholder or a revert"""
+    entry = modifier.entry_point
+    if entry is None:
+        return False
+    seen = {entry}
+    worklist = [entry]
+    while worklist:
+        node = worklist.pop()
+        if node.type is NodeType.PLACEHOLDER or is_revert(node):
+            continue
+        if not node.sons:
+            return False
+        for son in node.sons:
+            if son not in seen:
+                seen.add(son)
+                worklist.append(son)
+    return True
 
 
 class ModifierDefaultDetection(AbstractDetector):
@@ -42,6 +66,7 @@ class ModifierDefaultDetection(AbstractDetector):
     Detector for modifiers that return a default value
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "incorrect-modifier"
     HELP = "Modifiers that can return the default value"
     IMPACT = DetectorClassification.LOW
@@ -68,43 +93,15 @@ If the condition in `myModif` is false, the execution of `get()` will return 0."
 
     WIKI_RECOMMENDATION = "All the paths in a modifier must execute `_` or revert."
 
-    def _detect(self) -> list[Output]:
-        results = []
-
-        for c in self.contracts:
-            for mod in c.modifiers:
-                if mod.contract_declarer != c:
-                    continue
-                # Walk down the tree, only looking at nodes in the outer scope
-                node = mod.entry_point
-                node_seen = []
-                while node is not None:
-                    node_seen.append(node)
-                    # If any node in the outer scope executes _; or reverts,
-                    # we will never return a default value
-                    if node.type == NodeType.PLACEHOLDER or is_revert(node):
-                        break
-
-                    # Move down, staying on the outer scope in branches
-                    if len(node.sons) > 0:
-                        if node.contains_if():
-                            node = _get_false_son(node)
-                        else:
-                            if node.sons[0] in node_seen:
-                                node = node.sons[1]
-                            else:
-                                node = node.sons[0]
-                    else:
-                        node = None
-                else:
-                    # Nothing was found in the outer scope
-                    info: DETECTOR_INFO = [
-                        "Modifier ",
-                        mod,
-                        " does not always execute _; or revert\n",
-                    ]
-
-                    res = self.generate_result(info)
-                    results.append(res)
-
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        for mod in contract.modifiers:
+            if mod.contract_declarer != contract or _outer_scope_executes_or_reverts(mod):
+                continue
+            info: DETECTOR_INFO = [
+                "Modifier ",
+                mod,
+                " does not always execute _; or revert\n",
+            ]
+            results.append(self.generate_result(info))
         return results

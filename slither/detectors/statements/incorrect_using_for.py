@@ -1,7 +1,9 @@
-from slither.core.declarations import Contract, Structure, Enum
+from slither.core.declarations import Contract
 from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.solidity_types import (
-    UserDefinedType,
+    ContractType,
+    EnumType,
+    StructureType,
     Type,
     ElementaryType,
     TypeAlias,
@@ -25,7 +27,8 @@ def _is_correctly_used(type_: Type, library: Contract) -> bool:
     for f in library.functions:
         if len(f.parameters) == 0:
             continue
-        if f.parameters[0].type and not _implicitly_convertible_to(type_, f.parameters[0].type):
+        param_type = f.parameters[0].type
+        if param_type is not None and not _implicitly_convertible_to(type_, param_type):
             continue
         return True
     return False
@@ -40,15 +43,14 @@ def _implicitly_convertible_to(type1: Type, type2: Type) -> bool:
             return type1.type == type2.type
         return False
 
-    if isinstance(type1, UserDefinedType) and isinstance(type2, UserDefinedType):
-        if isinstance(type1.type, Contract) and isinstance(type2.type, Contract):
-            return _implicitly_convertible_to_for_contracts(type1.type, type2.type)
+    if isinstance(type1, ContractType) and isinstance(type2, ContractType):
+        return _implicitly_convertible_to_for_contracts(type1.type, type2.type)
 
-        if isinstance(type1.type, Structure) and isinstance(type2.type, Structure):
-            return type1.type.canonical_name == type2.type.canonical_name
+    if isinstance(type1, StructureType) and isinstance(type2, StructureType):
+        return type1.type.canonical_name == type2.type.canonical_name
 
-        if isinstance(type1.type, Enum) and isinstance(type2.type, Enum):
-            return type1.type.canonical_name == type2.type.canonical_name
+    if isinstance(type1, EnumType) and isinstance(type2, EnumType):
+        return type1.type.canonical_name == type2.type.canonical_name
 
     if isinstance(type1, ElementaryType) and isinstance(type2, ElementaryType):
         return _implicitly_convertible_to_for_elementary_types(type1, type2)
@@ -209,13 +211,9 @@ class IncorrectUsingFor(AbstractDetector):
             type_ = list(uf.using_for.keys())[0]
             for lib_or_fcn in uf.using_for[type_]:
                 # checking for using-for with functions is already performed by the compiler; we only consider libraries
-                if isinstance(lib_or_fcn, UserDefinedType):
+                if isinstance(lib_or_fcn, ContractType):
                     lib_or_fcn_type = lib_or_fcn.type
-                    if (
-                        isinstance(type_, Type)
-                        and isinstance(lib_or_fcn_type, Contract)
-                        and not _is_correctly_used(type_, lib_or_fcn_type)
-                    ):
+                    if isinstance(type_, Type) and not _is_correctly_used(type_, lib_or_fcn_type):
                         self._append_result(results, uf, type_, lib_or_fcn_type)
 
         return results

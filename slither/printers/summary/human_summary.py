@@ -3,10 +3,13 @@ Module printing summary of the contract
 """
 
 import logging
+from typing import Any
 
-from slither.core.declarations import SolidityFunction, Function
+from slither.core.declarations import SolidityFunction
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.printers.summary.loc import compute_loc_metrics
 from slither.slithir.operations import (
     LowLevelCall,
@@ -71,51 +74,34 @@ class PrinterHumanSummary(AbstractPrinter):
 
         return txt
 
-    def _get_detectors_result(self) -> tuple[list[dict], int, int, int, int, int]:
+    def _get_detectors_result(self) -> tuple[list[dict[str, Any]], int, int, int, int, int]:
         # disable detectors logger
         logger = logging.getLogger("Detectors")
         logger.setLevel(logging.ERROR)
 
-        checks_optimization = self.slither.detectors_optimization
-        checks_informational = self.slither.detectors_informational
-        checks_low = self.slither.detectors_low
-        checks_medium = self.slither.detectors_medium
-        checks_high = self.slither.detectors_high
-
-        issues_optimization = [c.detect() for c in checks_optimization]
-        issues_optimization = [c for c in issues_optimization if c]
-        issues_optimization = [item for sublist in issues_optimization for item in sublist]
-
-        issues_informational = [c.detect() for c in checks_informational]
-        issues_informational = [c for c in issues_informational if c]
-        issues_informational = [item for sublist in issues_informational for item in sublist]
-
-        issues_low = [c.detect() for c in checks_low]
-        issues_low = [c for c in issues_low if c]
-        issues_low = [item for sublist in issues_low for item in sublist]
-
-        issues_medium = (c.detect() for c in checks_medium)
-        issues_medium = [c for c in issues_medium if c]
-        issues_medium = [item for sublist in issues_medium for item in sublist]
-
-        issues_high = [c.detect() for c in checks_high]
-        issues_high = [c for c in issues_high if c]
-        issues_high = [item for sublist in issues_high for item in sublist]
-
-        all_results = (
-            issues_optimization + issues_informational + issues_low + issues_medium + issues_high
-        )
+        checks = [
+            self.slither.detectors_optimization,
+            self.slither.detectors_informational,
+            self.slither.detectors_low,
+            self.slither.detectors_medium,
+            self.slither.detectors_high,
+        ]
+        issues = [[result for c in impact for result in c.detect()] for impact in checks]
+        optimization, informational, low, medium, high = issues
+        all_results = optimization + informational + low + medium + high
 
         return (
             all_results,
-            len(issues_optimization),
-            len(issues_informational),
-            len(issues_low),
-            len(issues_medium),
-            len(issues_high),
+            len(optimization),
+            len(informational),
+            len(low),
+            len(medium),
+            len(high),
         )
 
-    def get_detectors_result(self) -> tuple[str, list[dict], int, int, int, int, int]:
+    def get_detectors_result(
+        self,
+    ) -> tuple[str, list[dict[str, Any]], int, int, int, int, int]:
         (
             all_results,
             optimization,
@@ -124,17 +110,17 @@ class PrinterHumanSummary(AbstractPrinter):
             medium,
             high,
         ) = self._get_detectors_result()
-        txt = f"Number of optimization issues: {green(optimization)}\n"
-        txt += f"Number of informational issues: {green(informational)}\n"
-        txt += f"Number of low issues: {green(low)}\n"
+        txt = f"Number of optimization issues: {green(str(optimization))}\n"
+        txt += f"Number of informational issues: {green(str(informational))}\n"
+        txt += f"Number of low issues: {green(str(low))}\n"
         if medium > 0:
-            txt += f"Number of medium issues: {yellow(medium)}\n"
+            txt += f"Number of medium issues: {yellow(str(medium))}\n"
         else:
-            txt += f"Number of medium issues: {green(medium)}\n"
+            txt += f"Number of medium issues: {green(str(medium))}\n"
         if high > 0:
-            txt += f"Number of high issues: {red(high)}\n"
+            txt += f"Number of high issues: {red(str(high))}\n"
         else:
-            txt += f"Number of high issues: {green(high)}\n\n"
+            txt += f"Number of high issues: {green(str(high))}\n\n"
 
         return txt, all_results, optimization, informational, low, medium, high
 
@@ -170,7 +156,9 @@ class PrinterHumanSummary(AbstractPrinter):
                 for node in function.nodes:
                     if node.type == NodeType.ASSEMBLY:
                         inline_asm = node.inline_asm
-                        if inline_asm:
+                        # Only legacy-AST assembly is kept as source text (the Yul AST is
+                        # converted to nodes instead)
+                        if isinstance(inline_asm, str):
                             total_asm_lines += len(inline_asm.splitlines())
         return total_asm_lines
 
@@ -189,7 +177,7 @@ class PrinterHumanSummary(AbstractPrinter):
         libraries = []
         for contract in self.contracts:
             lib = is_standard_library(contract)
-            if lib:
+            if lib is not None:
                 libraries.append(lib)
 
         return libraries
@@ -198,7 +186,7 @@ class PrinterHumanSummary(AbstractPrinter):
         ercs = []
         for contract in self.contracts:
             ercs += contract.ercs()
-        return list(set(ercs))
+        return list(dict.fromkeys(ercs))
 
     def _get_features(self, contract):
         has_payable = False
@@ -214,10 +202,7 @@ class PrinterHumanSummary(AbstractPrinter):
 
         for compilation_unit in self.slither.compilation_units:
             for pragma in compilation_unit.pragma_directives:
-                if (
-                    pragma.source_mapping.filename.absolute
-                    == contract.source_mapping.filename.absolute
-                ):
+                if source_of(pragma).filename.absolute == contract.source_mapping.filename.absolute:
                     if pragma.is_abi_encoder_v2:
                         use_abi_encoder = True
 
@@ -246,9 +231,10 @@ class PrinterHumanSummary(AbstractPrinter):
                 ]:
                     can_delegatecall = True
                 if isinstance(ir, HighLevelCall):
+                    target = ir.called_function or ir.called_getter
                     if (
-                        isinstance(ir.function, (Function, StateVariable))
-                        and ir.function.contract.is_possible_token
+                        isinstance(target, (FunctionContract, StateVariable))
+                        and target.contract.is_possible_token
                     ):
                         has_token_interaction = True
 
@@ -278,7 +264,7 @@ class PrinterHumanSummary(AbstractPrinter):
             txt += f"Number of contracts in tests       : {number_contracts_tests}\n"
         return txt
 
-    def _get_number_lines(self, txt: str, results: dict) -> tuple[str, dict]:
+    def _get_number_lines(self, txt: str, results: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         loc = compute_loc_metrics(self.slither)
         txt += "Source lines of code (SLOC) in source files: "
         txt += f"{loc.src.sloc}\n"
@@ -295,17 +281,17 @@ class PrinterHumanSummary(AbstractPrinter):
         results["number_lines_assembly"] = total_asm_lines
         return txt, results
 
-    def output(self, _filename):
+    def output(self, filename: str) -> output.Output:
         """
-        _filename is not used
+        filename is not used
             Args:
-                _filename(string)
+                filename(string)
         """
 
         txt = "\n"
         txt += self._compilation_type()
 
-        results = {
+        results: dict[str, Any] = {
             "contracts": {"elements": []},
             "number_lines": 0,
             "number_lines_in_dependencies": 0,

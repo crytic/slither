@@ -1,4 +1,3 @@
-from .examples.backdoor import Backdoor
 from .variables.uninitialized_state_variables import UninitializedStateVarsDetection
 from .variables.uninitialized_storage_variables import UninitializedStorageVars
 from .variables.uninitialized_local_variables import UninitializedLocalVars
@@ -11,13 +10,14 @@ from .erc.erc20.arbitrary_send_erc20_no_permit import ArbitrarySendErc20NoPermit
 from .erc.erc20.arbitrary_send_erc20_permit import ArbitrarySendErc20Permit
 from .functions.suicidal import Suicidal
 
-# from .functions.complex_function import ComplexFunction
 from .reentrancy.reentrancy_benign import ReentrancyBenign
 from .reentrancy.reentrancy_read_before_write import ReentrancyReadBeforeWritten
 from .reentrancy.reentrancy_eth import ReentrancyEth
 from .reentrancy.reentrancy_no_gas import ReentrancyNoGas
 from .reentrancy.reentrancy_events import ReentrancyEvent
 from .reentrancy.reentrancy_balance import ReentrancyBalance
+from .reentrancy.read_only_reentrancy import ReadOnlyReentrancy
+from .reentrancy.transaction_order_dependence import TransactionOrderDependence
 from .variables.unused_state_variables import UnusedStateVars
 from .variables.could_be_constant import CouldBeConstant
 from .variables.could_be_immutable import CouldBeImmutable
@@ -106,4 +106,7 @@ from .functions.pyth_deprecated_functions import PythDeprecatedFunctions
 from .functions.optimism_deprecation import OptimismDeprecation
 from .attributes.unindexed_event_address import UnindexedEventAddress
 
-# from .statements.unused_import import UnusedImport
+from .statements.unused_import import UnusedImport
+from .statements.ecrecover import Ecrecover, EcrecoverMalleable
+from .statements.evaluation_order import EvaluationOrder
+from .statements.memory_safe_comment import MemorySafeComment

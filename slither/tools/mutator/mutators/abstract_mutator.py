@@ -1,11 +1,15 @@
 import abc
+from collections.abc import Iterator
 import logging
 from pathlib import Path
+from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.formatters.utils.patches import apply_patch, create_diff
+from slither.tools.mutator.utils.patch import MutationResult, create_patch_with_line
 from slither.tools.mutator.utils.testing_generated_mutant import test_patch
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.colors import red
+from slither.utils.source_mapping import source_of
 
 logger = logging.getLogger("Slither-Mutate")
 
@@ -23,7 +27,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
         compilation_unit: SlitherCompilationUnit,
         timeout: int,
         testing_command: str,
-        testing_directory: str,
+        testing_directory: str | None,
         contract_instance: Contract,
         solc_remappings: str | None,
         verbose: bool,
@@ -45,7 +49,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
         self.verbose = verbose
         self.output_folder = output_folder
         self.contract = contract_instance
-        self.in_file = self.contract.source_mapping.filename.absolute
+        self.in_file = source_of(self.contract).filename.absolute
         self.dont_mutate_line = dont_mutate_line
         self.target_selectors = target_selectors
         self.target_modifiers = target_modifiers
@@ -69,13 +73,14 @@ class AbstractMutator(metaclass=abc.ABCMeta):
                 f"rate must be between 0 and 100 {self.__class__.__name__}"
             )
 
-    def should_mutate_node(self, node) -> bool:
+    def should_mutate_node(self, node: Node) -> bool:
+        source = source_of(node)
         return (
-            node.source_mapping.lines[0] not in self.dont_mutate_line
-            and node.source_mapping.filename.absolute == self.in_file
+            source.lines[0] not in self.dont_mutate_line
+            and source.filename.absolute == self.in_file
         )
 
-    def should_mutate_function(self, function) -> bool:
+    def should_mutate_function(self, function: Function) -> bool:
         """Check if function/modifier should be mutated based on target_selectors"""
         if self.target_selectors is None:
             return True  # No filter, mutate all
@@ -94,13 +99,32 @@ class AbstractMutator(metaclass=abc.ABCMeta):
         except Exception:  # pylint: disable=broad-except
             return False
 
+    def _mutable_nodes(self) -> Iterator[Node]:
+        """The nodes of the contract's functions and modifiers that may be mutated"""
+        for function in self.contract.functions_and_modifiers_declared:
+            if self.should_mutate_function(function):
+                yield from (node for node in function.nodes if self.should_mutate_node(node))
+
+    def _replace_node(self, result: MutationResult, node: Node, new_str: str) -> None:
+        """Add a patch replacing the source of node with new_str"""
+        source = source_of(node)
+        create_patch_with_line(
+            result,
+            self.in_file,
+            source.start,
+            source.start + source.length,
+            source.content,
+            new_str,
+            source.lines[0],
+        )
+
     @abc.abstractmethod
-    def _mutate(self) -> dict:
+    def _mutate(self) -> MutationResult:
         """Abstract placeholder, will be overwritten by each mutator"""
         return {}
 
     def mutate(self) -> tuple[list[int], list[int], list[int]]:
-        all_patches: dict = {}
+        all_patches: MutationResult = {}
 
         # call _mutate implementation of different mutation types
         try:
@@ -157,7 +181,7 @@ class AbstractMutator(metaclass=abc.ABCMeta):
                     elif self.NAME == "CR":
                         self.dont_mutate_line.append(patch["line_number"])
 
-                    patched_txt, _ = apply_patch(original_txt, patch, 0)
+                    patched_txt, _ = apply_patch(original_txt, dict(patch), 0)
                     diff = create_diff(self.compilation_unit, original_txt, patched_txt, file)
                     if not diff:
                         logger.info(f"Impossible to generate patch; empty {patches}")

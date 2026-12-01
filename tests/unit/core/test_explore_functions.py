@@ -12,17 +12,22 @@ library calls.
 
 from pathlib import Path
 
+import pytest
+
 from slither import Slither
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 EXPLORE_FUNCS_TEST_ROOT = Path(TEST_DATA_DIR, "explore_functions")
 
 
-def test_simple_chain(solc_binary_path):
-    """Test that variables from a call chain A -> B -> C are all discovered."""
-    solc_path = solc_binary_path("0.8.19")
+@pytest.fixture(name="slither", scope="module")
+def fixture_slither(solc_binary_path) -> Slither:
     file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
+    return Slither(file, solc=solc_binary_path("0.8.19"))
+
+
+def test_simple_chain(slither):
+    """Test that variables from a call chain A -> B -> C are all discovered."""
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     chain_a = contract.get_function_from_signature("chainA()")
@@ -37,11 +42,8 @@ def test_simple_chain(solc_binary_path):
     assert "stateC" in written_names
 
 
-def test_cycle_two_functions(solc_binary_path):
+def test_cycle_two_functions(slither):
     """Test that cycles don't cause infinite loops and both functions' vars are found."""
-    solc_path = solc_binary_path("0.8.19")
-    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     cycle_a = contract.get_function_from_signature("cycleA()")
@@ -55,11 +57,8 @@ def test_cycle_two_functions(solc_binary_path):
     assert "stateB" in written_names
 
 
-def test_diamond_pattern(solc_binary_path):
+def test_diamond_pattern(slither):
     """Test diamond pattern: top -> left & right -> bottom."""
-    solc_path = solc_binary_path("0.8.19")
-    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     diamond_top = contract.get_function_from_signature("diamondTop()")
@@ -80,11 +79,8 @@ def test_diamond_pattern(solc_binary_path):
     assert bottom_count == 1
 
 
-def test_modifier_traversal(solc_binary_path):
+def test_modifier_traversal(slither):
     """Test that modifier's state variables are included."""
-    solc_path = solc_binary_path("0.8.19")
-    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     with_modifier = contract.get_function_from_signature("withModifier()")
@@ -98,11 +94,8 @@ def test_modifier_traversal(solc_binary_path):
     assert "stateModifier" in written_names  # From modifier
 
 
-def test_library_call_traversal(solc_binary_path):
+def test_library_call_traversal(slither):
     """Test that library functions are traversed."""
-    solc_path = solc_binary_path("0.8.19")
-    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     with_lib = contract.get_function_from_signature("withLibraryCall(uint256)")
@@ -116,11 +109,8 @@ def test_library_call_traversal(solc_binary_path):
     assert "stateLib" in written_names
 
 
-def test_standalone_no_calls(solc_binary_path):
+def test_standalone_no_calls(slither):
     """Test that standalone function returns only its own variables."""
-    solc_path = solc_binary_path("0.8.19")
-    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
-    slither = Slither(file, solc=solc_path)
     contract = slither.get_contract_from_name("TestCallGraph")[0]
 
     standalone = contract.get_function_from_signature("standalone()")

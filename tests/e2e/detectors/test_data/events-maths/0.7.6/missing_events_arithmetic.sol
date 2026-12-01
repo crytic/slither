@@ -10,7 +10,7 @@ contract Bug{
   int16 ifee;
   
   modifier onlyAdmin {
-    require(msg.sender != owner);
+    require(msg.sender == owner);
     _;
   }
 
@@ -68,5 +68,12 @@ contract Bug{
     addr = _addr; 
   }
 
-  
+  function good6(uint8 _price) onlyAdmin public {
+    uprice8_3 = _price;
+    _logPrice(); // Event emitted by a helper
+  }
+
+  function _logPrice() internal {
+    emit Price(uprice8_3);
+  }
 }

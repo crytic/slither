@@ -14,8 +14,9 @@ from slither.core.declarations.top_level import TopLevel
 from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.solidity_types import MappingType, ArrayType
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import UserDefinedType, ContractType
 from slither.exceptions import SlitherException
+from slither.utils.source_mapping import source_of
 from slither.slithir.operations import NewContract, TypeConversion, SolidityCall, InternalCall
 from slither.tools.flattening.export.export import (
     Export,
@@ -32,7 +33,7 @@ logger.setLevel(logging.INFO)
 #   - public_to_external: public to external (external-to-public)
 #   - calldata_to_memory: calldata to memory (external-to-public)
 #   - line_removal: remove the line (remove-assert)
-Patch = namedtuple("PatchExternal", ["index", "patch_type"])
+Patch = namedtuple("Patch", ["index", "patch_type"])
 
 
 class Strategy(PythonEnum):
@@ -40,6 +41,8 @@ class Strategy(PythonEnum):
     OneFile = 1
     LocalImport = 2
 
+
+_SPDX = re.compile(r"SPDX-License-Identifier:\s*([^\s*]+)")
 
 STRATEGIES_NAMES = ",".join([i.name for i in Strategy])
 
@@ -83,7 +86,7 @@ class Flattening:
 
     def _get_source_code_top_level(self, elems: Sequence[TopLevel]) -> None:
         for elem in elems:
-            self._source_codes_top_level[elem] = elem.source_mapping.content
+            self._source_codes_top_level[elem] = source_of(elem).content
 
     def _check_abi_encoder_v2(self):
         """
@@ -103,7 +106,7 @@ class Flattening:
         :param contract:
         :return:
         """
-        src_mapping = contract.source_mapping
+        src_mapping = source_of(contract)
         src_bytes = self._compilation_unit.core.source_code[src_mapping.filename.absolute].encode(
             "utf8"
         )
@@ -117,10 +120,9 @@ class Flattening:
                     continue
                 if f.visibility == "external":
                     attributes_start = (
-                        f.parameters_src().source_mapping.start
-                        + f.parameters_src().source_mapping.length
+                        source_of(f.parameters_src()).start + source_of(f.parameters_src()).length
                     )
-                    attributes_end = f.returns_src().source_mapping.start
+                    attributes_end = source_of(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
                     if regex:
@@ -135,9 +137,11 @@ class Flattening:
 
                     for var in f.parameters:
                         if var.location == "calldata":
-                            calldata_start = var.source_mapping.start
-                            calldata_end = calldata_start + var.source_mapping.length
-                            calldata_idx = src_bytes[calldata_start:calldata_end].find(" calldata ")
+                            calldata_start = source_of(var).start
+                            calldata_end = calldata_start + source_of(var).length
+                            calldata_idx = src_bytes[calldata_start:calldata_end].find(
+                                b" calldata "
+                            )
                             to_patch.append(
                                 Patch(
                                     calldata_start + calldata_idx + 1,
@@ -151,10 +155,9 @@ class Flattening:
                 if f.visibility in ["external", "public"]:
                     visibility = f.visibility
                     attributes_start = (
-                        f.parameters_src().source_mapping["start"]
-                        + f.parameters_src().source_mapping["length"]
+                        source_of(f.parameters_src()).start + source_of(f.parameters_src()).length
                     )
-                    attributes_end = f.returns_src().source_mapping["start"]
+                    attributes_end = source_of(f.returns_src()).start
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = (
                         re.search(r"((\sexternal)\s+)|(\sexternal)$|(\)external)$", attributes)
@@ -178,8 +181,8 @@ class Flattening:
         if self._private_to_internal:
             for variable in contract.state_variables_declared:
                 if variable.visibility == "private":
-                    attributes_start = variable.source_mapping.start
-                    attributes_end = attributes_start + variable.source_mapping.length
+                    attributes_start = source_of(variable).start
+                    attributes_end = attributes_start + source_of(variable).length
                     attributes = src_bytes[attributes_start:attributes_end].decode("utf8")
                     regex = re.search(r" private ", attributes)
                     if regex:
@@ -197,11 +200,9 @@ class Flattening:
         if self._remove_assert:
             for function in contract.functions_and_modifiers_declared:
                 for node in function.nodes:
-                    for ir in node.irs:
-                        if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
-                            "assert(bool)"
-                        ):
-                            to_patch.append(Patch(node.source_mapping.start, "line_removal"))
+                    for ir in node.irs_of(SolidityCall):
+                        if ir.function == SolidityFunction("assert(bool)"):
+                            to_patch.append(Patch(source_of(node).start, "line_removal"))
                             logger.info(
                                 f"Code commented: {node.expression} ({node.source_mapping})"
                             )
@@ -215,40 +216,36 @@ class Flattening:
             index = patch.index
             index = index - start
             if patch_type == "public_to_external":
-                content = (
-                    content[:index].decode("utf8")
-                    + "public"
-                    + content[index + len("external") :].decode("utf8")
-                )
+                content = content[:index] + b"public" + content[index + len(b"external") :]
             elif patch_type == "external_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("external") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"external") :]
             elif patch_type == "public_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("public") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"public") :]
             elif patch_type == "private_to_internal":
-                content = (
-                    content[:index].decode("utf8")
-                    + "internal"
-                    + content[index + len("private") :].decode("utf8")
-                )
+                content = content[:index] + b"internal" + content[index + len(b"private") :]
             elif patch_type == "calldata_to_memory":
-                content = (
-                    content[:index].decode("utf8")
-                    + "memory"
-                    + content[index + len("calldata") :].decode("utf8")
-                )
+                content = content[:index] + b"memory" + content[index + len(b"calldata") :]
             else:
                 assert patch_type == "line_removal"
-                content = content[:index].decode("utf8") + " // " + content[index:].decode("utf8")
+                content = content[:index] + b" // " + content[index:]
 
         self._source_codes[contract] = content.decode("utf8")
+
+    def _license(self) -> str:
+        """The SPDX line of the flattened file: the licenses of the sources, combined with AND"""
+        licenses: list[str] = []
+        crytic_unit = self._compilation_unit.crytic_compile_compilation_unit
+        for filename in crytic_unit.filenames:
+            source = self._compilation_unit.core.source_code.get(filename.absolute, "")
+            for found in _SPDX.findall(source):
+                if found not in licenses:
+                    licenses.append(found)
+        if not licenses:
+            return ""
+        return f"// SPDX-License-Identifier: {' AND '.join(licenses)}\n"
+
+    def _header(self) -> str:
+        return self._license() + self._pragmas()
 
     def _pragmas(self) -> str:
         """
@@ -256,7 +253,7 @@ class Flattening:
         :return:
         """
         ret = ""
-        if self._pragma_solidity:
+        if self._pragma_solidity is not None and self._pragma_solidity != "":
             ret += f"pragma solidity {self._pragma_solidity};\n"
         else:
             # TODO support multiple compiler version
@@ -302,9 +299,6 @@ class Flattening:
         list_contract: set[Contract],
         list_top_level: set[TopLevel],
     ):
-        # TODO: investigate why this happen
-        if not isinstance(contract, Contract):
-            return
         if contract.name in exported:
             return
         exported.add(contract.name)
@@ -314,19 +308,25 @@ class Flattening:
         # Find all the external contracts called
         # High level calls already includes library calls
         # We also filter call to itself to avoid infilite loop
-        externals = list({e[0] for e in contract.all_high_level_calls if e[0] != contract})
+        externals = list(
+            {
+                call.target_contract
+                for call in contract.all_calls()
+                if call.is_high_level
+                and call.target_contract is not None
+                and call.target_contract != contract
+            }
+        )
 
         for inherited in externals:
             self._export_list_used_contracts(inherited, exported, list_contract, list_top_level)
 
         for list_libs in contract.using_for.values():
             for lib_candidate_type in list_libs:
-                if isinstance(lib_candidate_type, UserDefinedType):
-                    lib_candidate = lib_candidate_type.type
-                    if isinstance(lib_candidate, Contract):
-                        self._export_list_used_contracts(
-                            lib_candidate, exported, list_contract, list_top_level
-                        )
+                if isinstance(lib_candidate_type, ContractType):
+                    self._export_list_used_contracts(
+                        lib_candidate_type.type, exported, list_contract, list_top_level
+                    )
 
         # Find all the external contracts use as a base type
         local_vars = []
@@ -338,7 +338,11 @@ class Flattening:
 
         for s in contract.structures:
             for elem in s.elems.values():
-                self._export_from_type(elem.type, contract, exported, list_contract, list_top_level)
+                elem_type = elem.type
+                if elem_type is not None:
+                    self._export_from_type(
+                        elem_type, contract, exported, list_contract, list_top_level
+                    )
 
         # Find all convert and "new" operation that can lead to use an external contract
         for f in contract.functions_declared:
@@ -374,13 +378,14 @@ class Flattening:
         path = Path(self._export_path, f"{contract.name}_{uuid.uuid4()}.sol")
 
         content = ""
-        content += self._pragmas()
+        content += self._header()
 
-        for listed_top_level in list_top_level:
-            content += self._source_codes_top_level[listed_top_level]
-            content += "\n"
+        for top_level, top_level_content in self._source_codes_top_level.items():
+            if top_level in list_top_level:
+                content += top_level_content
+                content += "\n"
 
-        for listed_contract in list_contracts:
+        for listed_contract in self._inheritance_order(list_contracts):
             content += self._source_codes[listed_contract]
             content += "\n"
 
@@ -396,32 +401,39 @@ class Flattening:
         path = Path(self._export_path, "export.sol")
 
         content = ""
-        content += self._pragmas()
+        content += self._header()
 
         for top_level_content in self._source_codes_top_level.values():
             content += "\n"
             content += top_level_content
             content += "\n"
 
-        contract_seen = set()
-        contract_to_explore = list(self._compilation_unit.contracts)
-
-        # We only need the inheritance order here, as solc can compile
-        # a contract that use another contract type (ex: state variable) that he has not seen yet
-        while contract_to_explore:
-            next_to_explore = contract_to_explore.pop(0)
-
-            if not next_to_explore.inheritance or all(
-                father in contract_seen for father in next_to_explore.inheritance
-            ):
-                content += "\n"
-                content += self._source_codes[next_to_explore]
-                content += "\n"
-                contract_seen.add(next_to_explore)
-            else:
-                contract_to_explore.append(next_to_explore)
+        for contract in self._inheritance_order(set(self._compilation_unit.contracts)):
+            content += "\n"
+            content += self._source_codes[contract]
+            content += "\n"
 
         return [Export(filename=path, content=content)]
+
+    def _inheritance_order(self, contracts: set[Contract]) -> list[Contract]:
+        """The contracts, each after its bases (solc requires it), else in declaration order.
+        Only the inheritance order matters: a contract can use the type of a later one"""
+        ordered: list[Contract] = []
+        placed: set[Contract] = set()
+
+        def place(contract: Contract) -> None:
+            if contract in placed:
+                return
+            placed.add(contract)
+            for base in contract.inheritance:
+                if base in contracts:
+                    place(base)
+            ordered.append(contract)
+
+        for contract in self._compilation_unit.contracts:
+            if contract in contracts:
+                place(contract)
+        return ordered
 
     def _export_with_import(self) -> list[Export]:
         exports: list[Export] = []
@@ -440,7 +452,7 @@ class Flattening:
             path = Path(self._export_path, f"{contract.name}.sol")
 
             content = ""
-            content += self._pragmas()
+            content += self._header()
             for used_contract in list_contracts:
                 if used_contract != contract:
                     content += f"import './{used_contract.name}.sol';\n"
@@ -449,6 +461,13 @@ class Flattening:
             content += "\n"
             exports.append(Export(filename=path, content=content))
         return exports
+
+    def _export_strategy(self, strategy: Strategy) -> list[Export]:
+        if strategy == Strategy.MostDerived:
+            return self._export_most_derived()
+        if strategy == Strategy.OneFile:
+            return self._export_all()
+        return self._export_with_import()
 
     def export(
         self,
@@ -461,28 +480,21 @@ class Flattening:
         if not self._export_path.exists():
             self._export_path.mkdir(parents=True)
 
-        exports: list[Export] = []
         if target is None:
-            if strategy == Strategy.MostDerived:
-                exports = self._export_most_derived()
-            elif strategy == Strategy.OneFile:
-                exports = self._export_all()
-            elif strategy == Strategy.LocalImport:
-                exports = self._export_with_import()
+            exports = self._export_strategy(strategy)
         else:
             contracts = self._compilation_unit.get_contract_from_name(target)
             if len(contracts) == 0:
                 logger.error(f"{target} not found")
                 return
-            exports = []
-            for contract in contracts:
-                exports.append(self._export_contract_with_inheritance(contract))
+            exports = [self._export_contract_with_inheritance(c) for c in contracts]
 
-        if json:
+        if json is not None and json != "":
             export_as_json(exports, json)
 
-        elif zip:
-            save_to_zip(exports, zip, zip_type)
+        elif zip is not None and zip != "":
+            # save_to_zip falls back to lzma for an unknown type
+            save_to_zip(exports, zip, zip_type if zip_type is not None else "lzma")
 
         else:
             save_to_disk(exports)

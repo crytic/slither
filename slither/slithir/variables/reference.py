@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from slither.core.declarations import Contract, Enum, SolidityVariable, Function
+from slither.core.solidity_types.type import Type
 from slither.core.variables.variable import Variable
 from slither.core.variables.top_level_variable import TopLevelVariable
 
@@ -9,6 +10,8 @@ if TYPE_CHECKING:
 
 
 class ReferenceVariable(Variable):
+    __slots__ = ("_index", "_node", "_points_to")
+
     def __init__(self, node: "Node", index: int | None = None) -> None:
         super().__init__()
         if index is None:
@@ -46,8 +49,9 @@ class ReferenceVariable(Variable):
 
         from slither.slithir.utils.utils import is_valid_lvalue
 
+        # A function for a member of a function, as in `f.selector`
         assert is_valid_lvalue(points_to) or isinstance(
-            points_to, (SolidityVariable, Contract, Enum, TopLevelVariable)
+            points_to, (SolidityVariable, Contract, Enum, TopLevelVariable, Function)
         )
 
         self._points_to = points_to
@@ -63,14 +67,10 @@ class ReferenceVariable(Variable):
     def name(self) -> str:
         return f"REF_{self.index}"
 
-    # overide of core.variables.variables
-    # reference can have Function has a type
-    # to handle the function selector
-    def set_type(self, t) -> None:
-        if not isinstance(t, Function):
-            super().set_type(t)
-        else:
-            self._type = t
+    @name.setter
+    def name(self, name: str) -> None:
+        # The name is derived from the index
+        raise AttributeError(f"Cannot set the name of {type(self).__name__}")
 
     def __str__(self) -> str:
         return self.name

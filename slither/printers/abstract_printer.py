@@ -1,13 +1,14 @@
 import abc
 from logging import Logger
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from slither.utils import output
 from slither.utils.output import SupportedOutput
 
 if TYPE_CHECKING:
     from slither import Slither
+    from slither.analyses.manager import Analysis
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -20,6 +21,14 @@ class AbstractPrinter(metaclass=abc.ABCMeta):
     HELP = ""  # help information
 
     WIKI = ""
+
+    # The printer reads the compiler's bytecode or source maps: Slither then asks crytic-compile
+    # for a full build instead of an AST-only one
+    NEEDS_BYTECODE = False
+
+    # The analyses the printer uses (slither.analyses.manager): they run before it, timed
+    # apart. One left out still runs, on first use.
+    ANALYSES: tuple["Analysis[Any]", ...] = ()
 
     def __init__(
         self, compilation_unit: "SlitherCompilationUnit", slither: "Slither", logger: Logger | None
@@ -52,7 +61,7 @@ class AbstractPrinter(metaclass=abc.ABCMeta):
     def generate_output(
         self,
         info: str | list[str | SupportedOutput],
-        additional_fields: dict | None = None,
+        additional_fields: dict[str, Any] | None = None,
     ) -> output.Output:
         if additional_fields is None:
             additional_fields = {}

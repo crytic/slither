@@ -1,0 +1,2 @@
+PartialToken (tests/e2e/detectors/test_data/erc721-interface/0.8.28/erc721_partial.sol#4-7) has incorrect ERC721 function interface:PartialToken.ownerOf(uint256) (tests/e2e/detectors/test_data/erc721-interface/0.8.28/erc721_partial.sol#5)
+

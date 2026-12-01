@@ -1,10 +1,12 @@
 import argparse
 import logging
 import uuid
+from typing import Any
 from crytic_compile import cryticparser
 from slither import Slither
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function
+from slither.utils.source_mapping import source_of
 
 from slither.formatters.utils.patches import create_patch, apply_patch, create_diff
 from slither.utils import codex
@@ -105,7 +107,7 @@ def _post_processesing(
     answer_lines = answer.splitlines()
     # Add indentation to all the lines, aside the first one
 
-    space_char = "\t" if use_tab else " "
+    space_char = "\t" if use_tab is True else " "
 
     if len(answer_lines) > 0:
         answer = (
@@ -121,7 +123,7 @@ def _post_processesing(
 
 
 def _handle_codex(
-    answer: dict, starting_column: int, use_tab: bool | None, force: bool
+    answer: dict[str, Any], starting_column: int, use_tab: bool | None, force: bool
 ) -> str | None:
     if "choices" in answer:
         if answer["choices"]:
@@ -139,20 +141,20 @@ def _handle_codex(
 def _handle_function(
     function: Function,
     overwrite: bool,
-    all_patches: dict,
+    all_patches: dict[str, Any],
     logging_file: str | None,
     slither: Slither,
     retry: int,
     force: bool,
 ) -> bool:
     if (
-        function.source_mapping.is_dependency
+        source_of(function).is_dependency
         or function.has_documentation
         or function.is_constructor_variables
     ):
         return overwrite
     prompt = "Create a natpsec documentation for this solidity code with only notice and dev.\n"
-    srcmap = function.source_mapping
+    srcmap = source_of(function)
     src = function.compilation_unit.core.source_code[srcmap.filename.absolute]
     first_char_index = len(
         src.encode("utf8")[: srcmap.start].decode("utf8")
@@ -167,11 +169,11 @@ def _handle_function(
             logger.info("Disable overwrite to avoid mistakes")
             overwrite = False
 
-    openai = codex.openai_module()  # type: ignore
+    openai = codex.openai_module()
     if openai is None:
         raise ImportError
 
-    if logging_file:
+    if logging_file is not None:
         codex.log_codex(logging_file, "Q: " + prompt)
 
     tentative = 0
@@ -179,18 +181,18 @@ def _handle_function(
     while tentative < retry:
         tentative += 1
 
-        answer = openai.Completion.create(  # type: ignore
+        answer = openai.Completion.create(
             prompt=prompt,
             model=slither.codex_model,
             temperature=min(slither.codex_temperature + tentative * 0.1, 1),
             max_tokens=slither.codex_max_tokens,
         )
 
-        if logging_file:
+        if logging_file is not None:
             codex.log_codex(logging_file, "A: " + str(answer))
 
         answer_processed = _handle_codex(answer, srcmap.starting_column, use_tab, force)
-        if answer_processed:
+        if answer_processed is not None:
             break
 
         logger.info(
@@ -198,7 +200,7 @@ def _handle_function(
         )
         logger.info(answer)
 
-    if not answer_processed:
+    if answer_processed is None:
         return overwrite
 
     create_patch(
@@ -238,7 +240,7 @@ def _handle_compilation_unit(
 
         functions_target += list(scope.functions)
 
-        all_patches: dict = {}
+        all_patches: dict[str, Any] = {}
 
         for function in functions_target:
             overwrite = _handle_function(

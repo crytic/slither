@@ -4,18 +4,22 @@ import subprocess
 from pathlib import Path
 import crytic_compile
 from slither.tools.mutator.utils.file_handling import create_mutant_file, reset_file
+from slither.tools.mutator.utils.patch import MutationPatch
 from slither.utils.colors import green, red, yellow
 
 logger = logging.getLogger("Slither-Mutate")
 
 
-def compile_generated_mutant(file_path: str, mappings: str) -> bool:
+def compile_generated_mutant(file_path: str, mappings: str | None) -> bool:
     """
     function to compile the generated mutant
     returns: status of compilation
     """
     try:
-        crytic_compile.CryticCompile(file_path, solc_remaps=mappings)
+        if mappings is None:
+            crytic_compile.CryticCompile(file_path)
+        else:
+            crytic_compile.CryticCompile(file_path, solc_remaps=mappings)
         return True
     except Exception:
         return False
@@ -51,7 +55,7 @@ def run_test_cmd(
     except subprocess.TimeoutExpired:
         # Timeout, treat this as a test failure
         logger.info("Tests took too long, consider increasing the timeout")
-        result = None  # or set result to a default value
+        return False
 
     except KeyboardInterrupt:
         logger.info(yellow("Ctrl-C received"))
@@ -62,10 +66,8 @@ def run_test_cmd(
         sys.exit(1)
 
     # if result is 0 then it is an uncaught mutant because tests didn't fail
-    if result:
-        code = result.returncode
-        if code == 0:
-            return True
+    if result.returncode == 0:
+        return True
 
     # If tests fail in verbose-mode, print both stdout and stderr for easier debugging
     if verbose:
@@ -79,7 +81,7 @@ def run_test_cmd(
 def test_patch(
     output_folder: Path,
     file: str,
-    patch: dict,
+    patch: MutationPatch,
     command: str,
     generator_name: str,
     timeout: int,

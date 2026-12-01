@@ -1,0 +1,54 @@
+slithir.module {version = 1, language = solidity, compiler = "0.4.0", via_ir = false, ssa}
+
+slithir.contract @InitialVersionExistsForLocals {
+  slithir.func private @func() {
+    slithir.var %a: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    %0 = slithir.add %a, 1:uint256 : uint256
+    %a = slithir.assign %0
+  ssa:
+    %0 = slithir.add %a#0, 1:uint256 : uint256
+    %a#1 = slithir.assign %0
+    slithir.exit
+  }
+}
+
+slithir.contract @InitialVersionExistsForStateVariables {
+  slithir.state @a : uint256 {visibility = internal}
+  slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
+  ^bb0(@InitialVersionExistsForStateVariables.a#1: uint256) other_entry_point {dead, entry_args = [[@InitialVersionExistsForStateVariables.a#0, @InitialVersionExistsForStateVariables.a#2]]}:
+    %1 = slithir.add @InitialVersionExistsForStateVariables.a, 1:uint256 : uint256
+    @InitialVersionExistsForStateVariables.a = slithir.assign %1
+  ssa:
+    %1 = slithir.add @InitialVersionExistsForStateVariables.a#1, 1:uint256 : uint256
+    @InitialVersionExistsForStateVariables.a#2 = slithir.assign %1
+    slithir.exit
+  }
+}
+
+slithir.contract @ReturnLocalBeforeAssign {
+  slithir.func private @local(%my_bool: bool) -> (uint256) {
+    slithir.var %a_local: uint256
+    slithir.ssa_signature(%my_bool#0) -> ()
+  ^bb0(%my_bool#0: bool) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 if:
+    slithir.condition %my_bool
+  ssa:
+    slithir.cond_br %my_bool#0, ^bb2, ^bb3
+  ^bb2 return:
+    slithir.return %a_local
+  ssa:
+    slithir.return %a_local#0
+  ^bb3 end_if:
+    slithir.br ^bb4
+  ^bb4 variable {decl = %a_local}:
+    %a_local = slithir.assign 10:uint256
+  ssa:
+    %a_local#1 = slithir.assign 10:uint256
+    slithir.exit
+  }
+}

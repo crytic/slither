@@ -1,0 +1,7 @@
+Transaction order dependence in Pool.claim() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/scratch_storage.sol#35-38):
+	Ether transfers:
+	- address(msg.sender).transfer(scratch) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/scratch_storage.sol#37)
+	depend on state variables that other users can write first:
+	- scratch, written by:
+		- Pool.claim() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/scratch_storage.sol#35-38)
+

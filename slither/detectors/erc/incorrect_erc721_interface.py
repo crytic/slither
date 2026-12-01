@@ -3,6 +3,7 @@ Detect incorrect erc721 interface.
 """
 
 from typing import Any
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -18,6 +19,7 @@ class IncorrectERC721InterfaceDetection(AbstractDetector):
     Incorrect ERC721 Interface
     """
 
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "erc721-interface"
     HELP = "Incorrect ERC721 interfaces"
     IMPACT = DetectorClassification.MEDIUM
@@ -104,7 +106,7 @@ contract Token{
         """
 
         # Verify this is an ERC721 contract.
-        if not contract.is_possible_erc721() or not contract.is_possible_erc20():
+        if not contract.is_possible_erc721():
             return []
 
         funcs = contract.functions
@@ -115,25 +117,23 @@ contract Token{
         ]
         return functions
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect incorrect erc721 interface
 
         Returns:
             dict: [contract name] = set(str)  events
         """
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            functions = IncorrectERC721InterfaceDetection.detect_incorrect_erc721_interface(c)
-            if functions:
-                for function in functions:
-                    info: DETECTOR_INFO = [
-                        c,
-                        " has incorrect ERC721 function interface:",
-                        function,
-                        "\n",
-                    ]
-                    res = self.generate_result(info)
+        results: list[Output] = []
+        functions = IncorrectERC721InterfaceDetection.detect_incorrect_erc721_interface(contract)
+        if functions:
+            for function in functions:
+                info: DETECTOR_INFO = [
+                    contract,
+                    " has incorrect ERC721 function interface:",
+                    function,
+                    "\n",
+                ]
+                res = self.generate_result(info)
 
-                    results.append(res)
-
+                results.append(res)
         return results

@@ -3,6 +3,8 @@ interface FeedRegistryInterface {
     address base,
     address quote
   ) external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+
+  function version(address base, address quote) external view returns (uint256);
 }
 
 interface MyInterface {
@@ -25,6 +27,10 @@ contract A {
         (, int256 price,,,) = registry.latestRoundData(base, quote);
         // Do price validation
         return uint256(price);
+    }
+
+    function getVersionBad(address base, address quote) public view returns (uint256) {
+        return registry.version(base, quote);
     }
 
     function getPriceGood(address base, address quote) public returns (uint256) {

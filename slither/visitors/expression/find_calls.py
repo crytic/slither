@@ -1,45 +1,46 @@
-from typing import Any
+from typing import cast
 
-from slither.core.expressions import NewElementaryType
-from slither.core.expressions.expression import Expression
+from slither.hir import NewElementaryType
+from slither.hir.expression import Expression
 from slither.visitors.expression.expression import ExpressionVisitor
-from slither.core.expressions.assignment_operation import AssignmentOperation
-from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.conditional_expression import ConditionalExpression
-from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.new_array import NewArray
-from slither.core.expressions.new_contract import NewContract
-from slither.core.expressions.tuple_expression import TupleExpression
-from slither.core.expressions.type_conversion import TypeConversion
-from slither.core.expressions.unary_operation import UnaryOperation
+from slither.hir.assignment_operation import AssignmentOperation
+from slither.hir.binary_operation import BinaryOperation
+from slither.hir.call_expression import CallExpression
+from slither.hir.conditional_expression import ConditionalExpression
+from slither.hir.elementary_type_name_expression import ElementaryTypeNameExpression
+from slither.hir.identifier import Identifier
+from slither.hir.index_access import IndexAccess
+from slither.hir.index_range_access import IndexRangeAccess
+from slither.hir.literal import Literal
+from slither.hir.member_access import MemberAccess
+from slither.hir.new_array import NewArray
+from slither.hir.new_contract import NewContract
+from slither.hir.tuple_expression import TupleExpression
+from slither.hir.type_conversion import TypeConversion
+from slither.hir.unary_operation import UnaryOperation
 
 key = "FindCall"
 
 
-def get(expression: Expression) -> list[Any | CallExpression]:
-    val = expression.context[key]
+def get(expression: Expression) -> list[CallExpression]:
+    val = cast("list[CallExpression]", expression.context[key])
     # we delete the item to reduce memory use
     del expression.context[key]
     return val
 
 
-def set_val(expression: Expression, val: list[Any | CallExpression]) -> None:
+def set_val(expression: Expression, val: list[CallExpression]) -> None:
     expression.context[key] = val
 
 
 class FindCalls(ExpressionVisitor):
     def __init__(self, expression: Expression) -> None:
-        self._result: list[Expression] | None = None
+        self._result: list[CallExpression] | None = None
         super().__init__(expression)
 
-    def result(self) -> list[Expression]:
+    def result(self) -> list[CallExpression]:
         if self._result is None:
-            self._result = list(set(get(self.expression)))
+            self._result = list(dict.fromkeys(get(self.expression)))
         return self._result
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
@@ -82,6 +83,10 @@ class FindCalls(ExpressionVisitor):
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = left + right
+        set_val(expression, val)
+
+    def _post_index_range_access(self, expression: IndexRangeAccess) -> None:
+        val = [v for sub_expression in expression.expressions for v in get(sub_expression)]
         set_val(expression, val)
 
     def _post_literal(self, expression: Literal) -> None:

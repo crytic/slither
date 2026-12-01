@@ -1,0 +1,17 @@
+strict digraph {
+rankdir="LR"
+node [shape=box]
+subgraph cluster_450_TestBugWithPublicVariable {
+label = "TestBugWithPublicVariable"
+"450_withdraw(uint256)" [label="withdraw(uint256)"]
+"450_withdraw_internal(uint256)" [label="withdraw_internal(uint256)"]
+"450_withdraw(uint256)" -> "450_nonReentrant()"
+"450_withdraw(uint256)" -> "450_withdraw_internal(uint256)"
+}subgraph cluster_solidity {
+label = "[Solidity]"
+"require(bool)" 
+"450_withdraw_internal(uint256)" -> "require(bool)"
+}subgraph cluster_toplevel {
+label = "[Top Level]"
+}
+}

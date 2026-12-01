@@ -1,0 +1,53 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.struct @Data(%flags: mapping<uint256, bool>)
+slithir.using [contract @L1] for Data
+slithir.using [func @d(Data, uint256)] for Data
+
+slithir.contract @C {
+  slithir.state @knownValues : Data {visibility = internal}
+  slithir.func public @libCall(%value: uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.call.library contract @L1, "a"(@C.knownValues, %value) {nargs = 1, target = func @L1.a(Data, uint256)} : bool
+    %1 = slithir.call.builtin "require(bool)"(%0) : none
+    slithir.exit
+  }
+  slithir.func public @topLevelCall(%value: uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.call @d(Data, uint256)(@C.knownValues, %value) {nargs = 1} : bool
+    %3 = slithir.call.builtin "require(bool)"(%2) : none
+    slithir.exit
+  }
+}
+
+slithir.library @L1 {
+  slithir.func public @a(%self: Data storage, %value: uint256) -> (bool) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return true:bool
+  }
+  slithir.func public @b(%self: Data storage, %value: uint256) -> (bool) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return true:bool
+  }
+  slithir.func public @c(%self: Data storage, %value: uint256) -> (bool) attributes {view} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return true:bool
+  }
+}
+
+slithir.func internal @d(%self: Data storage, %value: uint256) -> (bool) {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 return:
+  slithir.return true:bool
+}

@@ -7,7 +7,7 @@ name = "slither-analyzer"
 version = "0.11.6"
 description = "Slither is a Solidity and Vyper static analysis framework written in Python 3."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = {text = "AGPL-3.0"}
 authors = [
     {name = "Trail of Bits"},
@@ -22,8 +22,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: GNU Affero General Public License v3",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -46,7 +44,8 @@ simil = ["fasttext>=0.9.0"]
 [dependency-groups]
 lint = [
     "ruff==0.14.13",
-    "yamllint==1.38.0"
+    "yamllint==1.38.0",
+    "ty==0.0.109",
 ]
 test = [
     "pytest",
@@ -57,6 +56,8 @@ test = [
     "coverage[toml]",
     "filelock",
     "pytest-insta",
+    # EVM for the differential tests of the SlithIR interpreter (no Linux wheels from 3.13)
+    "pyrevm; python_version < '3.13'",
 ]
 doc = [
     "pdoc",
@@ -89,8 +90,8 @@ packages = ["slither"]
 
 [tool.ruff]
 line-length = 100
-# Target Python 3.10+ (current minimum version)
-target-version = "py310"
+# Target Python 3.12+ (current minimum version)
+target-version = "py312"
 # Additional exclusions beyond defaults and .gitignore
 extend-exclude = [
     "docs/",
@@ -151,7 +152,6 @@ ignore = [
     "E741",     # ambiguous-variable-name (14 issues)
     "RUF012",   # mutable-class-default (12 issues)
     "E731",     # lambda-assignment (11 issues)
-    "F821",     # undefined-name (3 issues - might be false positives)
     "B011",     # assert-false (1 issue)
     "B020",     # loop-variable-overrides-iterator (1 issue)
     "B026",     # star-arg-unpacking-after-keyword-arg (1 issue)
@@ -183,3 +183,37 @@ force-sort-within-sections = false
 lines-after-imports = 2
 known-first-party = ["slither"]
 known-third-party = ["crytic_compile"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["slither", "tests"]
+
+[tool.ty.analysis]
+# Only rule-specific "# ty: ignore[rule]" comments suppress diagnostics.
+respect-type-ignore-comments = false
+strict-generic-narrowing = true
+strict-equality-semantics = true
+# Optional extras (slither-analyzer[simil], evm-cfg-builder) are not installed by default.
+allowed-unresolved-imports = ["fasttext", "evm_cfg_builder.**"]
+
+[tool.ty.rules]
+# Strict: every rule, including the ones ty leaves off by default, is an error.
+all = "error"
+# Requiring @override on every overriding method is a style choice, not type safety
+# (mypy --strict and pyright strict do not require it).
+missing-override-decorator = "ignore"
+
+[[tool.ty.overrides]]
+# Tests stay type checked, but not with the strict extras: they dereference Optional lookups
+# (get_contract_from_name, get_function_from_signature, ...) directly, and a None there fails
+# the test loudly anyway.
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+missing-union-attribute = "ignore"
+missing-type-argument = "ignore"
+unsound-assignment = "ignore"
+unsound-return = "ignore"
+truthiness-test-of-none-union = "ignore"

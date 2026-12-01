@@ -7,6 +7,8 @@ if TYPE_CHECKING:
 
 
 class TupleVariable(SlithIRVariable):
+    __slots__ = ("_index", "_node")
+
     def __init__(self, node: "Node", index: int | None = None) -> None:
         super().__init__()
         if index is None:
@@ -32,6 +34,11 @@ class TupleVariable(SlithIRVariable):
     @property
     def name(self) -> str:
         return f"TUPLE_{self.index}"
+
+    @name.setter
+    def name(self, name: str) -> None:
+        # The name is derived from the index
+        raise AttributeError(f"Cannot set the name of {type(self).__name__}")
 
     def __str__(self) -> str:
         return self.name

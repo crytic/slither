@@ -3,7 +3,11 @@ Module detecting constant functions
 Recursively check the called functions
 """
 
+from typing import Any
+
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -19,6 +23,7 @@ class ConstantFunctionsAsm(AbstractDetector):
     Constant function detector
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "constant-function-asm"  # run the detector with slither.py --ARGUMENT
     HELP = "Constant functions using assembly code"  # help information
     IMPACT = DetectorClassification.MEDIUM
@@ -59,32 +64,30 @@ All the calls to `get` revert, breaking Bob's smart contract execution."""
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the constant function using assembly code
 
         Recursively visit the calls
         Returns:
             list: {'vuln', 'filename,'contract','func','#varsWritten'}
         """
-        results = []
-        for c in self.contracts:
-            for f in c.functions:
-                if f.contract_declarer != c:
-                    continue
-                if f.view or f.pure:
-                    if f.contains_assembly:
-                        attr = "view" if f.view else "pure"
+        results: list[Output] = []
+        for f in contract.functions:
+            if f.contract_declarer != contract:
+                continue
+            if f.view or f.pure:
+                if f.contains_assembly:
+                    attr = "view" if f.view else "pure"
 
-                        info: DETECTOR_INFO = [
-                            f,
-                            f" is declared {attr} but contains assembly code\n",
-                        ]
-                        res = self.generate_result(info, {"contains_assembly": True})
+                    info: DETECTOR_INFO = [
+                        f,
+                        f" is declared {attr} but contains assembly code\n",
+                    ]
+                    res = self.generate_result(info, {"contains_assembly": True})
 
-                        results.append(res)
-
+                    results.append(res)
         return results
 
     @staticmethod
-    def _format(comilation_unit: SlitherCompilationUnit, result: dict) -> None:
-        custom_format(comilation_unit, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

@@ -9,17 +9,23 @@ The heuristic checks:
 Only analyze "leaf" contracts (contracts that are not inherited by another contract)
 """
 
+from slither.analyses.storage_pointer import STORAGE_POINTERS
+from slither.analyses.storage_pointer import (
+    call_site_state_writes,
+    context_free_state_variables_written,
+)
 from slither.core.declarations import Function
 from slither.core.declarations.contract import Contract
 from slither.core.variables import Variable
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
 from slither.slithir.operations import InternalCall, LibraryCall
-from slither.slithir.variables import ReferenceVariable
+
 from slither.utils.output import Output
 
 
@@ -27,6 +33,9 @@ class UninitializedStateVarsDetection(AbstractDetector):
     """
     Constant function detector
     """
+
+    ANALYSES = (STORAGE_POINTERS,)
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     ARGUMENT = "uninitialized-state"
     HELP = "Uninitialized state variables"
@@ -59,41 +68,39 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
 """
     # endregion wiki_recommendation
 
+    # Memoization of _variable_written_in_proxy
+    _variables_written_in_proxy_cache: list[str | None] | None = None
+
     @staticmethod
     def _written_variables(contract: Contract) -> list[StateVariable]:
-        ret = []
+        """
+        State variables written by the functions reachable from the contract. A write
+        through a storage parameter only counts for the state variables passed by the
+        contract's own call sites, and only if the callee actually writes it.
+        """
+        ret: list[StateVariable] = []
 
         for f in contract.all_functions_called + contract.modifiers:
-            for n in f.nodes:
-                ret += n.state_variables_written
-                for ir in n.irs:
-                    if isinstance(ir, (LibraryCall, InternalCall)):
-                        idx = 0
-                        if ir.function:
-                            for param in ir.function.parameters:
-                                if param.location == "storage":
-                                    # If its a storage variable, add either the variable
-                                    # Or the variable it points to if its a reference
-                                    if isinstance(ir.arguments[idx], ReferenceVariable):
-                                        ret.append(ir.arguments[idx].points_to_origin)
-                                    else:
-                                        ret.append(ir.arguments[idx])
-                                idx = idx + 1
+            ret += context_free_state_variables_written(f)
+            for ir in f.slithir_operations:
+                if isinstance(ir, (LibraryCall, InternalCall)):
+                    ret += call_site_state_writes(f, ir)
 
         return ret
 
-    def _variable_written_in_proxy(self):
-        # Hack to memoize without having it define in the init
-        if hasattr(self, "__variables_written_in_proxy"):
-            return self.__variables_written_in_proxy
+    def _variable_written_in_proxy(self) -> list[str | None]:
+        if self._variables_written_in_proxy_cache is not None:
+            return self._variables_written_in_proxy_cache
 
-        variables_written_in_proxy = []
+        variables_written_in_proxy: list[Variable] = []
         for c in self.compilation_unit.contracts:
             if c.is_upgradeable_proxy:
                 variables_written_in_proxy += self._written_variables(c)
 
-        self.__variables_written_in_proxy = list({v.name for v in variables_written_in_proxy})
-        return self.__variables_written_in_proxy
+        self._variables_written_in_proxy_cache = list(
+            dict.fromkeys(v.name for v in variables_written_in_proxy)
+        )
+        return self._variables_written_in_proxy_cache
 
     def _written_variables_in_proxy(self, contract: Contract) -> list[StateVariable]:
         variables: list[StateVariable] = []
@@ -103,16 +110,16 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
                 variables_in_contract = [
                     contract.get_state_variable_from_name(v)
                     for v in variables_name_written_in_proxy
+                    if v is not None
                 ]
                 variables += [v for v in variables_in_contract if v]
-        return list(set(variables))
+        return list(dict.fromkeys(variables))
 
     @staticmethod
     def _read_variables(contract: Contract) -> list[StateVariable]:
-        ret = []
+        ret: list[StateVariable] = []
         for f in contract.all_functions_called:
-            if isinstance(f, Function):
-                ret += f.state_variables_read
+            ret += f.state_variables_read
         for m in contract.modifiers:
             ret += m.state_variables_read
         return ret
@@ -125,27 +132,25 @@ Initialize all the variables. If a variable is meant to be initialized to zero, 
             (variable, contract.get_functions_reading_from_variable(variable))
             for variable in contract.state_variables
             if variable not in written_variables
-            and not variable.expression
+            and variable.initialized is not True
             and variable in read_variables
         ]
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect uninitialized state variables
 
         Recursively visit the calls
         Returns:
             dict: [contract name] = set(state variable uninitialized)
         """
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            ret = self._detect_uninitialized(c)
-            for variable, functions in ret:
-                info: DETECTOR_INFO = [variable, " is never initialized. It is used in:\n"]
+        results: list[Output] = []
+        ret = self._detect_uninitialized(contract)
+        for variable, functions in ret:
+            info: DETECTOR_INFO = [variable, " is never initialized. It is used in:\n"]
 
-                for f in functions:
-                    info += ["\t- ", f, "\n"]
+            for f in functions:
+                info += ["\t- ", f, "\n"]
 
-                json = self.generate_result(info)
-                results.append(json)
-
+            json = self.generate_result(info)
+            results.append(json)
         return results

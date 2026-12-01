@@ -1,11 +1,12 @@
-import abc
 import re
 from logging import Logger
-from typing import TYPE_CHECKING
-from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Sequence
 
+from slither.analyses.manager import Analysis
 from slither.core.compilation_unit import SlitherCompilationUnit, Language
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
+from slither.detectors.scope import Scope, visit_scope
 from slither.formatters.exceptions import FormatImpossible
 from slither.formatters.utils.patches import apply_patch, create_diff
 from slither.utils.colors import green, yellow, red
@@ -63,7 +64,7 @@ ALL_SOLC_VERSIONS_07 = make_solc_versions(7, 0, 6)
 DETECTOR_INFO = list[str | SupportedOutput]
 
 
-class AbstractDetector(metaclass=abc.ABCMeta):
+class AbstractDetector:
     ARGUMENT = ""  # run the detector with slither.py --ARGUMENT
     HELP = ""  # help information
     IMPACT: DetectorClassification = DetectorClassification.UNIMPLEMENTED
@@ -85,6 +86,14 @@ class AbstractDetector(metaclass=abc.ABCMeta):
     # Otherwise, use `solidity` or `vyper`
     LANGUAGE: str | None = None
 
+    # The analyses the detector uses (slither.analyses.manager): they run before it, timed
+    # apart. One left out still runs, on first use.
+    ANALYSES: tuple[Analysis[Any], ...] = ()
+
+    # What the detector visits (slither.detectors.scope), shared with the other detectors
+    # of that scope; None: the detector iterates in _detect
+    SCOPE: Scope | None = None
+
     def __init__(
         self,
         compilation_unit: SlitherCompilationUnit,
@@ -94,8 +103,15 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         self.compilation_unit: SlitherCompilationUnit = compilation_unit
         self.contracts: list[Contract] = compilation_unit.contracts
         self.slither: Slither = slither
-        # self.filename = slither.filename
         self.logger = logger
+        # The results of the visits of SCOPE, when the traversal shared with other detectors
+        # already ran them (Slither.run_detectors)
+        self._visited: list[Output] | None = None
+
+        if self.SCOPE is None and type(self)._detect.__qualname__ == "AbstractDetector._detect":
+            raise IncorrectDetectorInitialization(
+                f"{self.__class__.__name__} needs a SCOPE and its visit method, or _detect"
+            )
 
         if not self.HELP:
             raise IncorrectDetectorInitialization(
@@ -180,32 +196,46 @@ class AbstractDetector(metaclass=abc.ABCMeta):
             self.logger.info(self.color(info))
 
     def _is_applicable_detector(self) -> bool:
-        if self.VULNERABLE_SOLC_VERSIONS:
+        if self.VULNERABLE_SOLC_VERSIONS is not None and len(self.VULNERABLE_SOLC_VERSIONS) > 0:
             return (
                 self.compilation_unit.is_solidity
                 and self.compilation_unit.solc_version in self.VULNERABLE_SOLC_VERSIONS
             )
-        if self.LANGUAGE:
+        if self.LANGUAGE is not None and self.LANGUAGE != "":
             return self.compilation_unit.language.value == self.LANGUAGE
         return True
 
-    @abc.abstractmethod
     def _detect(self) -> list[Output]:
-        """TODO Documentation"""
-        return []
+        """The results of the detector: by default, of its visits of SCOPE"""
+        assert self.SCOPE is not None
+        visited, self._visited = self._visited, None
+        if visited is not None:
+            return visited
+        return visit_scope(self, self.SCOPE)
 
-    def detect(self) -> list[dict]:
-        results: list[dict] = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        """The results on one contract (SCOPE: CONTRACTS or DERIVED_CONTRACTS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit contracts")
 
-        # check solc version
+    def visit_function(self, function: Function) -> list[Output]:
+        """The results on one function or modifier declaration (SCOPE: FUNCTION_DECLARATIONS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit functions")
+
+    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
+        """The results on one function or modifier of a most-derived contract, inherited ones
+        included (SCOPE: REACHABLE_FUNCTIONS)"""
+        raise NotImplementedError(f"{self.__class__.__name__} does not visit reachable functions")
+
+    def require_analyses(self) -> None:
+        """Compute the analyses the detector declares (ANALYSES)"""
+        for analysis in self.ANALYSES:
+            self.compilation_unit.analyses.get(analysis)
+
+    def detect(self) -> list[dict[str, Any]]:
         if not self._is_applicable_detector():
-            return results
-
-        # only keep valid result, and remove duplicate
-        # Keep only dictionaries
-        for r in [output.data for output in self._detect()]:
-            if self.compilation_unit.core.valid_result(r) and r not in results:
-                results.append(r)
+            return []
+        result_filter = self.compilation_unit.core.result_filter
+        results = result_filter.apply(output.data for output in self._detect())
         if results and self.logger:
             self._log_result(results)
         if self.compilation_unit.core.generate_patches:
@@ -272,11 +302,11 @@ class AbstractDetector(metaclass=abc.ABCMeta):
 
     def generate_result(
         self,
-        info: DETECTOR_INFO,
-        additional_fields: dict | None = None,
+        info: str | Sequence[str | SupportedOutput],
+        additional_fields: dict[str, Any] | None = None,
     ) -> Output:
         output = Output(
-            info,
+            info if isinstance(info, str) else list(info),
             additional_fields,
             standard_format=self.STANDARD_JSON,
             markdown_root=self.slither.markdown_root,
@@ -290,11 +320,11 @@ class AbstractDetector(metaclass=abc.ABCMeta):
         return output
 
     @staticmethod
-    def _format(_compilation_unit: SlitherCompilationUnit, _result: dict) -> None:
+    def _format(_compilation_unit: SlitherCompilationUnit, _result: dict[str, Any], /) -> None:
         """Implement format"""
         return
 
-    def _log_result(self, results: list[dict]) -> None:
+    def _log_result(self, results: list[dict[str, Any]]) -> None:
         info = "\n"
         info += f"Detector: {self.ARGUMENT}\n"
         for idx, result in enumerate(results):

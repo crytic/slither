@@ -6,6 +6,7 @@ A suicidal contract is an unprotected function that calls selfdestruct
 
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -19,6 +20,7 @@ class Suicidal(AbstractDetector):
     Unprotected function detector
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "suicidal"
     HELP = "Functions allowing anyone to destruct the contract"
     IMPACT = DetectorClassification.HIGH
@@ -58,7 +60,7 @@ Bob calls `kill` and destructs the contract."""
         if func.visibility not in ["public", "external"]:
             return False
 
-        calls = [ir.function.name for ir in func.all_internal_calls()]
+        calls = [ir.function.name for ir in func.all_solidity_calls()]
         if not ("suicide(address)" in calls or "selfdestruct(address)" in calls):
             return False
 
@@ -74,16 +76,14 @@ Bob calls `kill` and destructs the contract."""
                 ret.append(f)
         return ret
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect the suicidal functions"""
-        results = []
-        for c in self.contracts:
-            functions = self.detect_suicidal(c)
-            for func in functions:
-                info: DETECTOR_INFO = [func, " allows anyone to destruct the contract\n"]
+        results: list[Output] = []
+        functions = self.detect_suicidal(contract)
+        for func in functions:
+            info: DETECTOR_INFO = [func, " allows anyone to destruct the contract\n"]
 
-                res = self.generate_result(info)
+            res = self.generate_result(info)
 
-                results.append(res)
-
+            results.append(res)
         return results

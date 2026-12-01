@@ -5,6 +5,7 @@ from slither.slithir.operations import InternalCall
 from slither.tools.upgradeability.checks.abstract_checks import (
     AbstractCheck,
     CheckClassification,
+    CHECK_INFO,
 )
 from slither.utils.colors import red
 from slither.exceptions import SlitherError
@@ -30,12 +31,14 @@ def _get_initialize_functions(contract):
     ]
 
 
-def _get_all_internal_calls(function):
-    all_ir = function.all_slithir_operations()
+def _get_all_internal_calls(function: Function) -> list[Function]:
+    """The `initialize` functions function reaches through internal calls, in its contract"""
     return [
-        i.function
-        for i in all_ir
-        if isinstance(i, InternalCall) and i.function_name == "initialize"
+        call.target
+        for call in function.all_calls()
+        if isinstance(call.operation, InternalCall)
+        and call.operation.function_name == "initialize"
+        and isinstance(call.target, Function)
     ]
 
 
@@ -74,7 +77,7 @@ Consider using a `Initializable` contract to follow [standard practice](https://
     def _check(self):
         initializable = self.contract.file_scope.get_contract_from_name("Initializable")
         if initializable is None:
-            info = [
+            info: CHECK_INFO = [
                 "Initializable contract not found, the contract does not follow a standard initalization schema.\n"
             ]
             json = self.generate_result(info)
@@ -110,7 +113,7 @@ Review manually the contract's initialization. Consider inheriting `Initializabl
         if initializable is None:
             return []
         if initializable not in self.contract.inheritance:
-            info = [self.contract, " does not inherit from ", initializable, ".\n"]
+            info: CHECK_INFO = [self.contract, " does not inherit from ", initializable, ".\n"]
             json = self.generate_result(info)
             return [json]
         return []
@@ -149,7 +152,7 @@ Review manually the contract's initialization. Consider inheriting a `Initializa
 
         initializer = self.contract.get_modifier_from_canonical_name("Initializable.initializer()")
         if initializer is None:
-            info = ["Initializable.initializer() does not exist.\n"]
+            info: CHECK_INFO = ["Initializable.initializer() does not exist.\n"]
             json = self.generate_result(info)
             return [json]
         return []
@@ -278,7 +281,7 @@ Ensure all the initialize functions are reached by the most derived initialize f
             # we don't account reinitializers
             if any((m.name == "reinitializer") for m in f.modifiers):
                 continue
-            info = ["Missing call to ", f, " in ", most_derived_init, ".\n"]
+            info: CHECK_INFO = ["Missing call to ", f, " in ", most_derived_init, ".\n"]
             json = self.generate_result(info)
             results.append(json)
         return results
@@ -340,7 +343,6 @@ Call only one time every initialize function.
             most_derived_init = _get_most_derived_init(self.contract)
         except MultipleInitTarget:
             # Should be already reported by MissingCalls
-            # logger.error(red(f'Too many init targets in {self.contract}'))
             return []
 
         if most_derived_init is None:
@@ -351,7 +353,7 @@ Call only one time every initialize function.
             {f for f in all_init_functions_called if all_init_functions_called.count(f) > 1}
         )
         for f in double_calls:
-            info = [f, " is called multiple times in ", most_derived_init, ".\n"]
+            info: CHECK_INFO = [f, " is called multiple times in ", most_derived_init, ".\n"]
             json = self.generate_result(info)
             results.append(json)
 
@@ -388,7 +390,6 @@ Ensure that the function is called at deployment.
             most_derived_init = _get_most_derived_init(self.contract)
         except MultipleInitTarget:
             # Should be already reported by MissingCalls
-            # logger.error(red(f'Too many init targets in {self.contract}'))
             return []
 
         if most_derived_init is None:

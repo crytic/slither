@@ -9,7 +9,7 @@ HashedPath = str
 backuped_files: dict[str, HashedPath] = {}
 
 
-def backup_source_file(source_code: dict, output_folder: Path) -> dict[str, HashedPath]:
+def backup_source_file(source_code: dict[str, str], output_folder: Path) -> dict[str, HashedPath]:
     """
     function to backup the source file
     returns: dictionary of duplicated files
@@ -44,7 +44,7 @@ def transfer_and_delete(files_dict: dict[str, HashedPath]) -> None:
         logger.error("Error transferring content: %s", e)
 
 
-global_counter = {}
+global_counter: dict[str, int] = {}
 
 
 def create_mutant_file(output_folder: Path, file: str, rule: str) -> None:

@@ -1,0 +1,57 @@
+"""Intraprocedural solvers: WTO chaotic iteration and worklist."""
+
+from dataclasses import dataclass
+
+from slither.analyses.dataflow.engine import Strategy, solve
+from slither.analyses.dataflow.graph import Direction
+from slither.core.cfg.node import Node
+from tests.unit.analyses.dataflow.test_wto import LOOPS
+from tests.utils import find_function
+
+
+INFINITY = float("inf")
+
+
+@dataclass(frozen=True)
+class Steps:
+    """Longest number of nodes on a path: an infinite-height lattice that needs widening."""
+
+    value: float
+
+    def join(self, other: "Steps") -> "Steps":
+        return Steps(max(self.value, other.value))
+
+    def leq(self, other: "Steps") -> bool:
+        return self.value <= other.value
+
+    def widen(self, other: "Steps") -> "Steps":
+        return self if other.value <= self.value else Steps(INFINITY)
+
+
+class CountSteps:
+    @property
+    def direction(self) -> Direction:
+        return Direction.FORWARD
+
+    def boundary(self, root: Node) -> Steps:
+        return Steps(0)
+
+    def transfer_node(self, node: Node, state: Steps) -> Steps | None:
+        return Steps(state.value + 1)
+
+    def transfer_edge(self, source: Node, target: Node, state: Steps) -> Steps | None:
+        return state
+
+
+def test_widening_terminates_and_strategies_agree(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(LOOPS) as slither:
+        function = find_function(slither, "loops(uint256)", "L")
+        wto = solve(CountSteps(), function, Strategy.WTO)
+        worklist = solve(CountSteps(), function, Strategy.WORKLIST)
+        assert wto.stats.widenings > 0
+        assert worklist.stats.widenings > 0
+        for node in wto.graph.nodes:
+            assert wto.state_in(node) == worklist.state_in(node)
+        assert function.entry_point is not None
+        assert wto.state_in(function.entry_point) == Steps(0)
+        assert any(s is not None and s.value == INFINITY for s in wto.states_in.values())

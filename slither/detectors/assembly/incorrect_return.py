@@ -1,4 +1,5 @@
 from slither.core.declarations import SolidityFunction, Function
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -30,6 +31,7 @@ class IncorrectReturn(AbstractDetector):
     Check for cases where a return(a,b) is used in an assembly function
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "incorrect-return"
     HELP = "If a `return` is incorrectly used in assembly mode."
     IMPACT = DetectorClassification.HIGH
@@ -61,26 +63,23 @@ The function will return 6 bytes starting from offset 5, instead of returning a 
 
     WIKI_RECOMMENDATION = "Use the `leave` statement."
 
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         results: list[Output] = []
-        for c in self.contracts:
-            for f in c.functions_and_modifiers_declared:
-                for ir in f.internal_calls:
-                    if ir.node.sons:
-                        function_called = ir.function
-                        if isinstance(function_called, Function):
-                            found = _assembly_node(function_called)
-                            if found:
-                                info: DETECTOR_INFO = [
-                                    f,
-                                    " calls ",
-                                    function_called,
-                                    " which halt the execution ",
-                                    found.node,
-                                    "\n",
-                                ]
-                                json = self.generate_result(info)
+        for ir in function.internal_calls:
+            if ir.node.sons:
+                function_called = ir.function
+                if isinstance(function_called, Function):
+                    found = _assembly_node(function_called)
+                    if found:
+                        info: DETECTOR_INFO = [
+                            function,
+                            " calls ",
+                            function_called,
+                            " which halt the execution ",
+                            found.node,
+                            "\n",
+                        ]
+                        json = self.generate_result(info)
 
-                                results.append(json)
-
+                        results.append(json)
         return results

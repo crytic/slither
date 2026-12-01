@@ -1,37 +1,20 @@
 from slither.core.cfg.node import NodeType
-from slither.tools.mutator.utils.patch import create_patch_with_line
+from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
-from slither.core.expressions.unary_operation import UnaryOperationType, UnaryOperation
+from slither.utils.source_mapping import source_of
+from slither.slithir.utils.conditions import is_negated_condition
 
 
 class MWA(AbstractMutator):
     NAME = "MWA"
     HELP = '"while" construct around statement'
 
-    def _mutate(self) -> dict:
-        result: dict = {}
-
-        for function in self.contract.functions_and_modifiers_declared:
-            if not self.should_mutate_function(function):
+    def _mutate(self) -> MutationResult:
+        result: MutationResult = {}
+        for node in self._mutable_nodes():
+            if node.type is not NodeType.IFLOOP:
                 continue
-            for node in function.nodes:
-                if not self.should_mutate_node(node):
-                    continue
-                if node.type == NodeType.IFLOOP:
-                    # Get the string
-                    start = node.source_mapping.start
-                    stop = start + node.source_mapping.length
-                    old_str = node.source_mapping.content
-                    line_no = node.source_mapping.lines
-                    if not isinstance(node.expression, UnaryOperation):
-                        new_str = str(UnaryOperationType.BANG) + "(" + old_str + ")"
-                        create_patch_with_line(
-                            result,
-                            self.in_file,
-                            start,
-                            stop,
-                            old_str,
-                            new_str,
-                            line_no[0],
-                        )
+            if not is_negated_condition(node):
+                new_str = "!(" + source_of(node).content + ")"
+                self._replace_node(result, node, new_str)
         return result

@@ -1,0 +1,24 @@
+Read-only reentrancy in OzPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#38-43):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#40)
+	State variables written after the call(s):
+	- reserve -= amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#42)
+	OzPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#26) can be read during the call(s) by:
+	- OzPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#34-36)
+
+Read-only reentrancy in TransientPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#102-107):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#104)
+	State variables written after the call(s):
+	- reserve -= amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#106)
+	TransientPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#83) can be read during the call(s) by:
+	- TransientPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#98-100)
+
+Read-only reentrancy in SoladyPool.withdraw(uint256) (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#73-78):
+	External calls:
+	- (ok,None) = msg.sender.call{value: amount}("") (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#75)
+	State variables written after the call(s):
+	- reserve -= amount (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#77)
+	SoladyPool.reserve (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#48) can be read during the call(s) by:
+	- SoladyPool.priceOpen() (tests/e2e/detectors/test_data/read-only-reentrancy/0.8.28/read_only_half_updated.sol#69-71)
+

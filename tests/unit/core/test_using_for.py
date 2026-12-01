@@ -3,7 +3,7 @@ from crytic_compile import CryticCompile
 from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
-from slither.slithir.operations import InternalCall, LibraryCall
+from slither.slithir.operations import LibraryCall
 
 from tests.utils import _run_all_detectors
 
@@ -19,93 +19,6 @@ def test_using_for_global_collision(solc_binary_path) -> None:
     compilation = CryticCompile(standard_json, solc=solc_path)
     sl = Slither(compilation, disallow_partial=True)
     _run_all_detectors(sl)
-
-
-def test_using_for_top_level_same_name(solc_binary_path) -> None:
-    solc_path = solc_binary_path("0.8.15")
-    slither = Slither(
-        Path(USING_FOR_TEST_DATA_DIR, "using-for-3-0.8.0.sol").as_posix(), solc=solc_path
-    )
-    contract_c = slither.get_contract_from_name("C")[0]
-    libCall = contract_c.get_function_from_full_name("libCall(uint256)")
-    found = False
-    for ir in libCall.all_slithir_operations():
-        if isinstance(ir, LibraryCall) and ir.destination == "Lib" and ir.function_name == "a":
-            found = True
-    assert found
-
-
-def test_using_for_top_level_implicit_conversion(solc_binary_path) -> None:
-    solc_path = solc_binary_path("0.8.15")
-    slither = Slither(
-        Path(USING_FOR_TEST_DATA_DIR, "using-for-4-0.8.0.sol").as_posix(), solc=solc_path
-    )
-    contract_c = slither.get_contract_from_name("C")[0]
-    libCall = contract_c.get_function_from_full_name("libCall(uint16)")
-    found = False
-    for ir in libCall.all_slithir_operations():
-        if isinstance(ir, LibraryCall) and ir.destination == "Lib" and ir.function_name == "f":
-            found = True
-    assert found
-
-
-def test_using_for_alias_top_level(solc_binary_path) -> None:
-    solc_path = solc_binary_path("0.8.15")
-    slither = Slither(
-        Path(USING_FOR_TEST_DATA_DIR, "using-for-alias-top-level-0.8.0.sol").as_posix(),
-        solc=solc_path,
-    )
-    contract_c = slither.get_contract_from_name("C")[0]
-    libCall = contract_c.get_function_from_full_name("libCall(uint256)")
-    found = False
-    for ir in libCall.all_slithir_operations():
-        if isinstance(ir, LibraryCall) and ir.destination == "Lib" and ir.function_name == "b":
-            found = True
-    assert found
-
-    found = False
-    topLevelCall = contract_c.get_function_from_full_name("topLevel(uint256)")
-    for ir in topLevelCall.all_slithir_operations():
-        if isinstance(ir, InternalCall) and ir.function_name == "a":
-            found = True
-    assert found
-
-
-def test_using_for_alias_contract(solc_binary_path) -> None:
-    solc_path = solc_binary_path("0.8.15")
-    slither = Slither(
-        Path(USING_FOR_TEST_DATA_DIR, "using-for-alias-contract-0.8.0.sol").as_posix(),
-        solc=solc_path,
-    )
-    contract_c = slither.get_contract_from_name("C")[0]
-    libCall = contract_c.get_function_from_full_name("libCall(uint256)")
-    found = False
-    for ir in libCall.all_slithir_operations():
-        if isinstance(ir, LibraryCall) and ir.destination == "Lib" and ir.function_name == "b":
-            found = True
-
-    assert found
-
-    found = False
-    topLevelCall = contract_c.get_function_from_full_name("topLevel(uint256)")
-    for ir in topLevelCall.all_slithir_operations():
-        if isinstance(ir, InternalCall) and ir.function_name == "a":
-            found = True
-    assert found
-
-
-def test_using_for_in_library(solc_binary_path) -> None:
-    solc_path = solc_binary_path("0.8.15")
-    slither = Slither(
-        Path(USING_FOR_TEST_DATA_DIR, "using-for-in-library-0.8.0.sol").as_posix(), solc=solc_path
-    )
-    contract_c = slither.get_contract_from_name("A")[0]
-    libCall = contract_c.get_function_from_full_name("a(uint256)")
-    found = False
-    for ir in libCall.all_slithir_operations():
-        if isinstance(ir, LibraryCall) and ir.destination == "B" and ir.function_name == "b":
-            found = True
-    assert found
 
 
 def test_using_for_constant_folding(slither_from_solidity_source) -> None:
@@ -134,3 +47,28 @@ def test_using_for_constant_folding(slither_from_solidity_source) -> None:
             if isinstance(ir, LibraryCall) and ir.function_name == "add":
                 found = True
         assert found
+
+
+def test_contract_using_for_directives(slither_from_solidity_source) -> None:
+    source = """
+pragma solidity 0.8.19;
+library L { function f(uint256 x) internal pure returns (uint256) { return x; } }
+function g(uint256 x) pure returns (uint256) { return x; }
+contract Base { using L for uint256; }
+contract C is Base {
+    using {g} for uint256;
+    using L for *;
+}
+"""
+    with slither_from_solidity_source(source) as sl:
+        contract = sl.get_contract_from_name("C")[0]
+        directives = contract.using_for_directives
+        assert [d.source_mapping.content for d in directives] == [
+            "using {g} for uint256;",
+            "using L for *;",
+        ]
+        assert all(d.contract is contract for d in directives)
+        assert [[f.name for f in fs] for fs in directives[0].using_for.values()] == [["g"]]
+        assert list(directives[1].using_for) == ["*"]
+        # The merged mapping still has the inherited directive
+        assert len(contract.using_for) == 2

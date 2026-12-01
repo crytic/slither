@@ -25,8 +25,9 @@ help:
 	@echo "Development:"
 	@echo "  lint       Run all linters (ruff, yamllint, actionlint, zizmor)"
 	@echo "  reformat   Auto-fix lint issues and format code"
+	@echo "  typecheck  Run the ty type checker (strict configuration in pyproject.toml)"
 	@echo "  test       Run test suite (use TESTS=pattern to filter)"
-	@echo "  check      Run lint + test"
+	@echo "  check      Run lint + typecheck + test"
 	@echo "  run        Run slither (use ARGS='...' to pass arguments)"
 	@echo ""
 	@echo "Build:"
@@ -50,6 +51,10 @@ lint:
 	actionlint
 	zizmor .github/workflows/
 
+.PHONY: typecheck
+typecheck:
+	uv run --group lint ty check
+
 .PHONY: reformat
 reformat:
 	uv run ruff check --fix $(PY_MODULE) $(TEST_MODULE) $(SCRIPT_MODULE)
@@ -61,7 +66,7 @@ test tests:
 	uv run coverage report -m
 
 .PHONY: check
-check: lint test
+check: lint typecheck test
 
 .PHONY: doc
 doc:

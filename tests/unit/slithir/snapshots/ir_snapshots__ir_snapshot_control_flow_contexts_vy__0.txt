@@ -1,0 +1,659 @@
+slithir.module {version = 1, language = vyper, compiler = "0.4.3", ssa}
+
+slithir.contract @control_flow_contexts {
+  slithir.state @n : uint256 {visibility = public}
+  slithir.state @items : uint256[max 4] {visibility = public}
+  slithir.func external @__init__() attributes {kind = constructor, language = vyper} {
+  ^bb0(@control_flow_contexts.items#1: uint256[max 4]) entry_point {entry_args = [[@control_flow_contexts.items#0, @control_flow_contexts.items#3, @control_flow_contexts.items#4]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.1 = slithir.length @control_flow_contexts.items {points_to = @control_flow_contexts.items} : uint256
+    %1 = slithir.assign %ref.1 : uint256
+    %2 = slithir.add %1, 1:uint256 : uint256
+    %ref.1 = slithir.assign %2 {points_to = @control_flow_contexts.items} : uint256
+    %ref.2 = slithir.index @control_flow_contexts.items[%1] {points_to = @control_flow_contexts.items} : uint256
+    %ref.2 = slithir.assign 1:uint256 {points_to = @control_flow_contexts.items} : uint256
+  ssa:
+    %ref.1 = slithir.length @control_flow_contexts.items#1 {points_to = @control_flow_contexts.items#2} : uint256
+    %1 = slithir.assign %ref.1 : uint256
+    %2 = slithir.add %1, 1:uint256 : uint256
+    %ref.1, @control_flow_contexts.items#2 = slithir.assign %2 {points_to = @control_flow_contexts.items#2, results = [weak(@control_flow_contexts.items#1)]} : uint256
+    %ref.2 = slithir.index @control_flow_contexts.items#2[%1] {points_to = @control_flow_contexts.items#3} : uint256
+    %ref.2, @control_flow_contexts.items#3 = slithir.assign 1:uint256 {points_to = @control_flow_contexts.items#3, results = [weak(@control_flow_contexts.items#2)]} : uint256
+    slithir.exit
+  }
+  slithir.func internal @hit(%x: uint256) -> (bool) attributes {language = vyper} {
+    slithir.local %"control_flow_contexts.assignment(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.if_condition(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.in_arguments(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.in_index(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.loop(uint256)::i": uint256
+    slithir.local %"control_flow_contexts.nested(bool, bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.return_value(bool, uint256)::x": uint256
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256, @control_flow_contexts.n#1: uint256) entry_point {entry_args = [[%"control_flow_contexts.assignment(bool, uint256)::x"#0, %"control_flow_contexts.if_condition(bool, uint256)::x"#0, %"control_flow_contexts.in_arguments(bool, uint256)::x"#0, %"control_flow_contexts.in_index(bool, uint256)::x"#0, %"control_flow_contexts.loop(uint256)::i"#2, %"control_flow_contexts.nested(bool, bool, uint256)::x"#0, %"control_flow_contexts.return_value(bool, uint256)::x"#0, %24: uint256, %39: uint256], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @control_flow_contexts.n = slithir.add @control_flow_contexts.n, 1:uint256
+  ssa:
+    @control_flow_contexts.n#2 = slithir.add @control_flow_contexts.n#1, 1:uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    %3 = slithir.mod %x, 2:uint256 : uint256
+    %4 = slithir.eq %3, 0:uint256 : bool
+    slithir.return %4
+  ssa:
+    %3 = slithir.mod %x#0, 2:uint256 : uint256
+    %4 = slithir.eq %3, 0:uint256 : bool
+    slithir.return %4
+  }
+  slithir.func internal @count(%x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.local %"control_flow_contexts.in_arguments(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.operands_before(bool, uint256)::x": uint256
+    slithir.local %"control_flow_contexts.ternary(bool, uint256)::x": uint256
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256, @control_flow_contexts.n#3: uint256) entry_point {entry_args = [[%"control_flow_contexts.in_arguments(bool, uint256)::x"#0, %"control_flow_contexts.operands_before(bool, uint256)::x"#0, %"control_flow_contexts.ternary(bool, uint256)::x"#0], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @control_flow_contexts.n = slithir.add @control_flow_contexts.n, 1:uint256
+  ssa:
+    @control_flow_contexts.n#4 = slithir.add @control_flow_contexts.n#3, 1:uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#0
+  }
+  slithir.func external @assignment(%a: bool, %x: uint256) -> (bool, uint256) attributes {language = vyper} {
+    slithir.var %r: bool
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#5: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb4
+  ^bb1 variable {decl = %r}:
+    %r = slithir.assign %short_circuit_0
+  ssa:
+    %r#1 = slithir.assign %short_circuit_0#2
+    slithir.br ^bb8
+  ^bb2 expression:
+    %r = slithir.assign %short_circuit_1 {rtype = none}
+  ssa:
+    %r#2 = slithir.assign %short_circuit_1#2 {rtype = none}
+    slithir.br ^bb3
+  ^bb3 return:
+    slithir.return %r, @control_flow_contexts.n
+  ssa:
+    slithir.return %r#2, @control_flow_contexts.n#6
+  ^bb4 expression:
+    %short_circuit_0 = slithir.assign %a {rtype = none}
+  ssa:
+    %short_circuit_0#1 = slithir.assign %a#0 {rtype = none}
+    slithir.br ^bb5
+  ^bb5 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb7, ^bb6(%short_circuit_0#1)
+  ^bb6(%short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb7 expression:
+    %5 = slithir.div 10:uint256, %x : uint256
+    %6 = slithir.gt %5, 1:uint256 : bool
+    %short_circuit_0 = slithir.assign %6 {rtype = none}
+  ssa:
+    %5 = slithir.div 10:uint256, %x#0 : uint256
+    %6 = slithir.gt %5, 1:uint256 : bool
+    %short_circuit_0#3 = slithir.assign %6 {rtype = none}
+    slithir.br ^bb6(%short_circuit_0#3)
+  ^bb8 expression:
+    %short_circuit_1 = slithir.assign %r {rtype = none}
+  ssa:
+    %short_circuit_1#1 = slithir.assign %r#1 {rtype = none}
+    slithir.br ^bb9
+  ^bb9 if:
+    slithir.condition %short_circuit_1
+  ssa:
+    slithir.cond_br %short_circuit_1#1, ^bb10(@control_flow_contexts.n#5, %short_circuit_1#1), ^bb11
+  ^bb10(@control_flow_contexts.n#6: uint256, %short_circuit_1#2: bool) end_if:
+  ssa:
+    slithir.br ^bb2
+  ^bb11 expression:
+    %7 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    %short_circuit_1 = slithir.assign %7 {rtype = none}
+  ssa:
+    %7, @control_flow_contexts.n#7 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#5, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_1#3 = slithir.assign %7 {rtype = none}
+    slithir.br ^bb10(@control_flow_contexts.n#7, %short_circuit_1#3)
+  }
+  slithir.func external @return_value(%a: bool, %x: uint256) -> (bool) attributes {language = vyper} {
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#8: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 return:
+    slithir.return %short_circuit_0
+  ssa:
+    slithir.return %short_circuit_0#2
+  ^bb2 expression:
+    %short_circuit_0 = slithir.assign %a {rtype = none}
+  ssa:
+    %short_circuit_0#1 = slithir.assign %a#0 {rtype = none}
+    slithir.br ^bb3
+  ^bb3 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb4(@control_flow_contexts.n#8, %short_circuit_0#1), ^bb5
+  ^bb4(@control_flow_contexts.n#9: uint256, %short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb5 expression:
+    %8 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    %short_circuit_1 = slithir.assign %8 {rtype = none}
+  ssa:
+    %8, @control_flow_contexts.n#10 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#8, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_1#1 = slithir.assign %8 {rtype = none}
+    slithir.br ^bb6
+  ^bb6 if:
+    slithir.condition %short_circuit_1
+  ssa:
+    slithir.cond_br %short_circuit_1#1, ^bb8, ^bb7(%short_circuit_1#1)
+  ^bb7(%short_circuit_1#2: bool) end_if:
+  ssa:
+    slithir.br ^bb9
+  ^bb8 expression:
+    %9 = slithir.div 10:uint256, %x : uint256
+    %10 = slithir.gt %9, 2:uint256 : bool
+    %short_circuit_1 = slithir.assign %10 {rtype = none}
+  ssa:
+    %9 = slithir.div 10:uint256, %x#0 : uint256
+    %10 = slithir.gt %9, 2:uint256 : bool
+    %short_circuit_1#3 = slithir.assign %10 {rtype = none}
+    slithir.br ^bb7(%short_circuit_1#3)
+  ^bb9 expression:
+    %short_circuit_0 = slithir.assign %short_circuit_1 {rtype = none}
+  ssa:
+    %short_circuit_0#3 = slithir.assign %short_circuit_1#2 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#10, %short_circuit_0#3)
+  }
+  slithir.func external @assertion(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.var %short_circuit_0: bool
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#11: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb3
+  ^bb1 expression:
+    %13 = slithir.call.builtin "require(bool,string)"(%short_circuit_0, "asserted":string) : none
+  ssa:
+    %13 = slithir.call.builtin "require(bool,string)"(%short_circuit_0#2, "asserted":string) : none
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return @control_flow_contexts.n
+  ssa:
+    slithir.return @control_flow_contexts.n#11
+  ^bb3 expression:
+    %short_circuit_0 = slithir.assign %a {rtype = none}
+  ssa:
+    %short_circuit_0#1 = slithir.assign %a#0 {rtype = none}
+    slithir.br ^bb4
+  ^bb4 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb5(%short_circuit_0#1), ^bb6
+  ^bb5(%short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb6 expression:
+    %11 = slithir.div 10:uint256, %x : uint256
+    %12 = slithir.gt %11, 0:uint256 : bool
+    %short_circuit_0 = slithir.assign %12 {rtype = none}
+  ssa:
+    %11 = slithir.div 10:uint256, %x#0 : uint256
+    %12 = slithir.gt %11, 0:uint256 : bool
+    %short_circuit_0#3 = slithir.assign %12 {rtype = none}
+    slithir.br ^bb5(%short_circuit_0#3)
+  }
+  slithir.func external @if_condition(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#12: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb8
+  ^bb2 end_if:
+    slithir.br ^bb7
+  ^bb3 return:
+    slithir.return 1:uint256
+  ssa:
+    slithir.return 1:uint256
+  ^bb5 end_if:
+    slithir.br ^bb2
+  ^bb6(@control_flow_contexts.n#13: uint256) return:
+    slithir.return 2:uint256
+  ssa:
+    slithir.return 2:uint256
+  ^bb7 return:
+    slithir.return 3:uint256
+  ssa:
+    slithir.return 3:uint256
+  ^bb8 if:
+    slithir.condition %a
+  ssa:
+    slithir.cond_br %a#0, ^bb9, ^bb10
+  ^bb9 if:
+    %14 = slithir.div 10:uint256, %x : uint256
+    %15 = slithir.gt %14, 1:uint256 : bool
+    slithir.condition %15
+  ssa:
+    %14 = slithir.div 10:uint256, %x#0 : uint256
+    %15 = slithir.gt %14, 1:uint256 : bool
+    slithir.cond_br %15, ^bb3, ^bb10
+  ^bb10 if:
+    %16 = slithir.not %a : bool
+    slithir.condition %16
+  ssa:
+    %16 = slithir.not %a#0 : bool
+    slithir.cond_br %16, ^bb6(@control_flow_contexts.n#12), ^bb11
+  ^bb11 if:
+    %17 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    slithir.condition %17
+  ssa:
+    %17, @control_flow_contexts.n#14 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#12, @control_flow_contexts.n#2)]} : bool
+    slithir.cond_br %17, ^bb6(@control_flow_contexts.n#14), ^bb5
+  }
+  slithir.func external @ternary(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.var %y: uint256
+    slithir.var %ternary_0: uint256
+    slithir.var %ternary_1: uint256
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#15: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb3
+  ^bb1 variable {decl = %y}:
+    %y = slithir.assign %ternary_0
+  ssa:
+    %y#1 = slithir.assign %ternary_0#1
+    slithir.br ^bb7
+  ^bb2 return:
+    %22 = slithir.add %y, %ternary_1 : uint256
+    slithir.return %22
+  ssa:
+    %22 = slithir.add %y#1, %ternary_1#1 : uint256
+    slithir.return %22
+  ^bb3 if:
+    slithir.condition %a
+  ssa:
+    slithir.cond_br %a#0, ^bb5, ^bb6
+  ^bb4(@control_flow_contexts.n#16: uint256, %ternary_0#1: uint256) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb5 expression:
+    %18 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
+    %ternary_0 = slithir.assign %18 {rtype = none}
+  ssa:
+    %18, @control_flow_contexts.n#19 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#15, @control_flow_contexts.n#4)]} : uint256
+    %ternary_0#2 = slithir.assign %18 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#19, %ternary_0#2)
+  ^bb6 expression:
+    %19 = slithir.div 10:uint256, %x : uint256
+    %ternary_0 = slithir.assign %19 {rtype = none}
+  ssa:
+    %19 = slithir.div 10:uint256, %x#0 : uint256
+    %ternary_0#3 = slithir.assign %19 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#15, %ternary_0#3)
+  ^bb7 if:
+    %20 = slithir.gt %x, 3:uint256 : bool
+    slithir.condition %20
+  ssa:
+    %20 = slithir.gt %x#0, 3:uint256 : bool
+    slithir.cond_br %20, ^bb9, ^bb10
+  ^bb8(@control_flow_contexts.n#17: uint256, %ternary_1#1: uint256) end_if:
+  ssa:
+    slithir.br ^bb2
+  ^bb9 expression:
+    %21 = slithir.call @control_flow_contexts.count(uint256)(1:uint256) : uint256
+    %ternary_1 = slithir.assign %21 {rtype = none}
+  ssa:
+    %21, @control_flow_contexts.n#18 = slithir.call @control_flow_contexts.count(uint256)(1:uint256) {results = [state(@control_flow_contexts.n#16, @control_flow_contexts.n#4)]} : uint256
+    %ternary_1#2 = slithir.assign %21 {rtype = none}
+    slithir.br ^bb8(@control_flow_contexts.n#18, %ternary_1#2)
+  ^bb10 expression:
+    %ternary_1 = slithir.assign @control_flow_contexts.n {rtype = none}
+  ssa:
+    %ternary_1#3 = slithir.assign @control_flow_contexts.n#16 {rtype = none}
+    slithir.br ^bb8(@control_flow_contexts.n#16, %ternary_1#3)
+  }
+  slithir.func external @nested(%a: bool, %b: bool, %x: uint256) -> (bool) attributes {language = vyper} {
+    slithir.var %short_circuit_0: bool
+    slithir.var %short_circuit_1: bool
+    slithir.var %ternary_0: bool
+    slithir.ssa_signature(%a#0, %b#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %b#0: bool, %x#0: uint256, @control_flow_contexts.n#20: uint256) entry_point {entry_args = [[], [], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 return:
+    slithir.return %short_circuit_0
+  ssa:
+    slithir.return %short_circuit_0#2
+  ^bb2 expression:
+    %short_circuit_1 = slithir.assign %a {rtype = none}
+  ssa:
+    %short_circuit_1#1 = slithir.assign %a#0 {rtype = none}
+    slithir.br ^bb3
+  ^bb3 if:
+    slithir.condition %short_circuit_1
+  ssa:
+    slithir.cond_br %short_circuit_1#1, ^bb5, ^bb4(@control_flow_contexts.n#20, %short_circuit_1#1)
+  ^bb4(@control_flow_contexts.n#21: uint256, %short_circuit_1#2: bool) end_if:
+  ssa:
+    slithir.br ^bb6
+  ^bb5 expression:
+    %23 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    %short_circuit_1 = slithir.assign %23 {rtype = none}
+  ssa:
+    %23, @control_flow_contexts.n#25 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#20, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_1#3 = slithir.assign %23 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#25, %short_circuit_1#3)
+  ^bb6 expression:
+    %short_circuit_0 = slithir.assign %short_circuit_1 {rtype = none}
+  ssa:
+    %short_circuit_0#1 = slithir.assign %short_circuit_1#2 {rtype = none}
+    slithir.br ^bb7
+  ^bb7 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb8(@control_flow_contexts.n#21, %short_circuit_0#1), ^bb9
+  ^bb8(@control_flow_contexts.n#22: uint256, %short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb9 if:
+    slithir.condition %b
+  ssa:
+    slithir.cond_br %b#0, ^bb11, ^bb12
+  ^bb10(@control_flow_contexts.n#23: uint256, %ternary_0#1: bool) end_if:
+  ssa:
+    slithir.br ^bb13
+  ^bb11 expression:
+    %24 = slithir.add %x, 1:uint256 : uint256
+    %25 = slithir.call @control_flow_contexts.hit(uint256)(%24) : bool
+    %ternary_0 = slithir.assign %25 {rtype = none}
+  ssa:
+    %24 = slithir.add %x#0, 1:uint256 : uint256
+    %25, @control_flow_contexts.n#24 = slithir.call @control_flow_contexts.hit(uint256)(%24) {results = [state(@control_flow_contexts.n#21, @control_flow_contexts.n#2)]} : bool
+    %ternary_0#2 = slithir.assign %25 {rtype = none}
+    slithir.br ^bb10(@control_flow_contexts.n#24, %ternary_0#2)
+  ^bb12 expression:
+    %26 = slithir.div 10:uint256, %x : uint256
+    %27 = slithir.gt %26, 0:uint256 : bool
+    %ternary_0 = slithir.assign %27 {rtype = none}
+  ssa:
+    %26 = slithir.div 10:uint256, %x#0 : uint256
+    %27 = slithir.gt %26, 0:uint256 : bool
+    %ternary_0#3 = slithir.assign %27 {rtype = none}
+    slithir.br ^bb10(@control_flow_contexts.n#21, %ternary_0#3)
+  ^bb13 expression:
+    %short_circuit_0 = slithir.assign %ternary_0 {rtype = none}
+  ssa:
+    %short_circuit_0#3 = slithir.assign %ternary_0#1 {rtype = none}
+    slithir.br ^bb8(@control_flow_contexts.n#23, %short_circuit_0#3)
+  }
+  slithir.func external @in_arguments(%a: bool, %x: uint256) -> (bytes32) attributes {language = vyper} {
+    slithir.var %ternary_0: uint256
+    slithir.var %short_circuit_0: bool
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#26: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 return:
+    %31 = slithir.call.builtin "abi.encode()"(%ternary_0, %short_circuit_0, @control_flow_contexts.n) : bytes
+    %32 = slithir.call.builtin "keccak256(bytes)"(%31) : bytes32
+    slithir.return %32
+  ssa:
+    %31 = slithir.call.builtin "abi.encode()"(%ternary_0#1, %short_circuit_0#2, @control_flow_contexts.n#28) : bytes
+    %32 = slithir.call.builtin "keccak256(bytes)"(%31) : bytes32
+    slithir.return %32
+  ^bb2 if:
+    slithir.condition %a
+  ssa:
+    slithir.cond_br %a#0, ^bb4, ^bb5
+  ^bb3(@control_flow_contexts.n#27: uint256, %ternary_0#1: uint256) end_if:
+  ssa:
+    slithir.br ^bb6
+  ^bb4 expression:
+    %28 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
+    %ternary_0 = slithir.assign %28 {rtype = none}
+  ssa:
+    %28, @control_flow_contexts.n#30 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#26, @control_flow_contexts.n#4)]} : uint256
+    %ternary_0#2 = slithir.assign %28 {rtype = none}
+    slithir.br ^bb3(@control_flow_contexts.n#30, %ternary_0#2)
+  ^bb5 expression:
+    %ternary_0 = slithir.assign 0:uint256 {rtype = none}
+  ssa:
+    %ternary_0#3 = slithir.assign 0:uint256 {rtype = none}
+    slithir.br ^bb3(@control_flow_contexts.n#26, %ternary_0#3)
+  ^bb6 expression:
+    %29 = slithir.gt %x, 2:uint256 : bool
+    %short_circuit_0 = slithir.assign %29 {rtype = none}
+  ssa:
+    %29 = slithir.gt %x#0, 2:uint256 : bool
+    %short_circuit_0#1 = slithir.assign %29 {rtype = none}
+    slithir.br ^bb7
+  ^bb7 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb9, ^bb8(@control_flow_contexts.n#27, %short_circuit_0#1)
+  ^bb8(@control_flow_contexts.n#28: uint256, %short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb9 expression:
+    %30 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    %short_circuit_0 = slithir.assign %30 {rtype = none}
+  ssa:
+    %30, @control_flow_contexts.n#29 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#27, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_0#3 = slithir.assign %30 {rtype = none}
+    slithir.br ^bb8(@control_flow_contexts.n#29, %short_circuit_0#3)
+  }
+  slithir.func external @in_index(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.var %short_circuit_0: bool
+    slithir.var %ternary_0: int8
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#31: uint256, @control_flow_contexts.items#4: uint256[max 4]) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9], [@control_flow_contexts.items#0, @control_flow_contexts.items#3, @control_flow_contexts.items#4]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 return:
+    %ref.3 = slithir.index @control_flow_contexts.items[%ternary_0] {points_to = @control_flow_contexts.items} : uint256
+    slithir.return %ref.3
+  ssa:
+    %ref.3 = slithir.index @control_flow_contexts.items#4[%ternary_0#1] {points_to = @control_flow_contexts.items#4} : uint256
+    slithir.return %ref.3
+  ^bb2 expression:
+    %short_circuit_0 = slithir.assign %a {rtype = none}
+  ssa:
+    %short_circuit_0#1 = slithir.assign %a#0 {rtype = none}
+    slithir.br ^bb3
+  ^bb3 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb5, ^bb4(@control_flow_contexts.n#31, %short_circuit_0#1)
+  ^bb4(@control_flow_contexts.n#32: uint256, %short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb6
+  ^bb5 expression:
+    %33 = slithir.call @control_flow_contexts.hit(uint256)(%x) : bool
+    %short_circuit_0 = slithir.assign %33 {rtype = none}
+  ssa:
+    %33, @control_flow_contexts.n#33 = slithir.call @control_flow_contexts.hit(uint256)(%x#0) {results = [state(@control_flow_contexts.n#31, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_0#3 = slithir.assign %33 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#33, %short_circuit_0#3)
+  ^bb6 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#2, ^bb8, ^bb9
+  ^bb7(%ternary_0#1: int8) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb8 expression:
+    %ternary_0 = slithir.assign 0:int8 {rtype = none}
+  ssa:
+    %ternary_0#2 = slithir.assign 0:int8 {rtype = none}
+    slithir.br ^bb7(%ternary_0#2)
+  ^bb9 expression:
+    %ternary_0 = slithir.assign 0:int8 {rtype = none}
+  ssa:
+    %ternary_0#3 = slithir.assign 0:int8 {rtype = none}
+    slithir.br ^bb7(%ternary_0#3)
+  }
+  slithir.func external @loop(%x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.var %total: uint256
+    slithir.var %i: uint256
+    slithir.var %aug_target_472: uint256
+    slithir.var %short_circuit_0: bool
+    slithir.var %ternary_0: uint256
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256, @control_flow_contexts.n#34: uint256) entry_point {entry_args = [[], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %total}:
+    %total = slithir.assign 0:uint256
+  ssa:
+    %total#1 = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+  ssa:
+    %i#1 = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 start_loop:
+    slithir.br ^bb4(@control_flow_contexts.n#34, %total#1, %i#1)
+  ^bb4(@control_flow_contexts.n#35: uint256, %total#2: uint256, %i#2: uint256) if_loop:
+    %34 = slithir.lt %i, 4:uint256 : bool
+    slithir.condition %34
+  ssa:
+    %34 = slithir.lt %i#2, 4:uint256 : bool
+    slithir.cond_br %34, ^bb13, ^bb5
+  ^bb5 end_loop:
+    slithir.br ^bb12
+  ^bb6(@control_flow_contexts.n#36: uint256, %total#3: uint256) expression:
+    %i = slithir.add %i, 1:uint256
+  ssa:
+    %i#3 = slithir.add %i#2, 1:uint256
+    slithir.br ^bb4(@control_flow_contexts.n#36, %total#3, %i#3)
+  ^bb8(@control_flow_contexts.n#37: uint256) end_if:
+  ssa:
+    slithir.br ^bb10
+  ^bb9 continue:
+    slithir.br ^bb6(@control_flow_contexts.n#40, %total#2)
+  ^bb10 variable {decl = %aug_target_472}:
+    %aug_target_472 = slithir.assign %total
+  ssa:
+    %aug_target_472#1 = slithir.assign %total#2
+    slithir.br ^bb15
+  ^bb11 expression:
+    %37 = slithir.add %aug_target_472, %ternary_0 : uint256
+    %total = slithir.assign %37 {rtype = none}
+  ssa:
+    %37 = slithir.add %aug_target_472#1, %ternary_0#1 : uint256
+    %total#4 = slithir.assign %37 {rtype = none}
+    slithir.br ^bb6(@control_flow_contexts.n#38, %total#4)
+  ^bb12 return:
+    slithir.return %total
+  ssa:
+    slithir.return %total#2
+  ^bb13 if:
+    %38 = slithir.gt %i, 1:uint256 : bool
+    slithir.condition %38
+  ssa:
+    %38 = slithir.gt %i#2, 1:uint256 : bool
+    slithir.cond_br %38, ^bb14, ^bb8(@control_flow_contexts.n#35)
+  ^bb14 if:
+    %39 = slithir.add %x, %i : uint256
+    %40 = slithir.call @control_flow_contexts.hit(uint256)(%39) : bool
+    slithir.condition %40
+  ssa:
+    %39 = slithir.add %x#0, %i#2 : uint256
+    %40, @control_flow_contexts.n#40 = slithir.call @control_flow_contexts.hit(uint256)(%39) {results = [state(@control_flow_contexts.n#35, @control_flow_contexts.n#2)]} : bool
+    slithir.cond_br %40, ^bb9, ^bb8(@control_flow_contexts.n#40)
+  ^bb15 expression:
+    %35 = slithir.gt %x, 1:uint256 : bool
+    %short_circuit_0 = slithir.assign %35 {rtype = none}
+  ssa:
+    %35 = slithir.gt %x#0, 1:uint256 : bool
+    %short_circuit_0#1 = slithir.assign %35 {rtype = none}
+    slithir.br ^bb16
+  ^bb16 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#1, ^bb17(@control_flow_contexts.n#37, %short_circuit_0#1), ^bb18
+  ^bb17(@control_flow_contexts.n#38: uint256, %short_circuit_0#2: bool) end_if:
+  ssa:
+    slithir.br ^bb19
+  ^bb18 expression:
+    %36 = slithir.call @control_flow_contexts.hit(uint256)(%i) : bool
+    %short_circuit_0 = slithir.assign %36 {rtype = none}
+  ssa:
+    %36, @control_flow_contexts.n#39 = slithir.call @control_flow_contexts.hit(uint256)(%i#2) {results = [state(@control_flow_contexts.n#37, @control_flow_contexts.n#2)]} : bool
+    %short_circuit_0#3 = slithir.assign %36 {rtype = none}
+    slithir.br ^bb17(@control_flow_contexts.n#39, %short_circuit_0#3)
+  ^bb19 if:
+    slithir.condition %short_circuit_0
+  ssa:
+    slithir.cond_br %short_circuit_0#2, ^bb21, ^bb22
+  ^bb20(%ternary_0#1: uint256) end_if:
+  ssa:
+    slithir.br ^bb11
+  ^bb21 expression:
+    %ternary_0 = slithir.assign %i {rtype = none}
+  ssa:
+    %ternary_0#2 = slithir.assign %i#2 {rtype = none}
+    slithir.br ^bb20(%ternary_0#2)
+  ^bb22 expression:
+    %ternary_0 = slithir.assign 1:uint256 {rtype = none}
+  ssa:
+    %ternary_0#3 = slithir.assign 1:uint256 {rtype = none}
+    slithir.br ^bb20(%ternary_0#3)
+  }
+  slithir.func external @operands_before(%a: bool, %x: uint256) -> (uint256) attributes {language = vyper} {
+    slithir.var %operand_0: uint256
+    slithir.var %ternary_0: uint256
+    slithir.ssa_signature(%a#0, %x#0) -> ()
+  ^bb0(%a#0: bool, %x#0: uint256, @control_flow_contexts.n#41: uint256) entry_point {entry_args = [[], [], [@control_flow_contexts.n#0, @control_flow_contexts.n#13, @control_flow_contexts.n#14, @control_flow_contexts.n#17, @control_flow_contexts.n#2, @control_flow_contexts.n#22, @control_flow_contexts.n#28, @control_flow_contexts.n#32, @control_flow_contexts.n#35, @control_flow_contexts.n#4, @control_flow_contexts.n#42, @control_flow_contexts.n#6, @control_flow_contexts.n#9]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 return:
+    %42 = slithir.add %operand_0, %ternary_0 : uint256
+    %43 = slithir.add %42, @control_flow_contexts.n : uint256
+    slithir.return %43
+  ssa:
+    %42 = slithir.add %operand_0#1, %ternary_0#1 : uint256
+    %43 = slithir.add %42, @control_flow_contexts.n#42 : uint256
+    slithir.return %43
+  ^bb2 expression:
+    %operand_0 = slithir.assign @control_flow_contexts.n {rtype = none}
+  ssa:
+    %operand_0#1 = slithir.assign @control_flow_contexts.n#41 {rtype = none}
+    slithir.br ^bb3
+  ^bb3 if:
+    slithir.condition %a
+  ssa:
+    slithir.cond_br %a#0, ^bb5, ^bb6
+  ^bb4(@control_flow_contexts.n#42: uint256, %ternary_0#1: uint256) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb5 expression:
+    %41 = slithir.call @control_flow_contexts.count(uint256)(%x) : uint256
+    %ternary_0 = slithir.assign %41 {rtype = none}
+  ssa:
+    %41, @control_flow_contexts.n#43 = slithir.call @control_flow_contexts.count(uint256)(%x#0) {results = [state(@control_flow_contexts.n#41, @control_flow_contexts.n#4)]} : uint256
+    %ternary_0#2 = slithir.assign %41 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#43, %ternary_0#2)
+  ^bb6 expression:
+    %ternary_0 = slithir.assign @control_flow_contexts.n {rtype = none}
+  ssa:
+    %ternary_0#3 = slithir.assign @control_flow_contexts.n#41 {rtype = none}
+    slithir.br ^bb4(@control_flow_contexts.n#41, %ternary_0#3)
+  }
+}

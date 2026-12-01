@@ -1,36 +1,18 @@
+from collections.abc import Sequence
+
 from slither.core.declarations import SolidityFunction, Function
 from slither.core.declarations.contract import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
-def _can_be_destroyed(contract: Contract) -> list[Function]:
-    targets = []
-    for f in contract.functions_entry_points:
-        found = False
-        for ir in f.all_low_level_calls():
-            if ir.function_name in ["delegatecall", "codecall"]:
-                targets.append(f)
-                found = True
-                break
-
-        if not found:
-            for ir in f.all_solidity_calls():
-                if ir.function in [
-                    SolidityFunction("suicide(address)"),
-                    SolidityFunction("selfdestruct(address)"),
-                ]:
-                    targets.append(f)
-                    break
-
-    return targets
-
-
-def _has_initializing_protection(functions: list[Function]) -> bool:
+def _has_initializing_protection(functions: Sequence[Function]) -> bool:
     # Detects "initializer" constructor modifiers and "_disableInitializers()" constructor internal calls
     # https://docs.openzeppelin.com/upgrades-plugins/1.x/writing-upgradeable#initializing_the_implementation_contract
 
@@ -38,9 +20,11 @@ def _has_initializing_protection(functions: list[Function]) -> bool:
         for m in f.modifiers:
             if m.name == "initializer":
                 return True
-        for ir in f.all_internal_calls():
-            if ir.function.name == "_disableInitializers":
-                return True
+        for call in f.all_calls():
+            target = call.target
+            if call.kind is CallKind.INTERNAL and target is not None:
+                if target.name == "_disableInitializers":
+                    return True
 
     # to avoid future FPs in different modifier + function naming implementations, we can also implement a broader check for state var "_initialized" being written to in the constructor
     #   though this is still subject to naming false positives...
@@ -57,6 +41,30 @@ def _whitelisted_modifiers(f: Function) -> bool:
     return not any(m.name in _WHITELISTED_MODIFIERS for m in f.modifiers)
 
 
+def _can_be_destroyed(contract: Contract) -> list[Function]:
+    """The entry points that can delegatecall or selfdestruct when the implementation is
+    called directly: onlyProxy / onlyDelegateCall functions cannot (crytic/slither#1646)"""
+    targets = []
+    for f in filter(_whitelisted_modifiers, contract.functions_entry_points):
+        found = False
+        for ir in f.all_low_level_calls():
+            if ir.function_name in ["delegatecall", "callcode"]:
+                targets.append(f)
+                found = True
+                break
+
+        if not found:
+            for ir in f.all_solidity_calls():
+                if ir.function in [
+                    SolidityFunction("suicide(address)"),
+                    SolidityFunction("selfdestruct(address)"),
+                ]:
+                    targets.append(f)
+                    break
+
+    return targets
+
+
 def _initialize_functions(contract: Contract) -> list[Function]:
     return list(
         filter(
@@ -71,6 +79,7 @@ def _initialize_functions(contract: Contract) -> list[Function]:
 
 
 class UnprotectedUpgradeable(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "unprotected-upgrade"
     HELP = "Unprotected upgradeable contract"
     IMPACT = DetectorClassification.HIGH
@@ -105,39 +114,36 @@ Buggy is an upgradeable contract. Anyone can call initialize on the logic contra
         """Add a constructor to ensure `initialize` cannot be called on the logic contract."""
     )
 
-    def _detect(self) -> list[Output]:
-        results = []
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        results: list[Output] = []
+        if contract.is_upgradeable:
+            if not _has_initializing_protection(contract.constructors):
+                functions_that_can_destroy = _can_be_destroyed(contract)
+                if functions_that_can_destroy:
+                    initialize_functions = _initialize_functions(contract)
 
-        for contract in self.compilation_unit.contracts_derived:
-            if contract.is_upgradeable:
-                if not _has_initializing_protection(contract.constructors):
-                    functions_that_can_destroy = _can_be_destroyed(contract)
-                    if functions_that_can_destroy:
-                        initialize_functions = _initialize_functions(contract)
+                    vars_init_ = [
+                        init.all_state_variables_written() for init in initialize_functions
+                    ]
+                    vars_init = [item for sublist in vars_init_ for item in sublist]
 
-                        vars_init_ = [
-                            init.all_state_variables_written() for init in initialize_functions
+                    vars_init_in_constructors_ = [
+                        f.all_state_variables_written() for f in contract.constructors
+                    ]
+                    vars_init_in_constructors = [
+                        item for sublist in vars_init_in_constructors_ for item in sublist
+                    ]
+                    if vars_init and (set(vars_init) - set(vars_init_in_constructors)):
+                        info: DETECTOR_INFO = [
+                            contract,
+                            " is an upgradeable contract that does not protect its initialize functions: ",
                         ]
-                        vars_init = [item for sublist in vars_init_ for item in sublist]
-
-                        vars_init_in_constructors_ = [
-                            f.all_state_variables_written() for f in contract.constructors
+                        info += initialize_functions
+                        info += [
+                            ". Anyone can delete the contract with: ",
                         ]
-                        vars_init_in_constructors = [
-                            item for sublist in vars_init_in_constructors_ for item in sublist
-                        ]
-                        if vars_init and (set(vars_init) - set(vars_init_in_constructors)):
-                            info: DETECTOR_INFO = [
-                                contract,
-                                " is an upgradeable contract that does not protect its initialize functions: ",
-                            ]
-                            info += initialize_functions
-                            info += [
-                                ". Anyone can delete the contract with: ",
-                            ]
-                            info += functions_that_can_destroy
+                        info += functions_that_can_destroy
 
-                            res = self.generate_result(info)
-                            results.append(res)
-
+                        res = self.generate_result(info)
+                        results.append(res)
         return results

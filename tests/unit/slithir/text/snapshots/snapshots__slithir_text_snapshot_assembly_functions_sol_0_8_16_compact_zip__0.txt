@@ -1,0 +1,101 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.16"}
+
+slithir.contract @A {
+  slithir.func public @foo() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.g()()
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.exit
+  }
+  slithir.func private @f() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.f.z()()
+    slithir.exit
+  }
+  slithir.func private @z() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "f"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.f.z.x()()
+    slithir.exit
+  }
+  slithir.func private @x() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "f", "z"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.g()()
+    slithir.exit
+  }
+  slithir.func private @w() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.w.b()()
+    slithir.exit
+  }
+  slithir.func private @a() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "w"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.exit
+  }
+  slithir.func private @b() attributes {kind = none, language = yul, scope = ["foo", "asm_0", "w"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.w.a()()
+    slithir.exit
+  }
+  slithir.func private @g() attributes {kind = none, language = yul, scope = ["foo", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @A.foo.asm_0.f()()
+    slithir.exit
+  }
+}
+
+slithir.contract @B {
+  slithir.func internal @test(%a: int256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 end_assembly:
+    slithir.exit
+  }
+  slithir.func private @a() attributes {kind = none, language = yul, scope = ["test", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.exit
+  }
+  slithir.func private @b() attributes {kind = none, language = yul, scope = ["test", "asm_0"]} {
+  ^bb0 assembly {unchecked, yul}:
+    slithir.br ^bb1
+  ^bb1 entry_point {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    slithir.call @B.test.asm_0.a()()
+    slithir.exit
+  }
+}

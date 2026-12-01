@@ -1,0 +1,8 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.struct @S3(%e: bytes32)
+
+slithir.contract @C {
+  slithir.struct @S1(%a: uint256, %b: int256, %c: mapping<address, bool>)
+  slithir.struct @S2(%d: bool)
+}

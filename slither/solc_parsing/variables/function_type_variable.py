@@ -1,10 +1,11 @@
-from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 from slither.core.variables.function_type_variable import FunctionTypeVariable
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.variables.variable_declaration import VariableDeclarationSolc
 
 
 class FunctionTypeVariableSolc(VariableDeclarationSolc):
-    def __init__(self, variable: FunctionTypeVariable, variable_data: dict):
-        super().__init__(variable, variable_data)
+    def __init__(self, variable: FunctionTypeVariable, declaration: n.VariableDeclaration):
+        super().__init__(variable, declaration)
 
     @property
     def underlying_variable(self) -> FunctionTypeVariable:

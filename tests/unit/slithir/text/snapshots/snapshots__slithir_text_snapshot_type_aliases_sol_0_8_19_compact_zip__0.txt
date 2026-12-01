@@ -1,0 +1,53 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19"}
+
+slithir.struct @Z(%x: int256, %y: int256)
+
+slithir.contract @OtherTest {
+  slithir.struct @Z(%x: int256, %y: int256)
+  slithir.func external @myfunc() {
+    slithir.var %z1: OtherTest.Z memory
+    slithir.var %z2: DeleteTest.Z
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %z1}:
+    %0 = slithir.new_struct @OtherTest.Z(2:int256, 3:int256) : OtherTest.Z
+    %z1 = slithir.assign %0
+    slithir.br ^bb2
+  ^bb2 variable {decl = %z2}:
+    %1 = slithir.convert 1:uint256 to DeleteTest.Z : DeleteTest.Z
+    %z2 = slithir.assign %1
+    slithir.exit
+  }
+}
+
+slithir.contract @DeleteTest {
+  slithir.alias @Z = int256
+}
+
+slithir.contract @A {
+  slithir.alias @MyU = uint256
+  slithir.func public @q() -> (A.MyU) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.convert 1:uint256 to A.MyU : A.MyU
+    slithir.exit
+  }
+}
+
+slithir.contract @B {bases = [@A]} {
+  slithir.func public @q() -> (A.MyU) attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.convert 1:uint256 to A.MyU : A.MyU
+    slithir.exit
+  }
+  slithir.func public @y() -> (A.MyU) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %3 = slithir.convert 343:uint256 to A.MyU : A.MyU
+    slithir.return %3
+  }
+}

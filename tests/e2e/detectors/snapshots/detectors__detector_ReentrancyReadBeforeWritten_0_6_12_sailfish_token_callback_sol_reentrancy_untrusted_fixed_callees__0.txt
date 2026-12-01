@@ -1,0 +1,8 @@
+Reentrancy in Market.sell(address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.6.12/sailfish_token_callback.sol#13-20):
+	External calls:
+	- token.transferFrom(msg.sender,address(this),count) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.6.12/sailfish_token_callback.sol#17) [token call]
+	State variables written after the call(s):
+	- held[msg.sender] = held[msg.sender] - count (tests/e2e/detectors/test_data/reentrancy-no-eth/0.6.12/sailfish_token_callback.sol#18)
+	Market.held (tests/e2e/detectors/test_data/reentrancy-no-eth/0.6.12/sailfish_token_callback.sol#10) can be used in cross function reentrancies:
+	- Market.sell(address,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.6.12/sailfish_token_callback.sol#13-20)
+

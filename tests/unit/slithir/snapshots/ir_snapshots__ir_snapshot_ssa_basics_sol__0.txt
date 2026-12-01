@@ -1,0 +1,324 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.contract @BasicOperationsSsa {
+  slithir.state @stateVar : uint256 {visibility = public}
+  slithir.func external @arithmetic(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
+    slithir.var %sum: uint256
+    slithir.var %diff: uint256
+    slithir.var %prod: uint256
+    slithir.ssa_signature(%a#0, %b#0) -> ()
+  ^bb0(%a#0: uint256, %b#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %sum}:
+    %0 = slithir.add %a, %b : uint256
+    %sum = slithir.assign %0
+  ssa:
+    %0 = slithir.add %a#0, %b#0 : uint256
+    %sum#1 = slithir.assign %0
+    slithir.br ^bb2
+  ^bb2 variable {decl = %diff}:
+    %1 = slithir.sub %a, %b : uint256
+    %diff = slithir.assign %1
+  ssa:
+    %1 = slithir.sub %a#0, %b#0 : uint256
+    %diff#1 = slithir.assign %1
+    slithir.br ^bb3
+  ^bb3 variable {decl = %prod}:
+    %2 = slithir.mul %a, %b : uint256
+    %prod = slithir.assign %2
+  ssa:
+    %2 = slithir.mul %a#0, %b#0 : uint256
+    %prod#1 = slithir.assign %2
+    slithir.br ^bb4
+  ^bb4 return:
+    %3 = slithir.add %sum, %diff : uint256
+    %4 = slithir.add %3, %prod : uint256
+    slithir.return %4
+  ssa:
+    %3 = slithir.add %sum#1, %diff#1 : uint256
+    %4 = slithir.add %3, %prod#1 : uint256
+    slithir.return %4
+  }
+  slithir.func external @conditional(%x: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 if:
+    %5 = slithir.gt %x, 10:uint256 : bool
+    slithir.condition %5
+  ssa:
+    %5 = slithir.gt %x#0, 10:uint256 : bool
+    slithir.cond_br %5, ^bb2, ^bb3
+  ^bb2 return:
+    %6 = slithir.mul %x, 2:uint256 : uint256
+    slithir.return %6
+  ssa:
+    %6 = slithir.mul %x#0, 2:uint256 : uint256
+    slithir.return %6
+  ^bb3 return:
+    %7 = slithir.add %x, 1:uint256 : uint256
+    slithir.return %7
+  ssa:
+    %7 = slithir.add %x#0, 1:uint256 : uint256
+    slithir.return %7
+  }
+  slithir.func external @loop(%n: uint256) -> (uint256) attributes {view, pure} {
+    slithir.var %sum: uint256
+    slithir.var %i: uint256
+    slithir.ssa_signature(%n#0) -> ()
+  ^bb0(%n#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %sum}:
+    %sum = slithir.assign 0:uint256
+  ssa:
+    %sum#1 = slithir.assign 0:uint256
+    slithir.br ^bb4
+  ^bb2 start_loop:
+    slithir.br ^bb5(%sum#1, %i#1)
+  ^bb3 end_loop:
+    slithir.br ^bb8
+  ^bb4 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+  ssa:
+    %i#1 = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb5(%sum#2: uint256, %i#2: uint256) if_loop:
+    %8 = slithir.lt %i, %n : bool
+    slithir.condition %8
+  ssa:
+    %8 = slithir.lt %i#2, %n#0 : bool
+    slithir.cond_br %8, ^bb6, ^bb3
+  ^bb6 expression:
+    %sum = slithir.add %sum, %i
+  ssa:
+    %sum#3 = slithir.add %sum#2, %i#2
+    slithir.br ^bb7
+  ^bb7 expression:
+    %9 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+  ssa:
+    %9 = slithir.assign %i#2 : uint256
+    %i#3 = slithir.add %i#2, 1:uint256
+    slithir.br ^bb5(%sum#3, %i#3)
+  ^bb8 return:
+    slithir.return %sum
+  ssa:
+    slithir.return %sum#2
+  }
+  slithir.func external @stateAccess(%val: uint256) {
+    slithir.var %local: uint256
+    slithir.ssa_signature(%val#0) -> ()
+  ^bb0(%val#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @BasicOperationsSsa.stateVar = slithir.assign %val {rtype = "uint256"}
+  ssa:
+    @BasicOperationsSsa.stateVar#1 = slithir.assign %val#0 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 variable {decl = %local}:
+    %10 = slithir.add @BasicOperationsSsa.stateVar, 1:uint256 : uint256
+    %local = slithir.assign %10
+  ssa:
+    %10 = slithir.add @BasicOperationsSsa.stateVar#1, 1:uint256 : uint256
+    %local#1 = slithir.assign %10
+    slithir.br ^bb3
+  ^bb3 expression:
+    @BasicOperationsSsa.stateVar = slithir.assign %local {rtype = "uint256"}
+  ssa:
+    @BasicOperationsSsa.stateVar#2 = slithir.assign %local#1 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.interface @CallsSsaITarget {
+  slithir.func external @externalFunc(uint256) -> (uint256) attributes {unimplemented}
+}
+
+slithir.contract @CallsSsaCalls {
+  slithir.func external @internalCallTest(%x: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return {dispatch = [@CallsSsaCalls._helper(uint256) -> virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls]}:
+    %11 = slithir.mul %x, 2:uint256 : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %14 = slithir.add %13, %12 : uint256
+    slithir.return %14
+  ssa:
+    %11 = slithir.mul %x#0, 2:uint256 : uint256
+    %12 = slithir.call @CallsSsaCalls._helper(uint256)(%11) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %13 = slithir.call @CallsSsaCalls._helper(uint256)(%x#0) {dispatch = virtual @CallsSsaCalls._helper(uint256) from @CallsSsaCalls} : uint256
+    %14 = slithir.add %13, %12 : uint256
+    slithir.return %14
+  }
+  slithir.func internal @_helper(%val: uint256) -> (uint256) attributes {view, pure} {
+    slithir.local %"CallsSsaCalls.internalCallTest(uint256)::x": uint256
+    slithir.ssa_signature(%val#0) -> ()
+  ^bb0(%val#0: uint256) entry_point {entry_args = [[%"CallsSsaCalls.internalCallTest(uint256)::x"#0, %11: uint256]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %15 = slithir.mul %val, 3:uint256 : uint256
+    slithir.return %15
+  ssa:
+    %15 = slithir.mul %val#0, 3:uint256 : uint256
+    slithir.return %15
+  }
+  slithir.func external @externalCallTest(%target: address, %x: uint256) -> (uint256) {
+    slithir.ssa_signature(%target#0, %x#0) -> ()
+  ^bb0(%target#0: address, %x#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %16 = slithir.convert %target to CallsSsaITarget : CallsSsaITarget
+    %17 = slithir.call.external %16, "externalFunc"(%x) {target = func @CallsSsaITarget.externalFunc(uint256)} : uint256
+    slithir.return %17
+  ssa:
+    %16 = slithir.convert %target#0 to CallsSsaITarget : CallsSsaITarget
+    %17 = slithir.call.external %16, "externalFunc"(%x#0) {target = func @CallsSsaITarget.externalFunc(uint256)} : uint256
+    slithir.return %17
+  }
+  slithir.func external @solidityCallTest(%data: bytes memory) -> (bytes32) attributes {view, pure} {
+    slithir.ssa_signature(%data#0) -> ()
+  ^bb0(%data#0: bytes) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %18 = slithir.call.builtin "keccak256(bytes)"(%data) : bytes32
+    slithir.return %18
+  ssa:
+    %18 = slithir.call.builtin "keccak256(bytes)"(%data#0) : bytes32
+    slithir.return %18
+  }
+}
+
+slithir.contract @ComplexTypesSsa {
+  slithir.struct @Point(%x: uint256, %y: uint256)
+  slithir.state @dynamicArray : uint256[] {visibility = public}
+  slithir.state @myMapping : mapping<uint256, uint256> {visibility = public}
+  slithir.func external @arrayOps() -> (uint256) {
+    slithir.var %len: uint256
+    slithir.var %first: uint256
+  ^bb0(@ComplexTypesSsa.dynamicArray#1: uint256[]) entry_point {entry_args = [[@ComplexTypesSsa.dynamicArray#0, @ComplexTypesSsa.dynamicArray#6]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.2 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %20 = slithir.assign %ref.2 : uint256
+    %21 = slithir.add %20, 1:uint256 : uint256
+    %ref.2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %ref.3 = slithir.index @ComplexTypesSsa.dynamicArray[%20] {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %ref.3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+  ssa:
+    %ref.2 = slithir.length @ComplexTypesSsa.dynamicArray#1 {points_to = @ComplexTypesSsa.dynamicArray#2} : uint256
+    %20 = slithir.assign %ref.2 : uint256
+    %21 = slithir.add %20, 1:uint256 : uint256
+    %ref.2, @ComplexTypesSsa.dynamicArray#2 = slithir.assign %21 {points_to = @ComplexTypesSsa.dynamicArray#2, results = [weak(@ComplexTypesSsa.dynamicArray#1)]} : uint256
+    %ref.3 = slithir.index @ComplexTypesSsa.dynamicArray#2[%20] {points_to = @ComplexTypesSsa.dynamicArray#3} : uint256
+    %ref.3, @ComplexTypesSsa.dynamicArray#3 = slithir.assign 1:uint256 {points_to = @ComplexTypesSsa.dynamicArray#3, results = [weak(@ComplexTypesSsa.dynamicArray#2)]} : uint256
+    slithir.br ^bb2
+  ^bb2 expression:
+    %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %23 = slithir.assign %ref.5 : uint256
+    %24 = slithir.add %23, 1:uint256 : uint256
+    %ref.5 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %ref.6 = slithir.index @ComplexTypesSsa.dynamicArray[%23] {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %ref.6 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+  ssa:
+    %ref.5 = slithir.length @ComplexTypesSsa.dynamicArray#3 {points_to = @ComplexTypesSsa.dynamicArray#4} : uint256
+    %23 = slithir.assign %ref.5 : uint256
+    %24 = slithir.add %23, 1:uint256 : uint256
+    %ref.5, @ComplexTypesSsa.dynamicArray#4 = slithir.assign %24 {points_to = @ComplexTypesSsa.dynamicArray#4, results = [weak(@ComplexTypesSsa.dynamicArray#3)]} : uint256
+    %ref.6 = slithir.index @ComplexTypesSsa.dynamicArray#4[%23] {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
+    %ref.6, @ComplexTypesSsa.dynamicArray#5 = slithir.assign 2:uint256 {points_to = @ComplexTypesSsa.dynamicArray#5, results = [weak(@ComplexTypesSsa.dynamicArray#4)]} : uint256
+    slithir.br ^bb3
+  ^bb3 variable {decl = %len}:
+    %ref.7 = slithir.length @ComplexTypesSsa.dynamicArray {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %len = slithir.assign %ref.7
+  ssa:
+    %ref.7 = slithir.length @ComplexTypesSsa.dynamicArray#5 {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
+    %len#1 = slithir.assign %ref.7
+    slithir.br ^bb4
+  ^bb4 variable {decl = %first}:
+    %ref.8 = slithir.index @ComplexTypesSsa.dynamicArray[0:uint256] {points_to = @ComplexTypesSsa.dynamicArray} : uint256
+    %first = slithir.assign %ref.8
+  ssa:
+    %ref.8 = slithir.index @ComplexTypesSsa.dynamicArray#5[0:uint256] {points_to = @ComplexTypesSsa.dynamicArray#5} : uint256
+    %first#1 = slithir.assign %ref.8
+    slithir.br ^bb5
+  ^bb5 expression:
+    @ComplexTypesSsa.dynamicArray = slithir.delete @ComplexTypesSsa.dynamicArray
+  ssa:
+    @ComplexTypesSsa.dynamicArray#6 = slithir.delete @ComplexTypesSsa.dynamicArray#5
+    slithir.br ^bb6
+  ^bb6 return:
+    %25 = slithir.add %len, %first : uint256
+    slithir.return %25
+  ssa:
+    %25 = slithir.add %len#1, %first#1 : uint256
+    slithir.return %25
+  }
+  slithir.func external @structOps() -> (uint256) attributes {view, pure} {
+    slithir.var %p: ComplexTypesSsa.Point memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %26 = slithir.new_struct @ComplexTypesSsa.Point(10:uint256, 20:uint256) : ComplexTypesSsa.Point
+    %p = slithir.assign %26
+  ssa:
+    %26 = slithir.new_struct @ComplexTypesSsa.Point(10:uint256, 20:uint256) : ComplexTypesSsa.Point
+    %p#1 = slithir.assign %26
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.9 = slithir.member %p, "x":string {points_to = %p} : uint256
+    %ref.10 = slithir.member %p, "y":string {points_to = %p} : uint256
+    %27 = slithir.add %ref.9, %ref.10 : uint256
+    slithir.return %27
+  ssa:
+    %ref.9 = slithir.member %p#1, "x":string {points_to = %p#1} : uint256
+    %ref.10 = slithir.member %p#1, "y":string {points_to = %p#1} : uint256
+    %27 = slithir.add %ref.9, %ref.10 : uint256
+    slithir.return %27
+  }
+  slithir.func external @tupleOps() -> (uint256, uint256) attributes {view, pure} {
+    slithir.var %a: uint256 {from_tuple = 0}
+    slithir.var %b: uint256 {from_tuple = 1}
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %a}:
+    slithir.br ^bb2
+  ^bb2 variable {decl = %b}:
+    slithir.br ^bb3
+  ^bb3 expression {dispatch = [@ComplexTypesSsa._returnTuple() -> virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa]}:
+    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() {dispatch = virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa} : (uint256, uint256)
+    %a = slithir.unpack %tuple.0[0]
+    %b = slithir.unpack %tuple.0[1]
+  ssa:
+    %tuple.0 = slithir.call @ComplexTypesSsa._returnTuple()() {dispatch = virtual @ComplexTypesSsa._returnTuple() from @ComplexTypesSsa} : (uint256, uint256)
+    %a#1 = slithir.unpack %tuple.0[0]
+    %b#1 = slithir.unpack %tuple.0[1]
+    slithir.br ^bb4
+  ^bb4 return:
+    %28 = slithir.add %a, 1:uint256 : uint256
+    %29 = slithir.add %b, 1:uint256 : uint256
+    slithir.return %28, %29
+  ssa:
+    %28 = slithir.add %a#1, 1:uint256 : uint256
+    %29 = slithir.add %b#1, 1:uint256 : uint256
+    slithir.return %28, %29
+  }
+  slithir.func internal @_returnTuple() -> (uint256, uint256) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 42:uint256, 24:uint256
+  ssa:
+    slithir.return 42:uint256, 24:uint256
+  }
+}

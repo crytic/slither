@@ -1,0 +1,22 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+(raw_call_success_149,raw_call_data_149) = 0x0000000000000000000000000000000000000000.raw_call(0x)
+
+IRs:
+TUPLE_0(bool,bytes) = LOW_LEVEL_CALL, dest:0, function:raw_call, arguments:['0x']  
+raw_call_success_149(bool)= UNPACK TUPLE_0 index: 0 
+raw_call_data_149(bytes)= UNPACK TUPLE_0 index: 1 "];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+require(bool)(raw_call_success_149)
+
+IRs:
+TMP_6(None) = SOLIDITY_CALL require(bool)(raw_call_success_149)"];
+}

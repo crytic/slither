@@ -1,0 +1,152 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.pragma ["solidity", "^", "0.8", ".4"]
+slithir.struct @St(%v: uint256)
+slithir.error @ErrorSimple()
+slithir.error @ErrorWithArgs(uint256, uint256)
+slithir.error @ErrorWithStruct(%s: St memory)
+slithir.error @ErrorWithConst(uint256[5] memory)
+slithir.const @MAX : uint256 {value = 5}
+
+slithir.interface @I {
+  slithir.enum @SomeEnum(ONE, TWO, THREE)
+  slithir.error @ErrorWithEnum(%e: I.SomeEnum)
+}
+
+slithir.contract @VendingMachine {bases = [@I]} {
+  slithir.error @CErrorWithConst(uint256[10] memory)
+  slithir.state @CMAX : uint256 {visibility = internal, constant, value = 10}
+  slithir.func public @err0() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.revert_error @ErrorSimple()() : none
+    slithir.exit
+  }
+  slithir.func public @err1() {
+    slithir.var %s: St memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %s}:
+    slithir.br ^bb2
+  ^bb2 expression:
+    %1 = slithir.revert_error @ErrorWithStruct(St)(%s) : none
+    slithir.exit
+  }
+  slithir.func public @err2() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %2 = slithir.revert_error @ErrorWithArgs(uint256, uint256)(20:uint256 orig("10 + 10"), 10:uint256) : none
+    slithir.exit
+  ^bb2 expression {dead}:
+    %ref.0 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %3 = slithir.convert %ref.0 to uint256 : uint256
+    %ref.1 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %4 = slithir.convert %ref.1 to uint256 : uint256
+    %5 = slithir.revert_error @ErrorWithArgs(uint256, uint256)(%3, %4) : none
+    slithir.exit
+  }
+  slithir.func public @err3() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %6 = slithir.call.builtin "revert(string)"("test":string) : none
+    slithir.exit
+  }
+  slithir.func public @err4() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.2 = slithir.member enum @I.SomeEnum, "ONE":string {points_to = enum @I.SomeEnum} : I.SomeEnum
+    %7 = slithir.revert_error @I.ErrorWithEnum(I.SomeEnum)(%ref.2) : none
+    slithir.exit
+  }
+  slithir.func public @err5(%a: uint256[5] calldata) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %8 = slithir.revert_error @ErrorWithConst(uint256[5])(%a) : none
+    slithir.exit
+  }
+  slithir.func public @err6(%a: uint256[10] calldata) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %9 = slithir.revert_error @VendingMachine.CErrorWithConst(uint256[10])(%a) : none
+    slithir.exit
+  }
+  slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
+  ^bb0 other_entry_point {dead}:
+    @VendingMachine.CMAX = slithir.assign 10:uint256
+    slithir.exit
+  }
+}
+
+slithir.contract @A {
+  slithir.error @MyError(uint256)
+  slithir.func public @f() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %10 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
+}
+
+slithir.contract @B {bases = [@A]} {
+  slithir.func public @f() attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %10 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
+  slithir.func public @g() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %11 = slithir.revert_error @A.MyError(uint256)(2:uint256) : none
+    slithir.exit
+  }
+  slithir.func public @h() -> (bytes4) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %12 = slithir.assign "0x30b1b565":bytes4 : bytes4
+    slithir.return %12
+  }
+}
+
+slithir.contract @ContractArgCustomError {
+  slithir.error @E(%a: ContractArgCustomError)
+  slithir.func external @f() attributes {payable} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@ContractArgCustomError.g() -> static @ContractArgCustomError.g() from @ContractArgCustomError]}:
+    slithir.call @ContractArgCustomError.g()() {dispatch = static @ContractArgCustomError.g() from @ContractArgCustomError}
+    slithir.exit
+  }
+  slithir.func private @g() {
+    slithir.var %something: bool
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {dispatch = [@ContractArgCustomError.h() -> static @ContractArgCustomError.h() from @ContractArgCustomError], decl = %something}:
+    %14 = slithir.call @ContractArgCustomError.h()() {dispatch = static @ContractArgCustomError.h() from @ContractArgCustomError} : bool
+    %something = slithir.assign %14
+    slithir.br ^bb2
+  ^bb2 if:
+    slithir.cond_br %something, ^bb3, ^bb4
+  ^bb3 expression:
+    %15 = slithir.revert_error @ContractArgCustomError.E(ContractArgCustomError)(this) : none
+    slithir.exit
+  ^bb4 end_if:
+    slithir.exit
+  }
+  slithir.func private @h() -> (%something: bool) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %something
+  }
+}

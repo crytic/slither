@@ -1,0 +1,85 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15", via_ir = false, ssa}
+
+slithir.contract @InternalCallReorderTest {
+  slithir.func internal @internal_func(%a: uint256, %b: bool, %c: uint256) {
+    slithir.ssa_signature(%a#0, %b#0, %c#0) -> ()
+  ^bb0(%a#0: uint256, %b#0: bool, %c#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
+    slithir.exit
+  }
+  slithir.func external @caller() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@InternalCallReorderTest.internal_func(uint256, bool, uint256) -> virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest]}:
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"], dispatch = virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest}
+  ssa:
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"], dispatch = virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest}
+    slithir.exit
+  }
+}
+
+slithir.contract @A {
+  slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual} {
+    slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
+  ^bb0(%e#0: uint256, %q#0: uint256, %w#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
+    slithir.exit
+  }
+  slithir.func public @b() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@A.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+  ssa:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+    slithir.exit
+  }
+}
+
+slithir.contract @B {bases = [@A]} {
+  slithir.func internal @a(%e: uint256, %q: uint256, %w: uint256) attributes {virtual, shadowed, from = @A} {
+    slithir.ssa_signature(%e#0, %q#0, %w#0) -> ()
+  ^bb0(%e#0: uint256, %q#0: uint256, %w#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
+    slithir.exit
+  }
+  slithir.func public @b() attributes {from = @A} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@A.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+  ssa:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
+    slithir.exit
+  }
+  slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows, overrides = [func @A.a(uint256, uint256, uint256), func @B::A.a(uint256, uint256, uint256)]} {
+    slithir.ssa_signature(%q#0, %ww#0, %e#0) -> ()
+  ^bb0(%q#0: uint256, %ww#0: uint256, %e#0: uint256) entry_point {entry_args = [[], [], []]}:
+  ssa:
+    slithir.exit
+  }
+}
+
+slithir.contract @StructConstructorTest {
+  slithir.struct @S(%x: int256, %y: int256)
+  slithir.func external @test() {
+    slithir.var %p: StructConstructorTest.S memory
+    slithir.var %q: StructConstructorTest.S memory
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %p}:
+    %2 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p = slithir.assign %2
+  ssa:
+    %2 = slithir.new_struct @StructConstructorTest.S(2:int256, 3:int256) {names = ["x", "y"]} : StructConstructorTest.S
+    %p#1 = slithir.assign %2
+    slithir.br ^bb2
+  ^bb2 variable {decl = %q}:
+    %3 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q = slithir.assign %3
+  ssa:
+    %3 = slithir.new_struct @StructConstructorTest.S(5:int256, 4:int256) {names = ["y", "x"]} : StructConstructorTest.S
+    %q#1 = slithir.assign %3
+    slithir.exit
+  }
+}

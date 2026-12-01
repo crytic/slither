@@ -1,0 +1,52 @@
+Reentrancy in TryCatchReentrancy.writeInNestedCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#48-57):
+	External calls:
+	- target.g() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#50-56)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#53)
+	TryCatchReentrancy.balances (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#8) can be used in cross function reentrancies:
+	- TryCatchReentrancy.deposit() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#59-61)
+	- TryCatchReentrancy.writeAfterTry(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#30-36)
+	- TryCatchReentrancy.writeInCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#12-18)
+	- TryCatchReentrancy.writeInCatchAfterArgumentCall(ITarget,ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#39-45)
+	- TryCatchReentrancy.writeInNestedCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#48-57)
+	- TryCatchReentrancy.writeInSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#21-27)
+
+Reentrancy in TryCatchReentrancy.writeInSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#21-27):
+	External calls:
+	- target.g() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#23-26)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#24)
+	TryCatchReentrancy.balances (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#8) can be used in cross function reentrancies:
+	- TryCatchReentrancy.deposit() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#59-61)
+	- TryCatchReentrancy.writeAfterTry(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#30-36)
+	- TryCatchReentrancy.writeInCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#12-18)
+	- TryCatchReentrancy.writeInCatchAfterArgumentCall(ITarget,ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#39-45)
+	- TryCatchReentrancy.writeInNestedCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#48-57)
+	- TryCatchReentrancy.writeInSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#21-27)
+
+Reentrancy in TryCatchReentrancy.writeAfterTry(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#30-36):
+	External calls:
+	- target.g() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#32-34)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#35)
+	TryCatchReentrancy.balances (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#8) can be used in cross function reentrancies:
+	- TryCatchReentrancy.deposit() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#59-61)
+	- TryCatchReentrancy.writeAfterTry(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#30-36)
+	- TryCatchReentrancy.writeInCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#12-18)
+	- TryCatchReentrancy.writeInCatchAfterArgumentCall(ITarget,ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#39-45)
+	- TryCatchReentrancy.writeInNestedCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#48-57)
+	- TryCatchReentrancy.writeInSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#21-27)
+
+Reentrancy in TryCatchReentrancy.writeInCatchAfterArgumentCall(ITarget,ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#39-45):
+	External calls:
+	- target.g{gas: other.g()}() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#41-44)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#43)
+	TryCatchReentrancy.balances (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#8) can be used in cross function reentrancies:
+	- TryCatchReentrancy.deposit() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#59-61)
+	- TryCatchReentrancy.writeAfterTry(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#30-36)
+	- TryCatchReentrancy.writeInCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#12-18)
+	- TryCatchReentrancy.writeInCatchAfterArgumentCall(ITarget,ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#39-45)
+	- TryCatchReentrancy.writeInNestedCatch(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#48-57)
+	- TryCatchReentrancy.writeInSuccess(ITarget) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.15/reentrancy_try_catch.sol#21-27)
+

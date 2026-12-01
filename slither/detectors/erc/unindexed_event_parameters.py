@@ -3,6 +3,7 @@ Detect mistakenly un-indexed ERC20 event parameters
 """
 
 from typing import Any
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.event import Event
@@ -15,6 +16,7 @@ class UnindexedERC20EventParameters(AbstractDetector):
     Un-indexed ERC20 event parameters
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "erc20-indexed"
     HELP = "Un-indexed ERC20 event parameters"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -75,26 +77,24 @@ Failure to include these keywords will exclude the parameter data in the transac
         # Return the results.
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """
         Detect un-indexed ERC20 event parameters in all contracts.
         """
-        results = []
-        for c in self.contracts:
-            unindexed_params = self.detect_erc20_unindexed_event_params(c)
-            if unindexed_params:
-                # Add each problematic event definition to our result list
-                for event, parameter in unindexed_params:
-                    info = [
-                        "ERC20 event ",
-                        event,
-                        f"does not index parameter {parameter}\n",
-                    ]
+        results: list[Output] = []
+        unindexed_params = self.detect_erc20_unindexed_event_params(contract)
+        if unindexed_params:
+            # Add each problematic event definition to our result list
+            for event, parameter in unindexed_params:
+                info = [
+                    "ERC20 event ",
+                    event,
+                    f"does not index parameter {parameter}\n",
+                ]
 
-                    # Add the events to the JSON (note: we do not add the params/vars as they have no source mapping).
-                    res = self.generate_result(info)
+                # Add the events to the JSON (note: we do not add the params/vars as they have no source mapping).
+                res = self.generate_result(info)
 
-                    res.add(event, {"parameter_name": parameter.name})
-                    results.append(res)
-
+                res.add(event, {"parameter_name": parameter.name})
+                results.append(res)
         return results

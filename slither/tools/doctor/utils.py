@@ -1,11 +1,12 @@
+from collections.abc import Generator
 from contextlib import contextmanager
 import logging
 from slither.utils.colors import bold, yellow, red
 
 
 @contextmanager
-def snip_section(message: str | None) -> None:
-    if message:
+def snip_section(message: str | None) -> Generator[None, None, None]:
+    if message is not None and message != "":
         print(red(message), end="\n\n")
 
     print(yellow("---- snip 8< ----"))
@@ -14,7 +15,7 @@ def snip_section(message: str | None) -> None:
 
 
 @contextmanager
-def report_section(title: str) -> None:
+def report_section(title: str) -> Generator[None, None, None]:
     print(bold(f"## {title}"), end="\n\n")
     try:
         yield

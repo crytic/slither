@@ -1,15 +1,16 @@
+from slither.core.variables.variable import Variable
 from slither.slithir.operations.lvalue import OperationWithLValue
-from slither.slithir.utils.utils import is_valid_lvalue
+from slither.slithir.utils.utils import is_valid_lvalue, LVALUE
 from slither.slithir.variables.tuple import TupleVariable
-from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
-from slither.slithir.variables.local_variable import LocalIRVariable
 from slither.slithir.variables.tuple_ssa import TupleVariableSSA
 
 
-class Unpack(OperationWithLValue):
+class Unpack(OperationWithLValue[Variable]):
+    __slots__ = ("_idx", "_tuple")
+
     def __init__(
         self,
-        result: LocalVariableInitFromTuple | LocalIRVariable,
+        result: LVALUE,
         tuple_var: TupleVariable | TupleVariableSSA,
         idx: int,
     ) -> None:
@@ -33,5 +34,6 @@ class Unpack(OperationWithLValue):
     def index(self) -> int:
         return self._idx
 
-    def __str__(self):
-        return f"{self.lvalue}({self.lvalue.type})= UNPACK {self.tuple} index: {self.index} "
+    def __str__(self) -> str:
+        lvalue = self.lvalue
+        return f"{lvalue}({lvalue.type})= UNPACK {self.tuple} index: {self.index} "

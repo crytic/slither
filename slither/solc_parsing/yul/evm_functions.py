@@ -1,5 +1,6 @@
-from slither.core.declarations.solidity_variables import SOLIDITY_FUNCTIONS
-from slither.core.expressions import BinaryOperationType, UnaryOperationType
+from slither.core.declarations.solidity_variables import SOLIDITY_FUNCTIONS, SolidityFunction
+from slither.core.solidity_types.elementary_type import ElementaryType
+from slither.hir import BinaryOperationType, UnaryOperationType
 
 # taken from https://github.com/ethereum/solidity/blob/e11b9ed9f2c254bc894d844c0a64a0eb76bbb4fd/libevmasm/Instruction.cpp#L184
 evm_opcodes = [
@@ -250,7 +251,17 @@ def format_function_descriptor(name: str) -> str:
 
 
 for k, v in function_args.items():
-    SOLIDITY_FUNCTIONS[format_function_descriptor(k)] = ["uint256"] * v[1]
+    # A Yul builtin that is also a Solidity one keeps its Solidity types: blockhash(uint256)
+    # returns a bytes32 in Solidity (see yul_builtin)
+    SOLIDITY_FUNCTIONS.setdefault(format_function_descriptor(k), ["uint256"] * v[1])
+
+
+def yul_builtin(name: str) -> SolidityFunction:
+    """The Yul builtin name, whose results are words"""
+    function = SolidityFunction(format_function_descriptor(name))
+    function.return_type = [ElementaryType("uint256")] * function_args.get(name, [0, 0])[1]
+    return function
+
 
 unary_ops = {
     "not": UnaryOperationType.TILD,

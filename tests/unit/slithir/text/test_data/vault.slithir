@@ -1,0 +1,46 @@
+// A vault whose withdraw sends ether before updating the balance.
+slithir.module {version = 1, language = solidity, compiler = "0.8.28"}
+
+slithir.contract @Vault {
+  slithir.state @balances : mapping<address, uint256> {visibility = internal}
+  slithir.state @total : uint256 {visibility = internal}
+
+  slithir.func public @deposit() attributes {payable} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.0 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %ref.0 = slithir.add %ref.0, msg.value {points_to = @Vault.balances} : uint256
+    slithir.br ^bb2
+  ^bb2 expression:
+    @Vault.total = slithir.add @Vault.total, msg.value
+    slithir.exit
+  }
+
+  slithir.func public @withdraw(%amount: uint256) {
+    slithir.var %balance: uint256
+    slithir.var %ok: bool {from_tuple = 0}
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %balance}:
+    %ref.1 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %balance = slithir.assign %ref.1
+    slithir.br ^bb2
+  ^bb2 if:
+    %0 = slithir.ge %balance, %amount : bool
+    slithir.cond_br %0, ^bb3, ^bb6
+  ^bb3 variable {decl = %ok}:
+    %tuple.0 = slithir.call.low_level msg.sender, "call"("":string) {value = %amount} : (bool, bytes)
+    %ok = slithir.unpack %tuple.0[0]
+    slithir.br ^bb4
+  ^bb4 expression:
+    %1 = slithir.call.builtin "require(bool)"(%ok) : none
+    slithir.br ^bb5
+  ^bb5 expression:
+    %ref.2 = slithir.index @Vault.balances[msg.sender] {points_to = @Vault.balances} : uint256
+    %ref.2 = slithir.sub %ref.2, %amount {points_to = @Vault.balances} : uint256
+    slithir.br ^bb6
+  ^bb6 end_if:
+    slithir.exit
+  }
+}

@@ -2,19 +2,19 @@
 
 import argparse
 import cProfile
-import glob
-import inspect
 import json
+import gc
+import hashlib
 import logging
 import os
 import pstats
 import sys
 import traceback
 from importlib import metadata
-from typing import Any
-from collections.abc import Sequence
+from typing import Any, NoReturn, TypeVar
+from collections.abc import Iterable, Sequence
 
-from crytic_compile import cryticparser, CryticCompile, compile_all, is_supported
+from crytic_compile import cryticparser, CryticCompile, InvalidCompilation
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
 from crytic_compile.platform.standard import generate_standard_export
 
@@ -23,6 +23,7 @@ from slither.detectors.abstract_detector import AbstractDetector, DetectorClassi
 from slither.exceptions import SlitherException
 from slither.printers import all_printers
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.slithir.text.builder import SLITHIR_EXTENSION
 from slither.slither import Slither
 from slither.utils.colors import red, set_colorization_enabled
 from slither.utils.command_line import (
@@ -42,13 +43,14 @@ from slither.utils.command_line import (
 )
 from slither.utils.output import (
     ZIP_TYPES_ACCEPTED,
-    Output,
+    JsonDict,
     output_to_json,
     output_to_sarif,
     output_to_zip,
     set_exclude_location,
 )
 from slither.utils.output_capture import StandardOutputCapture
+from slither.vyper_parsing.compilation import compile_targets
 
 
 logging.basicConfig()
@@ -67,7 +69,7 @@ def process_single(
     args: argparse.Namespace,
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
-) -> tuple[Slither, list[dict], list[Output], int]:
+) -> tuple[Slither, list[dict[str, Any]], list[JsonDict], int]:
     """
     The core high-level code for running Slither static analysis.
 
@@ -91,17 +93,29 @@ def process_single(
     return _process(slither, detector_classes, printer_classes, args.warn_unused_ignores)
 
 
+def _unseen(results: list[dict[str, Any]], seen_ids: set[str]) -> list[dict[str, Any]]:
+    unseen = []
+    for result in results:
+        if result["id"] not in seen_ids:
+            seen_ids.add(result["id"])
+            unseen.append(result)
+    return unseen
+
+
 def process_all(
     target: str,
     args: argparse.Namespace,
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
-) -> tuple[list[Slither], list[dict], list[Output], int]:
-    compilations = compile_all(target, **vars(args))
-    slither_instances = []
+) -> tuple[list[Slither], list[dict[str, Any]], list[JsonDict], int]:
+    compilations = compile_targets(target, vars(args))
+    slither_instances: list[Slither] = []
     results_detectors = []
     results_printers = []
     analyzed_contracts_count = 0
+    # Code shared by several compilations (a Vyper module and its importers, a library) is
+    # analyzed with each of them: a finding is reported once
+    seen_ids: set[str] = set()
     for compilation in compilations:
         (
             slither,
@@ -109,7 +123,7 @@ def process_all(
             current_results_printers,
             current_analyzed_count,
         ) = process_single(compilation, args, detector_classes, printer_classes)
-        results_detectors.extend(current_results_detectors)
+        results_detectors.extend(_unseen(current_results_detectors, seen_ids))
         results_printers.extend(current_results_printers)
         slither_instances.append(slither)
         analyzed_contracts_count += current_analyzed_count
@@ -126,7 +140,7 @@ def _process(
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
     warn_unused_ignores: bool = False,
-) -> tuple[Slither, list[dict], list[Output], int]:
+) -> tuple[Slither, list[dict[str, Any]], list[JsonDict], int]:
     for detector_cls in detector_classes:
         slither.register_detector(detector_cls)
 
@@ -135,8 +149,8 @@ def _process(
 
     analyzed_contracts_count = len(slither.contracts)
 
-    results_detectors = []
-    results_printers = []
+    results_detectors: list[dict[str, Any]] = []
+    results_printers: list[JsonDict] = []
 
     if not printer_classes:
         detector_resultss = slither.run_detectors()
@@ -160,8 +174,13 @@ def _process(
                 )
             # Add unused ignores to JSON output for structured output support
             if unused_ignores:
+                # Results are deduplicated across compilation units by id
+                ignores_id = hashlib.sha3_256(
+                    json.dumps(unused_ignores, sort_keys=True).encode("utf8")
+                ).hexdigest()
                 results_detectors.append(
                     {
+                        "id": ignores_id,
                         "check": "unused-ignore-directive",
                         "impact": "Informational",
                         "confidence": "High",
@@ -188,35 +207,49 @@ def _process(
 ###################################################################################
 
 
+_PluginClass = TypeVar("_PluginClass", AbstractDetector, AbstractPrinter)
+
+
+def _checked_plugin_classes[PluginClass: (AbstractDetector, AbstractPrinter)](
+    entry_point: metadata.EntryPoint, classes: Iterable[object], base: type[PluginClass]
+) -> list[type[PluginClass]]:
+    """Check that a plugin returned subclasses of base (a list, a tuple, ...)"""
+    checked: list[type[PluginClass]] = []
+    for cls in classes:
+        if not (isinstance(cls, type) and issubclass(cls, base)):
+            raise ValueError(
+                f"Error when loading plugin {entry_point}, {cls} is not a {base.__name__}"
+            )
+        checked.append(cls)
+    return checked
+
+
+def _plugin_detectors_and_printers() -> tuple[
+    list[type[AbstractDetector]], list[type[AbstractPrinter]]
+]:
+    """Detectors and printers of the installed plugins (slither_analyzer.plugin entry points)"""
+    detectors: list[type[AbstractDetector]] = []
+    printers: list[type[AbstractPrinter]] = []
+    for entry_point in metadata.entry_points(group="slither_analyzer.plugin"):
+        make_plugin = entry_point.load()
+        plugin_detectors, plugin_printers = make_plugin()
+        detectors += _checked_plugin_classes(entry_point, plugin_detectors, AbstractDetector)
+        printers += _checked_plugin_classes(entry_point, plugin_printers, AbstractPrinter)
+    return detectors, printers
+
+
 def get_detectors_and_printers() -> tuple[
     list[type[AbstractDetector]], list[type[AbstractPrinter]]
 ]:
-    detectors_ = [getattr(all_detectors, name) for name in dir(all_detectors)]
-    detectors = [d for d in detectors_ if inspect.isclass(d) and issubclass(d, AbstractDetector)]
+    detectors_: list[object] = [getattr(all_detectors, name) for name in dir(all_detectors)]
+    detectors = [d for d in detectors_ if isinstance(d, type) and issubclass(d, AbstractDetector)]
 
-    printers_ = [getattr(all_printers, name) for name in dir(all_printers)]
-    printers = [p for p in printers_ if inspect.isclass(p) and issubclass(p, AbstractPrinter)]
+    printers_: list[object] = [getattr(all_printers, name) for name in dir(all_printers)]
+    printers = [p for p in printers_ if isinstance(p, type) and issubclass(p, AbstractPrinter)]
 
-    # Handle plugins!
-    entry_points = metadata.entry_points(group="slither_analyzer.plugin")
-
-    for entry_point in entry_points:
-        make_plugin = entry_point.load()
-
-        plugin_detectors, plugin_printers = make_plugin()
-
-        detector = None
-        if not all(issubclass(detector, AbstractDetector) for detector in plugin_detectors):
-            raise ValueError(
-                f"Error when loading plugin {entry_point}, {detector} is not a detector"
-            )
-        printer = None
-        if not all(issubclass(printer, AbstractPrinter) for printer in plugin_printers):
-            raise ValueError(f"Error when loading plugin {entry_point}, {printer} is not a printer")
-
-        # We convert those to lists in case someone returns a tuple
-        detectors += list(plugin_detectors)
-        printers += list(plugin_printers)
+    plugin_detectors, plugin_printers = _plugin_detectors_and_printers()
+    detectors += plugin_detectors
+    printers += plugin_printers
 
     return detectors, printers
 
@@ -235,7 +268,8 @@ def choose_detectors(
         detectors_to_run = __include_detectors(
             set(detectors_to_run), args.detectors_to_run, detectors
         )
-        return detectors_to_run
+        # Results are listed by impact, also for a list of detectors (crytic/slither#2497)
+        return sorted(detectors_to_run, key=lambda x: x.IMPACT)
 
     classification_map = {
         DetectorClassification.HIGH: args.exclude_high,
@@ -268,6 +302,8 @@ def __include_detectors(
     detectors_to_include: str,
     detectors: dict[str, type[AbstractDetector]],
 ) -> list[type[AbstractDetector]]:
+    """The detectors to run and the included ones, in the order of `detectors` (a set of
+    classes would order them by object hash, which changes between runs)."""
     include_detectors = detectors_to_include.split(",")
 
     for detector in include_detectors:
@@ -276,7 +312,7 @@ def __include_detectors(
         else:
             raise ValueError(f"Error: {detector} is not a detector")
 
-    return detectors_to_run
+    return [d for d in detectors.values() if d in detectors_to_run]
 
 
 def choose_printers(
@@ -309,10 +345,89 @@ def choose_printers(
 
 
 def parse_filter_paths(args: argparse.Namespace, filter_path: bool) -> list[str]:
-    paths = args.filter_paths if filter_path else args.include_paths
-    if paths:
-        return paths.split(",")
-    return []
+    paths: object = args.filter_paths if filter_path else args.include_paths
+    if paths is None or paths == "":
+        return []
+    if not isinstance(paths, str):
+        option = "filter_paths" if filter_path else "include_paths"
+        raise ValueError(f"{option} must be a comma-separated string of paths, not {paths!r}")
+    return paths.split(",")
+
+
+def _add_debug_and_analysis_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the top-level flags: debugging (mostly hidden), analysis options and timing"""
+    # debugger command
+    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
+
+    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
+
+    parser.add_argument(
+        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
+    )
+
+    parser.add_argument(
+        "--list-detectors-json",
+        help=argparse.SUPPRESS,
+        action=ListDetectorsJson,
+        nargs=0,
+        default=False,
+    )
+
+    parser.add_argument(
+        "--legacy-ast",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["legacy_ast"],
+    )
+
+    parser.add_argument(
+        "--context-insensitive-data-dependency",
+        help="Use the faster context- and field-insensitive data dependency analysis",
+        action="store_true",
+        default=defaults_flag_in_config["context_insensitive_data_dependency"],
+    )
+
+    parser.add_argument(
+        "--reentrancy-untrusted-fixed-callees",
+        help="Reentrancy detectors: let state-changing calls to addresses fixed at deployment "
+        "(immutable, set in the constructor, or only by owner-guarded setters) call back. By "
+        "default only their view calls can't",
+        action="store_true",
+        default=defaults_flag_in_config["reentrancy_untrusted_fixed_callees"],
+    )
+
+    parser.add_argument(
+        "--skip-assembly",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=defaults_flag_in_config["skip_assembly"],
+    )
+
+    parser.add_argument(
+        "--perf",
+        help=argparse.SUPPRESS,
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--timing",
+        help="Print the time of each pipeline pass, analysis, detector and printer",
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--verify-ir",
+        help="Check the IR after the passes that build it (dominators, SSA); fail on a problem",
+        action="store_true",
+        default=False,
+    )
+
+    # Disable the throw/catch on partial analyses
+    parser.add_argument(
+        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
+    )
 
 
 def parse_args(
@@ -366,6 +481,23 @@ def parse_args(
         action="store",
         dest="printers_to_run",
         default=defaults_flag_in_config["printers_to_run"],
+    )
+
+    group_printer.add_argument(
+        "--printer-filter",
+        help="Keep only the table rows of the printers with a cell matching this regex "
+        "(for example a contract or function name)",
+        action="store",
+        dest="printer_filter",
+        default=None,
+    )
+
+    group_printer.add_argument(
+        "--printer-sort",
+        help="Sort the table rows of the printers",
+        action="store_true",
+        dest="printer_sort",
+        default=False,
     )
 
     group_printer.add_argument(
@@ -623,10 +755,10 @@ def parse_args(
     )
 
     group_misc.add_argument(
-        "--solc-ast",
-        help="Provide the contract as a json AST",
-        action="store_true",
-        default=False,
+        "--vyper",
+        help="The Vyper compiler to use (default: vyper on PATH); vyper= in the Python API",
+        action="store",
+        default=None,
     )
 
     group_misc.add_argument(
@@ -652,6 +784,16 @@ def parse_args(
     )
 
     group_filters.add_argument(
+        "--diff",
+        help="Keep only the results with an element on a line changed since a git revision "
+        "(git diff REF in the current directory) e.g. origin/main",
+        action="store",
+        metavar="REF",
+        dest="diff",
+        default=defaults_flag_in_config["diff"],
+    )
+
+    group_filters.add_argument(
         "--include-paths",
         help="Regex filter to include detector results matching file path e.g. (src/|contracts/). Opposite of --filter-paths",
         action="store",
@@ -659,55 +801,7 @@ def parse_args(
         default=defaults_flag_in_config["include_paths"],
     )
 
-    # debugger command
-    parser.add_argument("--debug", help=argparse.SUPPRESS, action="store_true", default=False)
-
-    parser.add_argument("--markdown", help=argparse.SUPPRESS, action=OutputMarkdown, default=False)
-
-    parser.add_argument(
-        "--wiki-detectors", help=argparse.SUPPRESS, action=OutputWiki, default=False
-    )
-
-    parser.add_argument(
-        "--list-detectors-json",
-        help=argparse.SUPPRESS,
-        action=ListDetectorsJson,
-        nargs=0,
-        default=False,
-    )
-
-    parser.add_argument(
-        "--legacy-ast",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["legacy_ast"],
-    )
-
-    parser.add_argument(
-        "--skip-assembly",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=defaults_flag_in_config["skip_assembly"],
-    )
-
-    parser.add_argument(
-        "--perf",
-        help=argparse.SUPPRESS,
-        action="store_true",
-        default=False,
-    )
-
-    parser.add_argument(
-        "--timing",
-        help="Print phase-level timing breakdown",
-        action="store_true",
-        default=False,
-    )
-
-    # Disable the throw/catch on partial analyses
-    parser.add_argument(
-        "--disallow-partial", help=argparse.SUPPRESS, action="store_true", default=False
-    )
+    _add_debug_and_analysis_arguments(parser)
 
     if len(sys.argv) == 1:
         parser.print_help(sys.stderr)
@@ -720,7 +814,7 @@ def parse_args(
     args.include_paths = parse_filter_paths(args, False)
 
     # Verify our json-type output is valid
-    args.json_types = set(args.json_types.split(","))  # type:ignore
+    args.json_types = set(args.json_types.split(","))
     for json_type in args.json_types:
         if json_type not in JSON_OUTPUT_TYPES:
             raise ValueError(f'Error: "{json_type}" is not a valid JSON result output type.')
@@ -754,7 +848,7 @@ class OutputMarkdown(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> None:
@@ -768,7 +862,7 @@ class OutputWiki(argparse.Action):
     def __call__(
         self,
         parser: Any,
-        args: Any,
+        namespace: Any,
         values: str | Sequence[Any] | None,
         option_string: Any = None,
     ) -> None:
@@ -789,12 +883,15 @@ class OutputWiki(argparse.Action):
 class FormatterCryticCompile(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         # for i, msg in enumerate(record.msg):
-        if record.msg.startswith("Compilation warnings/errors on "):
-            txt = record.args[1]  # type:ignore
-            txt = txt.split("\n")  # type:ignore
-            txt = [red(x) if "Error" in x else x for x in txt]
-            txt = "\n".join(txt)
-            record.args = (record.args[0], txt)  # type:ignore
+        record_args = record.args
+        if (
+            record.msg.startswith("Compilation warnings/errors on ")
+            and isinstance(record_args, tuple)
+            and len(record_args) > 1
+            and isinstance(record_args[1], str)
+        ):
+            lines = [red(x) if "Error" in x else x for x in record_args[1].split("\n")]
+            record.args = (record_args[0], "\n".join(lines))
         return super().format(record)
 
 
@@ -806,13 +903,130 @@ class FormatterCryticCompile(logging.Formatter):
 ###################################################################################
 
 
+def _compilation_error_message(error: str, args: argparse.Namespace) -> str:
+    """The error of a failed compilation, without the solc diagnostics printed before it"""
+    if not error.startswith("Invalid solc compilation"):
+        return f"Compilation failed: {error}\n(--debug shows the traceback)"
+    if not args.solc_disable_warnings:
+        error = "solc reported the errors above"
+    return (
+        f"Compilation failed: {error}\n"
+        "Fix the errors, or select a compatible compiler with --solc or solc-select "
+        "(--debug shows the traceback)"
+    )
+
+
 def main() -> None:
     # Codebase with complex domninators can lead to a lot of SSA recursive call
     sys.setrecursionlimit(1500)
 
     detectors, printers = get_detectors_and_printers()
 
-    main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    gc.callbacks.append(_freeze_survivors)
+    try:
+        main_impl(all_detector_classes=detectors, all_printer_classes=printers)
+    except SystemExit as exit_request:
+        _exit_without_teardown(exit_request.code)
+
+
+def _freeze_survivors(phase: str, info: dict[str, int]) -> None:
+    """After a full collection, exclude the objects that survived it from later ones.
+
+    The analysis keeps most of what it builds until the end, and each full collection
+    traversed the whole heap: about a third of the run time on large codebases. Later
+    full collections then traverse only what was allocated since. A survivor that becomes
+    garbage later is still freed when its last reference goes; only a cycle of them is
+    not, until the process exits (the command line exits after its analysis)."""
+    if phase == "stop" and info["generation"] == 2:
+        gc.freeze()
+
+
+def _exit_without_teardown(code: object) -> NoReturn:
+    """Exit with the status sys.exit(code) gives, without freeing the analysis.
+
+    Freeing the objects of a large codebase at interpreter exit takes tens of seconds; the
+    command line leaves it to the operating system once its output is flushed (the files it
+    wrote are closed when written)."""
+    if code is None:
+        status = 0
+    elif isinstance(code, int):
+        status = code
+    else:
+        print(code, file=sys.stderr)
+        status = 1
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)
+
+
+def _add_json_results(
+    json_results: dict[str, Any],
+    args: argparse.Namespace,
+    slither_instances: list[Slither],
+    results_detectors: list[dict[str, Any]],
+    results_printers: list[JsonDict],
+) -> None:
+    """Add the results of the --json-types selected by the user to the JSON output"""
+    # Add our compilation information to JSON (SlithIR text is loaded without compilation)
+    if "compilations" in args.json_types:
+        json_results["compilations"] = [
+            generate_standard_export(slither_instance.crytic_compile)
+            for slither_instance in slither_instances
+            if slither_instance.crytic_compile is not None
+        ]
+
+    # Add our detector results to JSON if desired.
+    if results_detectors and "detectors" in args.json_types:
+        json_results["detectors"] = results_detectors
+
+    # Add our printer results to JSON if desired.
+    if results_printers and "printers" in args.json_types:
+        json_results["printers"] = results_printers
+
+    _add_json_listings(json_results, args)
+
+
+def _add_json_listings(json_results: dict[str, Any], args: argparse.Namespace) -> None:
+    """Add the lists of detectors and printers and the timing data, if selected"""
+    # Add our detector types to JSON
+    if "list-detectors" in args.json_types:
+        detectors, _ = get_detectors_and_printers()
+        json_results["list-detectors"] = output_detectors_json(detectors)
+
+    # Add our detector types to JSON
+    if "list-printers" in args.json_types:
+        _, printers = get_detectors_and_printers()
+        json_results["list-printers"] = output_printers_json(printers)
+
+    # Add timing data to JSON if requested
+    if "timing" in args.json_types and args.timing:
+        from slither.utils.timing import PhaseTimer
+
+        json_results["timing"] = PhaseTimer.get().report()
+
+
+def _fail_on_detection(fail_on: FailOnLevel, results_detectors: list[dict[str, Any]]) -> bool:
+    """Whether the detector results reach the --fail-on level"""
+    if fail_on is FailOnLevel.HIGH:
+        return any(result["impact"] == "High" for result in results_detectors)
+    if fail_on is FailOnLevel.MEDIUM:
+        return any(result["impact"] in ["Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.LOW:
+        return any(result["impact"] in ["Low", "Medium", "High"] for result in results_detectors)
+    if fail_on is FailOnLevel.PEDANTIC:
+        return bool(results_detectors)
+    return False
+
+
+def needs_bytecode(args: argparse.Namespace, printer_classes: list[type[AbstractPrinter]]) -> bool:
+    """Whether the run reads bytecode: a printer that needs it, or compilations in the JSON.
+
+    Otherwise a Foundry project is compiled for its ASTs only, which is several times faster.
+    """
+    if any(printer.NEEDS_BYTECODE for printer in printer_classes):
+        return True
+    return "compilations" in args.json_types
 
 
 def main_impl(
@@ -865,6 +1079,8 @@ def main_impl(
 
     printer_classes = choose_printers(args, all_printer_classes)
     detector_classes = choose_detectors(args, all_detector_classes)
+    if not needs_bytecode(args, printer_classes):
+        args.foundry_ast_only = True
 
     default_log = logging.INFO if not args.debug else logging.DEBUG
 
@@ -880,7 +1096,6 @@ def main_impl(
         ("TypeParsing", default_log),
         ("SSA_Conversion", default_log),
         ("Printers", default_log),
-        # ('CryticCompile', default_log)
     ]:
         logger_level = logging.getLogger(l_name)
         logger_level.setLevel(l_level)
@@ -900,31 +1115,20 @@ def main_impl(
     crytic_compile_error.propagate = False
     crytic_compile_error.setLevel(logging.INFO)
 
-    results_detectors: list[dict] = []
-    results_printers: list[Output] = []
+    results_detectors: list[dict[str, Any]] = []
+    results_printers: list[JsonDict] = []
     try:
         filename = args.filename
 
-        # Determine if we are handling ast from solc
-        if args.solc_ast or (filename.endswith(".json") and not is_supported(filename)):
-            globbed_filenames = glob.glob(filename, recursive=True)
-            filenames = glob.glob(os.path.join(filename, "*.json"))
-            if not filenames:
-                filenames = globbed_filenames
-            number_contracts = 0
-
-            slither_instances = []
-            for filename in filenames:
-                (
-                    slither_instance,
-                    results_detectors_tmp,
-                    results_printers_tmp,
-                    number_contracts_tmp,
-                ) = process_single(filename, args, detector_classes, printer_classes)
-                number_contracts += number_contracts_tmp
-                results_detectors += results_detectors_tmp
-                results_printers += results_printers_tmp
-                slither_instances.append(slither_instance)
+        # SlithIR text is loaded without compilation
+        if filename.endswith(SLITHIR_EXTENSION):
+            (
+                slither_instance,
+                results_detectors,
+                results_printers,
+                number_contracts,
+            ) = process_single(filename, args, detector_classes, printer_classes)
+            slither_instances = [slither_instance]
 
         # Rely on CryticCompile to discern the underlying type of compilations.
         else:
@@ -936,40 +1140,10 @@ def main_impl(
             ) = process_all(filename, args, detector_classes, printer_classes)
 
         # Determine if we are outputting JSON
-        if outputting_json or outputting_zip or output_to_sarif:
-            # Add our compilation information to JSON
-            if "compilations" in args.json_types:
-                compilation_results = []
-                for slither_instance in slither_instances:
-                    assert slither_instance.crytic_compile
-                    compilation_results.append(
-                        generate_standard_export(slither_instance.crytic_compile)
-                    )
-                json_results["compilations"] = compilation_results
-
-            # Add our detector results to JSON if desired.
-            if results_detectors and "detectors" in args.json_types:
-                json_results["detectors"] = results_detectors
-
-            # Add our printer results to JSON if desired.
-            if results_printers and "printers" in args.json_types:
-                json_results["printers"] = results_printers
-
-            # Add our detector types to JSON
-            if "list-detectors" in args.json_types:
-                detectors, _ = get_detectors_and_printers()
-                json_results["list-detectors"] = output_detectors_json(detectors)
-
-            # Add our detector types to JSON
-            if "list-printers" in args.json_types:
-                _, printers = get_detectors_and_printers()
-                json_results["list-printers"] = output_printers_json(printers)
-
-            # Add timing data to JSON if requested
-            if "timing" in args.json_types and args.timing:
-                from slither.utils.timing import PhaseTimer
-
-                json_results["timing"] = PhaseTimer.get().report()
+        if outputting_json or outputting_zip or outputting_sarif:
+            _add_json_results(
+                json_results, args, slither_instances, results_detectors, results_printers
+            )
 
         # Output our results to markdown if we wish to compile a checklist.
         if args.checklist:
@@ -990,6 +1164,12 @@ def main_impl(
                 len(detector_classes),
                 len(results_detectors),
             )
+
+    except InvalidCompilation as compilation_error:
+        output_error = str(compilation_error)
+        if args.debug:
+            traceback.print_exc()
+        logger.error(red(_compilation_error_message(output_error, args)))
 
     except SlitherException as slither_exception:
         output_error = str(slither_exception)
@@ -1031,24 +1211,10 @@ def main_impl(
         if not outputting_json_stdout:
             print("\n" + PhaseTimer.get().report_text())
 
-    fail_on = FailOnLevel(args.fail_on)
-    if fail_on == FailOnLevel.HIGH:
-        fail_on_detection = any(result["impact"] == "High" for result in results_detectors)
-    elif fail_on == FailOnLevel.MEDIUM:
-        fail_on_detection = any(
-            result["impact"] in ["Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.LOW:
-        fail_on_detection = any(
-            result["impact"] in ["Low", "Medium", "High"] for result in results_detectors
-        )
-    elif fail_on == FailOnLevel.PEDANTIC:
-        fail_on_detection = bool(results_detectors)
-    else:
-        fail_on_detection = False
+    fail_on_detection = _fail_on_detection(FailOnLevel(args.fail_on), results_detectors)
 
     # Exit with them appropriate status code
-    if output_error or fail_on_detection:
+    if (output_error is not None and output_error != "") or fail_on_detection:
         sys.exit(-1)
     else:
         sys.exit(0)

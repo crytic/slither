@@ -1,4 +1,6 @@
 from slither.core.declarations import SolidityFunction, Function
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -12,6 +14,7 @@ class ReturnInsteadOfLeave(AbstractDetector):
     Check for cases where a return(a,b) is used in an assembly function that also returns two variables
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "return-leave"
     HELP = "If a `return` is used instead of a `leave`."
     IMPACT = DetectorClassification.HIGH
@@ -47,15 +50,13 @@ The function will halt the execution, instead of returning a two uint."""
                 results.append(json)
         return results
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
-        for c in self.contracts:
-            for f in c.functions_declared:
-                if (
-                    len(f.returns) == 2
-                    and f.contains_assembly
-                    and f.visibility not in ["public", "external"]
-                ):
-                    results += self._check_function(f)
-
+        for f in contract.functions_declared:
+            if (
+                len(f.returns) == 2
+                and f.contains_assembly
+                and f.visibility not in ["public", "external"]
+            ):
+                results += self._check_function(f)
         return results

@@ -3,24 +3,42 @@ import re
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
-    DETECTOR_INFO,
 )
 from slither.utils.output import Output
 
 
+# The Unicode bidirectional formatting characters ("Trojan Source", CVE-2021-42574)
+BIDI_CHARACTERS = {
+    "\u202a": "left-to-right-embedding",
+    "\u202b": "right-to-left-embedding",
+    "\u202c": "pop-directional-formatting",
+    "\u202d": "left-to-right-override",
+    "\u202e": "right-to-left-override",
+    "\u2066": "left-to-right-isolate",
+    "\u2067": "right-to-left-isolate",
+    "\u2068": "first-strong-isolate",
+    "\u2069": "pop-directional-isolate",
+}
+
+
 class RightToLeftOverride(AbstractDetector):
     """
-    Detect the usage of a Right-To-Left-Override (U+202E) character
+    Detect the usage of a Unicode bidirectional control character, such as the
+    Right-To-Left-Override (U+202E)
     """
 
     ARGUMENT = "rtlo"
-    HELP = "Right-To-Left-Override control character is used"
+    HELP = "Unicode bidirectional control character is used"
     IMPACT = DetectorClassification.HIGH
     CONFIDENCE = DetectorClassification.HIGH
 
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#right-to-left-override-character"
     WIKI_TITLE = "Right-to-Left-Override character"
-    WIKI_DESCRIPTION = "An attacker can manipulate the logic of the contract by using a right-to-left-override character (`U+202E)`."
+    WIKI_DESCRIPTION = (
+        "An attacker can manipulate the logic of the contract by using a right-to-left-override "
+        "character (`U+202E`) or another Unicode bidirectional control character (`U+202A`-`U+202D`, "
+        "`U+2066`-`U+2069`): the source is displayed in a different order than the compiler reads it."
+    )
 
     # region wiki_exploit_scenario
     WIKI_EXPLOIT_SCENARIO = """
@@ -55,45 +73,41 @@ contract Token
 
     WIKI_RECOMMENDATION = "Special control characters must not be allowed."
 
-    RTLO_CHARACTER_ENCODED = "\u202e".encode()
     STANDARD_JSON = False
 
     def _detect(self) -> list[Output]:
         results = []
-        pattern = re.compile(".*\u202e.*".encode())
+        pattern = re.compile("|".join(BIDI_CHARACTERS).encode())
 
         for filename, source in self.slither.source_code.items():
-            # Attempt to find all RTLO characters in this source file.
-            original_source_encoded = source.encode("utf8")
+            source_encoded = source.encode("utf8")
             start_index = 0
 
-            # Keep searching all file contents for the character.
             while True:
-                source_encoded = original_source_encoded[start_index:]
-                result_index = source_encoded.find(self.RTLO_CHARACTER_ENCODED)
-
-                # If we couldn't find the character in the remainder of source, stop.
-                if result_index == -1:
+                found = pattern.search(source_encoded, start_index)
+                if found is None:
                     break
+                idx = found.start()
+                character = found.group()
+                name = BIDI_CHARACTERS[character.decode("utf8")]
 
-                # We found another instance of the character, define our output
-                idx = start_index + result_index
+                relative = self.compilation_unit.crytic_compile.filename_lookup(filename).relative
+                info = f"{relative} contains a unicode {name} character at byte offset {idx}:\n"
 
-                relative = self.slither.crytic_compile.filename_lookup(filename).relative
-                info: DETECTOR_INFO = f"{relative} contains a unicode right-to-left-override character at byte offset {idx}:\n"
-
-                # We have a patch, so pattern.find will return at least one result
-
-                info += f"\t- {pattern.findall(source_encoded)[0]}\n"
+                # The rest of the line, from the previous character found in it
+                line_start = max(source_encoded.rfind(b"\n", 0, idx) + 1, start_index)
+                line_end = source_encoded.find(b"\n", idx)
+                if line_end == -1:
+                    line_end = len(source_encoded)
+                info += f"\t- {source_encoded[line_start:line_end]}\n"
                 res = self.generate_result(info)
                 res.add_other(
                     "rtlo-character",
-                    (filename, idx, len(self.RTLO_CHARACTER_ENCODED)),
+                    (filename, idx, len(character)),
                     self.compilation_unit,
                 )
                 results.append(res)
 
-                # Advance the start index for the next iteration
                 start_index = idx + 1
 
         return results

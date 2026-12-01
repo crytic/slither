@@ -1,24 +1,10 @@
 """
-Module printing summary of the contract
+Print the SlithIR of every function, in the SlithIR text format
 """
 
-from slither.core.declarations import Function
 from slither.printers.abstract_printer import AbstractPrinter
-
-
-def _print_function(function: Function) -> str:
-    txt = ""
-    for node in function.nodes:
-        if node.expression:
-            txt += f"\t\tExpression: {node.expression}\n"
-            txt += "\t\tIRs:\n"
-            for ir in node.irs:
-                txt += f"\t\t\t{ir}\n"
-        elif node.irs:
-            txt += "\t\tIRs:\n"
-            for ir in node.irs:
-                txt += f"\t\t\t{ir}\n"
-    return txt
+from slither.slithir.text.printer import print_compilation_unit
+from slither.utils.output import Output
 
 
 class PrinterSlithIR(AbstractPrinter):
@@ -27,28 +13,11 @@ class PrinterSlithIR(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#slithir"
 
-    def output(self, _filename):
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
         Args:
-            _filename(string)
+            filename: not used
         """
-
-        txt = ""
-        for compilation_unit in self.slither.compilation_units:
-            for contract in compilation_unit.contracts:
-                txt += f"Contract {contract.name}\n"
-                for function in contract.functions:
-                    txt += f"\tFunction {function.canonical_name} {'' if function.is_shadowed else '(*)'}\n"
-                    txt += _print_function(function)
-                for modifier in contract.modifiers:
-                    txt += f"\tModifier {modifier.canonical_name}\n"
-                    txt += _print_function(modifier)
-            if compilation_unit.functions_top_level:
-                txt += "Top level functions\n"
-            for function in compilation_unit.functions_top_level:
-                txt += f"\tFunction {function.canonical_name}\n"
-                txt += _print_function(function)
+        txt = "\n".join(print_compilation_unit(u) for u in [self.compilation_unit])
         self.info(txt)
-        res = self.generate_output(txt)
-        return res
+        return self.generate_output(txt)

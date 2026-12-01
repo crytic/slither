@@ -4,9 +4,11 @@ EventContract module
 
 from typing import TYPE_CHECKING
 
-from slither.core.variables.event_variable import EventVariable
-from slither.solc_parsing.variables.event_variable import EventVariableSolc
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.declarations.event_contract import EventContract
+from slither.core.variables.event_variable import EventVariable
+from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.variables.event_variable import EventVariableSolc
 
 if TYPE_CHECKING:
     from slither.solc_parsing.declarations.contract import ContractSolc
@@ -18,38 +20,20 @@ class EventContractSolc:
     """
 
     def __init__(
-        self, event: EventContract, event_data: dict, contract_parser: "ContractSolc"
+        self, event: EventContract, event_data: n.EventDefinition, contract_parser: "ContractSolc"
     ) -> None:
         self._event = event
         self._contract_parser = contract_parser
 
-        if self.is_compact_ast:
-            self._event.name = event_data["name"]
-            elems = event_data["parameters"]
-            assert elems["nodeType"] == "ParameterList"
-            self._elemsNotParsed = elems["parameters"]
-        else:
-            self._event.name = event_data["attributes"]["name"]
-            for elem in event_data["children"]:
-                # From Solidity 0.6.3 to 0.6.10 (included)
-                # Comment above a event might be added in the children
-                # of an event for the legacy ast
-                if elem["name"] == "ParameterList":
-                    if "children" in elem:
-                        self._elemsNotParsed = elem["children"]
-                    else:
-                        self._elemsNotParsed = []
-
-    @property
-    def is_compact_ast(self) -> bool:
-        return self._contract_parser.is_compact_ast
+        self._event.name = event_data.name
+        self._event.anonymous = event_data.anonymous
+        self._event.natspec = parse_natspec(event_data.documentation)
+        self._elemsNotParsed = event_data.parameters.parameters
 
     def analyze(self) -> None:
         for elem_to_parse in self._elemsNotParsed:
             elem = EventVariable()
-            # Todo: check if the source offset is always here
-            if "src" in elem_to_parse:
-                elem.set_offset(elem_to_parse["src"], self._contract_parser.compilation_unit)
+            elem.set_offset(elem_to_parse.src, self._contract_parser.compilation_unit)
             elem_parser = EventVariableSolc(elem, elem_to_parse)
             elem_parser.analyze(self._contract_parser)
 

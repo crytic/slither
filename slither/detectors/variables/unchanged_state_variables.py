@@ -2,24 +2,29 @@
 Module detecting state variables that could be declared as constant
 """
 
-from packaging import version
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.solidity_types.elementary_type import ElementaryType
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.type import Type
+from slither.core.solidity_types.user_defined_type import ContractType
 from slither.core.variables.variable import Variable
 
-from slither.visitors.expression.export_values import ExportValues
-from slither.core.declarations import Contract, Function
+from slither.core.declarations import Function
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.variables.state_variable import StateVariable
-from slither.core.expressions import CallExpression, NewContract
+from slither.slithir.operations import Call, NewContract, Operation, SolidityCall
+from slither.slithir.variables import (
+    Constant,
+    ReferenceVariable,
+    TemporaryVariable,
+    TupleVariable,
+)
 
 
 def _is_valid_type(v: StateVariable) -> bool:
     t = v.type
     if isinstance(t, ElementaryType):
         return True
-    if isinstance(t, UserDefinedType) and isinstance(t.type, Contract):
+    if isinstance(t, ContractType):
         return True
     return False
 
@@ -48,20 +53,44 @@ valid_solidity_function = [
 ]
 
 
-def _constant_initial_expression(v: Variable) -> bool:
-    if not v.expression:
-        return True
-
-    # B b = new B(); b cannot be constant, so filter out and recommend it be immutable
-    if isinstance(v.expression, CallExpression) and isinstance(v.expression.called, NewContract):
+def _constant_operation(ir: Operation) -> bool:
+    """Whether ir only computes from constants and the pure built-ins"""
+    if isinstance(ir, (NewContract, Call)) and not isinstance(ir, SolidityCall):
         return False
+    if isinstance(ir, SolidityCall) and ir.function not in valid_solidity_function:
+        return False
+    for read in ir.read:
+        if isinstance(read, (Constant, TemporaryVariable, ReferenceVariable, TupleVariable)):
+            continue
+        if not (isinstance(read, Variable) and _is_constant_var(read)):
+            return False
+    return True
 
-    export = ExportValues(v.expression)
-    values = export.result()
-    if not values:
-        return True
 
-    return all(val in valid_solidity_function or _is_constant_var(val) for val in values)
+def _constant_initial_expression(v: StateVariable) -> bool:
+    """Whether the initial value of v is computed from constants only"""
+    return all(_constant_operation(ir) for ir in v.initializer_irs)
+
+
+def _state_variables_written(
+    functions: list[Function],
+) -> tuple[set[StateVariable], set[StateVariable], set[StateVariable]]:
+    """State variables written by the initializers, the constructors and the other functions.
+
+    all_state_variables_written includes the writes done by library calls, which are not
+    part of all_functions_called.
+    """
+    initialized: set[StateVariable] = set()
+    constructor_written: set[StateVariable] = set()
+    written: set[StateVariable] = set()
+    for f in functions:
+        if f.is_constructor_variables:
+            initialized.update(f.all_state_variables_written())
+        elif f.is_constructor:
+            constructor_written.update(f.all_state_variables_written())
+        else:
+            written.update(f.all_state_variables_written())
+    return initialized, constructor_written, written
 
 
 class UnchangedStateVariables:
@@ -89,40 +118,22 @@ class UnchangedStateVariables:
         for c in self.compilation_unit.contracts_derived:
             if c.is_signature_only():
                 continue
-            variables = []
-            functions = []
-
-            variables.append(c.storage_variables_ordered)
-            functions.append(c.all_functions_called)
-
             valid_candidates: set[StateVariable] = {
-                item for sublist in variables for item in sublist if _valid_candidate(item)
+                item for item in c.storage_variables_ordered if _valid_candidate(item)
             }
 
-            all_functions: list[Function] = list(
-                {item1 for sublist in functions for item1 in sublist if isinstance(item1, Function)}
+            variables_initialized, constructor_variables_written, variables_written = (
+                _state_variables_written(c.all_functions_called)
             )
-
-            variables_written = []
-            constructor_variables_written = []
-            variables_initialized = []
-            for f in all_functions:
-                if f.is_constructor_variables:
-                    variables_initialized.extend(f.state_variables_written)
-                elif f.is_constructor:
-                    constructor_variables_written.extend(f.state_variables_written)
-                else:
-                    variables_written.extend(f.state_variables_written)
-
             for v in valid_candidates:
                 if v not in variables_written:
                     if _constant_initial_expression(v) and v not in constructor_variables_written:
                         self.constant_candidates.append(v)
 
                     elif (
-                        not v.type.is_dynamic
-                        and version.parse(self.compilation_unit.solc_version)
-                        >= version.parse("0.6.5")
+                        v.type is not None
+                        and not v.type.is_dynamic
+                        and self.compilation_unit.solc_at_least(0, 6, 5)
                         and (v in constructor_variables_written or v in variables_initialized)
                     ):
                         self.immutable_candidates.append(v)

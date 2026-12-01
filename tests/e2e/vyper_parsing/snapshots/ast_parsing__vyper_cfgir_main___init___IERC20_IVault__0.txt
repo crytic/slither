@@ -1,0 +1,28 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: EXPRESSION 1
+
+EXPRESSION:
+__init__()
+
+IRs:
+INTERNAL_CALL, ownable.__init__()()"];
+1->2;
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+self.token = token
+
+IRs:
+token(IERC20) := token(IERC20)"];
+2->3;
+3[label="Node Type: EXPRESSION 3
+
+EXPRESSION:
+self.vault = vault
+
+IRs:
+vault(IVault) := vault(IVault)"];
+}

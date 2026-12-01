@@ -7,6 +7,7 @@ from slither.core.context.context import Context
 from slither.exceptions import SlitherException
 
 if TYPE_CHECKING:
+    from slither.core.declarations.natspec import NatSpec
     from slither.core.compilation_unit import SlitherCompilationUnit
 
 
@@ -17,8 +18,27 @@ if TYPE_CHECKING:
 # And call set_offset at some point
 
 
+_HASHED_FIELDS = frozenset({"start", "length", "filename", "end"})
+
+
 class Source:
+    __slots__ = (
+        "_hash",
+        "compilation_unit",
+        "end",
+        "ending_column",
+        "filename",
+        "is_dependency",
+        "length",
+        "lines",
+        "start",
+        "starting_column",
+    )
+
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
+        # Sources are hashed many times once set (sets of references): the hash is cached
+        # and reset when a hashed field changes
+        self._hash: int | None = None
         self.start: int = 0
         self.length: int = 0
         self.filename: Filename = Filename("", "", "", "")
@@ -29,14 +49,13 @@ class Source:
         self.end: int = 0
         self.compilation_unit = compilation_unit
 
-    def to_json(self) -> dict:
+    def to_json(self) -> dict[str, Any]:
         return {
             "start": self.start,
             "length": self.length,
             # TODO investigate filename_used usecase
             # It creates non-deterministic result
             # As it sometimes refer to the relative and sometimes to the absolute
-            # "filename_used": self.filename.used,
             "filename_relative": self.filename.relative,
             "filename_absolute": self.filename.absolute,
             "filename_short": self.filename.short,
@@ -104,15 +123,17 @@ class Source:
         filename_short: str = self.filename.short if self.filename.short else ""
         return f"{filename_short}{lines}"
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _HASHED_FIELDS:
+            object.__setattr__(self, "_hash", None)
+        object.__setattr__(self, name, value)
+
     def __hash__(self) -> int:
-        return hash(
-            (
-                self.start,
-                self.length,
-                self.filename.relative,
-                self.end,
-            )
-        )
+        cached = self._hash
+        if cached is None:
+            cached = hash((self.start, self.length, self.filename.relative, self.end))
+            object.__setattr__(self, "_hash", cached)
+        return cached
 
     def __eq__(self, other: Any) -> bool:
         try:
@@ -136,13 +157,11 @@ def _compute_line(
     Not done in an efficient way
     """
 
-    start_line, starting_column = compilation_unit.core.crytic_compile.get_line_from_offset(
-        filename, start
-    )
+    crytic_compile = compilation_unit.core.crytic_compile
+    assert crytic_compile is not None
+    start_line, starting_column = crytic_compile.get_line_from_offset(filename, start)
     try:
-        end_line, ending_column = compilation_unit.core.crytic_compile.get_line_from_offset(
-            filename, start + length
-        )
+        end_line, ending_column = crytic_compile.get_line_from_offset(filename, start + length)
     except KeyError:
         # This error may occur when the build is not synchronised with the source code on disk.
         # See the GitHub issue https://github.com/crytic/slither/issues/2296
@@ -205,10 +224,14 @@ def _convert_source_mapping(offset: str, compilation_unit: "SlitherCompilationUn
 
 
 class SourceMapping(Context):
+    __slots__ = ("_pattern", "natspec", "references", "source_mapping")
+
     def __init__(self) -> None:
         super().__init__()
         self.source_mapping: Source | None = None
         self.references: list[Source] = []
+        # The NatSpec comment of a declaration (slither.core.declarations.natspec), None without
+        self.natspec: NatSpec | None = None
 
         self._pattern: str | None = None
 
@@ -232,6 +255,7 @@ class SourceMapping(Context):
     def pattern(self) -> str:
         if self._pattern is None:
             # Add " " to look after the first solidity keyword
-            return f" {self.name}"
+            # name is defined by the subclasses
+            return f" {getattr(self, 'name')}"  # noqa: B009 (name is not declared on SourceMapping)
 
         return self._pattern

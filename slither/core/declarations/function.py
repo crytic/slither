@@ -2,32 +2,31 @@
 Function module
 """
 
+import builtins
 import logging
+import warnings
 from abc import abstractmethod, ABCMeta
 from collections import namedtuple
 from enum import Enum
 from itertools import groupby
-from typing import Any, TYPE_CHECKING, Optional, Union
+from typing import Any, Protocol, TYPE_CHECKING, Optional, TypeVar, Union
 from collections.abc import Callable
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.string_enum import member_of
+from slither.analyses.manager import AnalysisContext
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.solidity_variables import (
-    SolidityFunction,
     SolidityVariable,
-    SolidityVariableComposed,
-)
-from slither.core.expressions import (
-    Identifier,
-    IndexAccess,
-    MemberAccess,
-    UnaryOperation,
 )
 from slither.core.solidity_types.type import Type
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.utils.type import convert_type_for_solidity_signature_to_string
 from slither.utils.utils import unroll
+from slither.utils.deprecation import warn_deprecated
+from slither.exceptions import SlitherException
 
 
 if TYPE_CHECKING:
@@ -35,8 +34,18 @@ if TYPE_CHECKING:
     from slither.core.cfg.node import Node, NodeType
     from slither.core.variables.variable import Variable
     from slither.slithir.variables.variable import SlithIRVariable
-    from slither.slithir.variables import LocalIRVariable
-    from slither.core.expressions.expression import Expression
+    from slither.slithir.variables import (
+        LocalIRVariable,
+        StateIRVariable,
+        ReferenceVariable,
+        TemporaryVariable,
+        TupleVariable,
+    )
+
+    # The SlithIR variables of the non SSA form that are not source variables
+    NonSSAIRVariable = ReferenceVariable | TemporaryVariable | TupleVariable
+    from slither.hir.expression import Expression
+    from slither.hir.call_expression import CallExpression
     from slither.slithir.operations import (
         HighLevelCall,
         InternalCall,
@@ -45,26 +54,60 @@ if TYPE_CHECKING:
         SolidityCall,
         Operation,
     )
+    from slither.slithir.utils.ssa_form import IncomingValue, SSALinks, SSAStep
+    from slither.core.declarations.binding import Call
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
 
 LOGGER = logging.getLogger("Function")
+
+
+def _warn_deprecated(name: str, replacement: str) -> None:
+    warnings.warn(
+        f"{name} is deprecated: use {replacement} (slither.core.declarations.binding)",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 ReacheableNode = namedtuple("ReacheableNode", ["node", "ir"])
 
+# A modifier call (Function) or an explicit base constructor call (Contract)
+_ModifierT = TypeVar("_ModifierT", "Contract", "Function")
+_T = TypeVar("_T")
+_IRVarT = TypeVar("_IRVarT", "StateIRVariable", "LocalIRVariable")
 
-class ModifierStatements:
+
+def _distinct_by_text(expressions: list["Expression"]) -> list["Expression"]:
+    """One expression per text, the first of each in sorted order"""
+    return [next(group) for _, group in groupby(sorted(expressions, key=str), str)]
+
+
+class _ExpressionVisitorWithResult(Protocol):
+    def result(self) -> list[Any]: ...
+
+
+class ModifierStatements[ModifierT: ("Contract", "Function")]:
     def __init__(
         self,
-        modifier: Union["Contract", "Function"],
+        modifier: ModifierT,
         entry_point: "Node",
         nodes: list["Node"],
+        in_inheritance_list: bool = False,
     ) -> None:
-        self._modifier = modifier
+        """in_inheritance_list: a base constructor call whose arguments the contract gives in its
+        inheritance list (contract B is A(1)), not on its constructor"""
+        self._modifier: ModifierT = modifier
         self._entry_point = entry_point
         self._nodes = nodes
+        self._in_inheritance_list = in_inheritance_list
 
     @property
-    def modifier(self) -> Union["Contract", "Function"]:
+    def in_inheritance_list(self) -> bool:
+        return self._in_inheritance_list
+
+    @property
+    def modifier(self) -> ModifierT:
         return self._modifier
 
     @property
@@ -93,21 +136,44 @@ class FunctionType(Enum):
     CONSTRUCTOR_CONSTANT_VARIABLES = 11  # Fake function to hold variable declaration statements
 
 
-def _filter_state_variables_written(expressions: list["Expression"]):
-    ret = []
-
-    for expression in expressions:
-        if isinstance(expression, (Identifier, UnaryOperation, MemberAccess)):
-            ret.append(expression.expression)
-        elif isinstance(expression, IndexAccess):
-            ret.append(expression.expression_left)
-    return ret
+def _variable_type(variable: "Variable") -> Type:
+    """
+    Type of a parameter/return variable, which is always a solidity Type once parsed
+    """
+    t = variable.type
+    if t is None:
+        raise SlitherException(f"Unexpected type {t!r} for variable {variable}")
+    return t
 
 
 class FunctionLanguage(Enum):
     Solidity = 0
     Yul = 1
     Vyper = 2
+
+
+def _ordered_merge[T](values: list[T]) -> list[T]:
+    """Values without duplicates, in a deterministic order (by SSA name)"""
+    unique = {id(value): value for value in values}
+    return sorted(unique.values(), key=str)
+
+
+def _storage_targets(
+    rvalues: list[Any], function: "Function"
+) -> set["SlithIRVariable | TemporaryVariable"]:
+    """What a storage pointer of function merging rvalues refers to: the state variables, and
+    the targets of the storage pointers (ssa_builder.own_targets)"""
+    from slither.slithir.utils.ssa_builder import own_targets
+    from slither.slithir.utils.ssa_form import pointer_targets
+    from slither.slithir.variables import LocalIRVariable, StateIRVariable
+
+    targets: set[SlithIRVariable | TemporaryVariable] = set()
+    for rvalue in rvalues:
+        if isinstance(rvalue, StateIRVariable):
+            targets.add(rvalue)
+        elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
+            targets |= own_targets(pointer_targets(rvalue), function)
+    return targets
 
 
 class Function(SourceMapping, metaclass=ABCMeta):
@@ -117,12 +183,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     def __init__(self, compilation_unit: "SlitherCompilationUnit") -> None:
         super().__init__()
+        # The data dependency tables are filled on first read (slither.analyses.manager)
+        self._context = AnalysisContext(compilation_unit)
         self._internal_scope: list[str] = []
         self._name: str | None = None
         self._view: bool = False
         self._pure: bool = False
         self._payable: bool = False
-        self._visibility: str | None = None
+        self._visibility: Visibility | None = None
         self._virtual: bool = False
         self._overrides: list[FunctionContract] = []
         self._overridden_by: list[FunctionContract] = []
@@ -130,39 +198,47 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._is_implemented: bool | None = None
         self._is_empty: bool | None = None
         self._entry_point: Node | None = None
+        self._ssa_links: SSALinks | None = None
         self._nodes: list[Node] = []
         self._variables: dict[str, LocalVariable] = {}
         # slithir Temporary and references variables (but not SSA)
-        self._slithir_variables: set[SlithIRVariable] = set()
+        self._slithir_variables: list[NonSSAIRVariable] = []
         self._parameters: list[LocalVariable] = []
         self._parameters_ssa: list[LocalIRVariable] = []
         self._parameters_src: SourceMapping = SourceMapping()
-        # This is used for vyper calls with default arguments
+        # This is used for vyper calls with default arguments: the parsed default values
         self._default_args_as_expressions: list[Expression] = []
+        self._default_argument_nodes: list[Node] | None = None
+        # Vyper's @raw_return: the function returns its Bytes value as the return data, without
+        # ABI encoding
+        self.returns_raw = False
         self._returns: list[LocalVariable] = []
         self._returns_ssa: list[LocalIRVariable] = []
         self._returns_src: SourceMapping = SourceMapping()
         self._return_values: list[SlithIRVariable] | None = None
         self._return_values_ssa: list[SlithIRVariable] | None = None
-        self._vars_read: list[Variable] = []
+        self._vars_read: list[Variable | SolidityVariable] = []
         self._vars_written: list[Variable] = []
         self._state_vars_read: list[StateVariable] = []
-        self._vars_read_or_written: list[Variable] = []
+        self._vars_read_or_written: list[Variable | SolidityVariable] = []
         self._solidity_vars_read: list[SolidityVariable] = []
         self._state_vars_written: list[StateVariable] = []
-        self._internal_calls: list[InternalCall] = []
+        # The state variables accessed through storage pointers are not yet in the read/write
+        # sets of the function and its nodes: reading one computes the storage pointer
+        # analysis (slither.pipeline sets it once the SSA is built)
+        self.read_write_pending = False
+        self._calls: dict[Node, list[Call]] | None = None
         self._solidity_calls: list[SolidityCall] = []
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
-        self._library_calls: list[LibraryCall] = []
-        self._external_calls_as_expressions: list[Expression] = []
-        self._expression_vars_read: list[Expression] = []
+        self._external_calls_as_expressions: list[CallExpression] = []
+        # None: computed from the nodes when first read (see _expression_aggregates)
+        self._expression_vars_read: list[Expression] | None = None
         self._expression_vars_written: list[Expression] = []
-        self._expression_calls: list[Expression] = []
-        # self._expression_modifiers: List["Expression"] = []
-        self._modifiers: list[ModifierStatements] = []
-        self._explicit_base_constructor_calls: list[ModifierStatements] = []
-        self._contains_assembly: bool = False
+        self._expression_calls: list[CallExpression] = []
+        self._modifiers: list[ModifierStatements[Function]] = []
+        self._explicit_base_constructor_calls: list[ModifierStatements[Contract]] = []
+        self._is_implicit_constructor = False
 
         self._expressions: list[Expression] | None = None
         self._slithir_operations: list[Operation] | None = None
@@ -170,18 +246,20 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
         self._all_expressions: list[Expression] | None = None
         self._all_slithir_operations: list[Operation] | None = None
+        self._all_calls: list[Call] | None = None
         self._all_internals_calls: list[InternalCall] | None = None
         self._all_high_level_calls: list[tuple[Contract, HighLevelCall]] | None = None
         self._all_library_calls: list[LibraryCall] | None = None
         self._all_low_level_calls: list[LowLevelCall] | None = None
         self._all_solidity_calls: list[SolidityCall] | None = None
-        self._all_variables_read: list[Variable] | None = None
+        self._all_variables_read: list[Variable | SolidityVariable] | None = None
         self._all_variables_written: list[Variable] | None = None
         self._all_state_variables_read: list[StateVariable] | None = None
         self._all_solidity_variables_read: list[SolidityVariable] | None = None
         self._all_state_variables_written: list[StateVariable] | None = None
-        self._all_slithir_variables: list[SlithIRVariable] | None = None
+        self._all_slithir_variables: list[NonSSAIRVariable] | None = None
         self._all_nodes: list[Node] | None = None
+        self._all_bound_nodes: list[tuple[Function, Node]] | None = None
         self._all_conditional_state_variables_read: list[StateVariable] | None = None
         self._all_conditional_state_variables_read_with_loop: list[StateVariable] | None = None
         self._all_conditional_solidity_variables_read: list[SolidityVariable] | None = None
@@ -193,7 +271,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._is_shadowed: bool = False
         self._shadows: bool = False
 
-        # set(ReacheableNode)
         self._reachable_from_nodes: set[ReacheableNode] = set()
         self._reachable_from_functions: set[Function] = set()
         self._all_reachable_from_functions: set[Function] | None = None
@@ -209,6 +286,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._nodes_ordered_dominators: list[Node] | None = None
 
         self._counter_nodes = 0
+        # See slither/utils/control_flow_lowering.py
+        self.control_flow_lowered = False
 
         # Memoize parameters:
         # TODO: identify all the memoize parameters and add a way to undo the memoization
@@ -225,7 +304,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             FunctionLanguage.Solidity if compilation_unit.is_solidity else FunctionLanguage.Vyper
         )
 
-        self._id: str | None = None
+        self._id: int | None = None
 
         # To be improved with a parsing of the documentation
         self.has_documentation: bool = False
@@ -251,6 +330,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
             return "slitherConstructorVariables"
         if self._function_type == FunctionType.CONSTRUCTOR_CONSTANT_VARIABLES:
             return "slitherConstructorConstantVariables"
+        if self._name is None:
+            raise SlitherException("Function name accessed before being set")
         return self._name
 
     @name.setter
@@ -296,11 +377,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def contains_assembly(self) -> bool:
-        return self._contains_assembly
+        """The function has an inline assembly block (a node closing one, which the IR keeps)"""
+        from slither.core.cfg.node import NodeType
 
-    @contains_assembly.setter
-    def contains_assembly(self, c: bool):
-        self._contains_assembly = c
+        return any(node.type is NodeType.ENDASSEMBLY for node in self.nodes)
 
     def can_reenter(self, callstack: list[Union["Function", "Variable"]] | None = None) -> bool:
         """
@@ -342,16 +422,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @property
     def is_checked(self) -> bool:
         """
-        Return true if the overflow are enabled by default
-
-
-        :return:
+        Return true if the overflow are enabled by default (always in Vyper)
         """
-
-        return self.compilation_unit.solc_version >= "0.8.0"
+        if not self.compilation_unit.is_solidity:
+            return True
+        return self.compilation_unit.solc_at_least(0, 8)
 
     @property
-    def id(self) -> str | None:
+    def id(self) -> int | None:
         """
         Return the reference ID of the function, if available.
 
@@ -361,7 +439,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._id
 
     @id.setter
-    def id(self, new_id: str):
+    def id(self, new_id: int) -> None:
         self._id = new_id
 
     @property
@@ -394,6 +472,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         bool: True if the function is the constructor
         """
         return self._function_type == FunctionType.CONSTRUCTOR
+
+    @property
+    def is_implicit_constructor(self) -> bool:
+        """
+        bool: True for the constructor slither adds to a contract without one that gives arguments
+        to base constructors in its inheritance list (contract B is A(1) {}), to hold their calls
+        """
+        return self._is_implicit_constructor
+
+    @is_implicit_constructor.setter
+    def is_implicit_constructor(self, implicit: bool) -> None:
+        self._is_implicit_constructor = implicit
 
     @property
     def is_constructor_variables(self) -> bool:
@@ -493,19 +583,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
-    def visibility(self) -> str:
-        """
-        str: Function visibility
-        """
+    def visibility(self) -> Visibility:
         assert self._visibility is not None
         return self._visibility
 
     @visibility.setter
-    def visibility(self, v: str):
-        self._visibility = v
+    def visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
-    def set_visibility(self, v: str) -> None:
-        self._visibility = v
+    def set_visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
     @property
     def view(self) -> bool:
@@ -557,14 +646,14 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         bool: True if the function is implemented
         """
-        return self._is_implemented
+        return self._is_implemented is True
 
     @is_implemented.setter
     def is_implemented(self, is_impl: bool):
         self._is_implemented = is_impl
 
     @property
-    def is_empty(self) -> bool:
+    def is_empty(self) -> bool | None:
         """
         bool: True if the function is empty, None if the function is an interface
         """
@@ -603,6 +692,20 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def entry_point(self, node: "Node"):
         self._entry_point = node
 
+    @property
+    def ssa_links(self) -> "SSALinks":
+        """What the SSA of this function receives from other functions (each function object
+        is its own binding)."""
+        if self._ssa_links is None:
+            from slither.slithir.utils.ssa_form import SSALinks
+
+            self._ssa_links = SSALinks()
+        return self._ssa_links
+
+    @ssa_links.setter
+    def ssa_links(self, links: "SSALinks") -> None:
+        self._ssa_links = links
+
     def add_node(self, node: "Node") -> None:
         if not self._entry_point:
             self._entry_point = node
@@ -612,14 +715,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def nodes_ordered_dominators(self) -> list["Node"]:
         # TODO: does not work properly; most likely due to modifier call
         # This will not work for modifier call that lead to multiple nodes
-        # from slither.core.cfg.node import NodeType
         if self._nodes_ordered_dominators is None:
             self._nodes_ordered_dominators = []
             if self.entry_point:
                 self._compute_nodes_ordered_dominators(self.entry_point)
 
             for node in self.nodes:
-                # if node.type == NodeType.OTHER_ENTRYPOINT:
                 if node not in self._nodes_ordered_dominators:
                     self._compute_nodes_ordered_dominators(node)
 
@@ -646,6 +747,24 @@ class Function(SourceMapping, metaclass=ABCMeta):
         list(LocalVariable): List of the parameters
         """
         return list(self._parameters)
+
+    @property
+    def default_argument_nodes(self) -> list["Node"]:
+        """The default values of the trailing parameters (Vyper), lowered into IR: one RETURN
+        node each, outside the CFG. An internal call evaluates the defaults it lacks at the
+        call site; the dispatcher of an external call runs these nodes, left to right."""
+        from slither.core.cfg.node import Node, NodeType
+
+        if self._default_argument_nodes is None:
+            nodes = []
+            for expression in self._default_args_as_expressions:
+                node = Node(NodeType.RETURN, -1, self, self.file_scope)
+                node.set_function(self)
+                node.add_expression(expression)
+                node.slithir_generation()
+                nodes.append(node)
+            self._default_argument_nodes = nodes
+        return self._default_argument_nodes
 
     def add_parameters(self, p: "LocalVariable") -> None:
         self._parameters.append(p)
@@ -678,7 +797,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         returns = self.returns
         if returns:
-            return [r.type for r in returns]
+            return [_variable_type(r) for r in returns]
         return None
 
     def returns_src(self) -> SourceMapping:
@@ -721,19 +840,30 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
-    def modifiers(self) -> list[Union["Contract", "Function"]]:
+    def modifiers(self) -> list["Function"]:
         """
-        list(Modifier): List of the modifiers
-        Can be contract for constructor's calls
+        list(Modifier): List of the modifiers this binding runs, in the contract it runs in
+        (constructor's calls of base contracts are in explicit_base_constructor_calls)
 
         """
-        return [c.modifier for c in self._modifiers]
+        return [self.modifier_of(c) for c in self._modifiers]
 
-    def add_modifier(self, modif: "ModifierStatements") -> None:
+    def modifier_of(self, statement: "ModifierStatements[Function]") -> "Function":
+        """The modifier a modifier statement of this binding's body invokes in this binding: the
+        target of the statement's modifier call (statement.modifier before the IR exists)."""
+        from slither.core.declarations.modifier import Modifier
+
+        for call in self.calls_at(statement.nodes[-1]):
+            target = call.target
+            if isinstance(target, Modifier):
+                return target
+        return statement.modifier
+
+    def add_modifier(self, modif: "ModifierStatements[Function]") -> None:
         self._modifiers.append(modif)
 
     @property
-    def modifiers_statements(self) -> list[ModifierStatements]:
+    def modifiers_statements(self) -> list["ModifierStatements[Function]"]:
         """
         list(ModifierCall): List of the modifiers call (include expression and irs)
         """
@@ -748,14 +878,13 @@ class Function(SourceMapping, metaclass=ABCMeta):
                         included.
         """
         # This is a list of contracts internally, so we convert it to a list of constructor functions.
-        return [
-            c.modifier.constructors_declared
-            for c in self._explicit_base_constructor_calls
-            if c.modifier.constructors_declared
+        constructors = [
+            c.modifier.constructors_declared for c in self._explicit_base_constructor_calls
         ]
+        return [c for c in constructors if c is not None]
 
     @property
-    def explicit_base_constructor_calls_statements(self) -> list[ModifierStatements]:
+    def explicit_base_constructor_calls_statements(self) -> list["ModifierStatements[Contract]"]:
         """
         list(ModifierCall): List of the base constructors called explicitly by this presumed constructor definition.
 
@@ -763,7 +892,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
         # This is a list of contracts internally, so we convert it to a list of constructor functions.
         return list(self._explicit_base_constructor_calls)
 
-    def add_explicit_base_constructor_calls_statements(self, modif: ModifierStatements) -> None:
+    def add_explicit_base_constructor_calls_statements(
+        self, modif: "ModifierStatements[Contract]"
+    ) -> None:
         self._explicit_base_constructor_calls.append(modif)
 
     # endregion
@@ -786,17 +917,20 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         Return all local variables (dont include parameters and return values)
         """
-        return list(set(self.variables) - set(self.returns) - set(self.parameters))
+        excluded = {*self.returns, *self.parameters}
+        return [v for v in dict.fromkeys(self.variables) if v not in excluded]
 
     @property
     def variables_as_dict(self) -> dict[str, LocalVariable]:
         return self._variables
 
     @property
-    def variables_read(self) -> list["Variable"]:
+    def variables_read(self) -> list[Union["Variable", SolidityVariable]]:
         """
         list(Variable): Variables read (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_read)
 
     @property
@@ -804,6 +938,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(Variable): Variables written (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_written)
 
     @property
@@ -811,6 +947,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(StateVariable): State variables read
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._state_vars_read)
 
     @property
@@ -825,25 +963,33 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         list(StateVariable): State variables written
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._state_vars_written)
 
     @property
-    def variables_read_or_written(self) -> list["Variable"]:
+    def variables_read_or_written(self) -> list[Union["Variable", SolidityVariable]]:
         """
         list(Variable): Variables read or written (local/state/solidity)
         """
+        if self.read_write_pending:
+            self.complete_read_write()
         return list(self._vars_read_or_written)
 
     @property
     def variables_read_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_read
+        """Deprecated: the expressions of the variables read (read variables_read)"""
+        warn_deprecated("Function.variables_read_as_expression", "variables_read")
+        return self._expression_aggregates()[0]
 
     @property
     def variables_written_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_written
+        """Deprecated: the expressions of the variables written (read variables_written)"""
+        warn_deprecated("Function.variables_written_as_expression", "variables_written")
+        return self._expression_aggregates()[1]
 
     @property
-    def slithir_variables(self) -> list["SlithIRVariable"]:
+    def slithir_variables(self) -> list["NonSSAIRVariable"]:
         """
         Temporary and Reference Variables (not SSA form)
         """
@@ -858,11 +1004,68 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
+    def has_own_body(self) -> bool:
+        """Whether the nodes, variables and IR are this object's own, False for a binding
+        sharing the body of its declaration (slither.core.declarations.bound)."""
+        return True
+
+    @property
+    def body_function(self) -> "Function":
+        """The function holding the body this one runs: itself, or the declaration of a
+        binding. Its nodes, IR variables and locals name it (`node.function`)."""
+        return self if self.has_own_body else self.function
+
+    @property
+    def function(self) -> "Function":
+        """The declaration this binding runs (itself, unless it is an inherited copy)."""
+        return self
+
+    def _calls_by_node(self) -> "dict[Node, list[Call]]":
+        if self._calls is None:
+            from slither.core.declarations.binding import call_of
+
+            calls: dict[Node, list[Call]] = {}
+            for node in self.nodes:
+                found = [call for ir in node.irs if (call := call_of(self, ir)) is not None]
+                if found:
+                    calls[node] = found
+            self._calls = calls
+        return self._calls
+
+    @property
+    def calls(self) -> list["Call"]:
+        """The calls of this binding, in node and IR order (slither.core.declarations.binding)"""
+        return [call for calls in self._calls_by_node().values() for call in calls]
+
+    def calls_at(self, node: "Node") -> list["Call"]:
+        """The calls of this binding at node, in IR order."""
+        return list(self._calls_by_node().get(node, ()))
+
+    def operations_at(self, node: "Node") -> list["Operation"]:
+        """The operations of node (of this binding's body) and of the functions its internal
+        calls reach in this binding, recursively (all_slithir_operations)."""
+        from slither.core.declarations.binding import CallKind
+
+        operations = list(node.irs)
+        for call in self.calls_at(node):
+            callee = call.inline_callee
+            if call.kind is CallKind.INTERNAL and callee is not None:
+                operations += callee.all_slithir_operations()
+        return operations
+
+    def all_calls(self) -> list["Call"]:
+        """The calls of this binding and of the functions it reaches through internal and
+        library calls and modifiers (see _explore_functions)."""
+        if self._all_calls is None:
+            self._all_calls = self._explore_functions(lambda x: x.calls)
+        return self._all_calls
+
+    @property
     def internal_calls(self) -> list["InternalCall"]:
-        """
-        list(InternalCall): List of IR operations for internal calls
-        """
-        return list(self._internal_calls)
+        """The internal call operations (to functions and modifiers), in IR order"""
+        from slither.slithir.operations import InternalCall
+
+        return [c.operation for c in self.calls if isinstance(c.operation, InternalCall)]
 
     @property
     def solidity_calls(self) -> list["SolidityCall"]:
@@ -877,15 +1080,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
         list(Tuple(Contract, "HighLevelCall")): List of call target contract and IR of the high level call
         A variable is called in case of call to a public state variable
         Include library calls
+
+        Deprecated: use `calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
         """
+        _warn_deprecated("Function.high_level_calls", "Function.calls")
         return list(self._high_level_calls)
 
     @property
     def library_calls(self) -> list["LibraryCall"]:
-        """
-        list(LibraryCall): List of IR operations for library calls
-        """
-        return list(self._library_calls)
+        """The library call operations, in IR order"""
+        from slither.slithir.operations import LibraryCall
+
+        return [c.operation for c in self.calls if isinstance(c.operation, LibraryCall)]
 
     @property
     def low_level_calls(self) -> list["LowLevelCall"]:
@@ -898,11 +1104,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return list(self._low_level_calls)
 
     @property
-    def external_calls_as_expressions(self) -> list["Expression"]:
+    def external_calls_as_expressions(self) -> list["CallExpression"]:
         """
-        list(ExpressionCall): List of message calls (that creates a transaction)
+        Deprecated: list(ExpressionCall): List of message calls (that creates a transaction)
         """
-        return list(self._external_calls_as_expressions)
+        warn_deprecated("Function.external_calls_as_expressions", "high_level_calls")
+        return list(self._expression_aggregates()[3])
 
     # endregion
     ###################################################################################
@@ -912,8 +1119,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     @property
-    def calls_as_expressions(self) -> list["Expression"]:
-        return self._expression_calls
+    def calls_as_expressions(self) -> list["CallExpression"]:
+        """Deprecated: the call expressions (read the call operations)"""
+        warn_deprecated("Function.calls_as_expressions", "slithir_operations")
+        return self._expression_aggregates()[2]
 
     @property
     def expressions(self) -> list["Expression"]:
@@ -938,13 +1147,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if self._return_values is None:
             return_values = []
             returns = [n for n in self.nodes if n.type == NodeType.RETURN]
-            [
-                return_values.extend(ir.values)
-                for node in returns
-                for ir in node.irs
-                if isinstance(ir, Return)
-            ]
-            self._return_values = list({x for x in return_values if not isinstance(x, Constant)})
+            [return_values.extend(ir.values) for node in returns for ir in node.irs_of(Return)]
+            self._return_values = list(
+                dict.fromkeys(x for x in return_values if not isinstance(x, Constant))
+            )
         return self._return_values
 
     @property
@@ -962,8 +1168,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             [
                 return_values_ssa.extend(ir.values)
                 for node in returns
-                for ir in node.irs_ssa
-                if isinstance(ir, Return)
+                for ir in node.irs_ssa_of(Return)
             ]
             self._return_values_ssa = list(
                 {x for x in return_values_ssa if not isinstance(x, Constant)}
@@ -999,6 +1204,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._slithir_ssa_operations = operations
         return self._slithir_ssa_operations
 
+    def irs_of[T: Operation](self, kind: builtins.type[T]) -> list[T]:
+        """The operations of the nodes' `irs` that are instances of `kind`, in node order"""
+        return [ir for node in self.nodes for ir in node.irs_of(kind)]
+
     # endregion
     ###################################################################################
     ###################################################################################
@@ -1020,7 +1229,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         if self._solidity_signature is None:
             parameters = [
-                convert_type_for_solidity_signature_to_string(x.type) for x in self.parameters
+                convert_type_for_solidity_signature_to_string(_variable_type(x))
+                for x in self.parameters
             ]
             self._solidity_signature = self.name + "(" + ",".join(parameters) + ")"
         return self._solidity_signature
@@ -1032,14 +1242,11 @@ class Function(SourceMapping, metaclass=ABCMeta):
         (name, list parameters type, list return values type)
         """
         # FIXME memoizing this function is not working properly for vyper
-        # if self._signature is None:
         return (
             self.name,
             [str(x.type) for x in self.parameters],
             [str(x.type) for x in self.returns],
         )
-        #     self._signature = signature
-        # return self._signature
 
     @property
     def signature_str(self) -> str:
@@ -1106,9 +1313,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._all_reachable_from_functions = functions
         return self._all_reachable_from_functions
 
-    def add_reachable_from_node(self, n: "Node", ir: "Operation") -> None:
+    def add_reachable_from_node(self, n: "Node", ir: "Operation", caller: "Function") -> None:
+        """Record that caller (a binding) reaches this function through ir at n."""
         self._reachable_from_nodes.add(ReacheableNode(n, ir))
-        self._reachable_from_functions.add(n.function)
+        self._reachable_from_functions.add(caller)
 
     # endregion
     ###################################################################################
@@ -1117,42 +1325,31 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
-    def _explore_functions(self, f_new_values: Callable[["Function"], list]) -> list[Any]:
-        values = f_new_values(self)
-        explored: set[Function] = {self}
-        to_explore_set: set[Function] = set()
+    def _explore_functions(self, f_new_values: Callable[["Function"], list[_T]]) -> list[_T]:
+        """The values of the function and of the functions it reaches through internal and
+        library calls and modifiers, without duplicates.
 
-        for ir in self.internal_calls:
-            if isinstance(ir.function, Function) and ir.function not in explored:
-                to_explore_set.add(ir.function)
-        for ir in self.library_calls:
-            if isinstance(ir.function, Function) and ir.function not in explored:
-                to_explore_set.add(ir.function)
-        for m in self.modifiers:
-            if m not in explored:
-                to_explore_set.add(m)
+        Functions are explored breadth-first in call order and the values keep their first
+        position, so the result does not depend on object hashes (it is the same in every run).
+        """
+        from slither.core.declarations.binding import CallKind
 
-        while to_explore_set:
-            f = to_explore_set.pop()
-            if f in explored:
-                continue
-            explored.add(f)
+        values: dict[_T, None] = {}
+        explored: dict[Function, None] = {self: None}
+        to_explore: list[Function] = [self]
+        for f in to_explore:
+            values.update(dict.fromkeys(f_new_values(f)))
+            calls = f.calls
+            # Internal calls first, then library calls (the order of the first values)
+            callees = [c.inline_callee for c in calls if c.kind is CallKind.INTERNAL]
+            callees += [c.inline_callee for c in calls if c.kind is CallKind.LIBRARY]
+            for callee in [*callees, *f.modifiers]:
+                if isinstance(callee, Function) and callee not in explored:
+                    explored[callee] = None
+                    to_explore.append(callee)
+        return list(values)
 
-            values += f_new_values(f)
-
-            for ir in f.internal_calls:
-                if isinstance(ir.function, Function) and ir.function not in explored:
-                    to_explore_set.add(ir.function)
-            for ir in f.library_calls:
-                if isinstance(ir.function, Function) and ir.function not in explored:
-                    to_explore_set.add(ir.function)
-            for m in f.modifiers:
-                if m not in explored:
-                    to_explore_set.add(m)
-
-        return list(set(values))
-
-    def all_variables_read(self) -> list["Variable"]:
+    def all_variables_read(self) -> list[Union["Variable", SolidityVariable]]:
         """recursive version of variables_read"""
         if self._all_variables_read is None:
             self._all_variables_read = self._explore_functions(lambda x: x.variables_read)
@@ -1165,11 +1362,21 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_variables_written
 
     def all_state_variables_read(self) -> list["StateVariable"]:
-        """recursive version of variables_read"""
+        """
+        recursive version of variables_read
+        Reads through storage parameters of the callees are attributed with the arguments
+        of each call site (see slither.analyses.storage_pointer)
+        """
+        from slither.analyses.storage_pointer import (
+            context_free_state_variables_read,
+            transitive_state_variables_read,
+        )
+
         if self._all_state_variables_read is None:
-            self._all_state_variables_read = self._explore_functions(
-                lambda x: x.state_variables_read
-            )
+            read = self._explore_functions(context_free_state_variables_read)
+            read += self.state_variables_read
+            read += transitive_state_variables_read(self)
+            self._all_state_variables_read = list(dict.fromkeys(read))
         return self._all_state_variables_read
 
     def all_solidity_variables_read(self) -> list[SolidityVariable]:
@@ -1180,7 +1387,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             )
         return self._all_solidity_variables_read
 
-    def all_slithir_variables(self) -> list["SlithIRVariable"]:
+    def all_slithir_variables(self) -> list["NonSSAIRVariable"]:
         """recursive version of slithir_variables"""
         if self._all_slithir_variables is None:
             self._all_slithir_variables = self._explore_functions(lambda x: x.slithir_variables)
@@ -1191,6 +1398,16 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if self._all_nodes is None:
             self._all_nodes = self._explore_functions(lambda x: x.nodes)
         return self._all_nodes
+
+    def all_bound_nodes(self) -> list[tuple["Function", "Node"]]:
+        """all_nodes with the binding each node runs in: this binding, then the bindings its
+        internal and library calls and modifiers reach (a node of a shared body runs in each
+        binding of it)"""
+        if self._all_bound_nodes is None:
+            self._all_bound_nodes = self._explore_functions(
+                lambda x: [(x, node) for node in x.nodes]
+            )
+        return self._all_bound_nodes
 
     def all_expressions(self) -> list["Expression"]:
         """recursive version of variables_read"""
@@ -1204,11 +1421,21 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_slithir_operations
 
     def all_state_variables_written(self) -> list[StateVariable]:
-        """recursive version of variables_written"""
+        """
+        recursive version of variables_written
+        Writes through storage parameters of the callees are attributed with the arguments
+        of each call site (see slither.analyses.storage_pointer)
+        """
+        from slither.analyses.storage_pointer import (
+            context_free_state_variables_written,
+            transitive_state_variables_written,
+        )
+
         if self._all_state_variables_written is None:
-            self._all_state_variables_written = self._explore_functions(
-                lambda x: x.state_variables_written
-            )
+            written = self._explore_functions(context_free_state_variables_written)
+            written += self.state_variables_written
+            written += transitive_state_variables_written(self)
+            self._all_state_variables_written = list(dict.fromkeys(written))
         return self._all_state_variables_written
 
     def all_internal_calls(self) -> list["InternalCall"]:
@@ -1224,9 +1451,19 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self._all_low_level_calls
 
     def all_high_level_calls(self) -> list[tuple["Contract", "HighLevelCall"]]:
-        """recursive version of high_level calls"""
+        """recursive version of high_level calls
+
+        Deprecated: use `all_calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
+        """
+        _warn_deprecated("Function.all_high_level_calls", "Function.all_calls")
+        return self._all_high_level_call_pairs()
+
+    def _all_high_level_call_pairs(self) -> list[tuple["Contract", "HighLevelCall"]]:
+        """all_high_level_calls without the deprecation warning, for the deprecated callers"""
         if self._all_high_level_calls is None:
-            self._all_high_level_calls = self._explore_functions(lambda x: x.high_level_calls)
+            self._all_high_level_calls = self._explore_functions(
+                lambda x: list(x._high_level_calls)
+            )
         return self._all_high_level_calls
 
     def all_library_calls(self) -> list["LibraryCall"]:
@@ -1269,10 +1506,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def _solidity_variable_in_binary(node: "Node") -> list[SolidityVariable]:
         from slither.slithir.operations.binary import Binary
 
-        ret = []
-        for ir in node.irs:
-            if isinstance(ir, Binary):
-                ret += ir.read
+        ret: list[Any] = []
+        for ir in node.irs_of(Binary):
+            ret += ir.read
         return [var for var in ret if isinstance(var, SolidityVariable)]
 
     @staticmethod
@@ -1280,7 +1516,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         func: "Function",
         f: Callable[["Node"], list[SolidityVariable]],
         include_loop: bool,
-    ) -> list[Any]:
+    ) -> list[SolidityVariable]:
         ret = [f(n) for n in func.nodes if n.is_conditional(include_loop)]
         return [item for sublist in ret for item in sublist]
 
@@ -1315,16 +1551,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def _solidity_variable_in_internal_calls(node: "Node") -> list[SolidityVariable]:
         from slither.slithir.operations.internal_call import InternalCall
 
-        ret = []
-        for ir in node.irs:
-            if isinstance(ir, InternalCall):
-                ret += ir.read
+        ret: list[Any] = []
+        for ir in node.irs_of(InternalCall):
+            ret += ir.read
         return [var for var in ret if isinstance(var, SolidityVariable)]
 
     @staticmethod
     def _explore_func_nodes(
         func: "Function", f: Callable[["Node"], list[SolidityVariable]]
-    ) -> list[Any | SolidityVariableComposed]:
+    ) -> list[SolidityVariable]:
         ret = [f(n) for n in func.nodes]
         return [item for sublist in ret for item in sublist]
 
@@ -1348,7 +1583,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
-    def apply_visitor(self, Visitor: Callable) -> list:
+    def apply_visitor(
+        self, Visitor: Callable[["Expression"], _ExpressionVisitorWithResult]
+    ) -> list[Any]:
         """
             Apply a visitor to all the function expressions
         Args:
@@ -1518,37 +1755,33 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @abstractmethod
     def get_summary(
         self,
-    ) -> tuple[str, str, str, list[str], list[str], list[str], list[str], list[str]]:
-        pass
+    ) -> (
+        tuple[str, str, str, list[str], list[str], list[str], list[str], list[str]]
+        | tuple[str, str, str, list[str], list[str], list[str], list[str], list[str], int]
+    ):
+        """
+        FunctionContract adds the cyclomatic complexity as a last element
+        """
 
     def is_protected(self) -> bool:
         """
-            Determine if the function is protected using a check on msg.sender
+            Determine if the function is protected by a check on msg.sender
 
-            Consider onlyOwner as a safe modifier.
-            If the owner functionality is incorrectly implemented, this will lead to incorrectly
-            classify the function as protected
-
-            Otherwise only detects if msg.sender is directly used in a condition
-            For example, it wont work for:
-                address a = msg.sender
-                require(a == owner)
+            A constructor is protected, and so is a function with an onlyOwner modifier.
+            Otherwise the function is protected when an arbitrary caller cannot complete it:
+            every path reverts on a condition comparing msg.sender, or a value returned from
+            it (`_msgSender()`), with an address in storage, an immutable or a constant
+            (see slither.analyses.access_control). Passing msg.sender to a call is not a check.
         Returns
             (bool)
         """
+        from slither.analyses.access_control import is_caller_restricted
 
         if self._is_protected is None:
-            if self.is_constructor:
+            if self.is_constructor or "onlyOwner" in [m.name for m in self.modifiers]:
                 self._is_protected = True
-                return True
-            if "onlyOwner" in [m.name for m in self.modifiers]:
-                self._is_protected = True
-                return True
-            conditional_vars = self.all_conditional_solidity_variables_read(include_loop=False)
-            args_vars = self.all_solidity_variables_used_as_args()
-            self._is_protected = (
-                SolidityVariableComposed("msg.sender") in conditional_vars + args_vars
-            )
+            else:
+                self._is_protected = is_caller_restricted(self)
         return self._is_protected
 
     @property
@@ -1559,7 +1792,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         reentrancy_modifier = "nonReentrant"
 
         if self.function_language == FunctionLanguage.Vyper:
-            reentrancy_modifier = "nonreentrant(lock)"
+            # Vyper >= 0.4: a single lock guards every @nonreentrant function
+            reentrancy_modifier = "nonreentrant"
 
         # TODO: compare with hash of known nonReentrant modifier instead of the name
         if reentrancy_modifier in [m.name for m in self.modifiers]:
@@ -1585,49 +1819,39 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
+    def _expression_aggregates(
+        self,
+    ) -> tuple[
+        list["Expression"], list["Expression"], list["CallExpression"], list["CallExpression"]
+    ]:
+        """The deprecated *_as_expression(s) views of the nodes: the variables read and
+        written, the calls and the external calls, computed when first read"""
+        if self._expression_vars_read is None:
+            uses = [node._expression_uses() for node in self.nodes]
+            self._expression_vars_written = _distinct_by_text(
+                list(dict.fromkeys(e for node_uses in uses for e in node_uses[1]))
+            )
+            self._expression_vars_read = _distinct_by_text([e for u in uses for e in u[0]])
+            self._expression_calls = list(dict.fromkeys(e for u in uses for e in u[2]))
+            self._external_calls_as_expressions = list(dict.fromkeys(e for u in uses for e in u[4]))
+        return (
+            self._expression_vars_read,
+            self._expression_vars_written,
+            self._expression_calls,
+            self._external_calls_as_expressions,
+        )
+
     def _analyze_read_write(self) -> None:
         """Compute variables read/written/..."""
-        write_var = [x.variables_written_as_expression for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(set(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_written = write_var
+        self._expression_vars_read = None
 
-        write_var = [x.variables_written for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(set(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_written = write_var
+        # Distinct variables can share a name (a storage parameter "arr" and the state
+        # variable "arr" it refers to), so deduplicate by identity rather than by name
+        written = {v for node in self.nodes for v in node.variables_written}
+        self._vars_written = sorted(written, key=str)
 
-        read_var = [x.variables_read_as_expression for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_read = read_var
-
-        read_var = [x.variables_read for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._vars_read = read_var
+        read = {v for node in self.nodes for v in node.variables_read}
+        self._vars_read = sorted(read, key=str)
 
         self._state_vars_written = [
             x for x in self.variables_written if isinstance(x, StateVariable)
@@ -1644,41 +1868,19 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._slithir_variables = [item for sublist in slithir_variables for item in sublist]
 
     def _analyze_calls(self) -> None:
-        calls = [x.calls_as_expression for x in self.nodes]
-        calls = [x for x in calls if x]
-        calls = [item for sublist in calls for item in sublist]
-        self._expression_calls = list(set(calls))
-
-        internal_calls = [x.internal_calls for x in self.nodes]
-        internal_calls = [x for x in internal_calls if x]
-        internal_calls = [item for sublist in internal_calls for item in sublist]
-        self._internal_calls = list(set(internal_calls))
-
-        self._solidity_calls = [
-            ir for ir in internal_calls if isinstance(ir.function, SolidityFunction)
-        ]
+        self._expression_vars_read = None
+        self._calls = None
+        self._solidity_calls = list({ir: None for node in self.nodes for ir in node.solidity_calls})
 
         low_level_calls = [x.low_level_calls for x in self.nodes]
         low_level_calls = [x for x in low_level_calls if x]
         low_level_calls = [item for sublist in low_level_calls for item in sublist]
-        self._low_level_calls = list(set(low_level_calls))
+        self._low_level_calls = list(dict.fromkeys(low_level_calls))
 
-        high_level_calls = [x.high_level_calls for x in self.nodes]
+        high_level_calls = [x._high_level_calls for x in self.nodes]
         high_level_calls = [x for x in high_level_calls if x]
         high_level_calls = [item for sublist in high_level_calls for item in sublist]
-        self._high_level_calls = list(set(high_level_calls))
-
-        library_calls = [x.library_calls for x in self.nodes]
-        library_calls = [x for x in library_calls if x]
-        library_calls = [item for sublist in library_calls for item in sublist]
-        self._library_calls = list(set(library_calls))
-
-        external_calls_as_expressions = [x.external_calls_as_expressions for x in self.nodes]
-        external_calls_as_expressions = [x for x in external_calls_as_expressions if x]
-        external_calls_as_expressions = [
-            item for sublist in external_calls_as_expressions for item in sublist
-        ]
-        self._external_calls_as_expressions = list(set(external_calls_as_expressions))
+        self._high_level_calls = list(dict.fromkeys(high_level_calls))
 
     # endregion
     ###################################################################################
@@ -1688,7 +1890,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     def new_node(
-        self, node_type: "NodeType", src: str | dict, scope: Union[Scope, "Function"]
+        self, node_type: "NodeType", src: str | Source, scope: Union[Scope, "Function"]
     ) -> "Node":
         from slither.core.cfg.node import Node
 
@@ -1707,39 +1909,61 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
+    def ssa_definition(self, value: "Variable | SolidityVariable") -> "SSAStep | None":
+        """The step defining an SSA value of this function: an operation, a block parameter
+        (a merge, or the value received at entry) or a result of an operation. None for a
+        value the function does not define (a constant, a non-SSA variable)."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.definition(self, value)
+
+    def ssa_uses(self, value: "Variable | SolidityVariable") -> list["SSAStep"]:
+        """The steps of this function reading an SSA value, in execution order."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.uses(self, value)
+
+    def ssa_definitions(self, variable: "Variable") -> list["SSAStep"]:
+        """The operations and results of this function writing a variable: the definition of
+        an SSA value, or the writes of every version of a non-SSA variable."""
+        from slither.analyses.dataflow import def_use
+
+        return def_use.definitions(self, variable)
+
     def _get_last_ssa_variable_instances(
-        self, target_state: bool, target_local: bool
-    ) -> dict[str, set["SlithIRVariable"]]:
+        self, target: builtins.type[_IRVarT]
+    ) -> dict[str, set[_IRVarT]]:
+        """
+        target: StateIRVariable or LocalIRVariable
+        """
         from slither.slithir.variables import ReferenceVariable
-        from slither.slithir.operations import OperationWithLValue
+        from slither.slithir.utils.ssa_form import ssa_sequence
         from slither.core.cfg.node import NodeType
 
-        if not self.is_implemented:
+        if not (self.is_implemented or self.is_constructor_variables):
             return {}
 
         if self._entry_point is None:
             return {}
         # node, values
-        to_explore: list[tuple[Node, dict]] = [(self._entry_point, {})]
+        to_explore: list[tuple[Node, dict[str, set[_IRVarT]]]] = [(self._entry_point, {})]
         # node -> values
-        explored: dict = {}
+        explored: dict[Node, dict[str, set[_IRVarT]]] = {}
         # name -> instances
-        ret: dict = {}
+        ret: dict[str, set[_IRVarT]] = {}
 
         while to_explore:
             node, values = to_explore[0]
             to_explore = to_explore[1::]
 
             if node.type != NodeType.ENTRYPOINT:
-                for ir_ssa in node.irs_ssa:
-                    if isinstance(ir_ssa, OperationWithLValue):
-                        lvalue = ir_ssa.lvalue
-                        if isinstance(lvalue, ReferenceVariable):
-                            lvalue = lvalue.points_to_origin
-                        if isinstance(lvalue, StateVariable) and target_state:
-                            values[lvalue.canonical_name] = {lvalue}
-                        if isinstance(lvalue, LocalVariable) and target_local:
-                            values[lvalue.canonical_name] = {lvalue}
+                for step in ssa_sequence(node, self.ssa_links):
+                    lvalue = step.lvalue
+                    if isinstance(lvalue, ReferenceVariable):
+                        lvalue = lvalue.points_to_origin
+                    # In SSA, state/local lvalues are StateIRVariable/LocalIRVariable
+                    if isinstance(lvalue, target):
+                        values[lvalue.canonical_name] = {lvalue}
 
             # Check for fixpoint
             if node in explored:
@@ -1767,105 +1991,147 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     def get_last_ssa_state_variables_instances(
         self,
-    ) -> dict[str, set["SlithIRVariable"]]:
-        return self._get_last_ssa_variable_instances(target_state=True, target_local=False)
+    ) -> dict[str, set["StateIRVariable"]]:
+        from slither.slithir.variables import StateIRVariable
+
+        return self._get_last_ssa_variable_instances(StateIRVariable)
 
     def get_last_ssa_local_variables_instances(
         self,
-    ) -> dict[str, set["SlithIRVariable"]]:
-        return self._get_last_ssa_variable_instances(target_state=False, target_local=True)
+    ) -> dict[str, set["LocalIRVariable"]]:
+        from slither.slithir.variables import LocalIRVariable
 
-    @staticmethod
-    def _unchange_phi(ir: "Operation") -> bool:
-        from slither.slithir.operations import Phi, PhiCallback
+        return self._get_last_ssa_variable_instances(LocalIRVariable)
 
-        if not isinstance(ir, (Phi, PhiCallback)) or len(ir.rvalues) > 1:
-            return False
-        if not ir.rvalues:
-            return True
-        return ir.rvalues[0] == ir.lvalue
-
-    def _fix_phi_entry(
+    def _link_entry(
         self,
         node: "Node",
-        last_state_variables_instances: dict[str, list["StateVariable"]],
-        initial_state_variables_instances: dict[str, "StateVariable"],
+        last_state_variables_instances: dict[str, list["StateIRVariable"]],
+        initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]]",
     ) -> None:
-        from slither.slithir.variables import Constant, StateIRVariable, LocalIRVariable
+        """Bind the entry parameters: a state variable receives its initial version and its
+        versions at the end of every function, a parameter the arguments of the internal
+        callers."""
+        from slither.slithir.variables import StateIRVariable
 
-        for ir in node.irs_ssa:
-            if isinstance(ir.lvalue, StateIRVariable):
-                additional = [initial_state_variables_instances[ir.lvalue.canonical_name]]
-                additional += last_state_variables_instances[ir.lvalue.canonical_name]
-                ir.rvalues = list(set(additional + ir.rvalues))
-            # function parameter that are storage pointer
-            else:
-                # find index of the parameter
-                idx = self.parameters.index(ir.lvalue.non_ssa_version)
-                # find non ssa version of that index
-                additional = [n.ir.arguments[idx] for n in self.reachable_from_nodes]
-                additional = unroll(additional)
-                additional = [a for a in additional if not isinstance(a, Constant)]
-                ir.rvalues = list(set(additional + ir.rvalues))
-
-                if isinstance(ir.lvalue, LocalIRVariable) and ir.lvalue.is_storage:
-                    # Update the refers_to to point to the phi rvalues
-                    # This basically means that the local variable is a storage that point to any
-                    # state variable that the storage pointer alias analysis found
-                    ir.lvalue.refers_to = [
-                        rvalue for rvalue in ir.rvalues if isinstance(rvalue, StateIRVariable)
+        entry_args: list[list[Any]] = []
+        for param in node.ssa_block_params:
+            if isinstance(param, StateIRVariable):
+                # The same for every function of the contract: computed once, shared
+                name = param.canonical_name
+                if name not in state_entry_values:
+                    # A variable of another contract running the shared body is not in this
+                    # binding's contract: only its initial version reaches the entry
+                    initial = initial_state_variables_instances.get(name)
+                    values = [
+                        StateIRVariable(param.non_ssa_version) if initial is None else initial
                     ]
+                    values += last_state_variables_instances.get(name, [])
+                    state_entry_values[name] = _ordered_merge(values)
+                entry_args.append(state_entry_values[name])
+            else:
+                entry_args.append(self._caller_arguments(param))
+        self.ssa_links.entry_args = entry_args
 
-    def fix_phi(
+    def _caller_arguments(self, version: "LocalIRVariable") -> list[Any]:
+        """The arguments the internal callers pass to the parameter whose entry version is
+        `version` (constants left out); a storage parameter refers to what they refer to."""
+        from slither.slithir.variables import Constant
+
+        index = self.parameters.index(version.non_ssa_version)
+        arguments = unroll([n.ir.arguments[index] for n in self.reachable_from_nodes])
+        arguments = _ordered_merge([a for a in arguments if not isinstance(a, Constant)])
+        if version.is_storage:
+            links = self.ssa_links
+            links.pointers[version] = set(links.refers_to(version)) | _storage_targets(
+                arguments, self
+            )
+        return arguments
+
+    def link_ssa(
         self,
-        last_state_variables_instances: dict[str, list["StateVariable"]],
-        initial_state_variables_instances: dict[str, "StateVariable"],
+        last_state_variables_instances: dict[str, list["StateIRVariable"]],
+        initial_state_variables_instances: dict[str, "StateIRVariable"],
+        state_entry_values: "dict[str, list[StateIRVariable]] | None" = None,
     ) -> None:
-        from slither.slithir.operations import InternalCall, PhiCallback, Phi
-        from slither.slithir.variables import StateIRVariable, LocalIRVariable
+        """Bind what the SSA of this function receives from other functions, once every
+        function has its SSA: the values of the entry parameters (callers' arguments, state
+        versions at the end of the functions), the sources of the state results of calls
+        and placeholders (the versions at the end of the callee, or of every function of the
+        contract for a call that may reenter and for a placeholder), and what the storage
+        pointers refer to through the storage the callers pass (SSALinks.pointers)."""
+        from slither.slithir.utils.ssa_builder import propagate_storage_references
+        from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
+        from slither.slithir.variables import LocalIRVariable
 
+        links = self.ssa_links
+        if links.entry is None:
+            # A binding of a shared body: the SSA is the declaration's
+            links.entry = self.function.ssa_links.entry
+        # The end versions of each callee, computed once
+        callee_ends: dict[Function, dict[str, set[StateIRVariable]]] = {}
         for node in self.nodes:
             if node == self.entry_point:
-                self._fix_phi_entry(
-                    node, last_state_variables_instances, initial_state_variables_instances
+                self._link_entry(
+                    node,
+                    last_state_variables_instances,
+                    initial_state_variables_instances,
+                    {} if state_entry_values is None else state_entry_values,
                 )
             for ir in node.irs_ssa:
-                if isinstance(ir, PhiCallback):
-                    callee_ir = ir.callee_ir
-                    if isinstance(callee_ir, InternalCall):
-                        last_ssa = callee_ir.function.get_last_ssa_state_variables_instances()
-                        if ir.lvalue.canonical_name in last_ssa:
-                            ir.rvalues = list(last_ssa[ir.lvalue.canonical_name])
-                        else:
-                            ir.rvalues = [ir.lvalue]
-                    else:
-                        additional = last_state_variables_instances[ir.lvalue.canonical_name]
-                        ir.rvalues = list(set(additional + ir.rvalues))
+                self._link_state_results(ir, last_state_variables_instances, callee_ends)
+            for step in ssa_sequence(node, links):
+                # A storage pointer version whose targets come from the callers (a storage
+                # parameter merged with the pointers passed to it)
+                if not isinstance(step, (BlockParameter, SSAResult)):
+                    continue
+                lvalue = step.lvalue
+                if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
+                    if not links.refers_to(lvalue):
+                        links.pointers[lvalue] = _storage_targets(links.read(step), self)
 
-                # Propage storage ref information if it does not exist
-                # This can happen if the refers_to variable was discovered through the phi operator on function parameter
-                # aka you have storage pointer as function parameter
-                # instead of having a storage pointer for which the aliases belong to the function body
-                if (
-                    isinstance(ir, Phi)
-                    and isinstance(ir.lvalue, LocalIRVariable)
-                    and ir.lvalue.is_storage
-                    and not ir.lvalue.refers_to
-                ):
-                    refers_to = []
-                    for candidate in ir.rvalues:
-                        if isinstance(candidate, StateIRVariable):
-                            refers_to.append(candidate)
-                        if isinstance(candidate, LocalIRVariable) and candidate.is_storage:
-                            refers_to += candidate.refers_to
+        propagate_storage_references(self.nodes, links, bound=True)
 
-                    ir.lvalue.refers_to = refers_to
+    def _link_state_results(
+        self,
+        ir: "Operation",
+        last_state_variables_instances: dict[str, list["StateIRVariable"]],
+        callee_ends: "dict[Function, dict[str, set[StateIRVariable]]]",
+    ) -> None:
+        from slither.core.declarations.binding import CallKind, call_of
+        from slither.slithir.operations import ResultKind
 
-            node.irs_ssa = [ir for ir in node.irs_ssa if not self._unchange_phi(ir)]
+        call = call_of(self, ir)
+        for result in ir.ssa_results:
+            if result.kind is not ResultKind.STATE:
+                continue
+            name = result.lvalue.canonical_name
+            if call is not None and call.kind is CallKind.INTERNAL:
+                # The callee may leave the variable unchanged on some paths
+                callee = call.inline_callee
+                assert callee is not None, f"Unresolved internal call {ir}"
+                if callee not in callee_ends:
+                    callee_ends[callee] = callee.get_last_ssa_state_variables_instances()
+                written = list(callee_ends[callee].get(name, set()))
+            else:
+                written = last_state_variables_instances.get(name, [])
+            sources: list[IncomingValue] = [
+                v for v in _ordered_merge(written) if v is not result.previous
+            ]
+            self.ssa_links.state_sources[result] = sources
 
     def generate_slithir_and_analyze(self) -> None:
-        for node in self.nodes:
+        from slither.utils.control_flow_lowering import lower_control_flow
+
+        # Conditionals and short-circuiting operators become branches of the CFG first
+        lower_control_flow(self)
+        for node in _slithir_order(self.nodes):
             node.slithir_generation()
+        # The clauses of a try/catch read the result of the TRY node's call
+        for node in self.nodes:
+            if node.try_catch_clause is not None:
+                node.try_clause_slithir_generation()
 
         self._analyze_read_write()
         self._analyze_calls()
@@ -1873,6 +2139,26 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @abstractmethod
     def generate_slithir_ssa(self, all_ssa_state_variables_instances):
         pass
+
+    def prepare_slithir_ssa(self) -> None:
+        """Dominators and SSA indexes of the IR's temporaries, before the SSA is built"""
+        from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
+        from slither.slithir.utils.ssa import transform_slithir_vars_to_ssa
+
+        compute_dominators(self.nodes)
+        compute_dominance_frontier(self.nodes)
+        transform_slithir_vars_to_ssa(self)
+
+    def complete_read_write(self) -> None:
+        """Merge the state variables accessed through storage pointers into the read/write
+        sets of the function and its nodes (see read_write_pending)."""
+        from slither.analyses.storage_pointer import STORAGE_POINTERS
+
+        self.compilation_unit.analyses.get(STORAGE_POINTERS)
+
+    def update_read_write_from_nodes(self) -> None:
+        """Recompute the function read/write sets after the nodes ones were updated"""
+        self._analyze_read_write()
 
     def update_read_write_using_ssa(self) -> None:
         for node in self.nodes:
@@ -1889,3 +2175,25 @@ class Function(SourceMapping, metaclass=ABCMeta):
         return self.name
 
     # endregion
+
+
+def _slithir_order(nodes: list["Node"]) -> list["Node"]:
+    """The order SlithIR is generated in: the nodes lowered from a statement's expression before
+    the statement, so that the variables they compute are typed before it reads them."""
+    order: list[Node] = []
+    seen: set[int] = set()
+    for node in nodes:
+        origin = node.expression_control_flow
+        if origin is None:
+            order.append(node)
+            continue
+        if id(origin) in seen:
+            continue
+        seen.add(id(origin))
+        lowered = [
+            n for n in nodes if n.expression_control_flow is origin and n is not origin.statement
+        ]
+        order += lowered
+        if origin.statement is not None:
+            order.append(origin.statement)
+    return order

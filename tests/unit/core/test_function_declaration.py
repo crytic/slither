@@ -43,6 +43,7 @@ def test_functions(solc_binary_path):
     assert f.is_empty is False
     assert f.parameters[0].name == "_a"
     assert f.parameters[0].type == ElementaryType("uint256")
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("uint256")
 
     f = functions["public_reenter()"]
@@ -134,6 +135,7 @@ def test_functions(solc_binary_path):
     assert f.is_empty is False
     assert f.parameters[0].name == "_d"
     assert f.parameters[0].type == ElementaryType("bytes")
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("uint256")
 
     f = functions["fallback()"]
@@ -223,6 +225,7 @@ def test_functions(solc_binary_path):
     assert f.is_implemented is True
     assert f.is_empty is False
     assert f.parameters == []
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("bool")
 
     f = functions["public_pure()"]
@@ -245,6 +248,7 @@ def test_functions(solc_binary_path):
     assert f.is_implemented is True
     assert f.is_empty is False
     assert f.parameters == []
+    assert f.return_type is not None
     assert f.return_type[0] == ElementaryType("bool")
 
     f = functions["q()"]
@@ -337,14 +341,14 @@ allowances: HashMap[address, HashMap[address, uint256]]
 @internal
 def add(x: int128, y: int128) -> int128:
     return x + y
-@external
+@deploy
 def __init__():
     pass
 @external
 def withdraw():
     raw_call(msg.sender, b"", value= self.balances[msg.sender])
 @external
-@nonreentrant("lock")
+@nonreentrant
 def withdraw_locked():
     self.withdraw_locked_internal()
 @internal
@@ -369,6 +373,7 @@ def __default__():
         assert f.parameters[0].type == ElementaryType("int128")
         assert f.parameters[1].name == "y"
         assert f.parameters[1].type == ElementaryType("int128")
+        assert f.return_type is not None
         assert f.return_type[0] == ElementaryType("int128")
 
         f = functions["__init__()"]
@@ -377,7 +382,8 @@ def __default__():
         assert not f.payable
         assert not f.view
         assert not f.pure
-        assert not f.is_implemented
+        # A body of only `pass` is an empty implementation, as in Solidity
+        assert f.is_implemented
         assert f.is_empty
 
         f = functions["__default__()"]
@@ -386,7 +392,8 @@ def __default__():
         assert f.payable
         assert not f.view
         assert not f.pure
-        assert not f.is_implemented
+        # A body of only `pass` is an empty implementation, as in Solidity
+        assert f.is_implemented
         assert f.is_empty
 
         f = functions["withdraw()"]
@@ -425,3 +432,22 @@ def __default__():
             ElementaryType("address"),
             MappingType(ElementaryType("address"), ElementaryType("uint256")),
         )
+
+
+def test_internal_calls_exclude_builtins(slither_from_solidity_source) -> None:
+    """internal_calls are the calls of functions; the calls of builtins are solidity_calls"""
+    source = """
+    contract C {
+        function g(uint256 x) internal pure returns (uint256) { return x; }
+        function f(uint256 x) external pure returns (uint256) {
+            require(x > 0);
+            return g(x);
+        }
+    }
+    """
+    with slither_from_solidity_source(source) as slither:
+        (contract,) = slither.get_contract_from_name("C")
+        (f,) = [function for function in contract.functions if function.name == "f"]
+        assert [str(ir.function) for ir in f.internal_calls] == ["g"]
+        assert [ir.function.name for ir in f.solidity_calls] == ["require(bool)"]
+        assert [str(ir.function) for ir in f.all_internal_calls()] == ["g"]

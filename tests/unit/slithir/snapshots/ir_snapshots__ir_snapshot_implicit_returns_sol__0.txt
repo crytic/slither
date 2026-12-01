@@ -1,0 +1,278 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.pragma ["abicoder", "v2"]
+slithir.struct @St(%value: uint256)
+
+slithir.contract @WithExplicitReturn {
+  slithir.func public @foo(%x: int256) -> (%y: int256) {
+    slithir.ssa_signature(%x#0) -> (%y#0)
+  ^bb0(%x#0: int256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 if:
+    %0 = slithir.gt %x, 0:int256 : bool
+    slithir.condition %0
+  ssa:
+    %0 = slithir.gt %x#0, 0:int256 : bool
+    slithir.cond_br %0, ^bb2, ^bb3
+  ^bb2 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#0
+  ^bb3 expression:
+    %1 = slithir.mul %x, -1:int256 : int256
+    %y = slithir.assign %1 {rtype = "int256"}
+  ssa:
+    %1 = slithir.mul %x#0, -1:int256 : int256
+    %y#1 = slithir.assign %1 {rtype = "int256"}
+    slithir.br ^bb4
+  ^bb4 end_if:
+    slithir.br ^bb5
+  ^bb5 return:
+    slithir.return %y
+  ssa:
+    slithir.return %y#1
+  }
+}
+
+slithir.contract @ReturnMultipleWithStruct {
+  slithir.func public @foo(%x: St memory) -> (%y: St memory, %z: uint256) {
+    slithir.ssa_signature(%x#0) -> (%y#0, %z#0)
+  ^bb0(%x#0: St) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.0 = slithir.member %x, "value":string {points_to = %x} : uint256
+    %z = slithir.assign %ref.0 {rtype = "uint256"}
+  ssa:
+    %ref.0 = slithir.member %x#0, "value":string {points_to = %x#0} : uint256
+    %z#1 = slithir.assign %ref.0 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 expression:
+    %2 = slithir.add %z, 1:uint256 : uint256
+    %3 = slithir.new_struct @St(%2) {names = ["value"]} : St
+    %y = slithir.assign %3 {rtype = "struct St memory"}
+  ssa:
+    %2 = slithir.add %z#1, 1:uint256 : uint256
+    %3 = slithir.new_struct @St(%2) {names = ["value"]} : St
+    %y#1 = slithir.assign %3 {rtype = "struct St memory"}
+    slithir.br ^bb3
+  ^bb3 return:
+    slithir.return %y, %z
+  ssa:
+    slithir.return %y#1, %z#1
+  }
+}
+
+slithir.contract @NestedIfsWithLoopCompact {
+  slithir.func public @foo(%a: uint256) -> (%x: uint256) {
+    slithir.var %i: uint256
+    slithir.ssa_signature(%a#0) -> (%x#0)
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %x = slithir.assign %a {rtype = "uint256"}
+  ssa:
+    %x#1 = slithir.assign %a#0 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 if:
+    %4 = slithir.eq %a, 1:uint256 : bool
+    slithir.condition %4
+  ssa:
+    %4 = slithir.eq %a#0, 1:uint256 : bool
+    slithir.cond_br %4, ^bb3, ^bb4
+  ^bb3 return:
+    slithir.return %a
+  ssa:
+    slithir.return %a#0
+  ^bb4 expression:
+    %5 = slithir.ne %a, 1:uint256 : bool
+    %6 = slithir.call.builtin "require(bool)"(%5) : none
+  ssa:
+    %5 = slithir.ne %a#0, 1:uint256 : bool
+    %6 = slithir.call.builtin "require(bool)"(%5) : none
+    slithir.br ^bb7
+  ^bb5 start_loop:
+    slithir.br ^bb8(%x#1, %i#1)
+  ^bb6 end_loop:
+    slithir.br ^bb17
+  ^bb7 variable {decl = %i}:
+    %i = slithir.assign 0:uint256
+  ssa:
+    %i#1 = slithir.assign 0:uint256
+    slithir.br ^bb5
+  ^bb8(%x#2: uint256, %i#2: uint256) if_loop:
+    %7 = slithir.lt %i, 10:uint256 : bool
+    slithir.condition %7
+  ssa:
+    %7 = slithir.lt %i#2, 10:uint256 : bool
+    slithir.cond_br %7, ^bb9, ^bb6
+  ^bb9 if:
+    %8 = slithir.gt %x, 10:uint256 : bool
+    slithir.condition %8
+  ssa:
+    %8 = slithir.gt %x#2, 10:uint256 : bool
+    slithir.cond_br %8, ^bb10, ^bb14
+  ^bb10 if:
+    %9 = slithir.lt %a, 0:uint256 : bool
+    slithir.condition %9
+  ssa:
+    %9 = slithir.lt %a#0, 0:uint256 : bool
+    slithir.cond_br %9, ^bb11, ^bb12
+  ^bb11 expression:
+    %10 = slithir.mul 10:uint256, %x : uint256
+    %x = slithir.assign %10 {rtype = "uint256"}
+  ssa:
+    %10 = slithir.mul 10:uint256, %x#2 : uint256
+    %x#3 = slithir.assign %10 {rtype = "uint256"}
+    slithir.br ^bb13
+  ^bb12 expression:
+    %11 = slithir.call.builtin "revert()"() : none
+  ssa:
+    %11 = slithir.call.builtin "revert()"() : none
+    slithir.exit
+  ^bb13 end_if:
+    slithir.br ^bb15(%x#3)
+  ^bb14 expression:
+    %12 = slithir.assign %x : uint256
+    %x = slithir.add %x, 1:uint256
+  ssa:
+    %12 = slithir.assign %x#2 : uint256
+    %x#4 = slithir.add %x#2, 1:uint256
+    slithir.br ^bb15(%x#4)
+  ^bb15(%x#5: uint256) end_if:
+  ssa:
+    slithir.br ^bb16
+  ^bb16 expression:
+    %13 = slithir.assign %i : uint256
+    %i = slithir.add %i, 1:uint256
+  ssa:
+    %13 = slithir.assign %i#2 : uint256
+    %i#3 = slithir.add %i#2, 1:uint256
+    slithir.br ^bb8(%x#5, %i#3)
+  ^bb17 end_if:
+    slithir.br ^bb18
+  ^bb18 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#2
+  }
+}
+
+slithir.contract @AssemblySwitchCases {
+  slithir.func public @foo(%a: uint256) -> (%x: uint256) {
+    slithir.local %switch_expr_1171_136_0_foo_asm_0: uint256 memory
+    slithir.ssa_signature(%a#0) -> (%x#0)
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 variable {unchecked, yul, decl = %switch_expr_1171_136_0_foo_asm_0}:
+    slithir.br ^bb3
+  ^bb3 expression {unchecked, yul}:
+    %switch_expr_1171_136_0_foo_asm_0 = slithir.assign %a
+  ssa:
+    %switch_expr_1171_136_0_foo_asm_0#1 = slithir.assign %a#0
+    slithir.br ^bb4
+  ^bb4 if {unchecked, yul}:
+    %14 = slithir.eq %switch_expr_1171_136_0_foo_asm_0, 0:uint256 : bool
+    slithir.condition %14
+  ssa:
+    %14 = slithir.eq %switch_expr_1171_136_0_foo_asm_0#1, 0:uint256 : bool
+    slithir.cond_br %14, ^bb6, ^bb7
+  ^bb5(%x#1: uint256) end_if {unchecked, yul}:
+  ssa:
+    slithir.br ^bb11
+  ^bb6 expression {unchecked, yul}:
+    %x = slithir.assign 0:uint256
+  ssa:
+    %x#2 = slithir.assign 0:uint256
+    slithir.br ^bb5(%x#2)
+  ^bb7 if {unchecked, yul}:
+    %15 = slithir.eq %switch_expr_1171_136_0_foo_asm_0, 1:uint256 : bool
+    slithir.condition %15
+  ssa:
+    %15 = slithir.eq %switch_expr_1171_136_0_foo_asm_0#1, 1:uint256 : bool
+    slithir.cond_br %15, ^bb9, ^bb10
+  ^bb8 end_if {unchecked, yul}:
+    slithir.br ^bb5(%x#3)
+  ^bb9 expression {unchecked, yul}:
+    %x = slithir.assign 1:uint256
+  ssa:
+    %x#3 = slithir.assign 1:uint256
+    slithir.br ^bb8
+  ^bb10 expression {unchecked, yul}:
+    %16 = slithir.call.builtin "return(uint256,uint256)"(0:uint256 orig("0x0"), 32:uint256) : none
+  ssa:
+    %16 = slithir.call.builtin "return(uint256,uint256)"(0:uint256 orig("0x0"), 32:uint256) : none
+    slithir.exit
+  ^bb11 end_assembly:
+    slithir.br ^bb12
+  ^bb12 return:
+    slithir.return %x
+  ssa:
+    slithir.return %x#1
+  }
+}
+
+slithir.contract @Issue1846TernaryInTernary {
+  slithir.func public @foo(%x: uint256) -> (%y: uint256) {
+    slithir.var %ternary_0: uint8
+    slithir.var %ternary_1: uint8
+    slithir.ssa_signature(%x#0) -> (%y#0)
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb3
+  ^bb1 expression:
+    %19 = slithir.convert %ternary_0 to uint256 : uint256
+    %y = slithir.assign %19 {rtype = "uint256"}
+  ssa:
+    %19 = slithir.convert %ternary_0#1 to uint256 : uint256
+    %y#1 = slithir.assign %19 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %y
+  ssa:
+    slithir.return %y#1
+  ^bb3 if:
+    %17 = slithir.gt %x, 0:uint256 : bool
+    slithir.condition %17
+  ssa:
+    %17 = slithir.gt %x#0, 0:uint256 : bool
+    slithir.cond_br %17, ^bb5, ^bb10
+  ^bb4(%ternary_0#1: uint8) end_if:
+  ssa:
+    slithir.br ^bb1
+  ^bb5 if:
+    %18 = slithir.gt %x, 1:uint256 : bool
+    slithir.condition %18
+  ssa:
+    %18 = slithir.gt %x#0, 1:uint256 : bool
+    slithir.cond_br %18, ^bb7, ^bb8
+  ^bb6(%ternary_1#1: uint8) end_if:
+  ssa:
+    slithir.br ^bb9
+  ^bb7 expression:
+    %ternary_1 = slithir.assign 2:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_1#2 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb6(%ternary_1#2)
+  ^bb8 expression:
+    %ternary_1 = slithir.assign 3:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_1#3 = slithir.assign 3:uint8 {rtype = "uint8"}
+    slithir.br ^bb6(%ternary_1#3)
+  ^bb9 expression:
+    %ternary_0 = slithir.assign %ternary_1 {rtype = "uint8"}
+  ssa:
+    %ternary_0#2 = slithir.assign %ternary_1#1 {rtype = "uint8"}
+    slithir.br ^bb4(%ternary_0#2)
+  ^bb10 expression:
+    %ternary_0 = slithir.assign 4:uint8 {rtype = "uint8"}
+  ssa:
+    %ternary_0#3 = slithir.assign 4:uint8 {rtype = "uint8"}
+    slithir.br ^bb4(%ternary_0#3)
+  }
+}

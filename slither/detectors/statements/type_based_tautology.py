@@ -4,10 +4,16 @@ Module detecting tautologies and contradictions based on types in comparison ope
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function
-from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.elementary_type import Int, Uint
-from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
+from slither.detectors.abstract_detector import (
+    AbstractDetector,
+    DetectorClassification,
+    DETECTOR_INFO,
+)
 from slither.slithir.operations import Binary, BinaryType
+from slither.slithir.utils.implicit_conversion import value_before_widening
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
 
@@ -15,10 +21,10 @@ from slither.utils.output import Output
 def typeRange(t: str) -> tuple[int, int]:
     bits = int(t.split("int")[1])
     if t in Uint:
-        return 0, (2**bits) - 1
+        return 0, (1 << bits) - 1
     assert t in Int
-    v = (2 ** (bits - 1)) - 1
-    return -v, v
+    half = 1 << (bits - 1)
+    return -half, half - 1
 
 
 def _detect_tautology_or_contradiction(low: int, high: int, cval: int, op: BinaryType) -> bool:
@@ -30,35 +36,48 @@ def _detect_tautology_or_contradiction(low: int, high: int, cval: int, op: Binar
     :param op:
     :return:
     """
-    if op == BinaryType.LESS:
+    if op is BinaryType.LESS:
         # a < cval
         # its a tautology if
         # high(a) < cval
         # its a contradiction if
         # low(a) >= cval
         return high < cval or low >= cval
-    if op == BinaryType.GREATER:
+    if op is BinaryType.GREATER:
         # a > cval
         # its a tautology if
         # low(a) > cval
         # its a contradiction if
         # high(a) <= cval
         return low > cval or high <= cval
-    if op == BinaryType.LESS_EQUAL:
+    if op is BinaryType.LESS_EQUAL:
         # a <= cval
         # its a tautology if
         # high(a) <= cval
         # its a contradiction if
         # low(a) > cval
         return (high <= cval) or (low > cval)
-    if op == BinaryType.GREATER_EQUAL:
+    if op is BinaryType.GREATER_EQUAL:
         # a >= cval
         # its a tautology if
         # low(a) >= cval
         # its a contradiction if
         # high(a) < cval
         return (low >= cval) or (high < cval)
+    if op in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
+        # a == cval is a contradiction, and a != cval a tautology, if cval is out of [low high]
+        return cval < low or cval > high
     return False
+
+
+def _constant_comparison_decided(constant: Constant, operand: object, op: BinaryType) -> bool:
+    """True if "operand op constant" has the same result for every value of operand's type"""
+    value = constant.value
+    operand_type = str(operand.type if isinstance(operand, Variable) else None)
+    if operand_type not in Int + Uint or not isinstance(value, int):
+        return False
+    low, high = typeRange(operand_type)
+    return _detect_tautology_or_contradiction(low, high, value, op)
 
 
 class TypeBasedTautology(AbstractDetector):
@@ -66,6 +85,7 @@ class TypeBasedTautology(AbstractDetector):
     Type-based tautology or contradiction
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "tautology"
     HELP = "Tautology or contradiction"
     IMPACT = DetectorClassification.MEDIUM
@@ -111,63 +131,49 @@ contract A {
         BinaryType.GREATER_EQUAL: BinaryType.LESS_EQUAL,
         BinaryType.LESS: BinaryType.GREATER,
         BinaryType.LESS_EQUAL: BinaryType.GREATER_EQUAL,
+        BinaryType.EQUAL: BinaryType.EQUAL,
+        BinaryType.NOT_EQUAL: BinaryType.NOT_EQUAL,
     }
 
-    def detect_type_based_tautologies(self, contract: Contract) -> list[tuple[Function, set[Node]]]:
+    def _is_tautology(self, ir: Binary, node: Node) -> bool:
+        """True if ir compares an integer with a constant outside or bounding its type range"""
+        if ir.type not in self.flip_table:
+            return False
+        # Reason on the range of the operand before solc widened it to the common type of
+        # the comparison
+        left = value_before_widening(ir.variable_left, node)
+        right = value_before_widening(ir.variable_right, node)
+        if isinstance(ir.variable_left, Constant) and _constant_comparison_decided(
+            ir.variable_left, right, self.flip_table[ir.type]
+        ):
+            return True
+        return isinstance(ir.variable_right, Constant) and _constant_comparison_decided(
+            ir.variable_right, left, ir.type
+        )
+
+    def detect_type_based_tautologies(self, function: Function) -> set[Node]:
         """
-        Detects and returns all nodes with tautology/contradiction comparisons (based on type alone).
-        :param contract: Contract to detect assignment within.
-        :return: A list of nodes with tautolgies/contradictions.
+        Detects and returns all nodes with tautology/contradiction comparisons (based on type
+        alone).
+        :param function: Function or modifier to detect assignment within.
+        :return: A set of nodes with tautolgies/contradictions.
         """
+        return {
+            node
+            for node in function.nodes
+            for ir in node.irs_of(Binary)
+            if self._is_tautology(ir, node)
+        }
 
-        # Create our result set.
-        results: list[tuple[Function, set[Node]]] = []
-        allInts = Int + Uint
-
-        # Loop for each function and modifier.
-        for function in contract.functions_declared:
-            f_results = set()
-
-            for node in function.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, Binary) and ir.type in self.flip_table:
-                        # If neither side is a constant, we can't do much
-                        if isinstance(ir.variable_left, Constant):
-                            cval = ir.variable_left.value
-                            rtype = str(ir.variable_right.type)
-                            if rtype in allInts:
-                                (low, high) = typeRange(rtype)
-                                if _detect_tautology_or_contradiction(
-                                    low, high, cval, self.flip_table[ir.type]
-                                ):
-                                    f_results.add(node)
-
-                        if isinstance(ir.variable_right, Constant):
-                            cval = ir.variable_right.value
-                            ltype = str(ir.variable_left.type)
-                            if ltype in allInts:
-                                (low, high) = typeRange(ltype)
-                                if _detect_tautology_or_contradiction(low, high, cval, ir.type):
-                                    f_results.add(node)
-            results.append((function, f_results))
-
-        # Return the resulting set of nodes with tautologies and contradictions
-        return results
-
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect tautological (or contradictory) comparisons
         """
-        results = []
-        for contract in self.contracts:
-            tautologies = self.detect_type_based_tautologies(contract)
-            if tautologies:
-                for func, nodes in tautologies:
-                    for node in nodes:
-                        info = [func, " contains a tautology or contradiction:\n"]
-                        info += ["\t- ", node, "\n"]
+        results: list[Output] = []
+        for node in self.detect_type_based_tautologies(function):
+            info: DETECTOR_INFO = [function, " contains a tautology or contradiction:\n"]
+            info += ["\t- ", node, "\n"]
 
-                        res = self.generate_result(info)
-                        results.append(res)
-
+            res = self.generate_result(info)
+            results.append(res)
         return results

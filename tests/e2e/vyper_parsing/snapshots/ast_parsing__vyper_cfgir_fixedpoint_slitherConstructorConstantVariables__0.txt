@@ -1,0 +1,10 @@
+digraph{
+0[label="Node Type: OTHER_ENTRYPOINT 0
+
+EXPRESSION:
+SCALE = 10 ** 18
+
+IRs:
+TMP_34(uint256) = 10 (c)** 18
+SCALE(uint256) := TMP_34(uint256)"];
+}

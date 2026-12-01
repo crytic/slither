@@ -14,7 +14,7 @@ class Colors:
     END = "\033[0m"
 
 
-def colorize(color: Colors, txt: str) -> str:
+def colorize(color: str, txt: str) -> str:
     if Colors.COLORIZATION_ENABLED:
         return f"{color}{txt}{Colors.END}"
     return txt
@@ -26,8 +26,11 @@ def enable_windows_virtual_terminal_sequences() -> bool:
     Reference: https://docs.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences
     """
 
+    if sys.platform != "win32":
+        return False
+
     try:
-        from ctypes import windll, byref  # type: ignore
+        from ctypes import windll, byref
         from ctypes.wintypes import DWORD, HANDLE
 
         kernel32 = windll.kernel32

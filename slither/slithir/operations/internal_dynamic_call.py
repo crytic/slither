@@ -1,20 +1,19 @@
 from slither.core.solidity_types import FunctionType
+from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations.call import Call
+from slither.slithir.utils.utils import CallArgumentValue, LVALUE
 from slither.slithir.operations.lvalue import OperationWithLValue
 from slither.slithir.utils.utils import is_valid_lvalue
-from slither.core.variables.local_variable import LocalVariable
-from slither.slithir.variables.constant import Constant
-from slither.slithir.variables.local_variable import LocalIRVariable
-from slither.slithir.variables.temporary import TemporaryVariable
-from slither.slithir.variables.temporary_ssa import TemporaryVariableSSA
 
 
-class InternalDynamicCall(Call, OperationWithLValue):
+class InternalDynamicCall(Call, OperationWithLValue[Variable | None]):
+    __slots__ = ("_call_gas", "_call_value", "_function", "_function_type")
+
     def __init__(
         self,
-        lvalue: TemporaryVariableSSA | TemporaryVariable | None,
-        function: LocalVariable | LocalIRVariable,
+        lvalue: LVALUE | None,
+        function: Variable,
         function_type: FunctionType,
     ) -> None:
         assert isinstance(function_type, FunctionType)
@@ -25,13 +24,12 @@ class InternalDynamicCall(Call, OperationWithLValue):
         self._function_type = function_type
         self._lvalue = lvalue
 
-        self._callid = None  # only used if gas/value != 0
-        self._call_value = None
-        self._call_gas = None
+        self._call_value: Variable | SolidityVariable | None = None
+        self._call_gas: Variable | SolidityVariable | None = None
 
     @property
-    def read(self) -> list[Constant | LocalIRVariable | LocalVariable]:
-        return self._unroll(self.arguments) + [self.function]
+    def read(self) -> list[CallArgumentValue]:
+        return [*self._unroll(self.arguments), self.function]
 
     @property
     def function(self) -> Variable:
@@ -42,30 +40,22 @@ class InternalDynamicCall(Call, OperationWithLValue):
         return self._function_type
 
     @property
-    def call_value(self):
+    def call_value(self) -> Variable | SolidityVariable | None:
         return self._call_value
 
     @call_value.setter
-    def call_value(self, v):
+    def call_value(self, v: Variable | SolidityVariable | None) -> None:
         self._call_value = v
 
     @property
-    def call_gas(self):
+    def call_gas(self) -> Variable | SolidityVariable | None:
         return self._call_gas
 
     @call_gas.setter
-    def call_gas(self, v):
+    def call_gas(self, v: Variable | SolidityVariable | None) -> None:
         self._call_gas = v
 
-    @property
-    def call_id(self):
-        return self._callid
-
-    @call_id.setter
-    def call_id(self, c):
-        self._callid = c
-
-    def __str__(self):
+    def __str__(self) -> str:
         value = ""
         gas = ""
         args = [str(a) for a in self.arguments]
@@ -75,8 +65,6 @@ class InternalDynamicCall(Call, OperationWithLValue):
             gas = f"gas:{self.call_gas}"
         if not self.lvalue:
             lvalue = ""
-        elif isinstance(self.lvalue.type, (list,)):
-            lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         txt = "{}INTERNAL_DYNAMIC_CALL {}({}) {} {}"

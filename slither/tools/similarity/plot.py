@@ -1,8 +1,10 @@
 import argparse
+import importlib
 import logging
 import random
 import sys
 import traceback
+from types import ModuleType
 
 try:
     import numpy as np
@@ -14,9 +16,12 @@ except ImportError:
 from slither.tools.similarity.encode import load_and_encode, parse_target
 from slither.tools.similarity.model import load_model
 
+# Optional dependencies of the plot mode (not installed with slither)
+decomposition: ModuleType | None
+plt: ModuleType | None
 try:
-    from sklearn import decomposition
-    import matplotlib.pyplot as plt
+    decomposition = importlib.import_module("sklearn.decomposition")
+    plt = importlib.import_module("matplotlib.pyplot")
 except ImportError:
     decomposition = None
     plt = None
@@ -35,12 +40,8 @@ def plot(args: argparse.Namespace) -> None:
     try:
         model = args.model
         model = load_model(model)
-        # contract = args.contract
         contract, fname = parse_target(args.fname)
-        # solc = args.solc
         infile = args.input
-        # ext = args.filter
-        # nsamples = args.nsamples
 
         if fname is None or infile is None:
             logger.error("The plot mode requieres fname and input parameters.")

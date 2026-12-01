@@ -2,22 +2,26 @@
 Module detecting bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness
 """
 
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.analyses.data_dependency.data_dependency import is_dependent_ssa
+from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityFunction,
     SolidityVariableComposed,
 )
 from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.slithir.operations import BinaryType, Binary
 from slither.slithir.operations import SolidityCall
-from slither.utils.output import Output, AllSupportedOutput
+from slither.utils.output import AllSupportedOutput, JsonDict, Output, add_flow
 
 
-def collect_return_values_of_bad_PRNG_functions(f: Function) -> list:
+def collect_return_values_of_bad_PRNG_functions(f: Function) -> list[Variable]:
     """
         Return the return-values of calls to blockhash()
     Args:
@@ -25,14 +29,10 @@ def collect_return_values_of_bad_PRNG_functions(f: Function) -> list:
     Returns:
         list(values)
     """
-    values_returned = []
+    values_returned: list[Variable] = []
     for n in f.nodes:
-        for ir in n.irs_ssa:
-            if (
-                isinstance(ir, SolidityCall)
-                and ir.function == SolidityFunction("blockhash(uint256)")
-                and ir.lvalue
-            ):
+        for ir in n.irs_ssa_of(SolidityCall):
+            if ir.function == SolidityFunction("blockhash(uint256)") and ir.lvalue:
                 values_returned.append(ir.lvalue)
     return values_returned
 
@@ -44,24 +44,40 @@ def contains_bad_PRNG_sources(func: Function, blockhash_ret_values: list[Variabl
         (nodes)
     """
     ret = set()
+    # The contract the binding runs in (a node names its declaration's)
+    context = func.contract if isinstance(func, FunctionContract) else func
 
     for node in func.nodes:
-        for ir in node.irs_ssa:
-            if isinstance(ir, Binary) and ir.type == BinaryType.MODULO:
+        for ir in node.irs_ssa_of(Binary):
+            if ir.type is BinaryType.MODULO:
                 var_left = ir.variable_left
                 if not isinstance(var_left, (Variable, SolidityVariable)):
                     continue
                 if is_dependent_ssa(
-                    var_left, SolidityVariableComposed("block.timestamp"), node
-                ) or is_dependent_ssa(var_left, SolidityVariable("now"), node):
+                    var_left, SolidityVariableComposed("block.timestamp"), context
+                ) or is_dependent_ssa(var_left, SolidityVariable("now"), context):
                     ret.add(node)
                     break
 
                 for ret_val in blockhash_ret_values:
-                    if is_dependent_ssa(var_left, ret_val, node):
+                    if is_dependent_ssa(var_left, ret_val, context):
                         ret.add(node)
                         break
     return list(ret)
+
+
+def _modulo_flow(binding: Function, node: Node, sources: list[object]) -> Flow | None:
+    """How the dividend of node's modulo came to depend on the block values, in the
+    contract-level tables the decision used."""
+    rules = FlowRules(expand_parameters=True)
+    for ir in node.irs_ssa_of(Binary):
+        if ir.type is BinaryType.MODULO:
+            dividend = ir.variable_left
+            if isinstance(dividend, (Variable, SolidityVariable)):
+                flow = explain(dividend, sources, binding, rules)
+                if flow is not None:
+                    return flow
+    return None
 
 
 def detect_bad_PRNG(contract: Contract) -> list[tuple[Function, list[Node]]]:
@@ -86,6 +102,9 @@ class BadPRNG(AbstractDetector):
     """
     Detect weak PRNG due to a modulo operation on block.timestamp, now or blockhash
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
+    SCOPE = Scope.DERIVED_CONTRACTS
 
     ARGUMENT = "weak-prng"
     HELP = "Weak PRNG"
@@ -117,15 +136,23 @@ As a result, Eve wins the game."""
         "Do not use `block.timestamp`, `now` or `blockhash` as a source of randomness"
     )
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect bad PRNG due to the use of block.timestamp, now or blockhash (block.blockhash) as a source of randomness"""
-        results = []
-        for c in self.compilation_unit.contracts_derived:
-            values = detect_bad_PRNG(c)
-            for func, nodes in values:
-                for node in nodes:
-                    info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
-                    res = self.generate_result(info)
-                    results.append(res)
-
+        results: list[Output] = []
+        values = detect_bad_PRNG(contract)
+        if not values:
+            return results
+        sources: list[object] = [
+            SolidityVariableComposed("block.timestamp"),
+            SolidityVariable("now"),
+        ]
+        for f in contract.functions:
+            sources += collect_return_values_of_bad_PRNG_functions(f)
+        for func, nodes in values:
+            for node in nodes:
+                info: list[AllSupportedOutput] = [func, ' uses a weak PRNG: "', node, '" \n']
+                flows: list[JsonDict] = []
+                add_flow(info, flows, _modulo_flow(func, node, sources), node)
+                res = self.generate_result(info, {"flow": flows} if flows else None)
+                results.append(res)
         return results

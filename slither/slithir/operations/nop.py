@@ -3,6 +3,8 @@ from slither.slithir.operations import Operation
 
 
 class Nop(Operation):
+    __slots__ = ()
+
     @property
     def read(self) -> list[Variable]:
         return []

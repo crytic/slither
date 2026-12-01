@@ -16,6 +16,7 @@ on:
       - "**/*.yml"
       - "**/*.yaml"
       - "pyproject.toml"
+      - "uv.lock"
       - ".github/workflows/lint.yml"
 
 concurrency:
@@ -51,6 +52,35 @@ jobs:
             exit "$FORMAT_EXIT"
           fi
           echo "✅ Formatting check passed"
+
+  ty:
+    name: ty
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ty resolves the imports of tests/ (pytest, pyrevm, ...) and of optional features
+      # (openai), so it needs the dev group; pyrevm has no Linux wheels from Python 3.13.
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@18d369b23da25a81e9458561248e1aafff6a70fa  # v10.3.1
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Run ty
+        run: |
+          echo "::group::Type checking with ty"
+          uv run --frozen --group dev ty check || TY_EXIT=$?
+          echo "::endgroup::"
+          if [ "${TY_EXIT:-0}" -ne 0 ]; then
+            echo "❌ Type check failed. Run 'make typecheck' locally to reproduce."
+            exit "$TY_EXIT"
+          fi
+          echo "✅ Type check passed"
 
   yamllint:
     name: yamllint

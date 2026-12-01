@@ -5,6 +5,8 @@ The inheritance shows the relation between the contracts
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
+from slither.utils.output import Output
 from slither.utils.colors import blue, green
 
 
@@ -20,13 +22,13 @@ class PrinterInheritance(AbstractPrinter):
             if base in child.inheritance:
                 yield child
 
-    def output(self, filename):
+    def output(self, filename: str) -> Output:
         """
         Output the inheritance relation
 
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
         info = "Inheritance\n"
 
@@ -37,7 +39,7 @@ class PrinterInheritance(AbstractPrinter):
 
         for child in self.contracts:
             info += blue(f"\n+ {child.name}")
-            result["paths"][child.name] = child.source_mapping.filename.absolute
+            result["paths"][child.name] = source_of(child).filename.absolute
             result["child_to_base"][child.name] = {"immediate": [], "not_immediate": []}
             if child.inheritance:
                 immediate = child.immediate_inheritance

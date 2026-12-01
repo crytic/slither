@@ -1,19 +1,23 @@
 """
-Module detecting suicidal contract
+Module detecting writes to protected variables
 
-A suicidal contract is an unprotected function that calls selfdestruct
+A state variable annotated with `@custom:security write-protection="f()"` must only be written by
+functions that call f
 """
 
 from slither.core.declarations import Function, Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
 
 
 class ProtectedVariables(AbstractDetector):
+    SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "protected-vars"
     HELP = "Detected unprotected variables"
     IMPACT = DetectorClassification.HIGH
@@ -48,10 +52,13 @@ contract Buggy{
     WIKI_RECOMMENDATION = "Add access controls to the vulnerable function"
 
     def _analyze_function(self, function: Function, contract: Contract) -> list[Output]:
-        results = []
+        results: list[Output] = []
 
         for state_variable_written in function.all_state_variables_written():
-            if state_variable_written.write_protection:
+            if (
+                state_variable_written.write_protection is not None
+                and len(state_variable_written.write_protection) > 0
+            ):
                 for function_sig in state_variable_written.write_protection:
                     function_protection = contract.get_function_from_signature(function_sig)
                     if not function_protection:
@@ -60,7 +67,9 @@ contract Buggy{
                         self.logger.error(f"{function_sig} not found")
                         continue
                     if function_protection not in [
-                        ir.function for ir in function.all_internal_calls()
+                        call.target
+                        for call in function.all_calls()
+                        if call.kind is CallKind.INTERNAL
                     ]:
                         info: DETECTOR_INFO = [
                             function,
@@ -75,11 +84,9 @@ contract Buggy{
                         results.append(res)
         return results
 
-    def _detect(self) -> list[Output]:
-        """Detect the suicidal functions"""
-        results = []
-        for contract in self.compilation_unit.contracts_derived:
-            for function in contract.functions_entry_points:
-                results += self._analyze_function(function, contract)
-
+    def visit_contract(self, contract: Contract) -> list[Output]:
+        """Detect the writes of protected variables made without their guard"""
+        results: list[Output] = []
+        for function in contract.functions_entry_points:
+            results += self._analyze_function(function, contract)
         return results

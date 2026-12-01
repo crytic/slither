@@ -19,7 +19,7 @@ class Structure(SourceMapping):
 
     @property
     def canonical_name(self) -> str:
-        assert self._canonical_name
+        assert self._canonical_name is not None and self._canonical_name != ""
         return self._canonical_name
 
     @canonical_name.setter
@@ -28,7 +28,7 @@ class Structure(SourceMapping):
 
     @property
     def name(self) -> str:
-        assert self._name
+        assert self._name is not None and self._name != ""
         return self._name
 
     @name.setter

@@ -3,14 +3,17 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils.output import Output
-from .arbitrary_send_erc20 import ArbitrarySendErc20
+from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
+from slither.utils.output import Output, flow_description, flow_element
+from slither.detectors.erc.erc20.arbitrary_send_erc20 import ArbitrarySendErc20, origin_of_from
 
 
 class ArbitrarySendErc20Permit(AbstractDetector):
     """
     Detect when `msg.sender` is not used as `from` in transferFrom along with the use of permit.
     """
+
+    ANALYSES = (DATA_DEPENDENCY,)
 
     ARGUMENT = "arbitrary-send-erc20-permit"
     HELP = "transferFrom uses arbitrary from with permit"
@@ -42,15 +45,19 @@ Ensure that the underlying ERC20 token correctly implements a permit function.
 
         arbitrary_sends = ArbitrarySendErc20(self.compilation_unit)
         arbitrary_sends.detect()
-        for node in arbitrary_sends.permit_results:
-            func = node.function
+        for func, node in arbitrary_sends.permit_results:
             info: DETECTOR_INFO = [
                 func,
                 " uses arbitrary from in transferFrom in combination with permit: ",
                 node,
                 "\n",
             ]
-            res = self.generate_result(info)
+            origin = origin_of_from(func, node)
+            additional_fields = None
+            if origin is not None:
+                info += [flow_description(origin, "\t", "origin of `from`: ")]
+                additional_fields = {"origin": [flow_element(origin, node)]}
+            res = self.generate_result(info, additional_fields)
             results.append(res)
 
         return results

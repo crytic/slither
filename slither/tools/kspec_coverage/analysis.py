@@ -1,6 +1,7 @@
 import logging
 import re
 from argparse import Namespace
+from typing import Any
 from collections.abc import Callable
 
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -67,7 +68,7 @@ def _get_slither_functions(
             and not f.is_constructor_variables
         )
     ]
-    # Use list(set()) because same state variable instances can be shared across contracts
+    # Deduplicated because same state variable instances can be shared across contracts
     # TODO: integrate state variables
     all_functions_declared += list(
         {s for s in slither.state_variables if s.visibility in ["public", "external"]}
@@ -85,7 +86,7 @@ def _generate_output(
     message: str,
     color: Callable[[str], str],
     generate_json: bool,
-) -> dict | None:
+) -> dict[str, Any] | None:
     info = ""
     for function in kspec:
         info += f"{message} {function.contract.name}.{function.full_name}\n"
@@ -102,7 +103,7 @@ def _generate_output(
 
 def _generate_output_unresolved(
     kspec: set[tuple[str, str]], message: str, color: Callable[[str], str], generate_json: bool
-) -> dict | None:
+) -> dict[str, Any] | None:
     info = ""
     for contract, function in kspec:
         info += f"{message} {contract}.{function}\n"

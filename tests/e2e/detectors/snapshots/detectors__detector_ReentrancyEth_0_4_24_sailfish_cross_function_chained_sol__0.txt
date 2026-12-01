@@ -1,0 +1,9 @@
+Reentrancy in Exchange.cashOut() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#19-29):
+	External calls:
+	- msg.sender.call.value(total)("") (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#26)
+	State variables written after the call(s):
+	- tokens[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#27)
+	Exchange.tokens (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#5) can be used in cross function reentrancies:
+	- Exchange.cashOut() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#19-29)
+	- Exchange.sellOnce(uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.24/sailfish_cross_function_chained.sol#10-17)
+

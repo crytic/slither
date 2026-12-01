@@ -3,8 +3,10 @@ Module detecting dangerous conversion to enum
 """
 
 from slither.core.cfg.node import Node
-from slither.core.declarations import Contract
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.declarations import Function
+from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.variable import Variable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -12,23 +14,27 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import TypeConversion
-from slither.core.declarations.enum import Enum
+from slither.core.solidity_types import EnumType
 from slither.utils.output import Output
 
 
-def _detect_dangerous_enum_conversions(contract: Contract) -> list[tuple[Node, SourceMapping]]:
+def _detect_dangerous_enum_conversions(
+    function: Function,
+) -> list[tuple[Node, Variable | SolidityVariable]]:
     """Detect dangerous conversion to enum by checking IR
     Args:
-         contract (Contract)
+         function (Function)
     Returns:
          list[(node, variable)] (Nodes where a variable is being converted into enum)
     """
     return [
         (n, ir.variable)
-        for f in contract.functions_declared
-        for n in f.nodes
-        for ir in n.irs
-        if isinstance(ir, TypeConversion) and isinstance(ir.type.type, Enum)
+        for n in function.nodes
+        for ir in n.irs_of(TypeConversion)
+        if isinstance(ir.type, EnumType)
+        # The converted value is an rvalue: a variable (including constants) or a
+        # Solidity variable such as msg.value
+        and isinstance(ir.variable, (Variable, SolidityVariable))
     ]
 
 
@@ -37,6 +43,7 @@ class EnumConversion(AbstractDetector):
     Detect dangerous conversion to enum
     """
 
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "enum-conversion"
     HELP = "Detect dangerous enum conversion"
     IMPACT = DetectorClassification.MEDIUM
@@ -66,22 +73,21 @@ Attackers can trigger unexpected behaviour by calling `bug(1)`."""
 
     VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 0, 4)
 
-    def _detect(self) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """Detect dangerous conversion to enum"""
-        results = []
-
-        for c in self.compilation_unit.contracts:
-            ret = _detect_dangerous_enum_conversions(c)
-            for node, var in ret:
-                func_info: DETECTOR_INFO = [node, " has a dangerous enum conversion\n"]
-                # Output each node with the function info header as a separate result.
-                variable_info: DETECTOR_INFO = [
-                    "\t- Variable: ",
-                    var,
-                    f" of type: {var.type!s}\n",
-                ]
-                node_info: DETECTOR_INFO = ["\t- Enum conversion: ", node, "\n"]
-                json = self.generate_result(func_info + variable_info + node_info)
-                results.append(json)
-
+        results: list[Output] = []
+        ret = _detect_dangerous_enum_conversions(function)
+        for node, var in ret:
+            func_info: DETECTOR_INFO = [node, " has a dangerous enum conversion\n"]
+            # Output each node with the function info header as a separate result.
+            # Solidity variables (e.g. msg.value) cannot be added as JSON elements,
+            # so they are reported by name
+            variable_info: DETECTOR_INFO = [
+                "\t- Variable: ",
+                var.name if isinstance(var, SolidityVariable) else var,
+                f" of type: {var.type!s}\n",
+            ]
+            node_info: DETECTOR_INFO = ["\t- Enum conversion: ", node, "\n"]
+            json = self.generate_result(func_info + variable_info + node_info)
+            results.append(json)
         return results

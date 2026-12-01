@@ -1,0 +1,17 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.struct @Fixed(%value: uint256)
+slithir.const @EXPONENT : uint256 {value = 10}
+slithir.const @MULTIPLIER : uint256 {value = 1024}
+
+slithir.func internal @toFixed(%x: uint256) -> (%ret: Fixed memory) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 expression:
+  %0 = slithir.mul %x, @MULTIPLIER : uint256
+  %ref.0 = slithir.member %ret, "value":string {points_to = %ret} : uint256
+  %ref.0 = slithir.assign %0 {rtype = "uint256", points_to = %ret} : uint256
+  slithir.br ^bb2
+^bb2 return:
+  slithir.return %ret
+}

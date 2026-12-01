@@ -1,29 +1,30 @@
 from typing import Any
 
-from slither.core.expressions import NewElementaryType
+from slither.hir import NewElementaryType
 from slither.visitors.expression.expression import ExpressionVisitor
 
-from slither.core.expressions.assignment_operation import (
+from slither.hir.assignment_operation import (
     AssignmentOperation,
     AssignmentOperationType,
 )
 
 from slither.core.variables.variable import Variable
 from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.conditional_expression import ConditionalExpression
-from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.index_access import IndexAccess
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.new_array import NewArray
-from slither.core.expressions.new_contract import NewContract
-from slither.core.expressions.tuple_expression import TupleExpression
-from slither.core.expressions.type_conversion import TypeConversion
-from slither.core.expressions.unary_operation import UnaryOperation
+from slither.hir.binary_operation import BinaryOperation
+from slither.hir.call_expression import CallExpression
+from slither.hir.conditional_expression import ConditionalExpression
+from slither.hir.elementary_type_name_expression import ElementaryTypeNameExpression
+from slither.hir.expression import Expression
+from slither.hir.identifier import Identifier
+from slither.hir.index_access import IndexAccess
+from slither.hir.index_range_access import IndexRangeAccess
+from slither.hir.literal import Literal
+from slither.hir.member_access import MemberAccess
+from slither.hir.new_array import NewArray
+from slither.hir.new_contract import NewContract
+from slither.hir.tuple_expression import TupleExpression
+from slither.hir.type_conversion import TypeConversion
+from slither.hir.unary_operation import UnaryOperation
 
 
 key = "ReadVar"
@@ -47,18 +48,18 @@ class ReadVar(ExpressionVisitor):
 
     def result(self) -> list[Expression]:
         if self._result is None:
-            self._result = list(set(get(self.expression)))
+            self._result = list(dict.fromkeys(get(self.expression)))
         return self._result
 
     # override assignment
     # dont explore if its direct assignment (we explore if its +=, -=, ...)
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
-        if expression.type != AssignmentOperationType.ASSIGN:
+        if expression.operator != AssignmentOperationType.ASSIGN:
             self._visit_expression(expression.expression_left)
         self._visit_expression(expression.expression_right)
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
-        if expression.type != AssignmentOperationType.ASSIGN:
+        if expression.operator != AssignmentOperationType.ASSIGN:
             left = get(expression.expression_left)
         else:
             left = []
@@ -105,6 +106,10 @@ class ReadVar(ExpressionVisitor):
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = left + right + [expression]
+        set_val(expression, val)
+
+    def _post_index_range_access(self, expression: IndexRangeAccess) -> None:
+        val = [v for sub_expression in expression.expressions for v in get(sub_expression)]
         set_val(expression, val)
 
     def _post_literal(self, expression: Literal) -> None:

@@ -1,4 +1,5 @@
 import itertools
+import math
 from typing import Any
 
 from slither.core.solidity_types.type import Type
@@ -43,8 +44,12 @@ Int = [
     "int256",
 ]
 
-Max_Int = {k: 2 ** (8 * i - 1) - 1 if i > 0 else 2**255 - 1 for i, k in enumerate(Int)}
-Min_Int = {k: -(2 ** (8 * i - 1)) if i > 0 else -(2**255) for i, k in enumerate(Int)}
+Max_Int: dict[str, int] = {
+    k: 2 ** (8 * i - 1) - 1 if i > 0 else 2**255 - 1 for i, k in enumerate(Int)
+}
+Min_Int: dict[str, int] = {
+    k: -(2 ** (8 * i - 1)) if i > 0 else -(2**255) for i, k in enumerate(Int)
+}
 
 Uint = [
     "uint",
@@ -82,8 +87,10 @@ Uint = [
     "uint256",
 ]
 
-Max_Uint = {k: 2 ** (8 * i) - 1 if i > 0 else 2**256 - 1 for i, k in enumerate(Uint)}
-Min_Uint = dict.fromkeys(Uint, 0)
+Max_Uint: dict[str, int] = {
+    k: 2 ** (8 * i) - 1 if i > 0 else 2**256 - 1 for i, k in enumerate(Uint)
+}
+Min_Uint: dict[str, int] = dict.fromkeys(Uint, 0)
 
 
 Byte = [
@@ -123,17 +130,18 @@ Byte = [
     "bytes32",
 ]
 
-Max_Byte = {k: 2 ** (8 * (i + 1)) - 1 for i, k in enumerate(Byte[2:])}
+Max_Byte: dict[str, int | None] = {k: 2 ** (8 * (i + 1)) - 1 for i, k in enumerate(Byte[2:])}
 Max_Byte["bytes"] = None
 Max_Byte["string"] = None
 Max_Byte["byte"] = 255
-Min_Byte = dict.fromkeys(Byte, 0)
+Min_Byte: dict[str, int] = dict.fromkeys(Byte, 0)
 Min_Byte["bytes"] = 0x0
 Min_Byte["string"] = 0x0
 Min_Byte["byte"] = 0x0
 
-MaxValues = dict(dict(Max_Int, **Max_Uint), **Max_Byte)
-MinValues = dict(dict(Min_Int, **Min_Uint), **Min_Byte)
+# bytes and string have no max value (None)
+MaxValues: dict[str, int | None] = {**Max_Int, **Max_Uint, **Max_Byte}
+MinValues: dict[str, int] = {**Min_Int, **Min_Uint, **Min_Byte}
 
 # https://solidity.readthedocs.io/en/v0.4.24/types.html#fixed-point-numbers
 M = list(range(8, 257, 8))
@@ -151,10 +159,21 @@ class NonElementaryType(Exception):
 
 
 class ElementaryType(Type):
-    def __init__(self, t: str) -> None:
+    """
+    A value type, or Solidity's ``bytes`` and ``string``.
+
+    ``max_length`` is the bound N of Vyper's ``Bytes[N]`` and ``String[N]`` (None in Solidity):
+    a longer value reverts where Vyper checks it. The bound does not take part in equality:
+    Vyper converts a value to a type with a larger bound implicitly.
+    """
+
+    def __init__(self, t: str, max_length: int | None = None) -> None:
         if t not in ElementaryTypeName:
             raise NonElementaryType
+        if max_length is not None and t not in ("bytes", "string"):
+            raise SlitherException(f"Only bytes and string have a maximum length, not {t}")
         super().__init__()
+        self._max_length = max_length
         if t == "uint":
             t = "uint256"
         elif t == "int":
@@ -172,14 +191,18 @@ class ElementaryType(Type):
         return self._type
 
     @property
+    def max_length(self) -> int | None:
+        return self._max_length
+
+    @property
     def name(self) -> str:
         return self.type
 
     @property
-    def size(self) -> int | None:
+    def size(self) -> int:
         """
             Return the size in bits
-            Return None if the size is not known
+            Raise SlitherException if the type has no size
         Returns:
             int
         """
@@ -199,8 +222,9 @@ class ElementaryType(Type):
     @property
     def storage_size(self) -> tuple[int, bool]:
         if self._type in ["string", "bytes"]:
-            return 32, True
-        if self.size is None:
+            if self._max_length is not None:
+                # Vyper stores the length followed by the data, in place
+                return 32 + math.ceil(self._max_length / 32) * 32, True
             return 32, True
         return int(self.size / 8), False
 
@@ -211,7 +235,10 @@ class ElementaryType(Type):
         raise SlitherException(f"{self.name} does not have a min value")
 
     @property
-    def max(self) -> int:
+    def max(self) -> int | None:
+        """
+        None for bytes and string
+        """
         if self.name in MaxValues:
             return MaxValues[self.name]
         raise SlitherException(f"{self.name} does not have a max value")

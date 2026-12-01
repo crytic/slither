@@ -27,7 +27,9 @@ logger.addHandler(ch)
 logger.handlers[0].setFormatter(formatter)
 logger.propagate = False
 
-ADDITIONAL_CHECKS: dict[str, Callable[[Contract, dict[str, list]], dict[str, list]]] = {
+ADDITIONAL_CHECKS: dict[
+    str, Callable[[Contract, dict[str, list[dict[str, Any]]]], dict[str, list[dict[str, Any]]]]
+] = {
     "ERC20": check_erc20,
     "ERC1155": check_erc1155,
 }
@@ -83,7 +85,7 @@ def main() -> None:
     # Perform slither analysis on the given filename
     slither = Slither(args.project, **vars(args))
 
-    ret: dict[str, list] = defaultdict(list)
+    ret: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     if args.erc.upper() in ERCS:
         contracts = slither.get_contract_from_name(args.contract_name)

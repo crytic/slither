@@ -2,9 +2,11 @@
 Check that the same pragma is used in all the files
 """
 
-from collections import OrderedDict
+from typing import Any
+
 
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations.pragma_directive import Pragma
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -32,13 +34,10 @@ class ConstantPragma(AbstractDetector):
 
     def _detect(self) -> list[Output]:
         results = []
-        pragma_directives_by_version = OrderedDict()
+        pragma_directives_by_version: dict[str, list[Pragma]] = {}
         for pragma in self.compilation_unit.pragma_directives:
             if pragma.is_solidity_version:
-                if pragma.version not in pragma_directives_by_version:
-                    pragma_directives_by_version[pragma.version] = [pragma]
-                else:
-                    pragma_directives_by_version[pragma.version].append(pragma)
+                pragma_directives_by_version.setdefault(pragma.version, []).append(pragma)
 
         versions = list(pragma_directives_by_version.keys())
         if len(versions) > 1:
@@ -57,5 +56,5 @@ class ConstantPragma(AbstractDetector):
         return results
 
     @staticmethod
-    def _format(slither: SlitherCompilationUnit, result: dict) -> None:
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

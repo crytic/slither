@@ -1,16 +1,18 @@
 from typing import TYPE_CHECKING, Optional
 
+from slither.core.declarations.natspec import parse_natspec
+from slither.analyses.storage_pointer.propagation import is_reference_type
+from slither.core.variables.data_location import DataLocation
 from slither.core.declarations.custom_error import CustomError
-from slither.core.declarations.custom_error_contract import CustomErrorContract
-from slither.core.declarations.custom_error_top_level import CustomErrorTopLevel
 from slither.core.variables.local_variable import LocalVariable
+from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
 from slither.solc_parsing.variables.local_variable import LocalVariableSolc
 
 if TYPE_CHECKING:
-    from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.solc_parsing.declarations.contract import ContractSolc
+    from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 
 
 # Part of the code was copied from the function parsing
@@ -21,18 +23,17 @@ class CustomErrorSolc(CallerContextExpression):
     def __init__(
         self,
         custom_error: CustomError,
-        custom_error_data: dict,
+        custom_error_data: n.ErrorDefinition,
         contract_parser: Optional["ContractSolc"],
-        slither_parser: "SlitherCompilationUnitSolc",
+        slither_parser: "SolidityCompilationUnit",
     ) -> None:
-        self._slither_parser: SlitherCompilationUnitSolc = slither_parser
+        self._slither_parser: SolidityCompilationUnit = slither_parser
         self._custom_error = custom_error
-        custom_error.name = custom_error_data["name"]
+        custom_error.name = custom_error_data.name
+        custom_error.natspec = parse_natspec(custom_error_data.documentation)
         self._contract_parser = contract_parser
         self._params_was_analyzed = False
 
-        if not self._slither_parser.is_compact_ast:
-            custom_error_data = custom_error_data["attributes"]
         self._custom_error_data = custom_error_data
 
     def analyze_params(self) -> None:
@@ -42,68 +43,31 @@ class CustomErrorSolc(CallerContextExpression):
 
         self._params_was_analyzed = True
 
-        if self._slither_parser.is_compact_ast:
-            params = self._custom_error_data["parameters"]
-        else:
-            children = self._custom_error_data[self.get_children("children")]
-            # It uses to be
-            # params = children[0]
-            # returns = children[1]
-            # But from Solidity 0.6.3 to 0.6.10 (included)
-            # Comment above a function might be added in the children
-            child_iter = iter(
-                [child for child in children if child[self.get_key()] == "ParameterList"]
-            )
-            params = next(child_iter)
-
-        if params:
-            self._parse_params(params)
+        self._parse_params(self._custom_error_data.parameters)
 
     @property
     def contract_parser(self) -> Optional["ContractSolc"]:
         return self._contract_parser
 
-    @property
-    def is_compact_ast(self) -> bool:
-        return self._slither_parser.is_compact_ast
-
-    def get_key(self) -> str:
-        return self._slither_parser.get_key()
-
-    def get_children(self, key: str) -> str:
-        if self._slither_parser.is_compact_ast:
-            return key
-        return "children"
-
-    def _parse_params(self, params: dict) -> None:
-        assert params[self.get_key()] == "ParameterList"
-
-        if self._slither_parser.is_compact_ast:
-            params = params["parameters"]
-        else:
-            params = params[self.get_children("children")]
-
-        for param in params:
-            assert param[self.get_key()] == "VariableDeclaration"
+    def _parse_params(self, params: n.ParameterList) -> None:
+        for param in params.parameters:
             local_var = self._add_param(param)
             self._custom_error.add_parameters(local_var.underlying_variable)
+
         self._custom_error.set_solidity_sig()
 
-    def _add_param(self, param: dict) -> LocalVariableSolc:
+    def _add_param(self, param: n.VariableDeclaration) -> LocalVariableSolc:
         local_var = LocalVariable()
-        local_var.set_offset(param["src"], self._slither_parser.compilation_unit)
+        local_var.set_offset(param.src, self._slither_parser.compilation_unit)
 
         local_var_parser = LocalVariableSolc(local_var, param)
+        local_var_parser.analyze(self)
 
-        if isinstance(self._custom_error, CustomErrorTopLevel):
-            local_var_parser.analyze(self)
-        else:
-            assert isinstance(self._custom_error, CustomErrorContract)
-            local_var_parser.analyze(self)
-
-        # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        # Before solc 0.5, a reference type parameter without a location is in memory
+        # (https://docs.soliditylang.org/en/v0.4.24/types.html#data-location). A value type
+        # has no location.
+        if local_var.location is DataLocation.DEFAULT and is_reference_type(local_var.type):
+            local_var.set_location(DataLocation.MEMORY)
 
         return local_var_parser
 
@@ -112,7 +76,7 @@ class CustomErrorSolc(CallerContextExpression):
         return self._custom_error
 
     @property
-    def slither_parser(self) -> "SlitherCompilationUnitSolc":
+    def slither_parser(self) -> "SolidityCompilationUnit":
         return self._slither_parser
 
     @property

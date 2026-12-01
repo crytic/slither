@@ -34,9 +34,9 @@ These are also included in the output:
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from slither.utils.colors import bold
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.utils.myprettytable import make_pretty_table, MyPrettyTable
-from slither.utils.martin import MartinMetrics
+from slither.utils.martin import MartinContractMetrics, MartinMetrics
 from slither.slithir.operations.high_level_call import HighLevelCall
 
 
@@ -61,16 +61,18 @@ def compute_dit(contract: Contract, depth: int = 0) -> int:
     return max_dit
 
 
-def has_auth(func) -> bool:
+def has_auth(func: Function) -> bool:
     """
-    Check if a function has no auth or only_owner modifiers
+    Check if a function has an auth or only_owner modifier, ignoring case and underscores
+    (onlyOwner, requiresAuth)
     Args:
         func(core.declarations.function.Function): function to check
     Returns:
         bool True if it does have auth or only_owner modifiers
     """
     for modifier in func.modifiers:
-        if "auth" in modifier.name or "only_owner" in modifier.name:
+        name = modifier.name.lower().replace("_", "")
+        if "auth" in name or "onlyowner" in name:
             return True
     return False
 
@@ -85,10 +87,10 @@ class CKContractMetrics:
     contract: Contract
 
     # Used to calculate CBO - should be passed in as a constructor arg
-    martin_metrics: dict
+    martin_metrics: dict[str, MartinContractMetrics]
 
     # Used to calculate NOC
-    dependents: dict
+    dependents: dict[str, set[str]]
 
     state_variables: int = 0
     constants: int = 0
@@ -122,7 +124,7 @@ class CKContractMetrics:
 
     def calculate_metrics(self) -> None:
         """Calculate the metrics for a contract"""
-        rfc = self.public  # initialize with public getter count
+        rfc = self.rfc  # the public getters, counted by count_variables
         for func in self.contract.functions:
             if func.name == "constructor":
                 continue
@@ -139,32 +141,14 @@ class CKContractMetrics:
             if external or public:
                 rfc += 1
 
-            high_level_calls = [
-                ir for node in func.nodes for ir in node.irs_ssa if isinstance(ir, HighLevelCall)
+            # A call to the contract itself (`this.f()`) is one of its own methods, counted above
+            external_calls = [
+                f"{call.operation.function_name}{call.target_contract.name}"
+                for call in func.calls
+                if isinstance(call.operation, HighLevelCall)
+                and call.target_contract is not None
+                and call.target_contract is not self.contract
             ]
-
-            # convert irs to string with target function and contract name
-            external_calls = []
-            for high_level_call in high_level_calls:
-                if isinstance(high_level_call.destination, Contract):
-                    destination_contract = high_level_call.destination.name
-                elif isinstance(high_level_call.destination, str):
-                    destination_contract = high_level_call.destination
-                elif not hasattr(high_level_call.destination, "type"):
-                    continue
-                elif isinstance(high_level_call.destination.type, Contract):
-                    destination_contract = high_level_call.destination.type.name
-                elif isinstance(high_level_call.destination.type, str):
-                    destination_contract = high_level_call.destination.type
-                elif not hasattr(high_level_call.destination.type, "type"):
-                    continue
-                elif isinstance(high_level_call.destination.type.type, Contract):
-                    destination_contract = high_level_call.destination.type.type.name
-                elif isinstance(high_level_call.destination.type.type, str):
-                    destination_contract = high_level_call.destination.type.type
-                else:
-                    continue
-                external_calls.append(f"{high_level_call.function_name}{destination_contract}")
             rfc += len(set(external_calls))
 
             self.public += public
@@ -196,7 +180,7 @@ class CKContractMetrics:
                 immutable_count += 1
             else:
                 state_variable_count += 1
-            if variable.visibility == "Public":
+            if variable.visibility == "public":
                 public_getter_count += 1
         self.state_variables = state_variable_count
         self.constants = constant_count
@@ -206,7 +190,7 @@ class CKContractMetrics:
         # self.public is used count public functions not public variables
         self.rfc = public_getter_count
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, int]:
         """Return the metrics as a dictionary."""
         return OrderedDict(
             {
@@ -254,14 +238,15 @@ class CKMetrics:
     """
 
     contracts: list[Contract] = field(default_factory=list)
-    contract_metrics: OrderedDict = field(default_factory=OrderedDict)
+    contract_metrics: OrderedDict[str, CKContractMetrics] = field(default_factory=OrderedDict)
     title: str = "CK complexity metrics"
     full_text: str = ""
-    auxiliary1: SectionInfo = field(default=SectionInfo)
-    auxiliary2: SectionInfo = field(default=SectionInfo)
-    auxiliary3: SectionInfo = field(default=SectionInfo)
-    auxiliary4: SectionInfo = field(default=SectionInfo)
-    core: SectionInfo = field(default=SectionInfo)
+    # Set by __post_init__ for each entry of SECTIONS
+    auxiliary1: SectionInfo = field(init=False)
+    auxiliary2: SectionInfo = field(init=False)
+    auxiliary3: SectionInfo = field(init=False)
+    auxiliary4: SectionInfo = field(init=False)
+    core: SectionInfo = field(init=False)
     AUXILIARY1_KEYS = (
         "State variables",
         "Constants",
@@ -290,7 +275,7 @@ class CKMetrics:
         "DIT",
         "CBO",
     )
-    SECTIONS: tuple[tuple[str, str, tuple[str]]] = (
+    SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("Variables", "auxiliary1", AUXILIARY1_KEYS),
         ("Function visibility", "auxiliary2", AUXILIARY2_KEYS),
         ("State mutability", "auxiliary3", AUXILIARY3_KEYS),

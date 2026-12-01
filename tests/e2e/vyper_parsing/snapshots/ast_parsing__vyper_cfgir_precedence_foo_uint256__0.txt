@@ -1,0 +1,44 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->2;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+short_circuit_0
+
+IRs:
+RETURN short_circuit_0"];
+2[label="Node Type: EXPRESSION 2
+
+EXPRESSION:
+short_circuit_0 = x != self.fa()
+
+IRs:
+TMP_1(uint256) = INTERNAL_CALL, precedence.fa()()
+TMP_2(bool) = x != TMP_1
+short_circuit_0(bool) := TMP_2(bool)"];
+2->3;
+3[label="Node Type: IF 3
+
+EXPRESSION:
+short_circuit_0
+
+IRs:
+CONDITION short_circuit_0"];
+3->5[label="True"];
+3->4[label="False"];
+4[label="Node Type: END_IF 4
+"];
+4->1;
+5[label="Node Type: EXPRESSION 5
+
+EXPRESSION:
+short_circuit_0 = x != self.fb()
+
+IRs:
+TMP_3(uint256) = INTERNAL_CALL, precedence.fb()()
+TMP_4(bool) = x != TMP_3
+short_circuit_0(bool) := TMP_4(bool)"];
+5->4;
+}

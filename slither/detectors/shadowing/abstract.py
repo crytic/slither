@@ -5,6 +5,7 @@ Recursively check the called functions
 
 from slither.core.declarations import Contract
 from slither.core.variables.state_variable import StateVariable
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
 from slither.utils.output import Output, AllSupportedOutput
 from .common import is_upgradable_gap_variable
@@ -33,7 +34,10 @@ class ShadowingAbstractDetection(AbstractDetector):
     Shadowing detection
     """
 
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "shadowing-abstract"
+    # Vyper namespaces the storage of modules (self.x, module.x)
+    LANGUAGE = "solidity"
     HELP = "State variables shadowing from abstract contracts"
     IMPACT = DetectorClassification.MEDIUM
     CONFIDENCE = DetectorClassification.HIGH
@@ -59,7 +63,7 @@ contract DerivedContract is BaseContract{
 
     WIKI_RECOMMENDATION = "Remove the state variable shadowing."
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """Detect shadowing
 
         Recursively visit the calls
@@ -68,18 +72,16 @@ contract DerivedContract is BaseContract{
 
         """
         results: list[Output] = []
-        for contract in self.contracts:
-            shadowing = detect_shadowing(contract)
-            if shadowing:
-                for all_variables in shadowing:
-                    shadow = all_variables[0]
-                    variables = all_variables[1:]
-                    info: list[AllSupportedOutput] = [shadow, " shadows:\n"]
-                    for var in variables:
-                        info += ["\t- ", var, "\n"]
+        shadowing = detect_shadowing(contract)
+        if shadowing:
+            for all_variables in shadowing:
+                shadow = all_variables[0]
+                variables = all_variables[1:]
+                info: list[AllSupportedOutput] = [shadow, " shadows:\n"]
+                for var in variables:
+                    info += ["\t- ", var, "\n"]
 
-                    res = self.generate_result(info)
+                res = self.generate_result(info)
 
-                    results.append(res)
-
+                results.append(res)
         return results

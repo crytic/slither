@@ -1,0 +1,18 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.contract @C {
+  slithir.func public @f(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return {unchecked}:
+    %0 = slithir.sub %a, %b : uint256
+    slithir.return %0
+  }
+  slithir.func public @g(%a: uint256, %b: uint256) -> (uint256) attributes {view, pure} {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %1 = slithir.sub %a, %b : uint256
+    slithir.return %1
+  }
+}

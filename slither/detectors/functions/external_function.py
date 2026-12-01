@@ -1,7 +1,10 @@
+from typing import Any
+
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function, FunctionContract, Contract
-from slither.core.declarations.structure import Structure
+from slither.core.declarations.binding import CallKind
 from slither.core.solidity_types.array_type import ArrayType
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -9,10 +12,19 @@ from slither.detectors.abstract_detector import (
     ALL_SOLC_VERSIONS_04,
     ALL_SOLC_VERSIONS_05,
     make_solc_versions,
+    DETECTOR_INFO,
 )
 from slither.formatters.functions.external_function import custom_format
 from slither.slithir.operations import InternalDynamicCall
 from slither.utils.output import Output
+
+
+def _is_uninherited_base(contract: Contract) -> bool:
+    """An abstract contract that nothing in scope inherits: it is written for contracts outside
+    the analyzed code, which may call its public functions internally. Before solc 0.6 a
+    contract is abstract when some function is not implemented."""
+    is_abstract = contract.is_abstract or not contract.is_fully_implemented
+    return is_abstract and not contract.is_interface and not contract.derived_contracts
 
 
 class ExternalFunction(AbstractDetector):
@@ -31,7 +43,12 @@ class ExternalFunction(AbstractDetector):
     WIKI = "https://github.com/crytic/slither/wiki/Detector-Documentation#public-function-that-could-be-declared-external"
 
     WIKI_TITLE = "Public function that could be declared external"
-    WIKI_DESCRIPTION = "`public` functions that are never called by the contract should be declared `external`, and its immutable parameters should be located in `calldata` to save gas."
+    WIKI_DESCRIPTION = (
+        "`public` functions that are never called by the contract should be declared `external`, "
+        "and its immutable parameters should be located in `calldata` to save gas. Abstract "
+        "contracts that nothing in the analyzed code inherits are skipped: the contracts "
+        "inheriting them may call their functions internally."
+    )
     WIKI_RECOMMENDATION = "Use the `external` attribute for functions never called from the contract, and change the location of immutable parameters to `calldata` to save gas."
 
     VULNERABLE_SOLC_VERSIONS = (
@@ -40,24 +57,13 @@ class ExternalFunction(AbstractDetector):
 
     @staticmethod
     def detect_functions_called(contract: Contract) -> list[Function]:
-        """Returns a list of InternallCall, SolidityCall
-            calls made in a function
-
-        Returns:
-            (list): List of all InternallCall, SolidityCall
-        """
-        result = []
-
-        # Obtain all functions reachable by this contract.
-        for func in contract.all_functions_called:
-            if not isinstance(func, Function):
-                continue
-
-            # Loop through all internal and solidity calls in the function, add them to a list.
-            for ir in func.internal_calls + func.solidity_calls:
-                result.append(ir.function)
-
-        return result
+        """The functions called internally by the functions reachable in contract"""
+        return [
+            call.target
+            for func in contract.all_functions_called
+            for call in func.calls
+            if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
+        ]
 
     @staticmethod
     def _contains_internal_dynamic_call(contract: Contract) -> bool:
@@ -68,12 +74,9 @@ class ExternalFunction(AbstractDetector):
             (boolean): True if this contract contains a dynamic call (including through inheritance).
         """
         for func in contract.all_functions_called:
-            if not isinstance(func, Function):
-                continue
             for node in func.nodes:
-                for ir in node.irs:
-                    if isinstance(ir, (InternalDynamicCall)):
-                        return True
+                if node.irs_of(InternalDynamicCall):
+                    return True
         return False
 
     @staticmethod
@@ -117,7 +120,6 @@ class ExternalFunction(AbstractDetector):
             for derived_contract in base_most_function.contract.derived_contracts
             for function in derived_contract.functions
             if function.full_name == base_most_function.full_name
-            and isinstance(function, FunctionContract)
         ]
 
     @staticmethod
@@ -129,135 +131,124 @@ class ExternalFunction(AbstractDetector):
         parameter_type = parameter.type
         if isinstance(parameter_type, ArrayType):
             return True
-        if isinstance(parameter_type, UserDefinedType) and isinstance(
-            parameter_type.type, Structure
-        ):
+        if isinstance(parameter_type, StructureType):
             return True
         if str(parameter_type) in ["bytes", "string"]:
             return True
         return False
 
+    def _memory_reference_args(self, function: FunctionContract) -> list[Variable]:
+        return [
+            arg
+            for arg in function.parameters
+            if self.is_reference_type(arg) and arg.location == "memory"
+        ]
+
+    def _is_called_from_sources(
+        self, sources: list[Contract], function_definitions: set[FunctionContract]
+    ) -> bool:
+        for possible_source in sources:
+            functions_called = self.detect_functions_called(possible_source)
+            if set(functions_called) & function_definitions:
+                return True
+        return False
+
+    def _build_info(
+        self,
+        function_definitions: list[FunctionContract],
+        reference_args: list[Variable],
+    ) -> DETECTOR_INFO:
+        ordered = sorted(function_definitions, key=lambda x: x.canonical_name)
+        function_definition = ordered[0]
+        info: DETECTOR_INFO = [f"{function_definition.full_name} should be declared external:\n"]
+        info += ["\t- ", function_definition, "\n"]
+        if self.compilation_unit.solc_at_least(0, 5):
+            info += [
+                "Moreover, the following function parameters should change its data location:\n"
+            ]
+            for reference_arg in reference_args:
+                info += [f"{reference_arg} location should be calldata\n"]
+        for other_function_definition in ordered[1:]:
+            info += ["\t- ", other_function_definition, "\n"]
+        return info
+
+    def _is_candidate(self, function: FunctionContract, completed_functions: set[Function]) -> bool:
+        if function.is_constructor or function.visibility != "public":
+            return False
+        if function in completed_functions:
+            return False
+        # Parameters of external functions are allocated in calldata, which is immutable
+        return not self.function_parameters_written(function)
+
+    def _detect_function(
+        self,
+        function: FunctionContract,
+        dynamic_call_contracts: set[Contract],
+        completed_functions: set[Function],
+    ) -> Output | None:
+        """Returns a result if the function should be external; updates completed_functions."""
+        reference_args = self._memory_reference_args(function)
+        if not reference_args or not self._is_candidate(function, completed_functions):
+            return None
+
+        base_most_function = self.get_base_most_function(function)
+        all_possible_sources = [base_most_function.contract] + (
+            base_most_function.contract.derived_contracts
+        )
+
+        # Note: We mark all function definitions as the same, as they must all share visibility to override.
+        all_function_definitions = set(self.get_all_function_definitions(base_most_function))
+        completed_functions.update(all_function_definitions)
+
+        # Filter false-positives: sources with dynamic calls could be calling functions internally.
+        sources_with_dynamic_calls = set(all_possible_sources) & dynamic_call_contracts
+        if sources_with_dynamic_calls:
+            completed_functions.update(
+                f
+                for dyn_contract in sources_with_dynamic_calls
+                for f in dyn_contract.functions
+                if not f.is_constructor
+            )
+            return None
+
+        if self._is_called_from_sources(all_possible_sources, all_function_definitions):
+            return None
+
+        # Some function coming from a base might already been declared as external
+        public_definitions = [
+            f
+            for f in all_function_definitions
+            if f.visibility == "public" and f.contract == f.contract_declarer
+        ]
+        if not public_definitions:
+            return None
+        return self.generate_result(self._build_info(public_definitions, reference_args))
+
     def _detect(self) -> list[Output]:
         results: list[Output] = []
 
-        # Create a set to track contracts with dynamic calls. All contracts with dynamic calls could potentially be
-        # calling functions internally, and thus we can't assume any function in such contracts isn't called by them.
-        dynamic_call_contracts: set[Contract] = set()
+        # All contracts with dynamic calls could potentially be calling functions internally,
+        # and thus we can't assume any function in such contracts isn't called by them.
+        dynamic_call_contracts = {
+            contract
+            for contract in self.contracts
+            if self._contains_internal_dynamic_call(contract)
+        }
 
-        # Create a completed functions set to skip over functions already processed (any functions which are the base
-        # of, or override hierarchically are processed together).
+        # Functions already processed (a base and its overrides are processed together).
         completed_functions: set[Function] = set()
 
-        # First we build our set of all contracts with dynamic calls
         for contract in self.contracts:
-            if self._contains_internal_dynamic_call(contract):
-                dynamic_call_contracts.add(contract)
-
-        # Loop through all contracts
-        for contract in self.contracts:
-            # Filter false-positives: Immediately filter this contract if it's in blacklist
-            if contract in dynamic_call_contracts:
+            if contract in dynamic_call_contracts or _is_uninherited_base(contract):
                 continue
 
-            # Next we'll want to loop through all functions defined directly in this contract.
             for function in contract.functions_declared:
-                # If all of the function arguments are non-reference type or calldata, we skip it.
-                reference_args = []
-                for arg in function.parameters:
-                    if self.is_reference_type(arg) and arg.location == "memory":
-                        reference_args.append(arg)
-                if len(reference_args) == 0:
-                    continue
-
-                # If the function is a constructor, or is public, we skip it.
-                if function.is_constructor or function.visibility != "public":
-                    continue
-
-                # Optimization: If this function has already been processed, we stop.
-                if function in completed_functions:
-                    continue
-
-                # If the function has parameters which are written-to in function body, we skip
-                # because parameters of external functions will be allocated in calldata region which is immutable
-                if self.function_parameters_written(function):
-                    continue
-
-                # Get the base-most function to know our origin of this function.
-                base_most_function = self.get_base_most_function(function)
-
-                # Get all possible contracts which can call this function (or an override).
-                all_possible_sources = [
-                    base_most_function.contract
-                ] + base_most_function.contract.derived_contracts
-
-                # Get all function signatures (overloaded and not), mark as completed and we process them now.
-                # Note: We mark all function definitions as the same, as they must all share visibility to override.
-                all_function_definitions = set(
-                    self.get_all_function_definitions(base_most_function)
-                )
-                completed_functions = completed_functions.union(all_function_definitions)
-
-                # Filter false-positives: Determine if any of these sources have dynamic calls, if so, flag all of these
-                # function definitions, and then flag all functions in all contracts that make dynamic calls.
-                sources_with_dynamic_calls = set(all_possible_sources) & dynamic_call_contracts
-                if sources_with_dynamic_calls:
-                    functions_in_dynamic_call_sources = {
-                        f
-                        for dyn_contract in sources_with_dynamic_calls
-                        for f in dyn_contract.functions
-                        if not f.is_constructor
-                    }
-                    completed_functions = completed_functions.union(
-                        functions_in_dynamic_call_sources
-                    )
-                    continue
-
-                # Detect all functions called in each source, if any match our current signature, we skip
-                # otherwise, this is a candidate (in all sources) to be changed visibility for.
-                is_called = False
-                for possible_source in all_possible_sources:
-                    functions_called = self.detect_functions_called(possible_source)
-                    if set(functions_called) & all_function_definitions:
-                        is_called = True
-                        break
-
-                # If any of this function's definitions are called, we skip it.
-                if is_called:
-                    continue
-
-                # As we collect all shadowed functions in get_all_function_definitions
-                # Some function coming from a base might already been declared as external
-                all_function_definitions: list[FunctionContract] = [
-                    f
-                    for f in all_function_definitions
-                    if isinstance(f, FunctionContract)
-                    and f.visibility == "public"
-                    and f.contract == f.contract_declarer
-                ]
-                if all_function_definitions:
-                    all_function_definitions = sorted(
-                        all_function_definitions, key=lambda x: x.canonical_name
-                    )
-                    function_definition = all_function_definitions[0]
-                    all_function_definitions = all_function_definitions[1:]
-
-                    info = [f"{function_definition.full_name} should be declared external:\n"]
-                    info += ["\t- ", function_definition, "\n"]
-                    if self.compilation_unit.solc_version >= "0.5.":
-                        info += [
-                            "Moreover, the following function parameters should change its data location:\n"
-                        ]
-                        for reference_arg in reference_args:
-                            info += [f"{reference_arg} location should be calldata\n"]
-                    for other_function_definition in all_function_definitions:
-                        info += ["\t- ", other_function_definition, "\n"]
-
-                    res = self.generate_result(info)
-
+                res = self._detect_function(function, dynamic_call_contracts, completed_functions)
+                if res is not None:
                     results.append(res)
 
         return results
 
     @staticmethod
-    def _format(slither, result):
-        custom_format(slither, result)
+    def _format(compilation_unit: SlitherCompilationUnit, result: dict[str, Any]) -> None:
+        custom_format(compilation_unit, result)

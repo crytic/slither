@@ -805,7 +805,18 @@ Use `transferFrom` to transfer funds of a standard ERC20 token, or use reentranc
 ### Description
 
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
-Do not report reentrancies that don't involve Ether (see `reentrancy-no-eth`)
+Do not report reentrancies that don't involve Ether (see `reentrancy-no-eth`).
+
+A state variable is reported when the function reads it before an external call and writes
+it after the call, and an entry point that can be reentered during the call reads or writes
+it (the function itself, or another one in cross-function reentrancy). Internal calls,
+library calls and modifiers are followed. An entry point that cannot complete while the
+function holds a lock (a mutex, OpenZeppelin's ReentrancyGuard, a transient or assembly
+lock) is not a reentrancy target; locks are found by analysis, not by name. A slot read
+before and after the call to compute a payment, while a reentrant call can write it, is
+reported too. Not reported: writes made only when the call failed, a balance only checked
+to be large enough before the call and decreased with checked arithmetic after it, and
+reentrant calls that only add to the balance.
 
 ### Exploit Scenario
 
@@ -1106,7 +1117,12 @@ Don't use strict equality to determine if an account has enough Ether or tokens.
 
 ### Description
 
-Contract with a `payable` function, but without a withdrawal capacity.
+Contract with a `payable` function callable after deployment, but without
+a withdrawal capacity.
+
+A payable constructor alone does not lock ether: it receives ether only from the deployer, in the
+deployment transaction (it is often a gas optimization). Ether forced into a contract
+(`selfdestruct`, block rewards) is not considered.
 
 ### Exploit Scenario
 
@@ -1571,6 +1587,39 @@ In general, it's usually a good idea to re-arrange arithmetic to perform multipl
 
 Consider ordering multiplication before division.
 
+## Improper use of ecrecover
+
+### Configuration
+
+* Check: `ecrecover`
+* Severity: `Medium`
+* Confidence: `Medium`
+
+### Description
+
+`ecrecover` returns `address(0)` for an invalid signature. The detector reports uses of the recovered address (comparisons with an address that may be zero, storage writes, call arguments) where the analysis cannot prove it non-zero, and state-changing functions whose signed digest neither includes state the function updates (a nonce) nor is recorded as used.
+
+### Exploit Scenario
+
+```solidity
+contract Vault {
+    address owner;
+    function withdraw(uint amount, uint8 v, bytes32 r, bytes32 s) external {
+        bytes32 digest = keccak256(abi.encode(amount));
+        require(ecrecover(digest, v, r, s) == owner);
+        payable(msg.sender).transfer(amount);
+    }
+}
+```
+
+While `owner` is unset, any invalid signature recovers `address(0)` and passes the
+check. Once the owner signs a withdrawal, Bob replays the same signature to drain the
+vault, because the digest contains no nonce.
+
+### Recommendation
+
+Require the recovered address to be non-zero (or use OpenZeppelin's ECDSA), include a nonce that is incremented on use in the signed data, or record used digests.
+
 ## Gelato unprotected randomness
 
 ### Configuration
@@ -1672,6 +1721,53 @@ Bob calls `doStuffOnL2` but the first retryable ticket calling `claim_rewards` f
 
 Do not rely on the order or successful execution of retryable tickets.
 
+## Read-only reentrancy
+
+### Configuration
+
+* Check: `read-only-reentrancy`
+* Severity: `Medium`
+* Confidence: `Medium`
+
+### Description
+
+Detects state variables that a function reads before an external call and writes after it,
+while view functions (or public getters) of the contract return them. During the call, the
+contract cannot be reentered to change state (for example, every state-changing function is
+protected by a reentrancy lock), but other protocols calling the view functions observe a
+stale value. Reentrancies exploitable through state-changing functions are reported by
+`reentrancy-eth` and `reentrancy-no-eth` instead.
+
+### Exploit Scenario
+
+```solidity
+contract Pool is ReentrancyGuard {
+    uint256 public totalSupply;
+    uint256 public reserve;
+
+    function price() external view returns (uint256) {
+        return reserve * 1e18 / totalSupply;
+    }
+
+    function withdraw(uint256 shares) external nonReentrant {
+        uint256 amount = shares * reserve / totalSupply;
+        totalSupply -= shares;
+        (bool ok, ) = msg.sender.call{value: amount}("");
+        require(ok);
+        reserve -= amount;
+    }
+}
+```
+
+During the call in `withdraw`, `totalSupply` is already decreased but `reserve` is not,
+so `price()` is inflated. A lending protocol using `price()` as an oracle can be drained by
+calling it from the receive function.
+
+### Recommendation
+
+Update all the state before the external call, or make the view
+functions revert while the reentrancy lock is held.
+
 ## Reentrancy vulnerabilities
 
 ### Configuration
@@ -1684,6 +1780,17 @@ Do not rely on the order or successful execution of retryable tickets.
 
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
 Do not report reentrancies that involve Ether (see `reentrancy-eth`).
+
+A state variable is reported when the function reads it before an external call and writes
+it after the call, and an entry point that can be reentered during the call reads or writes
+it (the function itself, or another one in cross-function reentrancy). Internal calls,
+library calls and modifiers are followed. An entry point that cannot complete while the
+function holds a lock (a mutex, OpenZeppelin's ReentrancyGuard, a transient or assembly
+lock) is not a reentrancy target; locks are found by analysis, not by name. A slot read
+before and after the call to compute a payment, while a reentrant call can write it, is
+reported too. Not reported: writes made only when the call failed, a balance only checked
+to be large enough before the call and decreased with checked arithmetic after it, and
+reentrant calls that only add to the balance.
 
 ### Exploit Scenario
 
@@ -1751,6 +1858,46 @@ The constructor of `A` is called multiple times in `D` and `E`:
 ### Recommendation
 
 Remove the duplicate constructor call.
+
+## Transaction order dependence
+
+### Configuration
+
+* Check: `transaction-order-dependence`
+* Severity: `Medium`
+* Confidence: `Medium`
+
+### Description
+
+Detects ether transfers whose recipient, amount or execution depends on state variables that
+another user can write in a transaction of their own. By ordering their transaction first
+(front-running), that user changes who receives the ether or how much is sent. Functions that
+only a stored privileged address can call (`msg.sender == owner`) are trusted and not
+reported as writers.
+
+### Exploit Scenario
+
+```solidity
+contract Splitter {
+    mapping(address => uint256) splits;
+
+    function reserve(address user, uint256 amount) public {
+        splits[user] = amount;
+    }
+
+    function splitFunds() public {
+        payable(msg.sender).transfer(splits[msg.sender]);
+    }
+}
+```
+
+Bob sees Alice's `splitFunds` transaction in the mempool and front-runs it with
+`reserve(alice, 0)`: Alice receives nothing.
+
+### Recommendation
+
+Restrict who can write the state used by ether transfers, or let
+the user commit to the expected value (for example, pass the expected amount and check it).
 
 ## Dangerous usage of `tx.origin`
 
@@ -2213,6 +2360,41 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
 ### Recommendation
 
 Favor [pull over push](https://github.com/ethereum/wiki/wiki/Safety#favor-pull-over-push-for-external-calls) strategy for external calls.
+
+## Evaluation order dependence
+
+### Configuration
+
+* Check: `evaluation-order`
+* Severity: `Low`
+* Confidence: `Medium`
+
+### Description
+
+Solidity does not specify the order in which the operands of an expression are evaluated, and solc's two code generators disagree: the legacy code generator evaluates the operands of binary operators, the arguments of `addmod` and `mulmod` and the indexed arguments of events right to left, named arguments in the order of the parameters, and the arguments of an internal call before a callee that is a function value or the base of a function attached with `using for`; via-IR (`--via-ir`, `viaIR: true`) evaluates them left to right. This detector reports expressions in which one of these operands writes a variable another reads or writes, or two of them emit events or call other contracts: the code computes a different result, or produces effects in a different order, depending on how it is compiled. Slither follows the pipeline of the compilation (legacy when crytic-compile does not record it).
+
+### Exploit Scenario
+
+```solidity
+contract Counter {
+    uint256 public total;
+
+    function bump() internal returns (uint256) {
+        total += 1;
+        return 1;
+    }
+
+    function f() external returns (uint256) {
+        return bump() + total;
+    }
+}
+```
+
+With `total == 0`, `f()` returns 1 when compiled with the legacy code generator (`total` is read before `bump()` runs) and 2 when compiled via-IR. Switching the project to via-IR silently changes the result.
+
+### Recommendation
+
+Evaluate operands with side effects in separate statements, storing their results in local variables, so the order is explicit.
 
 ## Missing events access control
 

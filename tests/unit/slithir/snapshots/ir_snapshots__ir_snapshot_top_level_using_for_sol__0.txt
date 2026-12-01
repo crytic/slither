@@ -1,0 +1,44 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.24", via_ir = false, ssa}
+
+slithir.pragma ["solidity", "0.8", ".24"]
+slithir.using [func @Lib.a(uint256)] for uint256
+slithir.using [func @c(uint256)] for uint256
+
+slithir.library @Lib {
+  slithir.func public @a(%q: uint256) {
+    slithir.ssa_signature(%q#0) -> ()
+  ^bb0(%q#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.exit
+  }
+}
+
+slithir.func internal @c(%z: uint256) {
+  slithir.local %"b(uint256)::y": uint256
+  slithir.ssa_signature(%z#0) -> ()
+^bb0(%z#0: uint256) entry_point {entry_args = [[%"b(uint256)::y"#0]]}:
+ssa:
+  slithir.exit
+}
+
+slithir.func internal @b(%y: uint256) {
+  slithir.ssa_signature(%y#0) -> ()
+^bb0(%y#0: uint256) entry_point {entry_args = [[]]}:
+ssa:
+  slithir.br ^bb1
+^bb1 expression:
+  slithir.call.library contract @Lib, "a"(4:uint256) {target = func @Lib.a(uint256)}
+ssa:
+  slithir.call.library contract @Lib, "a"(4:uint256) {target = func @Lib.a(uint256)}
+  slithir.br ^bb2
+^bb2 expression:
+  slithir.call @c(uint256)(%y) {nargs = 0}
+ssa:
+  slithir.call @c(uint256)(%y#0) {nargs = 0}
+  slithir.br ^bb3
+^bb3 expression:
+  slithir.call.library contract @Lib, "a"(%y) {nargs = 0, target = func @Lib.a(uint256)}
+ssa:
+  slithir.call.library contract @Lib, "a"(%y#0) {nargs = 0, target = func @Lib.a(uint256)}
+  slithir.exit
+}

@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 from slither.core.declarations import Contract
+from slither.utils.source_mapping import source_of
 from slither.tools.properties.addresses.address import Addresses
 from slither.tools.properties.utils import write_file
 
@@ -12,7 +13,7 @@ def generate_solidity_properties(
     contract: Contract, type_property: str, solidity_properties: str, output_dir: Path
 ) -> Path:
     solidity_import = 'import "./interfaces.sol";\n'
-    solidity_import += f'import "../{contract.source_mapping.filename.short}";'
+    solidity_import += f'import "../{source_of(contract).filename.short}";'
 
     test_contract_name = f"Properties{contract.name}{type_property}"
 

@@ -1,9 +1,12 @@
 from slither.core.declarations import Function
 from slither.core.variables import Variable
 from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.utils import CallArgument
 
 
 class Call(Operation):
+    __slots__ = ("_arguments", "_callid", "_names")
+
     def __init__(self, names: list[str] | None = None) -> None:
         """
         #### Parameters
@@ -13,8 +16,10 @@ class Call(Operation):
         """
         assert (names is None) or isinstance(names, list)
         super().__init__()
-        self._arguments: list[Variable] = []
+        self._arguments: list[CallArgument] = []
         self._names = names
+        # Only used during IR generation, to link the Argument operations (gas/value)
+        self._callid: str | None = None
 
     @property
     def names(self) -> list[str] | None:
@@ -25,14 +30,22 @@ class Call(Operation):
         return self._names
 
     @property
-    def arguments(self) -> list[Variable]:
+    def call_id(self) -> str | None:
+        return self._callid
+
+    @call_id.setter
+    def call_id(self, c: str | None) -> None:
+        self._callid = c
+
+    @property
+    def arguments(self) -> list[CallArgument]:
         return self._arguments
 
     @arguments.setter
-    def arguments(self, v: list[Variable]) -> None:
+    def arguments(self, v: list[CallArgument]) -> None:
         self._arguments = v
 
-    def can_reenter(self, _callstack: list[Function | Variable] | None = None) -> bool:
+    def can_reenter(self, callstack: list[Function | Variable] | None = None) -> bool:
         """
         Must be called after slithIR analysis pass
         :return: bool

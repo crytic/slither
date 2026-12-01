@@ -1,0 +1,13 @@
+Reentrancy in AssemblyVault.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#31-35):
+	External calls:
+	- msg.sender.safeTransferETH(amount) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#33)
+		- ! call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),to,amount,codesize()(),0x00,codesize()(),0x00) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#14-16)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#34)
+	AssemblyVault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#24) can be used in cross function reentrancies:
+	- AssemblyVault.delegate(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#56-62)
+	- AssemblyVault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#26-28)
+	- AssemblyVault.peek(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#47-53)
+	- AssemblyVault.poke(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#38-44)
+	- AssemblyVault.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.28/yul_calls.sol#31-35)
+

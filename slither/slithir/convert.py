@@ -1,8 +1,9 @@
 import logging
-from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from collections.abc import Container, Sequence
+from typing import TYPE_CHECKING
 
 
+from slither.core.cfg.scope import Scope
 from slither.core.declarations import (
     Contract,
     Enum,
@@ -14,22 +15,28 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.dispatch import Dispatch, DispatchSite, declaration_of
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function_top_level import FunctionTopLevel
-from slither.core.declarations.solidity_import_placeholder import (
-    SolidityImportPlaceHolder,
+from slither.core.declarations.solidity_variables import (
+    SolidityCustomError,
+    SolidityCustomRevert,
 )
-from slither.core.declarations.solidity_variables import SolidityCustomRevert
-from slither.core.expressions import Identifier, Literal
-from slither.core.expressions.expression import Expression
+from slither.hir import Identifier, Literal, VyperCall
+from slither.hir.expression import Expression
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
     FunctionType,
     MappingType,
+    ContractType,
+    StructureType,
     UserDefinedType,
     TypeInformation,
+    TupleType,
+    FunctionRefType,
 )
+from slither.core.solidity_types.tuple_type import type_of_values
 from slither.core.solidity_types.elementary_type import (
     Int as ElementaryTypeInt,
     Uint,
@@ -37,11 +44,14 @@ from slither.core.solidity_types.elementary_type import (
     MaxValues,
 )
 from slither.core.solidity_types.type import Type
-from slither.core.solidity_types.type_alias import TypeAliasTopLevel, TypeAlias
+from slither.core.solidity_types.type_alias import TypeAlias
+from slither.core.variables.function_type_variable import FunctionTypeVariable
+from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -51,6 +61,7 @@ from slither.slithir.operations import (
     EventCall,
     HighLevelCall,
     Index,
+    IndexRange,
     InitArray,
     InternalCall,
     InternalDynamicCall,
@@ -74,17 +85,26 @@ from slither.slithir.operations import (
     Operation,
 )
 from slither.slithir.operations.codesize import CodeSize
-from slither.slithir.tmp_operations.argument import Argument, ArgumentType
+from slither.slithir.tmp_operations.argument import Argument
 from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
 from slither.slithir.tmp_operations.tmp_new_structure import TmpNewStructure
+from slither.slithir.utils.implicit_conversion import insert_implicit_conversions
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
 from slither.slithir.variables import TupleVariable
+from slither.slithir.variables.constant import fixed_bytes_size
+from slither.slithir.operations.binary import binary_type_operand
+from slither.slithir.utils.utils import CallArgument, LVALUE, RVALUE
 from slither.utils.function import get_function_id, get_event_id
-from slither.utils.type import export_nested_types_from_variable
-from slither.utils.using_for import USING_FOR
+from slither.utils.type import export_nested_types_from_variable, library_signature
+from slither.utils.using_for import (
+    USING_FOR,
+    USING_FOR_KEY,
+    global_using_for,
+    merge_using_for,
+)
 from slither.visitors.slithir.expression_to_slithir import ExpressionToSlithIR
 
 if TYPE_CHECKING:
@@ -93,7 +113,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ConvertToIR")
 
 
-def _type_in_using_for(t, using_for: USING_FOR) -> bool:
+def _type_in_using_for(t: object, using_for: Container[object]) -> bool:
     """Check if type t is in using_for dict, handling unhashable types.
 
     Some types like lists (used for tuple return types) are unhashable
@@ -113,7 +133,11 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
     from slither.core.cfg.node import NodeType
 
     if isinstance(expression, Literal) and node.type in [NodeType.IF, NodeType.IFLOOP]:
-        cst = Constant(expression.value, expression.type)
+        literal_value = expression.value
+        literal_type = expression.type
+        # Constant only supports str values with an elementary type
+        assert isinstance(literal_value, str) and isinstance(literal_type, ElementaryType)
+        cst = Constant(literal_value, literal_type)
         cond = Condition(cst)
         cond.set_expression(expression)
         cond.set_node(node)
@@ -122,7 +146,9 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
         NodeType.IF,
         NodeType.IFLOOP,
     ]:
-        cond = Condition(expression.value)
+        identifier_value = expression.value
+        assert isinstance(identifier_value, RVALUE)
+        cond = Condition(identifier_value)
         cond.set_expression(expression)
         cond.set_node(node)
         return [cond]
@@ -135,8 +161,10 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
     if result:
         if node.type in [NodeType.IF, NodeType.IFLOOP]:
             prev = result[-1]
-            assert isinstance(prev, (OperationWithLValue)) and prev.lvalue
-            cond = Condition(prev.lvalue)
+            assert isinstance(prev, (OperationWithLValue))
+            prev_lvalue = prev.lvalue
+            assert isinstance(prev_lvalue, RVALUE)
+            cond = Condition(prev_lvalue)
             cond.set_expression(expression)
             cond.set_node(node)
             result.append(cond)
@@ -144,11 +172,15 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
             # May return None
             prev = result[-1]
             if isinstance(prev, (OperationWithLValue)):
-                r = Return(prev.lvalue)
+                prev_lvalue = prev.lvalue
+                assert prev_lvalue is None or isinstance(prev_lvalue, RVALUE | TupleVariable)
+                r = Return(prev_lvalue)
                 r.set_expression(expression)
                 r.set_node(node)
                 result.append(r)
 
+    if is_solidity:
+        result = insert_implicit_conversions(result, node)
     return result
 
 
@@ -157,22 +189,6 @@ def convert_expression(expression: Expression, node: "Node") -> list[Operation]:
 # region Helpers
 ###################################################################################
 ###################################################################################
-
-
-def is_value(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "value":
-                return True
-    return False
-
-
-def is_gas(ins: Operation) -> bool:
-    if isinstance(ins, TmpCall):
-        if isinstance(ins.ori, Member):
-            if ins.ori.variable_right == "gas":
-                return True
-    return False
 
 
 def _fits_under_integer(val: int, can_be_int: bool, can_be_uint: bool) -> list[str]:
@@ -216,8 +232,63 @@ def _fits_under_byte(val: int | str) -> list[str]:
     return [f"bytes{f}" for f in range(length, 33)] + ["bytes"]
 
 
+def _argument_type_candidates(arg: CallArgument) -> list[str]:
+    """
+    Return the list of types (as str) under which arg can be passed as a parameter
+
+    Constant values can be both uint/int, while variables stick to their base type,
+    but can changed the size.
+    An inline array (e.g. f([1, 2])) is a list of values, its candidates are the ones of its
+    first element.
+    """
+    if isinstance(arg, Function):
+        return [arg.signature_str]
+    if isinstance(arg, (Contract, Enum, Structure, Type)):
+        # Types, contracts, enums and structures (e.g. abi.decode(...), type(...))
+        return [str(arg)]
+    if not isinstance(arg, (Variable, SolidityVariable)):
+        # Inline array
+        return [f"{t}[{len(arg)}]" for t in _argument_type_candidates(arg[0])]
+
+    arg_type = arg.type
+    if isinstance(arg_type, ElementaryType) and arg_type.type in ElementaryTypeInt + Uint + Byte + [
+        "string"
+    ]:
+        return _elementary_argument_type_candidates(arg, arg_type)
+    return [get_type(arg_type)]
+
+
+def _elementary_argument_type_candidates(
+    arg: Variable | SolidityVariable, arg_type: ElementaryType
+) -> list[str]:
+    """The int, uint, bytes or string types an argument of an elementary type converts to"""
+    value: bool | int | str | None
+    if isinstance(arg, Constant):
+        value = arg.value
+        can_be_uint = True
+        can_be_int = True
+    else:
+        value = MaxValues[arg_type.type]
+        can_be_int = arg_type.type in ElementaryTypeInt
+        can_be_uint = arg_type.type in Uint
+
+    if arg_type.type in ElementaryTypeInt + Uint:
+        # Integer constants and integer max values are int
+        assert isinstance(value, int)
+        return _fits_under_integer(value, can_be_int, can_be_uint)
+    if value is None and arg_type.type in ["bytes", "string"]:
+        return ["bytes", "string"]
+    assert value is not None
+    type_args = _fits_under_byte(value)
+    if arg_type.type == "string":
+        type_args += ["string"]
+    return type_args
+
+
 def _find_function_from_parameter(
-    arguments: list[Variable], candidates: list[Function], full_comparison: bool
+    arguments: Sequence[CallArgument],
+    candidates: Sequence[Function],
+    full_comparison: bool,
 ) -> Function | None:
     """
     Look for a function in candidates that can be the target based on the ir's call arguments
@@ -232,40 +303,8 @@ def _find_function_from_parameter(
     :param full_comparison:
     :return:
     """
-    type_args: list[str]
     for idx, arg in enumerate(arguments):
-        if isinstance(arg, (list,)):
-            type_args = [f"{get_type(arg[0].type)}[{len(arg)}]"]
-        elif isinstance(arg, Function):
-            type_args = [arg.signature_str]
-        else:
-            type_args = [get_type(arg.type)]
-
-        arg_type = arg.type
-        if isinstance(
-            arg_type, ElementaryType
-        ) and arg_type.type in ElementaryTypeInt + Uint + Byte + ["string"]:
-            if isinstance(arg, Constant):
-                value = arg.value
-                can_be_uint = True
-                can_be_int = True
-            else:
-                value = MaxValues[arg_type.type]
-                can_be_uint = False
-                can_be_int = False
-                if arg_type.type in ElementaryTypeInt:
-                    can_be_int = True
-                elif arg_type.type in Uint:
-                    can_be_uint = True
-
-            if arg_type.type in ElementaryTypeInt + Uint:
-                type_args = _fits_under_integer(value, can_be_int, can_be_uint)
-            elif value is None and arg_type.type in ["bytes", "string"]:
-                type_args = ["bytes", "string"]
-            else:
-                type_args = _fits_under_byte(value)
-                if arg_type.type == "string":
-                    type_args += ["string"]
+        type_args = _argument_type_candidates(arg)
 
         not_found = True
         candidates_kept: list[Function] = []
@@ -302,80 +341,15 @@ def is_temporary(ins: Operation) -> bool:
 ###################################################################################
 
 
-def integrate_value_gas(result: list[Operation]) -> list[Operation]:
-    """
-    Integrate value and gas temporary arguments to call instruction
-    """
-    was_changed = True
-
-    calls = []
-
-    while was_changed:
-        # We loop until we do not find any call to value or gas
-        was_changed = False
-
-        # Find all the assignments
-        assigments = {}
-        for i in result:
-            if isinstance(i, OperationWithLValue) and i.lvalue:
-                assigments[i.lvalue.name] = i
-            if isinstance(i, TmpCall):
-                if isinstance(i.called, Variable) and i.called.name in assigments:
-                    ins_ori = assigments[i.called.name]
-                    i.set_ori(ins_ori)
-
-        to_remove = []
-        variable_to_replace = {}
-
-        # Replace call to value, gas to an argument of the real call
-        for idx, ins in enumerate(result):
-            # value can be shadowed, so we check that the prev ins
-            # is an Argument
-            if idx == 0:
-                continue
-            prev_ins = result[idx - 1]
-            if is_value(ins) and isinstance(prev_ins, Argument):
-                was_changed = True
-                prev_ins.set_type(ArgumentType.VALUE)
-                # Types checked by is_value
-                prev_ins.call_id = ins.ori.variable_left.name  # type: ignore
-                calls.append(ins.ori.variable_left)  # type: ignore
-                to_remove.append(ins)
-                variable_to_replace[ins.lvalue.name] = ins.ori.variable_left  # type: ignore
-            elif is_gas(ins) and isinstance(prev_ins, Argument):
-                was_changed = True
-                prev_ins.set_type(ArgumentType.GAS)
-                # Types checked by is_gas
-                prev_ins.call_id = ins.ori.variable_left.name  # type: ignore
-                calls.append(ins.ori.variable_left)  # type: ignore
-                to_remove.append(ins)
-                variable_to_replace[ins.lvalue.name] = ins.ori.variable_left  # type: ignore
-
-        # Remove the call to value/gas instruction
-        result = [i for i in result if i not in to_remove]
-
-        # update the real call
-        for ins in result:
-            if isinstance(ins, TmpCall):
-                # use of while if there redirections
-                while ins.called.name in variable_to_replace:
-                    was_changed = True
-                    ins.call_id = variable_to_replace[ins.called.name].name
-                    calls.append(ins.called)
-                    ins.called = variable_to_replace[ins.called.name]
-            if isinstance(ins, Argument):
-                while ins.call_id in variable_to_replace:
-                    was_changed = True
-                    ins.call_id = variable_to_replace[ins.call_id].name
-
-    calls = list({str(c) for c in calls})
-    idx = 0
-    calls_d = {}
-    for call in calls:
-        calls_d[str(call)] = idx
-        idx = idx + 1
-
-    return result
+def _set_call_origins(result: list[Operation]) -> None:
+    """Link each temporary call to the operation that produced what it calls"""
+    assigments: dict[str | None, Operation] = {}
+    for i in result:
+        if i.lvalue:
+            assigments[i.lvalue.name] = i
+        if isinstance(i, TmpCall):
+            if isinstance(i.called, Variable) and i.called.name in assigments:
+                i.set_ori(assigments[i.called.name])
 
 
 # endregion
@@ -395,8 +369,9 @@ def get_declared_param_names(
         | HighLevelCall
         | InternalDynamicCall
         | EventCall
+        | SolidityCall
     ),
-) -> list[list[str]] | None:
+) -> list[list[str | None]] | None:
     """
     Given a call operation, return the list of parameter names, in the order
     listed in the function declaration.
@@ -414,22 +389,44 @@ def get_declared_param_names(
             [x.name for x in ins.structure.elems_ordered if not isinstance(x.type, MappingType)]
         ]
     if isinstance(ins, (InternalCall, LibraryCall, HighLevelCall)):
-        if isinstance(ins.function, Function):
-            res = [[p.name for p in ins.function.parameters]]
-            for f in ins.function.overrides:
+        called = ins.function if isinstance(ins, InternalCall) else ins.called_function
+        if isinstance(called, Function):
+            res: list[list[str | None]] = [[p.name for p in called.parameters]]
+            for f in called.overrides:
                 res.append([p.name for p in f.parameters])
             return res
         return None
     if isinstance(ins, InternalDynamicCall):
         return [[p.name for p in ins.function_type.params]]
+    if isinstance(ins, SolidityCall):
+        if isinstance(ins.function, SolidityCustomRevert):
+            return [[p.name for p in ins.function.custom_error.parameters]]
+        return None
+    if isinstance(ins, EventCall):
+        # Events may be overloaded: named arguments select the declaration whose parameters
+        # have exactly those names, as solc does
+        names = set(ins.names or [])
+        candidates = [[p.name for p in event.elems] for event in _events_named(ins)]
+        return [c for c in candidates if not names or set(c) == names] or None
 
-    assert isinstance(ins, (EventCall, NewContract))
-    return None
+    assert isinstance(ins, NewContract)
+    constructor = ins.contract_created.constructor
+    return [[p.name for p in constructor.parameters]] if constructor is not None else None
+
+
+def _events_named(ins: EventCall) -> list[Event]:
+    """The events that `emit Name(...)` may refer to: those of the emitting contract and the
+    top-level ones."""
+    function = ins.node.function
+    events: list[Event] = list(function.compilation_unit.events_top_level)
+    if isinstance(function, FunctionContract):
+        events += function.contract_declarer.events
+    return [event for event in events if event.name == ins.name]
 
 
 def reorder_arguments(
-    args: list[Variable], call_names: list[str], decl_names: list[list[str]]
-) -> list[Variable]:
+    args: list[CallArgument], call_names: list[str], decl_names: list[list[str | None]]
+) -> list[CallArgument]:
     """
     Reorder named struct constructor arguments so that they match struct declaration ordering rather
     than call ordering
@@ -459,13 +456,13 @@ def reorder_arguments(
             break
 
         for n in names:
-            try:
-                ind = call_names.index(n)
-                if ind in index_seen:
-                    continue
-            except ValueError:
+            # A declared name absent from the call (or an unnamed parameter) is not compatible
+            if n is None or n not in call_names:
                 index_seen.clear()
                 break
+            ind = call_names.index(n)
+            if ind in index_seen:
+                continue
             index_seen.append(ind)
 
     for ind in index_seen:
@@ -478,51 +475,87 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
     """
     Propagate the types variables and convert tmp call to real call operation
     """
-    calls_value = {}
-    calls_gas = {}
+    pending = _PendingArguments()
+    # A body resolves names where it is written: a top level function has no contract
+    node_function = node.function
+    contract = (
+        node_function.contract_declarer if isinstance(node_function, FunctionContract) else None
+    )
 
-    call_data = []
-
+    # The results of the calls found to return nothing
+    voided: list[Variable] = []
     idx = 0
     # use of while len() as result can be modified during the iteration
     while idx < len(result):
         ins = result[idx]
 
         if isinstance(ins, TmpCall):
-            # If the node.function is a FunctionTopLevel, then it does not have a contract
-            contract = (
-                node.function.contract if isinstance(node.function, FunctionContract) else None
-            )
             new_ins = extract_tmp_call(ins, contract)
-            if new_ins:
-                new_ins.set_node(ins.node)
-                ins = new_ins
-                result[idx] = ins
+            new_ins.set_node(ins.node)
+            ins = new_ins
+            result[idx] = ins
 
+        pending.read(ins)
+        pending.attach(ins)
+
+        if is_temporary(ins):
+            del result[idx]
+            continue
+
+        lvalue = ins.lvalue
+        idx = _replace_by_propagated(result, idx, node)
+        replaced = result[idx]
+        if (
+            lvalue is not None
+            and isinstance(replaced, OperationWithLValue)
+            and replaced.lvalue is None
+        ):
+            voided.append(lvalue)
+        idx = idx + 1
+    _drop_void_returned_values(result, voided)
+    return result
+
+
+def _drop_void_returned_values(irs: list[Operation], voided: list[Variable]) -> None:
+    """
+    ``return f();`` with f returning nothing returns no value: the Return built for the result
+    of the call (before the call was found to return nothing) does not read it
+    """
+    for idx, ir in enumerate(irs):
+        if not isinstance(ir, Return):
+            continue
+        values: list[RVALUE | TupleVariable | Function | None] = [
+            v for v in ir.values if not any(v is result for result in voided)
+        ]
+        if len(values) == len(ir.values):
+            continue
+        new_return = Return(values)
+        new_return.inherit_source(ir)
+        new_return.set_node(ir.node)
+        irs[idx] = new_return
+
+
+class _PendingArguments:
+    """The arguments (ARG_ operations) read so far, waiting for the call they belong to"""
+
+    def __init__(self) -> None:
+        self.data: list[CallArgument] = []
+
+    def read(self, ins: Operation) -> None:
         # If there's two consecutive type conversions, keep only the last
         # ARG_CALL x                             call_data = [x]
         # TMP_4 = CONVERT x to Fix               call_data = []
         # TMP_5 = CONVERT TMP_4 to uint192       call_data = [TMP_5]
-        if isinstance(ins, TypeConversion) and ins.variable in call_data:
-            call_data.remove(ins.variable)
+        if isinstance(ins, TypeConversion):
+            converted = ins.variable
+            if isinstance(converted, (Variable, SolidityVariable)) and converted in self.data:
+                self.data.remove(converted)
 
         if isinstance(ins, Argument):
-            # In case of duplicate arguments we overwrite the value
-            # This can happen because of addr.call.value(1).value(2)
-            if ins.get_type() in [ArgumentType.GAS]:
-                calls_gas[ins.call_id] = ins.argument
-            elif ins.get_type() in [ArgumentType.VALUE]:
-                calls_value[ins.call_id] = ins.argument
-            else:
-                assert ins.get_type() == ArgumentType.CALL
-                call_data.append(ins.argument)
+            self.data.append(ins.argument)
 
-        if isinstance(ins, (HighLevelCall, NewContract, InternalDynamicCall)):
-            if ins.call_id in calls_value:
-                ins.call_value = calls_value[ins.call_id]
-            if ins.call_id in calls_gas and isinstance(ins, (HighLevelCall, InternalDynamicCall)):
-                ins.call_gas = calls_gas[ins.call_id]
-
+    def attach(self, ins: Operation) -> None:
+        """Give a call the arguments read for it"""
         if isinstance(ins, Call) and (ins.names is not None):
             assert isinstance(
                 ins,
@@ -534,727 +567,955 @@ def propagate_type_and_convert_call(result: list[Operation], node: "Node") -> li
                     HighLevelCall,
                     InternalDynamicCall,
                     EventCall,
+                    SolidityCall,
                 ),
             )
             decl_param_names = get_declared_param_names(ins)
             if decl_param_names is not None:
-                call_data = reorder_arguments(call_data, ins.names, decl_param_names)
+                self.data = reorder_arguments(self.data, ins.names, decl_param_names)
 
         if isinstance(ins, (Call, NewContract, NewStructure)):
             # We might have stored some arguments for libraries
             if ins.arguments:
-                call_data = ins.arguments + call_data
-            ins.arguments = call_data
-            call_data = []
-
-        if is_temporary(ins):
-            del result[idx]
-            continue
-
-        new_ins = propagate_types(ins, node)
-        if new_ins:
-            if isinstance(new_ins, (list,)):
-                for new_ins_ in new_ins:
-                    new_ins_.set_node(ins.node)
-                del result[idx]
-                for i, ins in enumerate(new_ins):
-                    result.insert(idx + i, ins)
-                idx = idx + len(new_ins) - 1
-            else:
-                new_ins.set_node(ins.node)
-                result[idx] = new_ins
-        idx = idx + 1
-    return result
+                self.data = ins.arguments + self.data
+            ins.arguments = self.data
+            self.data = []
 
 
-def _convert_type_contract(ir: Member) -> Assignment:
-    assert isinstance(ir.variable_left.type, TypeInformation)
-    contract = ir.variable_left.type.type
+def _replace_by_propagated(result: list[Operation], idx: int, node: "Node") -> int:
+    """
+    Propagate the types of result[idx], replacing it by the operation(s) it converts to.
+    Return the index of the last operation replacing it
+    """
+    ins = result[idx]
+    propagated = propagate_types(ins, node)
+    if isinstance(propagated, Operation):
+        propagated.set_node(ins.node)
+        result[idx] = propagated
+        return idx
+    if propagated is None or len(propagated) == 0:
+        return idx
+    for new_ins in propagated:
+        new_ins.set_node(ins.node)
+    result[idx : idx + 1] = propagated
+    _forward_push_value(ins, propagated, result[idx + len(propagated) :])
+    return idx + len(propagated) - 1
 
+
+def _forward_push_value(call: Operation, lowered: list[Operation], later: list[Operation]) -> None:
+    """Use the value of a lowered array push wherever the result of the call is used.
+
+    ``push()`` evaluates to a reference to the new element (the lvalue of the Index of the
+    lowering), so that ``arr.push() = v`` writes into the array. Before solc 0.6,
+    ``push(v)`` evaluates to the new length (the lvalue of the Binary of the lowering).
+    """
+    if not isinstance(call, HighLevelCall) or call.function_name != "push":
+        return
+    result = call.lvalue
+    if result is None:
+        return
+    value_kind = Binary if call.arguments else Index
+    value = next(ir.lvalue for ir in lowered if isinstance(ir, value_kind))
+    for ir in later:
+        _replace_in_operation(ir, result, value)
+
+
+def _code_member(ir: Member, bytecode: str | None) -> Assignment | None:
+    """Replace type(C).creationCode/runtimeCode by the code the compiler gave, in hex.
+
+    Without bytecode (an AST-only compilation), the value is unknown: the member access stays,
+    typed bytes.
+    """
+    if bytecode is None:
+        ir.lvalue.set_type(ElementaryType("bytes"))
+        return None
+    value = Constant("0x" + bytecode, ElementaryType("bytes"), original_value=f'hex"{bytecode}"')
+    assignment = _constant_member(ir, value, "bytes")
+    assignment.set_origin(Origin.CONTRACT_CODE)
+    return assignment
+
+
+def _convert_type_contract(ir: Member) -> Assignment | None:
+    """Replace a member of type(C) (creationCode, runtimeCode, interfaceId, name) by its value"""
+    variable_left = ir.variable_left
+    assert isinstance(variable_left, TemporaryVariable)
+    assert isinstance(variable_left.type, TypeInformation)
+    contract = variable_left.type.type
     scope = ir.node.file_scope
+    crytic_unit = ir.node.compilation_unit.crytic_compile_compilation_unit
 
     if ir.variable_right == "creationCode":
-        bytecode = scope.bytecode_init(
-            ir.node.compilation_unit.crytic_compile_compilation_unit, contract.name
-        )
-        assignment = Assignment(ir.lvalue, Constant(str(bytecode)), ElementaryType("bytes"))
-        assignment.set_expression(ir.expression)
-        assignment.set_node(ir.node)
-        assignment.lvalue.set_type(ElementaryType("bytes"))
-        return assignment
+        return _code_member(ir, scope.bytecode_init(crytic_unit, contract.name))
     if ir.variable_right == "runtimeCode":
-        bytecode = scope.bytecode_runtime(
-            ir.node.compilation_unit.crytic_compile_compilation_unit, contract.name
-        )
-        assignment = Assignment(ir.lvalue, Constant(str(bytecode)), ElementaryType("bytes"))
-        assignment.set_expression(ir.expression)
-        assignment.set_node(ir.node)
-        assignment.lvalue.set_type(ElementaryType("bytes"))
-        return assignment
+        return _code_member(ir, scope.bytecode_runtime(crytic_unit, contract.name))
     if ir.variable_right == "interfaceId":
-        entry_points = contract.functions_entry_points
-        interfaceId = 0
-        for entry_point in entry_points:
-            interfaceId = interfaceId ^ get_function_id(entry_point.full_name)
-        assignment = Assignment(
-            ir.lvalue,
-            Constant(str(interfaceId), constant_type=ElementaryType("bytes4")),
-            ElementaryType("bytes4"),
-        )
-        assignment.set_expression(ir.expression)
-        assignment.set_node(ir.node)
-        assignment.lvalue.set_type(ElementaryType("bytes4"))
-        return assignment
-
+        if not isinstance(contract, Contract):
+            raise SlithIRError(f"type({contract.name}).interfaceId requires a contract")
+        # The functions the interface declares, not the ones it inherits
+        interface_id = 0
+        for entry_point in contract.functions_entry_points:
+            if entry_point.contract_declarer == contract:
+                interface_id = interface_id ^ get_function_id(entry_point.full_name)
+        value = Constant(str(interface_id), constant_type=ElementaryType("bytes4"))
+        return _constant_member(ir, value, "bytes4")
     if ir.variable_right == "name":
-        assignment = Assignment(ir.lvalue, Constant(contract.name), ElementaryType("string"))
-        assignment.set_expression(ir.expression)
-        assignment.set_node(ir.node)
-        assignment.lvalue.set_type(ElementaryType("string"))
-        return assignment
+        return _constant_member(ir, Constant(contract.name), "string")
 
     raise SlithIRError(f"type({contract.name}).{ir.variable_right} is unknown")
 
 
-def propagate_types(ir: Operation, node: "Node"):
-    # propagate the type
-    node_function = node.function
-
-    using_for: USING_FOR = {}
-    if isinstance(node_function, FunctionContract):
-        using_for = node_function.contract.using_for_complete
-    elif isinstance(node_function, FunctionTopLevel):
-        using_for = node_function.using_for_complete
-
-    if isinstance(ir, OperationWithLValue) and ir.lvalue:
-        # Force assignment in case of missing previous correct type
-        if not ir.lvalue.type:
-            if isinstance(ir, Assignment):
-                ir.lvalue.set_type(ir.rvalue.type)
-            elif isinstance(ir, Binary):
-                if BinaryType.return_bool(ir.type):
-                    ir.lvalue.set_type(ElementaryType("bool"))
-                else:
-                    ir.lvalue.set_type(ir.variable_left.type)
-            elif isinstance(ir, Delete):
-                # nothing to propagate
-                pass
-            elif isinstance(ir, LibraryCall):
-                return convert_type_library_call(ir, ir.destination)
-            elif isinstance(ir, HighLevelCall):
-                t = ir.destination.type
-                # Temporary operation (they are removed later)
-                if t is None:
-                    return None
-
-                if isinstance(t, ElementaryType) and t.name == "address":
-                    if can_be_solidity_func(ir):
-                        return convert_to_solidity_func(ir)
-
-                # convert library or top level function
-                if _type_in_using_for(t, using_for) or "*" in using_for:
-                    new_ir = convert_to_library_or_top_level(ir, node, using_for)
-                    if new_ir:
-                        return new_ir
-
-                # convert library function when used with "this"
-                if (
-                    isinstance(t, ElementaryType)
-                    and t.name == "address"
-                    and ir.destination.name == "this"
-                    and UserDefinedType(node_function.contract) in using_for
-                ):
-                    new_ir = convert_to_library_or_top_level(ir, node, using_for)
-                    if new_ir:
-                        return new_ir
-
-                if isinstance(t, UserDefinedType):
-                    # UserdefinedType
-                    t_type = t.type
-                    if isinstance(t_type, Contract):
-                        # the target contract of the IR is the t_type (the destination of the call)
-                        return convert_type_of_high_and_internal_level_call(ir, t_type)
-
-                # Convert HighLevelCall to LowLevelCall
-                if (isinstance(t, ElementaryType) and t.name == "address") or (
-                    isinstance(t, TypeAlias) and t.underlying_type.name == "address"
-                ):
-                    if ir.destination.name == "this":
-                        # Cannot be a top level function with this.
-                        assert isinstance(node_function, FunctionContract)
-                        # the target contract is the contract itself
-                        return convert_type_of_high_and_internal_level_call(
-                            ir, node_function.contract
-                        )
-                    if can_be_low_level(ir):
-                        return convert_to_low_level(ir)
-
-                # Convert push operations
-                # May need to insert a new operation
-                # Which leads to return a list of operation
-                if isinstance(t, ArrayType) or (
-                    isinstance(t, ElementaryType) and t.type == "bytes"
-                ):
-                    # Solidity uses push
-                    # Vyper uses append
-                    if ir.function_name in ["push", "append"] and len(ir.arguments) <= 1:
-                        return convert_to_push(ir, node)
-                    if ir.function_name == "pop" and len(ir.arguments) == 0:
-                        return convert_to_pop(ir, node)
-
-            elif isinstance(ir, Index):
-                if isinstance(ir.variable_left.type, MappingType):
-                    ir.lvalue.set_type(ir.variable_left.type.type_to)
-                elif isinstance(ir.variable_left.type, ArrayType):
-                    ir.lvalue.set_type(ir.variable_left.type.type)
-
-            elif isinstance(ir, InitArray):
-                length = len(ir.init_values)
-                t = ir.init_values[0].type
-                ir.lvalue.set_type(ArrayType(t, length))
-            elif isinstance(ir, InternalCall):
-                # if its not a tuple, return a singleton
-                if ir.function is None:
-                    func = node.function
-                    function_contract = (
-                        func.contract if isinstance(func, FunctionContract) else None
-                    )
-                    # the target contract might be None if its a top level function
-                    convert_type_of_high_and_internal_level_call(ir, function_contract)
-                return_type = ir.function.return_type
-                if return_type:
-                    if len(return_type) == 1:
-                        ir.lvalue.set_type(return_type[0])
-                    elif len(return_type) > 1:
-                        ir.lvalue.set_type(return_type)
-                else:
-                    ir.lvalue = None
-            elif isinstance(ir, InternalDynamicCall):
-                # if its not a tuple, return a singleton
-                return_type = ir.function_type.return_type
-                if return_type:
-                    if len(return_type) == 1:
-                        ir.lvalue.set_type(return_type[0])
-                    else:
-                        ir.lvalue.set_type(return_type)
-                else:
-                    ir.lvalue = None
-            elif isinstance(ir, LowLevelCall):
-                # Call are not yet converted
-                # This should not happen
-                assert False
-            elif isinstance(ir, Member):
-                # TODO we should convert the reference to a temporary if the member is a length or a balance
-                if (
-                    ir.variable_right == "length"
-                    and not isinstance(ir.variable_left, Contract)
-                    and isinstance(ir.variable_left.type, (ElementaryType, ArrayType))
-                ):
-                    new_length = Length(ir.variable_left, ir.lvalue)
-                    assert ir.expression
-                    new_length.set_expression(ir.expression)
-                    new_length.lvalue.points_to = ir.variable_left
-                    new_length.set_node(ir.node)
-                    return new_length
-                # This only happen for .balance/code/codehash access on a variable for which we dont know at
-                # early parsing time the type
-                # Like
-                # function return_addr() internal returns(addresss)
-                #
-                # return_addr().balance
-                # Here slithIR will incorrectly create a REF variable instead of a Temp variable
-                # However this pattern does not appear so often
-                if (
-                    ir.variable_right.name in ["balance", "code", "codehash"]
-                    and not isinstance(ir.variable_left, Contract)
-                    and isinstance(ir.variable_left.type, ElementaryType)
-                ):
-                    name = ir.variable_right.name + "(address)"
-                    sol_func = SolidityFunction(name)
-                    s = SolidityCall(
-                        sol_func,
-                        1,
-                        ir.lvalue,
-                        sol_func.return_type,
-                    )
-                    s.arguments.append(ir.variable_left)
-                    s.set_expression(ir.expression)
-                    s.lvalue.set_type(sol_func.return_type)
-                    s.set_node(ir.node)
-                    return s
-                if (
-                    ir.variable_right == "codesize"
-                    and not isinstance(ir.variable_left, Contract)
-                    and isinstance(ir.variable_left.type, ElementaryType)
-                ):
-                    b = CodeSize(ir.variable_left, ir.lvalue)
-                    b.set_expression(ir.expression)
-                    b.set_node(ir.node)
-                    return b
-                if ir.variable_right == "selector" and isinstance(ir.variable_left, (CustomError)):
-                    assignment = Assignment(
-                        ir.lvalue,
-                        Constant(
-                            str(get_function_id(ir.variable_left.solidity_signature)),
-                            ElementaryType("bytes4"),
-                        ),
-                        ElementaryType("bytes4"),
-                    )
-                    assignment.set_expression(ir.expression)
-                    assignment.set_node(ir.node)
-                    assignment.lvalue.set_type(ElementaryType("bytes4"))
-                    return assignment
-
-                if isinstance(ir.variable_right, (CustomError)):
-                    assignment = Assignment(
-                        ir.lvalue,
-                        Constant(
-                            str(get_function_id(ir.variable_left.solidity_signature)),
-                            ElementaryType("bytes4"),
-                        ),
-                        ElementaryType("bytes4"),
-                    )
-                    assignment.set_expression(ir.expression)
-                    assignment.set_node(ir.node)
-                    assignment.lvalue.set_type(ElementaryType("bytes4"))
-                    return assignment
-                if ir.variable_right == "selector" and isinstance(ir.variable_left, (Event)):
-                    # the event selector returns a bytes32, which is different from the error/function selector
-                    # which returns a bytes4
-                    assignment = Assignment(
-                        ir.lvalue,
-                        Constant(
-                            str(get_event_id(ir.variable_left.full_name)),
-                            ElementaryType("bytes32"),
-                        ),
-                        ElementaryType("bytes32"),
-                    )
-                    assignment.set_expression(ir.expression)
-                    assignment.set_node(ir.node)
-                    assignment.lvalue.set_type(ElementaryType("bytes32"))
-                    return assignment
-                if ir.variable_right == "selector" and (
-                    isinstance(ir.variable_left.type, (Function))
-                ):
-                    assignment = Assignment(
-                        ir.lvalue,
-                        Constant(
-                            str(get_function_id(ir.variable_left.type.full_name)),
-                            ElementaryType("bytes4"),
-                        ),
-                        ElementaryType("bytes4"),
-                    )
-                    assignment.set_expression(ir.expression)
-                    assignment.set_node(ir.node)
-                    assignment.lvalue.set_type(ElementaryType("bytes4"))
-                    return assignment
-                if isinstance(ir.variable_left, TemporaryVariable) and isinstance(
-                    ir.variable_left.type, TypeInformation
-                ):
-                    return _convert_type_contract(ir)
-                left = ir.variable_left
-                t = None
-                ir_func = ir.node.function
-                # Handling of this.function_name usage
-                if (
-                    left == SolidityVariable("this")
-                    and isinstance(ir.variable_right, Constant)
-                    and isinstance(ir_func, FunctionContract)
-                    and str(ir.variable_right) in [x.name for x in ir_func.contract.functions]
-                ):
-                    # Assumption that this.function_name can only compile if
-                    # And the contract does not have two functions starting with function_name
-                    # Otherwise solc raises:
-                    # Error: Member "f" not unique after argument-dependent lookup in contract
-                    targeted_function = next(
-                        x for x in ir_func.contract.functions if x.name == str(ir.variable_right)
-                    )
-                    ir.lvalue.set_type(targeted_function)
-                elif isinstance(left, (Variable, SolidityVariable)):
-                    t = left.type
-                elif isinstance(left, (Contract, Enum, Structure)):
-                    t = UserDefinedType(left)
-                # can be None due to temporary operation
-                if t:
-                    if isinstance(t, UserDefinedType):
-                        # UserdefinedType
-                        type_t = t.type
-                        if isinstance(type_t, Enum):
-                            ir.lvalue.set_type(t)
-                        elif isinstance(type_t, Structure):
-                            elems = type_t.elems
-                            for elem in elems:
-                                if elem == ir.variable_right:
-                                    ir.lvalue.set_type(elems[elem].type)
-                        else:
-                            assert isinstance(type_t, Contract)
-                            # Allow type propagation as a Function
-                            # Only for reference variables
-                            # This allows to track the selector keyword
-                            # We don't need to check for function collision, as solc prevents the use of selector
-                            # if there are multiple functions with the same name
-                            f = next(
-                                (f for f in type_t.functions if f.name == ir.variable_right),
-                                None,
-                            )
-                            if f:
-                                ir.lvalue.set_type(f)
-                            else:
-                                # Allow propagation for variable access through contract's name
-                                # like Base_contract.my_variable
-                                v = next(
-                                    (
-                                        v
-                                        for v in type_t.state_variables
-                                        if v.name == ir.variable_right
-                                    ),
-                                    None,
-                                )
-                                if v:
-                                    ir.lvalue.set_type(v.type)
-            elif isinstance(ir, NewArray):
-                ir.lvalue.set_type(ir.array_type)
-            elif isinstance(ir, NewContract):
-                ir.lvalue.set_type(ir.contract_name)
-            elif isinstance(ir, NewElementaryType):
-                ir.lvalue.set_type(ir.type)
-            elif isinstance(ir, NewStructure):
-                ir.lvalue.set_type(UserDefinedType(ir.structure))
-            elif isinstance(ir, Send):
-                ir.lvalue.set_type(ElementaryType("bool"))
-            elif isinstance(ir, SolidityCall):
-                if ir.function.name in ["type(address)", "type()"]:
-                    ir.function.return_type = [TypeInformation(ir.arguments[0])]
-                return_type = ir.function.return_type
-                if len(return_type) == 1:
-                    ir.lvalue.set_type(return_type[0])
-                elif len(return_type) > 1:
-                    ir.lvalue.set_type(return_type)
-            elif isinstance(ir, TypeConversion):
-                ir.lvalue.set_type(ir.type)
-            elif isinstance(ir, Unary):
-                ir.lvalue.set_type(ir.rvalue.type)
-            elif isinstance(ir, Unpack):
-                types = ir.tuple.type.type
-                idx = ir.index
-                t = types[idx]
-                ir.lvalue.set_type(t)
-            elif isinstance(
-                ir,
-                (
-                    Argument,
-                    TmpCall,
-                    TmpNewArray,
-                    TmpNewContract,
-                    TmpNewStructure,
-                    TmpNewElementaryType,
-                ),
-            ):
-                # temporary operation; they will be removed
-                pass
-            else:
-                raise SlithIRError(f"Not handling {type(ir)} during type propagation")
+def propagate_types(ir: Operation, node: "Node") -> Operation | list[Operation] | None:
+    """
+    Type the lvalue of ir if it has no type yet, from its operands or its target.
+    Return the operation(s) replacing ir, if any (e.g. a call converted to a library call)
+    """
+    lvalue = ir.lvalue
+    if lvalue is None:
+        return None
+    _retype_binary_with_literal_left(ir, lvalue)
+    lvalue_type = lvalue.type
+    # Force assignment in case of missing previous correct type
+    if lvalue_type is not None:
+        return None
+    if isinstance(ir, (HighLevelCall, InternalCall, InternalDynamicCall, LowLevelCall, Member)):
+        return _propagate_call_types(ir, node)
+    if _propagate_value_types(ir, lvalue) or _propagate_new_types(ir, lvalue):
+        return None
+    if not isinstance(ir, (Delete, Argument, TmpCall, *_TMP_NEW_OPERATIONS)):
+        raise SlithIRError(f"Not handling {type(ir)} during type propagation")
+    # Nothing to propagate, or a temporary operation that is removed later
     return None
 
 
-def extract_tmp_call(ins: TmpCall, contract: Contract | None) -> Call | Nop:
-    assert isinstance(ins, TmpCall)
-    if isinstance(ins.called, Variable) and isinstance(ins.called.type, FunctionType):
-        # If the call is made to a variable member, where the member is this
-        # We need to convert it to a HighLelelCall and not an internal dynamic call
-        if isinstance(ins.ori, Member) and ins.ori.variable_left == SolidityVariable("this"):
-            pass
+_TMP_NEW_OPERATIONS = (TmpNewArray, TmpNewContract, TmpNewStructure, TmpNewElementaryType)
+
+
+def _retype_binary_with_literal_left(ir: Operation, lvalue: Variable) -> None:
+    if (
+        isinstance(ir, Binary)
+        and isinstance(ir.variable_left, Constant)
+        and not BinaryType.return_bool(ir.type)
+    ):
+        # The other operand (e.g. the reference of `-a[0]`) is only typed now
+        operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+        lvalue.set_type(operand.type)
+
+
+def _propagate_call_types(
+    ir: HighLevelCall | InternalCall | InternalDynamicCall | LowLevelCall | Member, node: "Node"
+) -> Operation | list[Operation] | None:
+    """Type the lvalue of a call or of a member access, or return the operations replacing it"""
+    if isinstance(ir, LibraryCall):
+        lib_contract = ir.destination
+        # The destination of a library call is always the library (see LibraryCall)
+        assert isinstance(lib_contract, Contract)
+        return convert_type_library_call(ir, lib_contract)
+    if isinstance(ir, HighLevelCall):
+        return _propagate_high_level_call(ir, node)
+    if isinstance(ir, Member):
+        return _propagate_types_member(ir, ir.lvalue)
+    if isinstance(ir, LowLevelCall):
+        raise SlithIRError(f"Low level call {ir} converted before its type propagation")
+    if isinstance(ir, InternalCall):
+        _resolve_internal_call(ir, node)
+        function = ir.function
+        assert function is not None
+        _set_return_type(ir, function.return_type)
+    else:
+        _set_return_type(ir, ir.function_type.return_type)
+    return None
+
+
+def _set_return_type(
+    ir: InternalCall | InternalDynamicCall, return_type: list[Type] | None
+) -> None:
+    """
+    Type the lvalue of a call with the types the target returns (not a tuple for a single one),
+    or remove the lvalue of a call returning nothing
+    """
+    value_type = type_of_values(return_type)
+    if value_type is None:
+        ir.lvalue = None
+        return
+    lvalue = ir.lvalue
+    assert lvalue is not None
+    lvalue.set_type(value_type)
+
+
+def _resolve_internal_call(ir: InternalCall, node: "Node") -> None:
+    if ir.function is not None:
+        return
+    func = node.function
+    # the target contract might be None if its a top level function
+    function_contract = func.contract if isinstance(func, FunctionContract) else None
+    convert_type_of_high_and_internal_level_call(ir, function_contract)
+    target = ir.function
+    if isinstance(func, FunctionContract) and isinstance(target, FunctionContract):
+        # Base.f(): that declaration, bound to the contract the body runs in
+        ir.dispatch = DispatchSite(declaration_of(target), Dispatch.STATIC, func.contract_declarer)
+
+
+def _propagate_value_types(ir: Operation, lvalue: Variable) -> bool:
+    """
+    Type the lvalue of an operation computing a value from its operands.
+    Return False if ir is not such an operation
+    """
+    if isinstance(ir, Assignment):
+        lvalue.set_type(_assigned_type(ir))
+    elif isinstance(ir, Binary):
+        if BinaryType.return_bool(ir.type):
+            lvalue.set_type(ElementaryType("bool"))
         else:
-            call = InternalDynamicCall(ins.lvalue, ins.called, ins.called.type)
-            call.set_expression(ins.expression)
-            call.call_id = ins.call_id
+            operand = binary_type_operand(ir.variable_left, ir.variable_right, ir.type)
+            lvalue.set_type(operand.type)
+    elif isinstance(ir, Index):
+        left_type = ir.variable_left.type
+        if isinstance(left_type, MappingType):
+            lvalue.set_type(left_type.type_to)
+        elif isinstance(left_type, ArrayType):
+            lvalue.set_type(left_type.type)
+    elif isinstance(ir, IndexRange):
+        # A slice has the type of its base, typed only now when the base is a call result
+        lvalue.set_type(ir.base.type)
+    elif isinstance(ir, (TypeConversion, Unary, Unpack, SolidityCall)):
+        _propagate_typed_operation_types(ir, lvalue)
+    else:
+        return False
+    return True
+
+
+def _assigned_type(ir: Assignment) -> Type | None:
+    """The type of the value an assignment copies.
+
+    A function, or a reference to one (this.f), is typed with its function type: the type of
+    a Function is its list of return types. solc's type string tells whether it is external.
+    """
+    value = ir.rvalue
+    if isinstance(value, Function):
+        function = value
+    elif isinstance(value.type, FunctionRefType):
+        function = value.type.function
+    else:
+        return value.type
+    type_string = ir.variable_return_type
+    is_external = isinstance(type_string, str) and "external" in type_string.split()
+
+    def variables(declared: list[LocalVariable]) -> list[FunctionTypeVariable]:
+        result = []
+        for variable in declared:
+            typed = FunctionTypeVariable()
+            typed.set_type(variable.type)
+            result.append(typed)
+        return result
+
+    return FunctionType(
+        variables(function.parameters),
+        variables(function.returns),
+        "external" if is_external else "internal",
+        _state_mutability(function),
+    )
+
+
+def _state_mutability(function: Function) -> str:
+    if function.pure:
+        return "pure"
+    if function.view:
+        return "view"
+    return "payable" if function.payable else "nonpayable"
+
+
+def _propagate_typed_operation_types(
+    ir: TypeConversion | Unary | Unpack | SolidityCall, lvalue: Variable
+) -> None:
+    if isinstance(ir, TypeConversion):
+        lvalue.set_type(ir.type)
+    elif isinstance(ir, Unary):
+        lvalue.set_type(ir.rvalue.type)
+    elif isinstance(ir, Unpack):
+        tuple_type = ir.tuple.type
+        assert isinstance(tuple_type, TupleType), f"{ir.tuple} of type {tuple_type} unpacked"
+        lvalue.set_type(tuple_type.elements[ir.index])
+    else:
+        if ir.function.name in ["type(address)", "type()"]:
+            type_arg = ir.arguments[0]
+            # type(X) is only valid on contracts, elementary types and enums
+            assert isinstance(type_arg, (Contract, ElementaryType, Enum))
+            ir.function.return_type = [TypeInformation(type_arg)]
+        value_type = type_of_values(ir.function.return_type)
+        if value_type is not None:
+            lvalue.set_type(value_type)
+
+
+def _propagate_new_types(ir: Operation, lvalue: Variable) -> bool:
+    """
+    Type the lvalue of an operation creating a value (or of send).
+    Return False if ir is not such an operation
+    """
+    if isinstance(ir, InitArray):
+        first_value = ir.init_values[0]
+        assert isinstance(first_value, (Variable, SolidityVariable))
+        element_type = first_value.type
+        assert element_type is not None, f"{first_value} is untyped"
+        lvalue.set_type(ArrayType(element_type, len(ir.init_values)))
+    elif isinstance(ir, NewArray):
+        lvalue.set_type(ir.array_type)
+    elif isinstance(ir, NewContract):
+        lvalue.set_type(ir.contract_name)
+    elif isinstance(ir, NewElementaryType):
+        lvalue.set_type(ir.type)
+    elif isinstance(ir, NewStructure):
+        lvalue.set_type(UserDefinedType(ir.structure))
+    elif isinstance(ir, Send):
+        lvalue.set_type(ElementaryType("bool"))
+    else:
+        return False
+    return True
+
+
+def _using_for_of(node: "Node", t: object) -> USING_FOR:
+    """The `using for` directives a call on a value of type t in node can use"""
+    node_function = node.function
+    if isinstance(node_function, FunctionTopLevel):
+        using_for = node_function.using_for_complete
+    else:
+        assert isinstance(node_function, FunctionContract)
+        # A body resolves `using for` where it is written, not in the contracts inheriting it
+        using_for = node_function.contract_declarer.using_for_complete
+    global_directives = global_using_for(t)
+    return merge_using_for(using_for, global_directives) if global_directives else using_for
+
+
+def _is_address(t: object) -> bool:
+    return isinstance(t, ElementaryType) and t.name == "address"
+
+
+def _propagate_high_level_call(
+    ir: HighLevelCall, node: "Node"
+) -> Operation | list[Operation] | None:
+    """Convert a high level call to the operation(s) it is, based on the type of its destination"""
+    destination = ir.destination
+    # Only library calls (handled before) have a contract as destination
+    assert not isinstance(destination, Contract)
+    t = destination.type
+    # Temporary operation (they are removed later)
+    if t is None:
+        return None
+    if _is_address(t) and can_be_solidity_func(ir):
+        return convert_to_solidity_func(ir)
+    new_ir = _convert_using_for_call(ir, node, t)
+    if new_ir is not None:
+        return new_ir
+    if isinstance(t, ContractType):
+        # the target contract of the IR is the t_type (the destination of the call)
+        return convert_type_of_high_and_internal_level_call(ir, t.type)
+    if _is_address(t) or (isinstance(t, TypeAlias) and _is_address(t.underlying_type)):
+        return _convert_call_to_address(ir, node)
+    return _convert_array_member_call(ir, node, t)
+
+
+def _convert_using_for_call(
+    ir: HighLevelCall, node: "Node", t: Type
+) -> LibraryCall | InternalCall | None:
+    """Convert a call to a function attached by `using for` (to the type, or to `this`)"""
+    using_for = _using_for_of(node, t)
+    if _type_in_using_for(t, using_for) or "*" in using_for:
+        new_ir = convert_to_library_or_top_level(ir, node, using_for)
+        if new_ir is not None:
+            return new_ir
+    node_function = node.function
+    if (
+        _is_address(t)
+        and ir.destination.name == "this"
+        and isinstance(node_function, FunctionContract)
+        and UserDefinedType(node_function.contract_declarer) in using_for
+    ):
+        return convert_to_library_or_top_level(ir, node, using_for)
+    return None
+
+
+def _set_self_call_dispatch(ir: HighLevelCall, caller: FunctionContract) -> None:
+    """this.f(): the override of f in the contract the body runs in"""
+    target = ir.called_function
+    if not isinstance(target, FunctionContract):
+        return
+    declarer = caller.contract_declarer
+    static = declarer.available_functions_as_dict().get(target.full_name)
+    if isinstance(static, FunctionContract):
+        ir.dispatch = DispatchSite(declaration_of(static), Dispatch.VIRTUAL, declarer)
+
+
+def _convert_call_to_address(ir: HighLevelCall, node: "Node") -> Operation | None:
+    """Convert a call on an address: a call to the contract itself, or a low level call"""
+    if ir.destination.name == "this":
+        node_function = node.function
+        # Cannot be a top level function with this.
+        assert isinstance(node_function, FunctionContract)
+        # the target contract is the contract itself
+        converted = convert_type_of_high_and_internal_level_call(ir, node_function.contract)
+        if converted is None:
+            _set_self_call_dispatch(ir, node_function)
+        return converted
+    if can_be_low_level(ir):
+        return convert_to_low_level(ir)
+    return None
+
+
+def _convert_array_member_call(ir: HighLevelCall, node: "Node", t: Type) -> list[Operation] | None:
+    """Convert push (append in Vyper) and pop of an array or bytes into several operations"""
+    if not isinstance(t, ArrayType) and not (isinstance(t, ElementaryType) and t.type == "bytes"):
+        return None
+    if ir.function_name in ["push", "append"] and len(ir.arguments) <= 1:
+        return convert_to_push(ir, node)
+    if ir.function_name == "pop" and len(ir.arguments) == 0:
+        return convert_to_pop(ir, node)
+    return None
+
+
+def _propagate_types_member(ir: Member, lvalue: ReferenceVariable) -> Operation | None:
+    """
+    Propagate the type of a Member operation, whose lvalue has no type yet.
+    Return the operation replacing the Member, if any
+    """
+    left = ir.variable_left
+    # Only variables have a type here
+    # Contracts, enums, events, errors, functions or elementary types
+    # (e.g. bytes.concat) are handled below.
+    left_type = left.type if isinstance(left, (Variable, SolidityVariable)) else None
+    if _is_yul_offset(ir):
+        # `x.offset` of a state variable in assembly: its byte offset in its slot
+        lvalue.set_type(ElementaryType("uint256"))
+        return None
+    if isinstance(left, (Variable, SolidityVariable)):
+        new_ir = _convert_member_of_value(ir, lvalue, left)
+        if new_ir is not None:
+            return new_ir
+    if ir.variable_right == "selector":
+        selector = _selector_member(ir, left, left_type)
+        if selector is not None:
+            return selector
+    if isinstance(left, TemporaryVariable) and isinstance(left_type, TypeInformation):
+        return _convert_type_contract(ir)
+    member_type = _FUNCTION_VALUE_MEMBERS.get(str(ir.variable_right))
+    if isinstance(left_type, FunctionType) and left_type.is_external and member_type is not None:
+        # The selector and address of a function value known only at run time
+        lvalue.set_type(ElementaryType(member_type))
+        return None
+    _type_member(ir, lvalue)
+    return None
+
+
+_FUNCTION_VALUE_MEMBERS = {"selector": "bytes4", "address": "address"}
+
+
+def _is_yul_offset(ir: Member) -> bool:
+    scope = ir.node.scope
+    left = ir.variable_left
+    is_calldata = isinstance(left, LocalVariable) and left.location == "calldata"
+    return (
+        isinstance(scope, Scope)
+        and scope.is_yul
+        and (isinstance(left, StateVariable) or is_calldata)
+        and ir.variable_right == "offset"
+    )
+
+
+def _convert_member_of_value(
+    ir: Member, lvalue: ReferenceVariable, left: Variable | SolidityVariable
+) -> Length | SolidityCall | CodeSize | None:
+    """Convert the members of an array or address that are computed (length, balance...)"""
+    left_type = left.type
+    if ir.variable_right == "length" and isinstance(left_type, (ElementaryType, ArrayType)):
+        new_length = Length(left, lvalue)
+        assert ir.expression
+        new_length.inherit_source(ir)
+        lvalue.points_to = left
+        new_length.set_node(ir.node)
+        return new_length
+    if not isinstance(left_type, ElementaryType):
+        return None
+    # This only happen for .balance/code/codehash access on a variable for which we dont know at
+    # early parsing time the type
+    # Like
+    # function return_addr() internal returns(addresss)
+    #
+    # return_addr().balance
+    # The REF variable created for the member is turned into a temporary by
+    # convert_value_references
+    if ir.variable_right.name in ["balance", "code", "codehash"]:
+        sol_func = SolidityFunction(ir.variable_right.name + "(address)")
+        s = SolidityCall(sol_func, 1, lvalue, sol_func.return_type)
+        s.arguments.append(left)
+        s.inherit_source(ir)
+        (return_type,) = sol_func.return_type
+        lvalue.set_type(return_type)
+        s.set_node(ir.node)
+        return s
+    if ir.variable_right == "codesize":
+        b = CodeSize(left, lvalue)
+        b.inherit_source(ir)
+        b.set_node(ir.node)
+        return b
+    return None
+
+
+def _selector_member(ir: Member, left: object, left_type: Type | None) -> Assignment | None:
+    """Replace the selector of an error, an event or a function by its value"""
+    if isinstance(left, CustomError):
+        selector = get_function_id(left.solidity_signature)
+        return _constant_member(ir, Constant(str(selector), ElementaryType("bytes4")), "bytes4")
+    if isinstance(left, Event):
+        # the event selector returns a bytes32, which is different from the error/function
+        # selector which returns a bytes4
+        selector = get_event_id(left.full_name)
+        return _constant_member(ir, Constant(str(selector), ElementaryType("bytes32")), "bytes32")
+    # A function, as in `f.selector`, or a reference to one, as in `this.f.selector`
+    function = left if isinstance(left, Function) else None
+    if isinstance(left_type, FunctionRefType):
+        function = left_type.function
+    if function is not None:
+        signature = function.solidity_signature
+        if isinstance(function, FunctionContract) and function.contract.is_library:
+            signature = library_signature(function.name, function.parameters)
+        selector = get_function_id(signature)
+        return _constant_member(ir, Constant(str(selector), ElementaryType("bytes4")), "bytes4")
+    return None
+
+
+def _constant_member(ir: Member, value: Constant, value_type: str) -> Assignment:
+    """Replace a member access by the assignment of its constant value"""
+    lvalue = ir.lvalue
+    assignment = Assignment(lvalue, value, ElementaryType(value_type))
+    assignment.inherit_source(ir)
+    assignment.set_node(ir.node)
+    lvalue.set_type(ElementaryType(value_type))
+    return assignment
+
+
+def _type_member(ir: Member, lvalue: ReferenceVariable) -> None:
+    """Type the lvalue of a member that is not computed: a function, field, or state variable"""
+    left = ir.variable_left
+    ir_func = ir.node.function
+    # Handling of this.function_name usage
+    if (
+        left == SolidityVariable("this")
+        and isinstance(ir_func, FunctionContract)
+        and str(ir.variable_right) in [x.name for x in ir_func.contract_declarer.functions]
+    ):
+        # Assumption that this.function_name can only compile if
+        # And the contract does not have two functions starting with function_name
+        # Otherwise solc raises:
+        # Error: Member "f" not unique after argument-dependent lookup in contract
+        targeted_function = next(
+            x for x in ir_func.contract_declarer.functions if x.name == str(ir.variable_right)
+        )
+        lvalue.set_type(FunctionRefType(targeted_function))
+        return
+    t: Type | None = None
+    if isinstance(left, (Variable, SolidityVariable)):
+        t = left.type
+    elif isinstance(left, (Contract, Enum, Structure)):
+        t = UserDefinedType(left)
+    # can be None due to temporary operation
+    if isinstance(t, UserDefinedType):
+        _type_member_of_user_defined_type(ir, lvalue, t)
+
+
+def _type_member_of_user_defined_type(
+    ir: Member, lvalue: ReferenceVariable, t: UserDefinedType
+) -> None:
+    type_t = t.type
+    if isinstance(type_t, Enum):
+        lvalue.set_type(t)
+        return
+    if isinstance(type_t, Structure):
+        elems = type_t.elems
+        for elem in elems:
+            if elem == ir.variable_right:
+                lvalue.set_type(elems[elem].type)
+        return
+    assert isinstance(type_t, Contract)
+    # Allow type propagation as a Function
+    # Only for reference variables
+    # This allows to track the selector keyword
+    # We don't need to check for function collision, as solc prevents the use of selector
+    # if there are multiple functions with the same name
+    f = next((f for f in type_t.functions if f.name == ir.variable_right), None)
+    if f is not None:
+        lvalue.set_type(FunctionRefType(f))
+        return
+    # Allow propagation for variable access through contract's name
+    # like Base_contract.my_variable
+    v = next((v for v in type_t.state_variables if v.name == ir.variable_right), None)
+    if v is not None:
+        lvalue.set_type(v.type)
+
+
+def extract_tmp_call(ins: TmpCall, contract: Contract | None) -> Call | Nop:
+    """Convert a temporary call to the call (or creation) it is, from what is called"""
+    assert isinstance(ins, TmpCall)
+    lvalue = ins.lvalue
+    # The result of a call is a temporary, a tuple, or the assigned variable
+    # (vyper struct initialization from a tuple)
+    assert isinstance(lvalue, LVALUE)
+    ori = ins.ori
+    dynamic_call = _extract_internal_dynamic_call(ins, lvalue)
+    if dynamic_call is not None:
+        return dynamic_call
+    if isinstance(ori, Member):
+        return _extract_member_call(ins, ori, lvalue, contract)
+    if isinstance(ori, TmpCall):
+        r = extract_tmp_call(ori, contract)
+        r.set_node(ins.node)
+        return r
+    solidity_call = _extract_solidity_call(ins, lvalue)
+    if solidity_call is not None:
+        return solidity_call
+    creation = _extract_creation(ins, lvalue)
+    if creation is not None:
+        return creation
+    return _extract_call_to_declaration(ins, lvalue)
+
+
+def _extract_internal_dynamic_call(ins: TmpCall, lvalue: LVALUE) -> InternalDynamicCall | None:
+    """A call to a variable of function type"""
+    called = ins.called
+    if not isinstance(called, Variable):
+        return None
+    called_type = called.type
+    if not isinstance(called_type, FunctionType):
+        return None
+    # If the call is made to a variable member, where the member is this
+    # We need to convert it to a HighLelelCall and not an internal dynamic call
+    ori = ins.ori
+    if isinstance(ori, Member) and ori.variable_left == SolidityVariable("this"):
+        return None
+    call = InternalDynamicCall(lvalue, called, called_type)
+    call.inherit_source(ins)
+    call.call_id = ins.call_id
+    # The options of `fs[i]{value: v, gas: g}()`, an external function value
+    call.call_value = ins.call_value
+    call.call_gas = ins.call_gas
+    return call
+
+
+def _extract_member_call(
+    ins: TmpCall, ori: Member, lvalue: LVALUE, contract: Contract | None
+) -> Call:
+    """A call to a member: ``x.f()``, where x is a contract, a function, a variable..."""
+    ori_left = ori.variable_left
+    ori_right = ori.variable_right
+    # If there is a call on an inherited contract, it is an internal call or an event
+    if contract is not None and ori_left in contract.inheritance + [contract]:
+        call = _extract_call_to_inherited(ins, ori, lvalue, contract)
+        if call is not None:
             return call
-    if isinstance(ins.ori, Member):
-        # If there is a call on an inherited contract, it is an internal call or an event
-        if contract and ins.ori.variable_left in contract.inheritance + [contract]:
-            if str(ins.ori.variable_right) in [f.name for f in contract.functions]:
-                internalcall = InternalCall(
-                    (ins.ori.variable_right, ins.ori.variable_left.name),
-                    ins.nbr_arguments,
-                    ins.lvalue,
-                    ins.type_call,
-                )
-                internalcall.set_expression(ins.expression)
-                internalcall.call_id = ins.call_id
-                return internalcall
-            if str(ins.ori.variable_right) in [f.name for f in contract.events]:
-                eventcall = EventCall(ins.ori.variable_right)
-                eventcall.set_expression(ins.expression)
-                eventcall.call_id = ins.call_id
-                return eventcall
-        if isinstance(ins.ori.variable_left, Contract):
-            st = ins.ori.variable_left.get_structure_from_name(ins.ori.variable_right)
-            if st:
-                op = NewStructure(st, ins.lvalue, names=ins.names)
-                op.set_expression(ins.expression)
-                op.call_id = ins.call_id
-                return op
+    if isinstance(ori_left, Contract):
+        return _extract_call_to_contract_member(ins, ori_left, ori_right, lvalue)
+    if isinstance(ori_left, Function):
+        return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
+    if isinstance(ori_left, Variable) and isinstance(ori_left.type, FunctionRefType):
+        # An external function value, as in `this.f.g()` with `using L for function() external`
+        return _extract_library_call_on_function(ins, ori_left, ori_right, lvalue)
+    concat = _extract_concat(ins, ori, lvalue)
+    if concat is not None:
+        return concat
+    return _extract_high_level_call(ins, ori, lvalue)
 
-            # For event emit through library
-            # lib L { event E()}
-            # ...
-            # emit L.E();
-            if str(ins.ori.variable_right) in [f.name for f in ins.ori.variable_left.events]:
-                eventcall = EventCall(ins.ori.variable_right)
-                eventcall.set_expression(ins.expression)
-                eventcall.call_id = ins.call_id
-                return eventcall
 
-            # lib Lib { error Error()} ... revert Lib.Error()
-            if str(ins.ori.variable_right) in ins.ori.variable_left.custom_errors_as_dict:
-                custom_error = ins.ori.variable_left.custom_errors_as_dict[
-                    str(ins.ori.variable_right)
-                ]
-                assert isinstance(
-                    custom_error,
-                    CustomError,
-                )
-                sol_function = SolidityCustomRevert(custom_error)
-                solidity_call = SolidityCall(
-                    sol_function, ins.nbr_arguments, ins.lvalue, ins.type_call
-                )
-                solidity_call.set_expression(ins.expression)
-                return solidity_call
+def _event_call(ins: TmpCall, name: Constant | str) -> EventCall:
+    eventcall = EventCall(name, ins.names)
+    eventcall.inherit_source(ins)
+    eventcall.call_id = ins.call_id
+    return eventcall
 
-            libcall = LibraryCall(
-                ins.ori.variable_left,
-                ins.ori.variable_right,
-                ins.nbr_arguments,
-                ins.lvalue,
-                ins.type_call,
-                names=ins.names,
-            )
-            libcall.set_expression(ins.expression)
-            libcall.call_id = ins.call_id
-            return libcall
-        if isinstance(ins.ori.variable_left, Function):
-            # Support for library call where the parameter is a function
-            # We could merge this with the standard library handling
-            # Except that we will have some troubles with using_for
-            # As the type of the function will not match function()
-            # Additionally we do not have a correct view on the parameters of the tmpcall
-            # At this level
-            #
-            # library FunctionExtensions {
-            #     function h(function() internal _t, uint8) internal {  }
-            # }
-            # contract FunctionMembers {
-            #     using FunctionExtensions for function();
-            #
-            #     function f() public {
-            #         f.h(1);
-            #     }
-            # }
-            node_func = ins.node.function
-            using_for = (
-                node_func.contract.using_for_complete
-                if isinstance(node_func, FunctionContract)
-                else {}
-            )
 
-            targeted_libraries = (
-                [] + using_for.get("*", []) + using_for.get(FunctionType([], []), [])
-            )
-            lib_contract: Contract
-            candidates = []
-            for lib_contract_type in targeted_libraries:
-                if not isinstance(lib_contract_type, UserDefinedType) and isinstance(
-                    lib_contract_type.type, Contract
-                ):
-                    continue
-                if isinstance(lib_contract_type, FunctionContract):
-                    # Using for with list of functions, this is the function called
-                    candidates.append(lib_contract_type)
-                else:
-                    lib_contract = lib_contract_type.type
-                    for lib_func in lib_contract.functions:
-                        if lib_func.name == ins.ori.variable_right:
-                            candidates.append(lib_func)
-
-            if len(candidates) == 1:
-                lib_func = candidates[0]
-                # Library must be from a contract
-                assert isinstance(lib_func, FunctionContract)
-                lib_call = LibraryCall(
-                    lib_func.contract,
-                    Constant(lib_func.name),
-                    len(lib_func.parameters),
-                    ins.lvalue,
-                    "d",
-                    names=ins.names,
-                )
-                lib_call.set_expression(ins.expression)
-                lib_call.set_node(ins.node)
-                lib_call.call_gas = ins.call_gas
-                lib_call.call_id = ins.call_id
-                lib_call.set_node(ins.node)
-                lib_call.function = lib_func
-                lib_call.arguments.append(ins.ori.variable_left)
-                return lib_call
-            # We do not support something lik
-            # library FunctionExtensions {
-            #     function h(function() internal _t, uint8) internal {  }
-            #     function h(function() internal _t, bool) internal {  }
-            # }
-            # contract FunctionMembers {
-            #     using FunctionExtensions for function();
-            #
-            #     function f() public {
-            #         f.h(1);
-            #     }
-            # }
-            to_log = "Slither does not support dynamic functions to libraries if functions have the same name"
-            to_log += f"{[candidate.full_name for candidate in candidates]}"
-            raise SlithIRError(to_log)
-        if isinstance(ins.ori.variable_left, SolidityImportPlaceHolder):
-            # For top level import, where the import statement renames the filename
-            # See https://blog.soliditylang.org/2020/09/02/solidity-0.7.1-release-announcement/
-
-            current_path = Path(ins.ori.variable_left.source_mapping.filename.absolute).parent
-            target = str(
-                Path(current_path, ins.ori.variable_left.import_directive.filename).absolute()
-            )
-            top_level_function_targets = [
-                f
-                for f in ins.compilation_unit.functions_top_level
-                if f.source_mapping.filename.absolute == target
-                and f.name == ins.ori.variable_right
-                and len(f.parameters) == ins.nbr_arguments
-            ]
-
-            internalcall = InternalCall(
-                (ins.ori.variable_right, ins.ori.variable_left.name),
-                ins.nbr_arguments,
-                ins.lvalue,
-                ins.type_call,
-            )
-            internalcall.set_expression(ins.expression)
-            internalcall.call_id = ins.call_id
-            internalcall.function_candidates = top_level_function_targets
-            return internalcall
-
-        if ins.ori.variable_left == ElementaryType("bytes") and ins.ori.variable_right == Constant(
-            "concat"
-        ):
-            s = SolidityCall(
-                SolidityFunction("bytes.concat()"),
-                ins.nbr_arguments,
-                ins.lvalue,
-                ins.type_call,
-            )
-            s.set_expression(ins.expression)
-            return s
-
-        if ins.ori.variable_left == ElementaryType("string") and ins.ori.variable_right == Constant(
-            "concat"
-        ):
-            s = SolidityCall(
-                SolidityFunction("string.concat()"),
-                ins.nbr_arguments,
-                ins.lvalue,
-                ins.type_call,
-            )
-            s.set_expression(ins.expression)
-            return s
-
-        msgcall = HighLevelCall(
-            ins.ori.variable_left,
-            ins.ori.variable_right,
+def _extract_call_to_inherited(
+    ins: TmpCall, ori: Member, lvalue: LVALUE, contract: Contract
+) -> InternalCall | EventCall | None:
+    """``Base.f()`` or ``emit Base.E()`` with Base the contract or one it inherits"""
+    ori_right = ori.variable_right
+    if str(ori_right) in [f.name for f in contract.functions]:
+        contract_name = ori.variable_left.name
+        # ori_left is one of the contracts, which are always named
+        assert contract_name is not None
+        internalcall = InternalCall(
+            (ori_right, contract_name),
             ins.nbr_arguments,
-            ins.lvalue,
+            lvalue,
             ins.type_call,
             names=ins.names,
         )
-        msgcall.call_id = ins.call_id
+        internalcall.inherit_source(ins)
+        internalcall.call_id = ins.call_id
+        return internalcall
+    if str(ori_right) in [f.name for f in contract.events]:
+        return _event_call(ins, ori_right)
+    return None
 
-        if ins.call_gas:
-            msgcall.call_gas = ins.call_gas
-        if ins.call_value:
-            msgcall.call_value = ins.call_value
-        msgcall.set_expression(ins.expression)
 
-        return msgcall
+def _extract_call_to_contract_member(
+    ins: TmpCall, ori_left: Contract, ori_right: Constant, lvalue: LVALUE
+) -> EventCall | LibraryCall:
+    """``emit L.E()`` or a library call ``L.f()``. ``C.S(...)`` and ``revert L.Error()`` bind
+    the structure or error when the member access is converted (see ExpressionToSlithIR)."""
+    # For event emit through library
+    # lib L { event E()}
+    # ...
+    # emit L.E();
+    if str(ori_right) in [f.name for f in ori_left.events]:
+        return _event_call(ins, ori_right)
 
-    if isinstance(ins.ori, TmpCall):
-        r = extract_tmp_call(ins.ori, contract)
-        r.set_node(ins.node)
-        return r
-    if isinstance(ins.called, SolidityVariableComposed):
-        if str(ins.called) == "block.blockhash":
-            ins.called = SolidityFunction("blockhash(uint256)")
+    libcall = LibraryCall(
+        ori_left,
+        ori_right,
+        ins.nbr_arguments,
+        lvalue,
+        ins.type_call,
+        names=ins.names,
+    )
+    libcall.inherit_source(ins)
+    libcall.call_id = ins.call_id
+    return libcall
 
-    if isinstance(ins.called, SolidityFunction):
-        s = SolidityCall(ins.called, ins.nbr_arguments, ins.lvalue, ins.type_call)
-        s.set_expression(ins.expression)
+
+def _extract_library_call_on_function(
+    ins: TmpCall, ori_left: Function | Variable, ori_right: Constant, lvalue: LVALUE
+) -> LibraryCall:
+    """
+    Support for library call where the parameter is a function
+    We could merge this with the standard library handling
+    Except that we will have some troubles with using_for
+    As the type of the function will not match function()
+    Additionally we do not have a correct view on the parameters of the tmpcall
+    At this level
+
+    library FunctionExtensions {
+        function h(function() internal _t, uint8) internal {  }
+    }
+    contract FunctionMembers {
+        using FunctionExtensions for function();
+
+        function f() public {
+            f.h(1);
+        }
+    }
+    """
+    candidates = _function_library_candidates(ins, ori_right, ori_left)
+    if len(candidates) != 1:
+        # We do not support several functions of the same name, such as
+        # function h(function() internal _t, uint8) internal {  }
+        # function h(function() internal _t, bool) internal {  }
+        names = [candidate.full_name for candidate in candidates]
+        raise SlithIRError(
+            "Slither does not support dynamic functions to libraries if functions have the same "
+            f"name: {names}"
+        )
+    lib_func = candidates[0]
+    # Library must be from a contract
+    assert isinstance(lib_func, FunctionContract)
+    lib_call = LibraryCall(
+        lib_func.contract,
+        Constant(lib_func.name),
+        len(lib_func.parameters),
+        lvalue,
+        "d",
+        names=ins.names,
+    )
+    lib_call.inherit_source(ins)
+    lib_call.set_node(ins.node)
+    lib_call.call_gas = ins.call_gas
+    lib_call.call_id = ins.call_id
+    lib_call.set_target(lib_func)
+    lib_call.arguments.append(ori_left)
+    return lib_call
+
+
+def _function_type_signature(value: Function | Variable) -> tuple[str, str]:
+    """The visibility and signature of the function type of a function value, as in
+    FunctionType.signature: an internal function, or an external one (`this.f`)"""
+    if isinstance(value, Function):
+        function, visibility = value, "internal"
+    else:
+        assert isinstance(value.type, FunctionRefType)
+        function, visibility = value.type.function, "external"
+    params = ",".join(str(p.type) for p in function.parameters)
+    returns = ",".join(str(r.type) for r in function.returns)
+    return visibility, f"({params}) returns({returns})" if returns else f"({params})"
+
+
+def _function_library_candidates(
+    ins: TmpCall, name: Constant, value: Function | Variable
+) -> list[Function]:
+    """The functions named name attached by `using for` to the function type of value"""
+    node_func = ins.node.function
+    using_for: USING_FOR = (
+        node_func.contract_declarer.using_for_complete
+        if isinstance(node_func, FunctionContract)
+        else {}
+    )
+    visibility, signature = _function_type_signature(value)
+    targeted_libraries = list(using_for.get("*", []))
+    for key, attached in using_for.items():
+        if (
+            isinstance(key, FunctionType)
+            and key.visibility == visibility
+            and key.signature == signature
+        ):
+            targeted_libraries += attached
+    candidates: list[Function] = []
+    for lib_contract_type in targeted_libraries:
+        if isinstance(lib_contract_type, FunctionContract):
+            # Using for with list of functions, this is the function called
+            if lib_contract_type.name == name:
+                candidates.append(lib_contract_type)
+        elif isinstance(lib_contract_type, ContractType):
+            lib_contract = lib_contract_type.type
+            candidates += [f for f in lib_contract.functions if f.name == name]
+    return candidates
+
+
+def _extract_concat(ins: TmpCall, ori: Member, lvalue: LVALUE) -> SolidityCall | None:
+    """``bytes.concat(...)`` and ``string.concat(...)``"""
+    for concatenated in ("bytes", "string"):
+        if ori.variable_left == ElementaryType(concatenated) and ori.variable_right == Constant(
+            "concat"
+        ):
+            s = SolidityCall(
+                SolidityFunction(f"{concatenated}.concat()"),
+                ins.nbr_arguments,
+                lvalue,
+                ins.type_call,
+            )
+            s.inherit_source(ins)
+            return s
+    return None
+
+
+def _extract_high_level_call(ins: TmpCall, ori: Member, lvalue: LVALUE) -> HighLevelCall:
+    ori_left = ori.variable_left
+    # Checked by HighLevelCall
+    assert isinstance(ori_left, (Variable, SolidityVariable))
+    msgcall = HighLevelCall(
+        ori_left,
+        ori.variable_right,
+        ins.nbr_arguments,
+        lvalue,
+        ins.type_call,
+        names=ins.names,
+    )
+    msgcall.call_id = ins.call_id
+
+    if ins.call_gas:
+        msgcall.call_gas = ins.call_gas
+    if ins.call_value:
+        msgcall.call_value = ins.call_value
+    msgcall.call_default = ins.call_default
+    msgcall.skip_contract_check = ins.skip_contract_check
+    msgcall.inherit_source(ins)
+
+    return msgcall
+
+
+def _extract_solidity_call(ins: TmpCall, lvalue: LVALUE) -> SolidityCall | None:
+    """A call to a builtin function or a custom error (revert E())"""
+    called = ins.called
+    if isinstance(called, SolidityVariableComposed) and str(called) == "block.blockhash":
+        called = SolidityFunction("blockhash(uint256)")
+        ins.called = called
+
+    if isinstance(called, SolidityFunction):
+        s = SolidityCall(called, ins.nbr_arguments, lvalue, ins.type_call)
+        s.inherit_source(ins)
+        s.call_value = ins.call_value
+        s.call_salt = ins.call_salt
+        s.revert_on_failure = ins.revert_on_failure
         return s
 
-    if isinstance(ins.called, CustomError):
-        sol_function = SolidityCustomRevert(ins.called)
-        s = SolidityCall(sol_function, ins.nbr_arguments, ins.lvalue, ins.type_call)
-        s.set_expression(ins.expression)
+    if isinstance(called, CustomError):
+        sol_function = SolidityCustomRevert(called)
+        s = SolidityCall(sol_function, ins.nbr_arguments, lvalue, ins.type_call, ins.names)
+        s.inherit_source(ins)
         return s
+    return None
 
-    if isinstance(ins.ori, TmpNewElementaryType):
-        n = NewElementaryType(ins.ori.type, ins.lvalue)
-        n.set_expression(ins.expression)
+
+def _extract_creation(
+    ins: TmpCall, lvalue: LVALUE
+) -> NewElementaryType | NewContract | NewArray | None:
+    """``new bytes(n)``, ``new C()`` or ``new T[](n)``"""
+    ori = ins.ori
+    if isinstance(ori, TmpNewElementaryType):
+        n = NewElementaryType(ori.type, lvalue)
+        n.inherit_source(ins)
         return n
 
-    if isinstance(ins.ori, TmpNewContract):
-        op = NewContract(ins.ori.contract_type, ins.lvalue)
-        op.set_expression(ins.expression)
-        op.call_id = ins.call_id
-        if ins.call_value:
-            op.call_value = ins.call_value
+    if isinstance(ori, TmpNewContract):
+        new_contract = NewContract(ori.contract_type, lvalue, names=ins.names)
+        new_contract.inherit_source(ins)
+        new_contract.call_id = ins.call_id
+        # The wei bound to a creation function held by a local (see _callable_value)
+        call_value = ins.call_value or ori.call_value
+        if call_value:
+            new_contract.call_value = call_value
         if ins.call_salt:
-            op.call_salt = ins.call_salt
-        return op
+            new_contract.call_salt = ins.call_salt
+        return new_contract
 
-    if isinstance(ins.ori, TmpNewArray):
-        n = NewArray(ins.ori.array_type, ins.lvalue)
-        n.set_expression(ins.expression)
-        return n
+    if isinstance(ori, TmpNewArray):
+        array_type = ori.array_type
+        # Checked by NewArray
+        assert isinstance(array_type, ArrayType)
+        new_array = NewArray(array_type, lvalue)
+        new_array.inherit_source(ins)
+        return new_array
+    return None
 
-    if isinstance(ins.called, Structure):
-        op = NewStructure(ins.called, ins.lvalue, names=ins.names)
-        op.set_expression(ins.expression)
-        op.call_id = ins.call_id
-        op.set_expression(ins.expression)
-        return op
 
-    if isinstance(ins.called, Event):
-        e = EventCall(ins.called.name)
-        e.set_expression(ins.expression)
+def _extract_call_to_declaration(ins: TmpCall, lvalue: LVALUE) -> Call | Nop:
+    """A structure constructor, an event, or a base constructor"""
+    called = ins.called
+    if isinstance(called, Structure):
+        new_structure = NewStructure(called, lvalue, names=ins.names)
+        new_structure.inherit_source(ins)
+        new_structure.call_id = ins.call_id
+        return new_structure
+
+    if isinstance(called, Event):
+        e = EventCall(called.name, ins.names)
+        e.inherit_source(ins)
         return e
 
-    if isinstance(ins.called, Contract):
-        # Called a base constructor, where there is no constructor
-        if ins.called.constructor is None:
-            return Nop()
-        # Case where:
-        # contract A{ constructor(uint) }
-        # contract B is A {}
-        # contract C is B{ constructor() A(10) B() {}
-        # C calls B(), which does not exist
-        # Ideally we should compare here for the parameters types too
-        if len(ins.called.constructor.parameters) != ins.nbr_arguments:
-            return Nop()
-        internalcall = InternalCall(
-            ins.called.constructor,
-            ins.nbr_arguments,
-            ins.lvalue,
-            ins.type_call,
-            ins.names,
-        )
-        internalcall.call_id = ins.call_id
-        internalcall.set_expression(ins.expression)
-        return internalcall
+    if isinstance(called, Contract):
+        return _extract_base_constructor_call(ins, called, lvalue)
 
-    raise SlithIRError(f"Not extracted {type(ins.called)} {ins}")
+    raise SlithIRError(f"Not extracted {type(called)} {ins}")
+
+
+def _extract_base_constructor_call(
+    ins: TmpCall, called: Contract, lvalue: LVALUE
+) -> InternalCall | Nop:
+    constructor = called.constructor
+    # Called a base constructor, where there is no constructor
+    if constructor is None:
+        return Nop()
+    # Case where:
+    # contract A{ constructor(uint) }
+    # contract B is A {}
+    # contract C is B{ constructor() A(10) B() {}
+    # C calls B(), which does not exist
+    # Ideally we should compare here for the parameters types too
+    if len(constructor.parameters) != ins.nbr_arguments:
+        return Nop()
+    internalcall = InternalCall(
+        constructor,
+        ins.nbr_arguments,
+        lvalue,
+        ins.type_call,
+        ins.names,
+    )
+    internalcall.call_id = ins.call_id
+    internalcall.inherit_source(ins)
+    return internalcall
 
 
 # endregion
@@ -1287,21 +1548,28 @@ def convert_to_low_level(
 
     Must be called after can_be_low_level
     """
+    destination = ir.destination
+    # Only library calls have a contract as destination
+    assert isinstance(destination, (Variable, SolidityVariable))
     if ir.function_name == "transfer":
         assert len(ir.arguments) == 1
-        prev_ir = ir
-        ir = Transfer(ir.destination, ir.arguments[0])
-        ir.set_expression(prev_ir.expression)
-        ir.set_node(prev_ir.node)
-        return ir
+        transfer_value = ir.arguments[0]
+        assert isinstance(transfer_value, (Variable, SolidityVariable))
+        transfer = Transfer(destination, transfer_value)
+        transfer.inherit_source(ir)
+        transfer.set_node(ir.node)
+        return transfer
     if ir.function_name == "send":
         assert len(ir.arguments) == 1
-        prev_ir = ir
-        ir = Send(ir.destination, ir.arguments[0], ir.lvalue)
-        ir.set_expression(prev_ir.expression)
-        ir.set_node(prev_ir.node)
-        ir.lvalue.set_type(ElementaryType("bool"))
-        return ir
+        send_value = ir.arguments[0]
+        assert isinstance(send_value, (Variable, SolidityVariable))
+        send_lvalue = ir.lvalue
+        assert isinstance(send_lvalue, LVALUE)
+        send = Send(destination, send_value, send_lvalue)
+        send.inherit_source(ir)
+        send.set_node(ir.node)
+        send_lvalue.set_type(ElementaryType("bool"))
+        return send
     if ir.function_name in [
         "call",
         "delegatecall",
@@ -1309,26 +1577,37 @@ def convert_to_low_level(
         "staticcall",
         "raw_call",
     ]:
+        call_lvalue = ir.lvalue
+        assert isinstance(call_lvalue, LVALUE)
         new_ir = LowLevelCall(
-            ir.destination, ir.function_name, ir.nbr_arguments, ir.lvalue, ir.type_call
+            destination, ir.function_name, ir.nbr_arguments, call_lvalue, ir.type_call
         )
         new_ir.call_gas = ir.call_gas
         new_ir.call_value = ir.call_value
         new_ir.arguments = ir.arguments
-        # TODO fix this for Vyper
-        if ir.node.compilation_unit.solc_version >= "0.5":
-            new_ir.lvalue.set_type([ElementaryType("bool"), ElementaryType("bytes")])
+        if ir.node.compilation_unit.is_vyper:
+            # The value of Vyper's raw_call depends on its options (see vyper_parsing): the
+            # data is bounded by max_outsize
+            expression = ir.expression
+            outsize = expression.max_outsize if isinstance(expression, VyperCall) else None
+            data_type = ElementaryType("bytes", outsize)
+            vyper_types: dict[str, list[Type]] = {
+                "tuple(bool,bytes)": [ElementaryType("bool"), data_type],
+                "bytes": [data_type],
+            }
+            types = vyper_types.get(str(ir.type_call), [ElementaryType("bool")])
+            call_lvalue.set_type(type_of_values(types))
+        elif ir.node.compilation_unit.solc_at_least(0, 5):
+            call_lvalue.set_type(TupleType([ElementaryType("bool"), ElementaryType("bytes")]))
         else:
-            new_ir.lvalue.set_type(ElementaryType("bool"))
-        new_ir.set_expression(ir.expression)
+            call_lvalue.set_type(ElementaryType("bool"))
+        new_ir.inherit_source(ir)
         new_ir.set_node(ir.node)
         return new_ir
     raise SlithIRError(f"Incorrect conversion to low level {ir}")
 
 
 def can_be_solidity_func(ir: HighLevelCall) -> bool:
-    if not isinstance(ir, HighLevelCall):
-        return False
     return ir.destination.name == "abi" and ir.function_name in [
         "encode",
         "encodePacked",
@@ -1337,6 +1616,24 @@ def can_be_solidity_func(ir: HighLevelCall) -> bool:
         "encodeCall",
         "decode",
     ]
+
+
+def _as_list(arg: CallArgument) -> list[CallArgument] | None:
+    """
+    Return arg if it is a list of arguments (inline array, or tuple of types for abi.decode)
+    """
+    if isinstance(arg, (Variable, SolidityVariable, Function, Contract, Enum, Structure, Type)):
+        return None
+    return arg
+
+
+def _decode_type(decode_type: CallArgument) -> CallArgument:
+    """
+    Return the type of a value decoded by abi.decode, from the type argument of abi.decode
+    """
+    if isinstance(decode_type, (Structure, Enum, Contract)):
+        return UserDefinedType(decode_type)
+    return decode_type
 
 
 def convert_to_solidity_func(
@@ -1348,58 +1645,77 @@ def convert_to_solidity_func(
     :return:
     """
     call = SolidityFunction(f"abi.{ir.function_name}()")
-    new_ir = SolidityCall(call, ir.nbr_arguments, ir.lvalue, ir.type_call)
+    lvalue = ir.lvalue
+    assert lvalue is None or isinstance(lvalue, LVALUE)
+    if call == SolidityFunction("abi.decode()") and _decodes_nothing(ir.arguments):
+        # abi.decode(data, ()) checks nothing and returns nothing, as in solc
+        lvalue = None
+    new_ir = SolidityCall(call, ir.nbr_arguments, lvalue, ir.type_call)
     new_ir.arguments = ir.arguments
-    new_ir.set_expression(ir.expression)
+    new_ir.inherit_source(ir)
     new_ir.set_node(ir.node)
-    if isinstance(call.return_type, list) and len(call.return_type) == 1:
-        new_ir.lvalue.set_type(call.return_type[0])
-    elif (
-        isinstance(new_ir.lvalue, TupleVariable)
-        and call == SolidityFunction("abi.decode()")
-        and len(new_ir.arguments) == 2
-        and isinstance(new_ir.arguments[1], list)
-    ):
-        types = []
-        for arg_type in new_ir.arguments[1]:
-            decode_type = arg_type
-            if isinstance(decode_type, (Structure, Enum, Contract)):
-                decode_type = UserDefinedType(decode_type)
-            types.append(decode_type)
-        new_ir.lvalue.set_type(types)
-    # abi.decode where the type to decode is a singleton
-    # abi.decode(a, (uint))
+    if lvalue is None:
+        return new_ir
+    if len(call.return_type) == 1:
+        lvalue.set_type(call.return_type[0])
     elif call == SolidityFunction("abi.decode()") and len(new_ir.arguments) == 2:
-        # If the variable is a referenceVariable, we are lost
-        # See https://github.com/crytic/slither/issues/566 for potential solutions
-        if not isinstance(new_ir.arguments[1], ReferenceVariable):
-            decode_type = new_ir.arguments[1]
-            if isinstance(decode_type, (Structure, Enum, Contract)):
-                decode_type = UserDefinedType(decode_type)
-            new_ir.lvalue.set_type(decode_type)
+        decoded = _abi_decoded_type(new_ir.arguments[1], isinstance(lvalue, TupleVariable))
+        if decoded is not None:
+            lvalue.set_type(decoded)
     else:
-        new_ir.lvalue.set_type(call.return_type)
+        lvalue.set_type(type_of_values(call.return_type))
     return new_ir
 
 
+def _decodes_nothing(arguments: list[CallArgument]) -> bool:
+    """abi.decode(data, ()): the type tuple is empty"""
+    return len(arguments) == 2 and _as_list(arguments[1]) == []
+
+
+def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | None:
+    """The type of abi.decode(data, decode_types), None if it cannot be resolved here"""
+    type_list = _as_list(decode_types)
+    if into_tuple and type_list is not None:
+        types: list[Type] = []
+        for arg_type in type_list:
+            decode_type = _decode_type(arg_type)
+            if not isinstance(decode_type, Type):
+                # A type we cannot resolve here, such as a reference variable for L.S
+                # See https://github.com/crytic/slither/issues/566
+                return None
+            types.append(decode_type)
+        return TupleType(types) if types else None
+    # abi.decode where the type to decode is a singleton
+    # abi.decode(a, (uint))
+    # If the variable is a referenceVariable, we are lost
+    # See https://github.com/crytic/slither/issues/566 for potential solutions
+    if isinstance(decode_types, ReferenceVariable):
+        return None
+    decode_type = _decode_type(decode_types)
+    assert isinstance(decode_type, Type)
+    return decode_type
+
+
 def convert_to_push_expand_arr(
-    ir: HighLevelCall, node: "Node", ret: list[Any]
+    ir: HighLevelCall, node: "Node", ret: list[Operation]
 ) -> TemporaryVariable:
     arr = ir.destination
+    # Checked by Length / Index: push is called on an array variable
+    assert isinstance(arr, Variable)
 
     length = ReferenceVariable(node)
     length.set_type(ElementaryType("uint256"))
 
     ir_length = Length(arr, length)
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     ir_length.set_node(ir.node)
-    ir_length.lvalue.points_to = arr
+    length.points_to = arr
     ret.append(ir_length)
 
     length_val = TemporaryVariable(node)
     length_val.set_type(ElementaryType("uint256"))
     ir_get_length = Assignment(length_val, length, ElementaryType("uint256"))
-    ir_get_length.set_expression(ir.expression)
+    ir_get_length.inherit_source(ir)
     ir_get_length.set_node(ir.node)
     ret.append(ir_get_length)
 
@@ -1410,61 +1726,73 @@ def convert_to_push_expand_arr(
         Constant("1", ElementaryType("uint256")),
         BinaryType.ADDITION,
     )
-    ir_add_1.set_expression(ir.expression)
+    ir_add_1.inherit_source(ir)
     ir_add_1.set_node(ir.node)
     ret.append(ir_add_1)
 
     ir_assign_length = Assignment(length, new_length_val, ElementaryType("uint256"))
-    ir_assign_length.set_expression(ir.expression)
+    ir_assign_length.inherit_source(ir)
     ir_assign_length.set_node(ir.node)
     ret.append(ir_assign_length)
 
     return length_val
 
 
+def _array_element_type(array_type: ArrayType | ElementaryType) -> Type:
+    """
+    Return the type of the elements of an array or of bytes
+    Note bytes is an ElementaryType not ArrayType and bytes1 should be returned
+    since bytes is bytes1[] without padding between the elements
+    """
+    if isinstance(array_type, ElementaryType):
+        return ElementaryType("bytes1")
+    return array_type.type
+
+
 def convert_to_push_set_val(
     ir: HighLevelCall,
     node: "Node",
     length_val: TemporaryVariable,
-    ret: list[Length | Assignment | Binary],
+    ret: list[Operation],
 ) -> None:
     arr = ir.destination
+    # Checked by Index: push is called on an array variable
+    assert isinstance(arr, Variable)
+    arr_type = arr.type
+    # Checked by propagate_types: push is called on an array or bytes
+    assert isinstance(arr_type, (ArrayType, ElementaryType))
 
-    new_type = ir.destination.type.type
+    new_type = _array_element_type(arr_type)
 
     element_to_add = ReferenceVariable(node)
     element_to_add.set_type(new_type)
     ir_assign_element_to_add = Index(element_to_add, arr, length_val)
-    ir_assign_element_to_add.set_expression(ir.expression)
+    ir_assign_element_to_add.inherit_source(ir)
     ir_assign_element_to_add.set_node(ir.node)
     ret.append(ir_assign_element_to_add)
 
     if len(ir.arguments) > 0:
-        assign_value = ir.arguments[0]
-        if isinstance(assign_value, list):
+        pushed_value = ir.arguments[0]
+        pushed_values = _as_list(pushed_value)
+        if pushed_values is not None:
             assign_value = TemporaryVariable(node)
             assign_value.set_type(element_to_add.type)
-            ir_assign_value = InitArray(ir.arguments[0], assign_value)
-            ir_assign_value.set_expression(ir.expression)
-            ir_assign_value.set_node(ir.node)
-            ret.append(ir_assign_value)
+            ir_init_array = InitArray(pushed_values, assign_value)
+            ir_init_array.inherit_source(ir)
+            ir_init_array.set_node(ir.node)
+            ret.append(ir_init_array)
+        else:
+            # Checked by Assignment
+            assert isinstance(pushed_value, RVALUE | Function | TupleVariable)
+            assign_value = pushed_value
 
         ir_assign_value = Assignment(element_to_add, assign_value, assign_value.type)
-        ir_assign_value.set_expression(ir.expression)
-        ir_assign_value.set_node(ir.node)
-        ret.append(ir_assign_value)
-    else:
-        new_element = ir.lvalue
-        new_element.set_type(new_type)
-        ir_assign_value = Assignment(new_element, element_to_add, new_type)
-        ir_assign_value.set_expression(ir.expression)
+        ir_assign_value.inherit_source(ir)
         ir_assign_value.set_node(ir.node)
         ret.append(ir_assign_value)
 
 
-def convert_to_push(
-    ir: HighLevelCall, node: "Node"
-) -> list[Length | Assignment | Binary | Index | InitArray]:
+def convert_to_push(ir: HighLevelCall, node: "Node") -> list[Operation]:
     """
     Convert a call to a series of operations to push a new value onto the array
 
@@ -1476,12 +1804,52 @@ def convert_to_push(
     As a result, the function return may return a list
     """
 
-    ret = []
+    ret: list[Operation] = []
 
+    _read_pushed_reference(ir, node, ret)
     length_val = convert_to_push_expand_arr(ir, node, ret)
     convert_to_push_set_val(ir, node, length_val, ret)
+    for operation in ret:
+        operation.set_origin(Origin.PUSH)
 
     return ret
+
+
+def _may_read_pushed_array(pushed: ReferenceVariable, array: object) -> bool:
+    """Whether the pushed reference is a length that may be the one of the pushed array.
+
+    Only a Length points somewhere this early (Index and Member references point to their
+    variable once find_references_origin runs), so a reference chain ending at an unresolved
+    reference (``s.a.push(s.a.length)``) may be the pushed array, reached by another path.
+    """
+    origin = pushed.points_to
+    if origin is None:
+        return False
+    while isinstance(origin, ReferenceVariable) and origin.points_to is not None:
+        origin = origin.points_to
+    return isinstance(origin, ReferenceVariable) or origin is array
+
+
+def _read_pushed_reference(ir: HighLevelCall, node: "Node", ret: list[Operation]) -> None:
+    """Read a pushed value that refers into the array itself before the array grows.
+
+    A reference is read when it is used: ``arr.push(arr.length)`` must push the length from
+    before the push.
+    """
+    if not ir.arguments:
+        return
+    pushed = ir.arguments[0]
+    if not isinstance(pushed, ReferenceVariable) or not _may_read_pushed_array(
+        pushed, ir.destination
+    ):
+        return
+    value = TemporaryVariable(node)
+    value.set_type(pushed.type)
+    read = Assignment(value, pushed, pushed.type)
+    read.inherit_source(ir)
+    read.set_node(ir.node)
+    ret.append(read)
+    ir.arguments[0] = value
 
 
 def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
@@ -1493,12 +1861,17 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     ret: list[Operation] = []
 
     arr = ir.destination
+    # Checked by Length / Index: pop is called on an array variable
+    assert isinstance(arr, Variable)
+    arr_type = arr.type
+    # Checked by propagate_types: pop is called on an array or bytes
+    assert isinstance(arr_type, (ArrayType, ElementaryType))
     length = ReferenceVariable(node)
     length.set_type(ElementaryType("uint256"))
 
     ir_length = Length(arr, length)
     assert ir.expression
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     ir_length.set_node(ir.node)
     length.points_to = arr
     ret.append(ir_length)
@@ -1506,106 +1879,135 @@ def convert_to_pop(ir: HighLevelCall, node: "Node") -> list[Operation]:
     val = TemporaryVariable(node)
 
     ir_sub_1 = Binary(val, length, Constant("1", ElementaryType("uint256")), BinaryType.SUBTRACTION)
-    ir_sub_1.set_expression(ir.expression)
+    ir_sub_1.inherit_source(ir)
     ir_sub_1.set_node(ir.node)
     ret.append(ir_sub_1)
 
     element_to_delete = ReferenceVariable(node)
     ir_assign_element_to_delete = Index(element_to_delete, arr, val)
-    # TODO the following is equivalent to length.points_to = arr
-    # Should it be removed?
-    ir_length.lvalue.points_to = arr
-    # Note bytes is an ElementaryType not ArrayType and bytes1 should be returned
-    # since bytes is bytes1[] without padding between the elements
-    # while in other cases such as uint256[] (ArrayType) we use ir.destination.type.type
-    # in this way we will have the type always set to the corresponding ElementaryType
-    element_to_delete.set_type(
-        ElementaryType("bytes1")
-        if isinstance(ir.destination.type, ElementaryType)
-        else ir.destination.type.type
-    )
-    ir_assign_element_to_delete.set_expression(ir.expression)
+    element_to_delete.set_type(_array_element_type(arr_type))
+    ir_assign_element_to_delete.inherit_source(ir)
     ir_assign_element_to_delete.set_node(ir.node)
     ret.append(ir_assign_element_to_delete)
 
-    ir_delete = Delete(element_to_delete, element_to_delete)
-    ir_delete.set_expression(ir.expression)
-    ir_delete.set_node(ir.node)
-    ret.append(ir_delete)
+    # Vyper's pop returns the removed element
+    popped = ir.lvalue
+    if node.compilation_unit.is_vyper and popped is not None:
+        # The call result is a temporary (or tuple) variable created by the IR generation
+        assert isinstance(popped, LVALUE)
+        popped.set_type(element_to_delete.type)
+        ir_popped = Assignment(popped, element_to_delete, element_to_delete.type)
+        ir_popped.inherit_source(ir)
+        ir_popped.set_node(ir.node)
+        ret.append(ir_popped)
+
+    if not node.compilation_unit.is_vyper:
+        # solc clears the popped element; Vyper only decreases the length
+        ir_delete = Delete(element_to_delete, element_to_delete)
+        ir_delete.inherit_source(ir)
+        ir_delete.set_node(ir.node)
+        ret.append(ir_delete)
 
     length_to_assign = ReferenceVariable(node)
     length_to_assign.set_type(ElementaryType("uint256"))
     ir_length = Length(arr, length_to_assign)
-    ir_length.set_expression(ir.expression)
+    ir_length.inherit_source(ir)
     length_to_assign.points_to = arr
     ir_length.set_node(ir.node)
     ret.append(ir_length)
 
     ir_assign_length = Assignment(length_to_assign, val, ElementaryType("uint256"))
-    ir_assign_length.set_expression(ir.expression)
+    ir_assign_length.inherit_source(ir)
     ir_assign_length.set_node(ir.node)
     ret.append(ir_assign_length)
+    for operation in ret:
+        operation.set_origin(Origin.POP)
 
     return ret
 
 
 def look_for_library_or_top_level(
     ir: HighLevelCall,
-    using_for,
-    t: UserDefinedType | ElementaryType | str | TypeAliasTopLevel,
+    using_for: USING_FOR,
+    t: USING_FOR_KEY,
 ) -> LibraryCall | InternalCall | None:
+    """Convert ir to a call of a function attached to t with `using for`, if one matches"""
     for destination in using_for[t]:
         if isinstance(destination, FunctionTopLevel) and destination.name == ir.function_name:
-            arguments = [ir.destination] + ir.arguments
-            if (
-                len(destination.parameters) == len(arguments)
-                and _find_function_from_parameter(arguments, [destination], True) is not None
-            ):
-                internalcall = InternalCall(destination, ir.nbr_arguments, ir.lvalue, ir.type_call)
-                internalcall.set_expression(ir.expression)
-                internalcall.set_node(ir.node)
-                internalcall.arguments = [ir.destination] + ir.arguments
-                return_type = internalcall.function.return_type
-                if return_type:
-                    if len(return_type) == 1:
-                        internalcall.lvalue.set_type(return_type[0])
-                    elif len(return_type) > 1:
-                        internalcall.lvalue.set_type(return_type)
-                else:
-                    internalcall.lvalue = None
+            internalcall = _top_level_using_for_call(ir, destination)
+            if internalcall is not None:
                 return internalcall
 
-        lib_contract = None
-        if isinstance(destination, FunctionContract) and destination.contract.is_library:
-            lib_contract = destination.contract
-        elif isinstance(destination, UserDefinedType) and isinstance(destination.type, Contract):
-            lib_contract = destination.type
-
-        if lib_contract:
-            lib_call = LibraryCall(
-                lib_contract,
-                ir.function_name,
-                ir.nbr_arguments,
-                ir.lvalue,
-                ir.type_call,
-                names=ir.names,
-            )
-            lib_call.set_expression(ir.expression)
-            lib_call.set_node(ir.node)
-            lib_call.call_gas = ir.call_gas
-            lib_call.arguments = [ir.destination] + ir.arguments
-            new_ir = convert_type_library_call(lib_call, lib_contract)
-            if new_ir:
-                new_ir.set_node(ir.node)
-                return new_ir
+        lib_contract = _library_of(destination)
+        if lib_contract is not None:
+            lib_call = _library_using_for_call(ir, lib_contract)
+            if lib_call is not None:
+                return lib_call
     return None
 
 
+def _top_level_using_for_call(
+    ir: HighLevelCall, destination: FunctionTopLevel
+) -> InternalCall | None:
+    arguments: list[CallArgument] = [ir.destination, *ir.arguments]
+    if (
+        len(destination.parameters) != len(arguments)
+        or _find_function_from_parameter(arguments, [destination], True) is None
+    ):
+        return None
+    lvalue = ir.lvalue
+    assert lvalue is None or isinstance(lvalue, LVALUE)
+    internalcall = InternalCall(destination, ir.nbr_arguments, lvalue, ir.type_call)
+    internalcall.inherit_source(ir)
+    internalcall.set_node(ir.node)
+    internalcall.arguments = [ir.destination, *ir.arguments]
+    if ir.names is not None:
+        # The target was unknown when the arguments were attached, in call order
+        internalcall.arguments = _named_in_declaration_order(
+            internalcall.arguments, ir.names, destination
+        )
+    _set_return_type(internalcall, destination.return_type)
+    return internalcall
+
+
+def _library_of(destination: object) -> Contract | None:
+    """The library of a `using for` target: a library function or a library type"""
+    if isinstance(destination, FunctionContract) and destination.contract.is_library:
+        return destination.contract
+    if isinstance(destination, ContractType):
+        return destination.type
+    return None
+
+
+def _library_using_for_call(ir: HighLevelCall, lib_contract: Contract) -> LibraryCall | None:
+    lvalue = ir.lvalue
+    assert lvalue is None or isinstance(lvalue, LVALUE)
+    lib_call = LibraryCall(
+        lib_contract,
+        ir.function_name,
+        ir.nbr_arguments,
+        lvalue,
+        ir.type_call,
+        names=ir.names,
+    )
+    lib_call.inherit_source(ir)
+    lib_call.set_node(ir.node)
+    lib_call.call_gas = ir.call_gas
+    lib_call.arguments = [ir.destination, *ir.arguments]
+    new_ir = convert_type_library_call(lib_call, lib_contract)
+    if new_ir is not None:
+        new_ir.set_node(ir.node)
+    return new_ir
+
+
 def convert_to_library_or_top_level(
-    ir: HighLevelCall, node: "Node", using_for
+    ir: HighLevelCall, node: "Node", using_for: USING_FOR
 ) -> LibraryCall | InternalCall | None:
-    t = ir.destination.type
-    if _type_in_using_for(t, using_for):
+    destination = ir.destination
+    # Only library calls have a contract as destination
+    assert not isinstance(destination, Contract)
+    t = destination.type
+    if t is not None and _type_in_using_for(t, using_for):
         new_ir = look_for_library_or_top_level(ir, using_for, t)
         if new_ir:
             return new_ir
@@ -1615,14 +2017,16 @@ def convert_to_library_or_top_level(
         if new_ir:
             return new_ir
 
+    node_function = node.function
     if (
         isinstance(t, ElementaryType)
         and t.name == "address"
-        and ir.destination.name == "this"
-        and UserDefinedType(node.function.contract) in using_for
+        and destination.name == "this"
+        and isinstance(node_function, FunctionContract)
+        and UserDefinedType(node_function.contract_declarer) in using_for
     ):
         new_ir = look_for_library_or_top_level(
-            ir, using_for, UserDefinedType(node.function.contract)
+            ir, using_for, UserDefinedType(node_function.contract_declarer)
         )
         if new_ir:
             return new_ir
@@ -1631,28 +2035,50 @@ def convert_to_library_or_top_level(
 
 
 def get_type(
-    t: UserDefinedType | ElementaryType,
+    t: Type | None,
 ) -> str:
     """
     Convert a type to a str
     If the instance is a Contract, return 'address' instead
     """
-    if isinstance(t, UserDefinedType):
-        if isinstance(t.type, Contract):
-            return "address"
+    if isinstance(t, ContractType):
+        return "address"
     return str(t)
 
 
-def _can_be_implicitly_converted(source: str, target: str) -> bool:
-    if source in ElementaryTypeInt and target in ElementaryTypeInt:
-        return int(source[3:]) <= int(target[3:])
-    if source in Uint and target in Uint:
-        return int(source[4:]) <= int(target[4:])
-    return source == target
+def convert_type_library_call(ir: LibraryCall, lib_contract: Contract) -> LibraryCall | None:
+    """Resolve the target of a library call and type its lvalue; None if there is no target"""
+    func = _find_library_call_target(ir, lib_contract)
+    if func is None:
+        return None
+    ir.set_target(func)
+    if isinstance(func, Function) and ir.names is not None:
+        # The target was unknown when the arguments were attached, in call order
+        ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
+    # otherwise its a variable (getter)
+    t = type_of_values(func.return_type) if isinstance(func, Function) else func.type
+    if t is not None:
+        lvalue = ir.lvalue
+        assert lvalue is not None
+        lvalue.set_type(t)
+    else:
+        ir.lvalue = None
+    return ir
 
 
-def convert_type_library_call(ir: HighLevelCall, lib_contract: Contract) -> LibraryCall | None:
-    func = None
+def _named_in_declaration_order(
+    arguments: list[CallArgument], names: list[str], function: Function
+) -> list[CallArgument]:
+    """The arguments of `f({b: x, a: y})` in the order of f's parameters; the object of
+    `x.f({...})` (attached with `using for`) stays first."""
+    bound = len(arguments) - len(names)
+    declared: list[list[str | None]] = [[p.name for p in function.parameters[bound:]]]
+    return arguments[:bound] + reorder_arguments(arguments[bound:], names, declared)
+
+
+def _find_library_call_target(
+    ir: LibraryCall, lib_contract: Contract
+) -> Function | StateVariable | None:
     candidates = [
         f
         for f in lib_contract.functions
@@ -1660,46 +2086,35 @@ def convert_type_library_call(ir: HighLevelCall, lib_contract: Contract) -> Libr
         and not f.is_shadowed
         and len(f.parameters) == len(ir.arguments)
     ]
-
     if len(candidates) == 1:
-        func = candidates[0]
+        return candidates[0]
     # We can discard if there are arguments here because libraries only support constant variables
     # And constant variables cannot have non-value type
     # i.e. "uint[2] constant arr = [1,2];" is not possible in Solidity
     # If this were to change, the following condition might be broken
-    if func is None and not ir.arguments:
+    if not ir.arguments:
         # TODO: handle collision with multiple state variables/functions
-        func = lib_contract.get_state_variable_from_name(ir.function_name)
-    if func is None and candidates:
+        variable = lib_contract.get_state_variable_from_name(str(ir.function_name))
+        if variable is not None:
+            return variable
+    if candidates:
         func = _find_function_from_parameter(ir.arguments, candidates, False)
-
+        if func is not None:
+            return func
     # In case of multiple binding to the same type
     # TODO: this part might not be needed with _find_function_from_parameter
-    if not func:
-        # specific lookup when the compiler does implicit conversion
-        # for example
-        # myFunc(uint)
-        # can be called with an uint8
-        for function in lib_contract.functions:
-            if function.name == ir.function_name and len(function.parameters) == len(ir.arguments):
-                func = function
-                break
-    if not func:
-        return None
-    ir.function = func
-    if isinstance(func, Function):
-        t = func.return_type
-        # if its not a tuple, return a singleton
-        if t and len(t) == 1:
-            t = t[0]
-    else:
-        # otherwise its a variable (getter)
-        t = func.type
-    if t:
-        ir.lvalue.set_type(t)
-    else:
-        ir.lvalue = None
-    return ir
+    # specific lookup when the compiler does implicit conversion
+    # for example
+    # myFunc(uint)
+    # can be called with an uint8
+    return next(
+        (
+            function
+            for function in lib_contract.functions
+            if function.name == ir.function_name and len(function.parameters) == len(ir.arguments)
+        ),
+        None,
+    )
 
 
 def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
@@ -1710,10 +2125,12 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
     :param return_type:
     :return:
     """
-    if isinstance(return_type, UserDefinedType) and isinstance(return_type.type, Structure):
-        ret = []
+    if isinstance(return_type, StructureType):
+        ret: list[Type] = []
         for v in return_type.type.elems_ordered:
-            ret += _convert_to_structure_to_list(v.type)
+            elem_type = v.type
+            assert elem_type is not None, f"{v} is untyped"
+            ret += _convert_to_structure_to_list(elem_type)
         return ret
     # Mapping and arrays are not included in external call
     #
@@ -1744,7 +2161,7 @@ def _convert_to_structure_to_list(return_type: Type) -> list[Type]:
 
 
 def convert_type_of_high_and_internal_level_call(
-    ir: Operation, contract: Contract | None
+    ir: HighLevelCall | InternalCall, contract: Contract | None
 ) -> Operation | None:
     """
     Convert the IR type based on heuristic
@@ -1756,107 +2173,114 @@ def convert_type_of_high_and_internal_level_call(
     Returns:
         Potential new IR
     """
-
-    func = None
+    func: Function | StateVariable | None
+    # The arguments of a call without target were attached in call order
+    resolved = ir.function is not None if isinstance(ir, InternalCall) else ir.is_resolved
+    in_call_order = not resolved and ir.names is not None
     if isinstance(ir, InternalCall):
-        candidates: list[Function]
-        if ir.function_candidates:
-            # This path is taken only for SolidityImportPlaceHolder
-            # Here we have already done a filtering on the potential targets
-            candidates = ir.function_candidates
-        else:
-            candidates = [
-                f
-                for f in contract.functions
-                if f.name == ir.function_name
-                and f.contract_declarer.name == ir.contract_name
-                and len(f.parameters) == len(ir.arguments)
-            ]
-
-            for import_statement in contract.file_scope.imports:
-                if (
-                    import_statement.alias is not None
-                    and import_statement.alias == ir.contract_name
-                ):
-                    imported_scope = contract.compilation_unit.get_scope(import_statement.filename)
-                    candidates += [
-                        f
-                        for f in list(imported_scope.functions)
-                        if f.name == ir.function_name and len(f.parameters) == len(ir.arguments)
-                    ]
-
-        func = _find_function_from_parameter(ir.arguments, candidates, False)
-
-        if not func:
-            assert contract
-            func = contract.get_state_variable_from_name(ir.function_name)
+        func = _find_internal_call_target(ir, contract)
     else:
-        assert isinstance(ir, HighLevelCall)
         assert contract
-        candidates = [
-            f
-            for f in contract.functions
-            if f.name == ir.function_name
-            and not f.is_shadowed
-            and len(f.parameters) == len(ir.arguments)
-        ]
-        if len(candidates) == 1:
-            func = candidates[0]
-        if func is None:
-            # TODO: handle collision with multiple state variables/functions
-            func = contract.get_state_variable_from_name(ir.function_name)
-        if func is None and candidates:
-            func = _find_function_from_parameter(ir.arguments, candidates, False)
-
-    # low level lookup needs to be done as last step
-    if not func:
-        if can_be_low_level(ir):
+        func = _find_high_level_call_target(ir, contract)
+        # low level lookup needs to be done as last step
+        if func is None and can_be_low_level(ir):
             return convert_to_low_level(ir)
-        if can_be_solidity_func(ir):
+        if func is None and can_be_solidity_func(ir):
             return convert_to_solidity_func(ir)
-    if not func:
+    if func is None:
         to_log = f"Function not found {ir.function_name}"
         logger.error(to_log)
-    ir.function = func
-    if isinstance(func, Function):
-        return_type = func.return_type
-        # if its not a tuple; return a singleton
-        if return_type and len(return_type) == 1:
-            return_type = return_type[0]
+        # The caller reports the function as impossible to convert, as it always did
+        raise AttributeError(to_log)
+    if isinstance(ir, InternalCall):
+        assert isinstance(func, Function), "internal calls only target functions"
+        ir.function = func
     else:
-        # otherwise its a variable (getter)
-        # If its a mapping or a array
-        # we iterate until we find the final type
-        # mapping and array can be mixed together
-        # ex:
-        #    mapping ( uint => mapping ( uint => uint)) my_var
-        #    mapping(uint => uint)[] test;p
-        if isinstance(func.type, (MappingType, ArrayType)):
-            tmp = func.type
-            while isinstance(tmp, (MappingType, ArrayType)):
-                if isinstance(tmp, MappingType):
-                    tmp = tmp.type_to
-                else:
-                    tmp = tmp.type
-            return_type = tmp
-        else:
-            return_type = func.type
-    if return_type:
-        # If the return type is a structure, but the lvalue is a tuple
-        # We convert the type of the structure to a list of element
-        # TODO: explore to replace all tuple variables by structures
-        if (
-            isinstance(ir.lvalue, TupleVariable)
-            and isinstance(return_type, UserDefinedType)
-            and isinstance(return_type.type, Structure)
-        ):
-            return_type = _convert_to_structure_to_list(return_type)
-
-        ir.lvalue.set_type(return_type)
-    else:
-        ir.lvalue = None
-
+        ir.set_target(func)
+    if in_call_order and isinstance(func, Function):
+        assert ir.names is not None
+        ir.arguments = _named_in_declaration_order(ir.arguments, ir.names, func)
+    _type_call_result(ir, _value_type_of_target(func))
     return None
+
+
+def _find_internal_call_target(ir: InternalCall, contract: Contract | None) -> Function | None:
+    # An internal call always targets a function: a state variable is never called
+    # internally (function-typed variables are InternalDynamicCall)
+    if contract is None:
+        raise SlithIRError(f"Function not found {ir.function_name}: no contract to look it up")
+    candidates = [
+        f
+        for f in contract.functions
+        if f.name == ir.function_name
+        and f.contract_declarer.name == ir.contract_name
+        and len(f.parameters) == len(ir.arguments)
+    ]
+    return _find_function_from_parameter(ir.arguments, candidates, False)
+
+
+def _is_member_callable(function: Function, contract: Contract) -> bool:
+    """Whether `contract.function(...)` can reach function: the external interface of a
+    contract, or the non-private functions of a library (internal ones are inlined)"""
+    if contract.is_library:
+        return function.visibility != "private"
+    return function.visibility in ("public", "external")
+
+
+def _find_high_level_call_target(
+    ir: HighLevelCall, contract: Contract
+) -> Function | StateVariable | None:
+    candidates = [
+        f
+        for f in contract.functions
+        if f.name == ir.function_name
+        and not f.is_shadowed
+        and len(f.parameters) == len(ir.arguments)
+        and _is_member_callable(f, contract)
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    # TODO: handle collision with multiple state variables/functions
+    func = contract.get_state_variable_from_name(str(ir.function_name))
+    if func is None and candidates:
+        return _find_function_from_parameter(ir.arguments, candidates, False)
+    return func
+
+
+def _value_type_of_target(
+    func: Function | StateVariable,
+) -> Type | None:
+    """The type of the value returned by a call to a function or to a getter"""
+    if isinstance(func, Function):
+        return type_of_values(func.return_type)
+    # otherwise its a variable (getter)
+    # If its a mapping or a array
+    # we iterate until we find the final type
+    # mapping and array can be mixed together
+    # ex:
+    #    mapping ( uint => mapping ( uint => uint)) my_var
+    #    mapping(uint => uint)[] test;p
+    value_type = func.type
+    while isinstance(value_type, (MappingType, ArrayType)):
+        if isinstance(value_type, MappingType):
+            value_type = value_type.type_to
+        else:
+            value_type = value_type.type
+    return value_type
+
+
+def _type_call_result(ir: HighLevelCall | InternalCall, return_type: Type | None) -> None:
+    lvalue = ir.lvalue
+    if return_type is None:
+        ir.lvalue = None
+        return
+    # If the return type is a structure, but the lvalue is a tuple
+    # We convert the type of the structure to a tuple of its elements
+    # TODO: explore to replace all tuple variables by structures
+    if isinstance(lvalue, TupleVariable) and isinstance(return_type, StructureType):
+        return_type = TupleType(_convert_to_structure_to_list(return_type))
+    assert lvalue is not None
+    lvalue.set_type(return_type)
 
 
 # endregion
@@ -1885,26 +2309,8 @@ def find_references_origin(irs: list[Operation]) -> None:
 ###################################################################################
 
 
-def remove_temporary(result):
-    result = [
-        ins
-        for ins in result
-        if not isinstance(
-            ins,
-            (
-                Argument,
-                TmpNewElementaryType,
-                TmpNewContract,
-                TmpNewArray,
-                TmpNewStructure,
-            ),
-        )
-    ]
-
-    return result
-
-
 def remove_unused(result: list[Operation]) -> list[Operation]:
+    """Remove the member accesses and the type(X) whose value is not used"""
     removed = True
 
     if not result:
@@ -1914,33 +2320,35 @@ def remove_unused(result: list[Operation]) -> list[Operation]:
     last_elem = result[-1]
 
     while removed:
-        removed = False
-
-        to_keep = []
-        to_remove = []
-
-        # keep variables that are read
-        # and reference that are written
-        for ins in result:
-            to_keep += [str(x) for x in ins.read]
-            if isinstance(ins, OperationWithLValue) and not isinstance(ins, (Index, Member)):
-                if isinstance(ins.lvalue, ReferenceVariable):
-                    to_keep += [str(ins.lvalue)]
-
-        for ins in result:
-            if isinstance(ins, Member):
-                if ins.lvalue.name not in to_keep and ins != last_elem:
-                    to_remove.append(ins)
-                    removed = True
-            # Remove type(X) if X is an elementary type
-            # This assume that type(X) is only used with min/max
-            # If Solidity introduces other operation, we might remove this removal
-            if isinstance(ins, SolidityCall) and ins.function == SolidityFunction("type()"):
-                if isinstance(ins.arguments[0], ElementaryType):
-                    to_remove.append(ins)
-
+        to_keep = _used_names(result)
+        to_remove = [ins for ins in result if _is_unused(ins, to_keep, last_elem)]
+        removed = any(isinstance(ins, Member) for ins in to_remove)
         result = [i for i in result if i not in to_remove]
     return result
+
+
+def _used_names(result: list[Operation]) -> list[str]:
+    # keep variables that are read
+    # and reference that are written
+    to_keep: list[str] = []
+    for ins in result:
+        to_keep += [str(x) for x in ins.read]
+        if not isinstance(ins, (Index, Member)):
+            if isinstance(ins.lvalue, ReferenceVariable):
+                to_keep += [str(ins.lvalue)]
+    return to_keep
+
+
+def _is_unused(ins: Operation, to_keep: list[str], last_elem: Operation) -> bool:
+    if isinstance(ins, Member):
+        return ins.lvalue.name not in to_keep and ins != last_elem
+    # type(X) does nothing at runtime: its members (min, max, interfaceId, name...) are replaced
+    # by their values, and type(X) of an elementary type only has min and max
+    if not isinstance(ins, SolidityCall) or ins.function != SolidityFunction("type()"):
+        return False
+    lvalue = ins.lvalue
+    unread = lvalue is not None and lvalue.name not in to_keep and ins != last_elem
+    return unread or isinstance(ins.arguments[0], ElementaryType)
 
 
 # endregion
@@ -1951,63 +2359,138 @@ def remove_unused(result: list[Operation]) -> list[Operation]:
 ###################################################################################
 
 
+def _is_shift_amount_or_exponent(ir: Operation, operand: object) -> bool:
+    return (
+        isinstance(ir, Binary)
+        and operand is ir.variable_right
+        and BinaryType.keeps_left_type(ir.type)
+    )
+
+
 def convert_constant_types(irs: list[Operation]) -> None:
-    """
-    late conversion of uint -> type for constant (Literal)
-    :param irs:
-    :return:
-    """
-    # TODO: implement instances lookup for events, NewContract
+    """Give the number literals the int or bytesN type they are converted to"""
     was_changed = True
     while was_changed:
         was_changed = False
         for ir in irs:
-            if isinstance(ir, (Assignment, Binary)):
-                if (
-                    isinstance(ir.lvalue.type, ElementaryType)
-                    and ir.lvalue.type.type in ElementaryTypeInt
-                ):
-                    for r in ir.read:
-                        if isinstance(r, Constant) and r.type.type not in ElementaryTypeInt:
-                            r.set_type(ElementaryType(ir.lvalue.type.type))
-                            was_changed = True
+            if _retype_constants(ir):
+                was_changed = True
 
-            if isinstance(ir, (HighLevelCall, InternalCall)):
-                func = ir.function
-                if isinstance(func, StateVariable):
-                    types = export_nested_types_from_variable(func)
-                else:
-                    types = [p.type for p in func.parameters]
-                assert len(types) == len(ir.arguments)
-                for idx, arg in enumerate(ir.arguments):
-                    t = types[idx]
-                    if isinstance(t, ElementaryType):
-                        if t.type in ElementaryTypeInt:
-                            if arg.type.type not in ElementaryTypeInt:
-                                arg.set_type(ElementaryType(t.type))
-                                was_changed = True
 
-            if isinstance(ir, NewStructure):
-                st = ir.structure
-                for idx, arg in enumerate(ir.arguments):
-                    e = st.elems_ordered[idx]
-                    if isinstance(e.type, ElementaryType):
-                        if e.type.type in ElementaryTypeInt:
-                            if arg.type.type not in ElementaryTypeInt:
-                                arg.set_type(ElementaryType(e.type.type))
-                                was_changed = True
+def _retype_constants(ir: Operation) -> bool:
+    """Retype the literals of ir to the type they are converted to. Return True if one changed"""
+    scope = ir.node.scope
+    if isinstance(scope, Scope) and scope.is_yul:
+        # A Yul literal is a word, whatever the variable it is assigned to
+        return False
+    if isinstance(ir, Assignment):
+        lvalue = ir.lvalue
+        return lvalue is not None and _retype_literal(ir.rvalue, lvalue.type)
+    if isinstance(ir, Binary):
+        return _retype_operands(ir)
+    if isinstance(ir, (HighLevelCall, InternalCall)):
+        return _retype_call_arguments(ir)
+    if isinstance(ir, EventCall):
+        return _retype_event_arguments(ir)
+    if isinstance(ir, NewStructure):
+        field_types = [elem.type for elem in ir.structure.elems_ordered]
+        return _retype_arguments(ir.arguments, field_types)
+    if isinstance(ir, InitArray):
+        return _retype_init_array(ir)
+    return False
 
-            def is_elementary_array(t):
-                return isinstance(t, ArrayType) and isinstance(t.type, ElementaryType)
 
-            if isinstance(ir, InitArray):
-                if is_elementary_array(ir.lvalue.type):
-                    if ir.lvalue.type.type.type in ElementaryTypeInt:
-                        for r in ir.read:
-                            if isinstance(r, Constant) and is_elementary_array(r.type):
-                                if r.type.type.type not in ElementaryTypeInt:
-                                    r.set_type(ElementaryType(ir.lvalue.type.type.type))
-                                    was_changed = True
+def _retype_literal(value: object, target: object) -> bool:
+    """
+    Give a number literal the type of the signed int or bytesN it is converted to (the literals
+    are uint256 otherwise), as in `int8 x = 5` or `bytes32 b = 0`. Return True if it changed
+    """
+    if not isinstance(value, Constant) or not isinstance(target, ElementaryType):
+        return False
+    value_type = value.type
+    if not isinstance(value_type, ElementaryType) or value_type == target:
+        return False
+    if target.type in ElementaryTypeInt:
+        if value_type.type in ElementaryTypeInt:
+            return False
+        value.set_type(ElementaryType(target.type))
+        return True
+    size = fixed_bytes_size(target)
+    number = value.value
+    if size is None or value_type.type not in Uint + ElementaryTypeInt:
+        return False
+    if not isinstance(number, int) or not 0 <= number < 2 ** (8 * size):
+        return False
+    value.convert_to_fixed_bytes(target)
+    return True
+
+
+def _retype_operands(ir: Binary) -> bool:
+    """The literals of an arithmetic operation have its type; of a comparison, the other side's"""
+    if BinaryType.return_bool(ir.type):
+        left, right = ir.variable_left, ir.variable_right
+        left_type = left.type if isinstance(left, Variable) else None
+        right_type = right.type if isinstance(right, Variable) else None
+        changed = _retype_literal(left, right_type) if not isinstance(right, Constant) else False
+        return _retype_literal(right, left_type) if not isinstance(left, Constant) else changed
+    lvalue_type = ir.lvalue.type
+    changed = False
+    for r in ir.read:
+        # A shift amount or an exponent is unsigned, whatever the type of the operation
+        if not _is_shift_amount_or_exponent(ir, r) and _retype_literal(r, lvalue_type):
+            changed = True
+    return changed
+
+
+def _retype_event_arguments(ir: EventCall) -> bool:
+    """Retype the literal arguments of an event, if its declaration is known (not overloaded
+    with as many parameters)"""
+    events = [e for e in _events_named(ir) if len(e.elems) == len(ir.arguments)]
+    if len(events) != 1:
+        return False
+    return _retype_arguments(ir.arguments, [elem.type for elem in events[0].elems])
+
+
+def _retype_call_arguments(ir: HighLevelCall | InternalCall) -> bool:
+    func = ir.function if isinstance(ir, InternalCall) else ir.called_function or ir.called_getter
+    types: list[Type] | list[Type | None]
+    if isinstance(func, StateVariable):
+        types = export_nested_types_from_variable(func)
+    elif isinstance(func, Function):
+        types = [p.type for p in func.parameters]
+    else:
+        # The target of the call was not resolved
+        return False
+    assert len(types) == len(ir.arguments)
+    return _retype_arguments(ir.arguments, types)
+
+
+def _retype_arguments(arguments: Sequence[CallArgument], types: Sequence[object]) -> bool:
+    """Retype the literal arguments passed as int or bytesN parameters"""
+    changed = False
+    # Before solc 0.5, a structure constructor omits the mapping fields
+    for arg, t in zip(arguments, types, strict=False):
+        if _retype_literal(arg, t):
+            changed = True
+    return changed
+
+
+def _retype_init_array(ir: InitArray) -> bool:
+    """The number literals of an array literal have its element type: `[1, 2]` is a uint8[2]"""
+    lvalue_type = ir.lvalue.type
+    if not isinstance(lvalue_type, ArrayType) or not isinstance(lvalue_type.type, ElementaryType):
+        return False
+    elem_type = lvalue_type.type
+    changed = False
+    for r in ir.read:
+        if not isinstance(r, Constant) or not isinstance(r.type, ElementaryType):
+            continue
+        if elem_type.type in Uint and r.type.type in Uint and r.type != elem_type:
+            r.set_type(ElementaryType(elem_type.type))
+            changed = True
+        elif _retype_literal(r, elem_type):
+            changed = True
+    return changed
 
 
 # endregion
@@ -2027,8 +2510,13 @@ def convert_delete(irs: list[Operation]) -> None:
     """
     for ir in irs:
         if isinstance(ir, Delete):
-            if isinstance(ir.lvalue, ReferenceVariable):
-                ir.lvalue = ir.lvalue.points_to
+            lvalue = ir.lvalue
+            # A temporary is defined once: `delete bytes(s)[i]` writes through the reference,
+            # like `bytes(s)[i] = 0`
+            if isinstance(lvalue, ReferenceVariable) and not isinstance(
+                lvalue.points_to, TemporaryVariable
+            ):
+                ir.lvalue = lvalue.points_to
 
 
 # endregion
@@ -2041,11 +2529,17 @@ def convert_delete(irs: list[Operation]) -> None:
 
 def _find_source_mapping_references(irs: list[Operation]) -> None:
     for ir in irs:
+        source = ir.source
+        if source is None:
+            continue
         if isinstance(ir, NewContract):
-            ir.contract_created.references.append(ir.expression.source_mapping)
+            ir.contract_created.references.append(source)
 
         if isinstance(ir, HighLevelCall):
-            ir.function.references.append(ir.expression.source_mapping)
+            function = ir.called_function or ir.called_getter
+            # None if the target of the call was not resolved
+            if function is not None:
+                function.references.append(source)
 
 
 # endregion
@@ -2056,15 +2550,104 @@ def _find_source_mapping_references(irs: list[Operation]) -> None:
 ###################################################################################
 
 
+def _replaced(value: object, old: Variable, new: Variable) -> object:
+    if value is old:
+        return new
+    if isinstance(value, list):
+        return [_replaced(item, old, new) for item in value]
+    return value
+
+
+def _contains(value: object, old: Variable) -> bool:
+    if isinstance(value, list):
+        return any(_contains(item, old) for item in value)
+    return value is old
+
+
+def _replace_in_operation(ir: Operation, old: Variable, new: Variable) -> None:
+    """Replace every use of old by new in the operands of ir."""
+    for name, value in ir.attributes():
+        if name not in ("_node", "_expression") and _contains(value, old):
+            setattr(ir, name, _replaced(value, old, new))
+
+
+def convert_value_references(irs: list[Operation], node: "Node") -> None:
+    """
+    Turn the references that hold plain values into temporaries.
+
+    A member access creates a reference, but some members are values computed by the operation
+    replacing the access (c.f.selector, a.balance, type(C).creationCode...): such a reference
+    is defined by an assignment or a call instead of an Index/Member/Length, and points nowhere.
+    """
+    located: set[ReferenceVariable] = set()
+    for idx, ir in enumerate(irs):
+        lvalue = ir.lvalue
+        if not isinstance(lvalue, ReferenceVariable):
+            continue
+        if isinstance(ir, (Index, Member, Length)):
+            located.add(lvalue)
+            continue
+        if lvalue in located or not isinstance(ir, (Assignment, SolidityCall)):
+            continue
+        temporary = TemporaryVariable(node)
+        lvalue_type = lvalue.type
+        # A call to balance(address) & co. returns a one element tuple
+        if isinstance(lvalue_type, TupleType) and len(lvalue_type.elements) == 1:
+            temporary.set_type(lvalue_type.elements[0])
+        else:
+            temporary.set_type(lvalue_type)
+        for later in irs[idx:]:
+            _replace_in_operation(later, lvalue, temporary)
+            # A reference into the value, as the length of `a.code.length`
+            later_lvalue = later.lvalue
+            if isinstance(later_lvalue, ReferenceVariable) and later_lvalue.points_to is lvalue:
+                later_lvalue.points_to = temporary
+
+
+def convert_require_errors(irs: list[Operation]) -> list[Operation]:
+    """
+    `require(c, E(x))` evaluates E(x) to an error value and reverts with it only if c is false:
+    the call building E(x) is a SolidityCustomError, not a SolidityCustomRevert
+    """
+    error_arguments = {
+        id(ir.arguments[1])
+        for ir in irs
+        if isinstance(ir, SolidityCall) and ir.function.name == "require(bool,error)"
+    }
+    return [
+        _as_error_value(ir)
+        if isinstance(ir, SolidityCall) and id(ir.lvalue) in error_arguments
+        else ir
+        for ir in irs
+    ]
+
+
+def _as_error_value(ir: SolidityCall) -> SolidityCall:
+    function = ir.function
+    lvalue = ir.lvalue
+    if not isinstance(function, SolidityCustomRevert) or not isinstance(lvalue, TemporaryVariable):
+        return ir
+    error = SolidityCall(
+        SolidityCustomError(function.custom_error), ir.nbr_arguments, lvalue, ir.type_call
+    )
+    error.arguments = ir.arguments
+    error.inherit_source(ir)
+    error.set_node(ir.node)
+    lvalue.set_type(ElementaryType("bytes"))
+    return error
+
+
 def apply_ir_heuristics(irs: list[Operation], node: "Node", is_solidity: bool) -> list[Operation]:
     """
     Apply a set of heuristic to improve slithIR
     """
 
-    irs = integrate_value_gas(irs)
+    _set_call_origins(irs)
 
     irs = propagate_type_and_convert_call(irs, node)
+    irs = convert_require_errors(irs)
     irs = remove_unused(irs)
+    convert_value_references(irs, node)
     find_references_origin(irs)
 
     # These are heuristics that are only applied to Solidity

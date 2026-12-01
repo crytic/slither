@@ -96,10 +96,15 @@ def all_function_definitions(function: Function) -> list[Function]:
     return ret
 
 
+def _called_functions(function: Function) -> set[Function]:
+    """Functions called by function, except through low level calls"""
+    return {call.target for call in function.calls if isinstance(call.target, Function)}
+
+
 def __find_target_paths(
     slither: SlitherCore, target_function: Function, current_path: list[Function] | None = None
 ) -> set[tuple[Function, ...]]:
-    current_path = current_path if current_path else []
+    current_path = current_path if current_path is not None else []
     # Create our results list
     results: set[tuple[Function, ...]] = set()
 
@@ -116,20 +121,8 @@ def __find_target_paths(
             if function in current_path:
                 continue
 
-            # Find all function calls in this function (except for low level)
-            called_functions_list = [
-                ir.function
-                for _, ir in function.high_level_calls
-                if isinstance(ir.function, Function)
-            ]
-            called_functions_list += [ir.function for ir in function.library_calls]
-            called_functions_list += [
-                ir.function for ir in function.internal_calls if isinstance(ir.function, Function)
-            ]
-            called_functions = set(called_functions_list)
-
             # If any of our target functions are reachable from this function, it's a result.
-            if all_target_functions.intersection(called_functions):
+            if all_target_functions.intersection(_called_functions(function)):
                 path_results = __find_target_paths(slither, function, current_path.copy())
                 if path_results:
                     results = results.union(path_results)

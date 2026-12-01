@@ -3,9 +3,15 @@ Module printing summary of the contract
 """
 
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.core.cfg.node import Node
 from slither.core.declarations.function import Function
 from slither.utils.myprettytable import MyPrettyTable
 from slither.utils.output import Output
+from slither.core.declarations.binding import CallKind
+
+
+def _reads_msg_sender(node: Node) -> bool:
+    return "msg.sender" in [v.name for v in node.solidity_variables_read]
 
 
 class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
@@ -16,40 +22,53 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
 
     @staticmethod
     def get_msg_sender_checks(function: Function) -> list[str]:
-        all_functions = [
-            ir.function for ir in function.all_internal_calls() if isinstance(ir.function, Function)
-        ] + [function]
+        callees = [
+            call.target
+            for call in function.all_calls()
+            if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
+        ]
+        all_functions = list(dict.fromkeys([*callees, function]))
 
-        all_nodes_ = [f.nodes for f in all_functions]
-        all_nodes = [item for sublist in all_nodes_ for item in sublist]
+        all_nodes = [node for f in all_functions for node in f.nodes]
 
+        # A condition lowered into several nodes (`require(msg.sender == owner && ...)`) reads
+        # msg.sender in a node of its statement before the one deciding
+        reads_sender = {n for n in all_nodes if _reads_msg_sender(n)}
+        groups = {n.expression_control_flow for n in reads_sender} - {None}
         all_conditional_nodes = [
             n for n in all_nodes if n.contains_if() or n.contains_require_or_assert()
         ]
-        all_conditional_nodes_on_msg_sender = [
-            str(n.expression)
-            for n in all_conditional_nodes
-            if "msg.sender" in [v.name for v in n.solidity_variables_read]
-        ]
+        all_conditional_nodes_on_msg_sender = list(
+            dict.fromkeys(
+                n.source_text
+                for n in all_conditional_nodes
+                if n in reads_sender or n.expression_control_flow in groups
+            )
+        )
         return all_conditional_nodes_on_msg_sender
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""
         all_tables = []
-        for contract in self.contracts:  # type: ignore
+        for contract in self.contracts:
             txt += f"\nContract {contract.name}\n"
             table = MyPrettyTable(
-                ["Function", "State variables written", "Conditions on msg.sender"]
+                ["Function", "State variables written", "Conditions on msg.sender", "Protected"]
             )
             for function in contract.functions:
+                # The functions initializing state variables are no source functions (crytic/slither#865)
+                if function.is_constructor_variables:
+                    continue
                 state_variables_written = [
-                    v.name for v in function.all_state_variables_written() if v.name
+                    v.name
+                    for v in function.all_state_variables_written()
+                    if v.name is not None and v.name != ""
                 ]
                 msg_sender_condition = self.get_msg_sender_checks(function)
                 table.add_row(
@@ -57,6 +76,7 @@ class PrinterWrittenVariablesAndAuthorization(AbstractPrinter):
                         function.name,
                         str(sorted(state_variables_written)),
                         str(sorted(msg_sender_condition)),
+                        "yes" if function.is_protected() else "no",
                     ]
                 )
             all_tables.append((contract.name, table))

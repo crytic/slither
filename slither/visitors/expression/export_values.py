@@ -1,48 +1,51 @@
-from typing import Any
+from typing import cast
 
-from slither.core.expressions import (
+from slither.hir import (
     AssignmentOperation,
     ConditionalExpression,
     ElementaryTypeNameExpression,
     IndexAccess,
+    IndexRangeAccess,
     NewArray,
     NewContract,
     UnaryOperation,
     NewElementaryType,
 )
 from slither.visitors.expression.expression import ExpressionVisitor
-from slither.core.expressions.call_expression import CallExpression
-from slither.core.expressions.identifier import Identifier
-from slither.core.expressions.literal import Literal
-from slither.core.expressions.binary_operation import BinaryOperation
-from slither.core.expressions.expression import Expression
-from slither.core.expressions.member_access import MemberAccess
-from slither.core.expressions.tuple_expression import TupleExpression
-from slither.core.expressions.type_conversion import TypeConversion
+from slither.hir.call_expression import CallExpression
+from slither.hir.identifier import Identifier, IdentifierValue
+from slither.hir.literal import Literal
+from slither.hir.binary_operation import BinaryOperation
+from slither.hir.expression import Expression
+from slither.hir.member_access import MemberAccess
+from slither.hir.tuple_expression import TupleExpression
+from slither.hir.type_conversion import TypeConversion
 
 
 key = "ExportValues"
 
 
-def get(expression: Expression) -> list[Any]:
-    val = expression.context[key]
+def get(expression: Expression) -> list[IdentifierValue]:
+    # Only set_val writes this key
+    val = cast("list[IdentifierValue]", expression.context[key])
     # we delete the item to reduce memory use
     del expression.context[key]
     return val
 
 
-def set_val(expression: Expression, val: list[Any]) -> None:
+def set_val(expression: Expression, val: list[IdentifierValue]) -> None:
     expression.context[key] = val
 
 
 class ExportValues(ExpressionVisitor):
     def __init__(self, expression: Expression) -> None:
-        self._result: list[Expression] | None = None
+        # The values of the identifiers used in the expression
+        self._result: list[IdentifierValue] | None = None
         super().__init__(expression)
 
-    def result(self) -> list[Expression]:
+    def result(self) -> list[IdentifierValue]:
         if self._result is None:
-            self._result = list(set(get(self.expression)))
+            self._result = list(dict.fromkeys(get(self.expression)))
         return self._result
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
@@ -83,6 +86,10 @@ class ExportValues(ExpressionVisitor):
         left = get(expression.expression_left)
         right = get(expression.expression_right)
         val = left + right
+        set_val(expression, val)
+
+    def _post_index_range_access(self, expression: IndexRangeAccess) -> None:
+        val = [v for sub_expression in expression.expressions for v in get(sub_expression)]
         set_val(expression, val)
 
     def _post_literal(self, expression: Literal) -> None:

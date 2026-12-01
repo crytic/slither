@@ -53,11 +53,19 @@ def is_standard_library(contract: "Contract") -> str | None:
 ###################################################################################
 
 
+def _path_parts(contract: "Contract") -> tuple[str, ...]:
+    """Parts of the contract's absolute file path (empty without source mapping)"""
+    source = contract.source_mapping
+    if source is None:
+        return ()
+    return Path(source.filename.absolute).parts
+
+
 def is_openzeppelin(contract: "Contract") -> bool:
     if not contract.is_from_dependency():
         return False
-    path = Path(contract.source_mapping.filename.absolute).parts
-    is_zep = "openzeppelin-solidity" in Path(contract.source_mapping.filename.absolute).parts
+    path = _path_parts(contract)
+    is_zep = "openzeppelin-solidity" in path
     try:
         is_zep |= path[path.index("@openzeppelin") + 1] == "contracts"
     except IndexError:
@@ -68,20 +76,23 @@ def is_openzeppelin(contract: "Contract") -> bool:
 
 
 def is_openzeppelin_strict(contract: "Contract") -> bool:
-    source_hash = sha1(contract.source_mapping.content.encode("utf8")).hexdigest()
+    source = contract.source_mapping
+    if source is None:
+        return False
+    source_hash = sha1(source.content.encode("utf8")).hexdigest()
     return source_hash in oz_hashes
 
 
 def is_zos(contract: "Contract") -> bool:
     if not contract.is_from_dependency():
         return False
-    return "zos-lib" in Path(contract.source_mapping.filename.absolute).parts
+    return "zos-lib" in _path_parts(contract)
 
 
 def is_aragonos(contract: "Contract") -> bool:
     if not contract.is_from_dependency():
         return False
-    return "@aragon/os" in Path(contract.source_mapping.filename.absolute).parts
+    return "@aragon/os" in _path_parts(contract)
 
 
 # endregion
@@ -211,7 +222,7 @@ def _is_ds(contract: "Contract", name: str) -> bool:
 def _is_dappdhub_ds(contract: "Contract", name: str) -> bool:
     if not contract.is_from_dependency():
         return False
-    if dapphubs[name] not in Path(contract.source_mapping.filename.absolute).parts:
+    if dapphubs[name] not in _path_parts(contract):
         return False
     return _is_ds(contract, name)
 

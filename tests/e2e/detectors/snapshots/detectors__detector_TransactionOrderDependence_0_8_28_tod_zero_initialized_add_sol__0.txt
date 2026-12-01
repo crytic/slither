@@ -1,0 +1,7 @@
+Transaction order dependence in Resetter.getFee() (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_zero_initialized_add.sol#33-35):
+	Ether transfers:
+	- address(msg.sender).transfer(fees[msg.sender] / 2) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_zero_initialized_add.sol#34)
+	depend on state variables that other users can write first:
+	- fees, written by:
+		- Resetter.addFee(address,uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_zero_initialized_add.sol#25-31)
+

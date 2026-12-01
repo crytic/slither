@@ -1,0 +1,2 @@
+PassThrough.drop() (tests/e2e/detectors/test_data/unused-return/0.8.15/returned_tuple.sol#17-19) ignores return value by SOURCE.pair() (tests/e2e/detectors/test_data/unused-return/0.8.15/returned_tuple.sol#18)
+

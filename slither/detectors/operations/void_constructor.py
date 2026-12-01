@@ -1,3 +1,5 @@
+from slither.core.declarations import Contract
+from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
@@ -8,6 +10,7 @@ from slither.utils.output import Output
 
 
 class VoidConstructor(AbstractDetector):
+    SCOPE = Scope.CONTRACTS
     ARGUMENT = "void-cst"
     HELP = "Constructor called not implemented"
     IMPACT = DetectorClassification.LOW
@@ -30,19 +33,18 @@ contract B is A{
 When reading `B`'s constructor definition, we might assume that `A()` initiates the contract, but no code is executed."""
     # endregion wiki_exploit_scenario
 
-    def _detect(self) -> list[Output]:
+    def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
-        results = []
-        for c in self.contracts:
-            cst = c.constructor
-            if cst:
-                for constructor_call in cst.explicit_base_constructor_calls_statements:
-                    for node in constructor_call.nodes:
-                        if any(isinstance(ir, Nop) for ir in node.irs):
-                            info: DETECTOR_INFO = ["Void constructor called in ", cst, ":\n"]
-                            info += ["\t- ", node, "\n"]
+        results: list[Output] = []
+        cst = contract.constructor
+        if cst:
+            for constructor_call in cst.explicit_base_constructor_calls_statements:
+                for node in constructor_call.nodes:
+                    if node.irs_of(Nop):
+                        info: DETECTOR_INFO = ["Void constructor called in ", cst, ":\n"]
+                        info += ["\t- ", node, "\n"]
 
-                            res = self.generate_result(info)
+                        res = self.generate_result(info)
 
-                            results.append(res)
+                        results.append(res)
         return results

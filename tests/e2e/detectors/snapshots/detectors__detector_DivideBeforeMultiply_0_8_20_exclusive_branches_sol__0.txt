@@ -1,0 +1,4 @@
+Rewards.bad(uint256,uint256,uint256) (tests/e2e/detectors/test_data/divide-before-multiply/0.8.20/exclusive_branches.sol#34-37) performs a multiplication on the result of a division:
+	- q = a / b (tests/e2e/detectors/test_data/divide-before-multiply/0.8.20/exclusive_branches.sol#35)
+	- q * c (tests/e2e/detectors/test_data/divide-before-multiply/0.8.20/exclusive_branches.sol#36)
+

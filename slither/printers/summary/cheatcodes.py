@@ -4,9 +4,22 @@ Cheatcode printer
 This printer prints the usage of cheatcode in the code.
 """
 
+from slither.core.declarations import Contract, FunctionContract
+from slither.analyses.constant_value import literal_initializer
+from slither.core.variables.variable import Variable
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.source_mapping import source_of
 from slither.slithir.operations import HighLevelCall
 from slither.utils import output
+
+
+def _is_foundry_test(contract: Contract) -> bool:
+    """Check that the IS_TEST variable is set. (Only works for Foundry)"""
+    is_test_var = contract.variables_as_dict.get("IS_TEST", None)
+    if not isinstance(is_test_var, Variable):
+        return False
+    literal = literal_initializer(is_test_var)
+    return literal is not None and literal.value == "true"
 
 
 class CheatcodePrinter(AbstractPrinter):
@@ -27,17 +40,8 @@ class CheatcodePrinter(AbstractPrinter):
         except IndexError:
             return output.Output("No contract named VM found")
 
-        for contract in self.slither.contracts_derived:
-            # Check that the IS_TEST variable is set. (Only works for Foundry)
-            is_test_var = contract.variables_as_dict.get("IS_TEST", None)
-            is_test = False
-            if is_test_var is not None:
-                try:
-                    is_test = is_test_var.expression.value == "true"
-                except AttributeError:
-                    pass
-
-            if not is_test:
+        for contract in self.compilation_unit.contracts_derived:
+            if not _is_foundry_test(contract):
                 continue
 
             found_contract: bool = False
@@ -46,21 +50,23 @@ class CheatcodePrinter(AbstractPrinter):
                 function_info = f"\t{func}\n"
                 found_function: bool = False
                 for node in func.nodes:
-                    for op in node.all_slithir_operations():
+                    for op in func.operations_at(node):
+                        # A cheatcode is an external function of the vm (a getter is public)
+                        called = op.called_function if isinstance(op, HighLevelCall) else None
                         if (
-                            isinstance(op, HighLevelCall)
-                            and op.function.contract == vm
-                            and op.function.visibility == "external"
+                            isinstance(called, FunctionContract)
+                            and called.contract == vm
+                            and called.visibility == "external"
                         ):
                             found_function = True
                             function_info += (
-                                f"\t\t{op.function.name} - ({node.source_mapping.to_detailed_str()})\n"
-                                f"\t\t{node.expression}\n\n"
+                                f"\t\t{called.name} - ({source_of(node).to_detailed_str()})\n"
+                                f"\t\t{node.source_text}\n\n"
                             )
 
                 if found_function:
                     if found_contract is False:
-                        contract_info = f"{contract} ({contract.source_mapping.filename.short})\n"
+                        contract_info = f"{contract} ({source_of(contract).filename.short})\n"
                         found_contract = True
 
                     contract_info += function_info

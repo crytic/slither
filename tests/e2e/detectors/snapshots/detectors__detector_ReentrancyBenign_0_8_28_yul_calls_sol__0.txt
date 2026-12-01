@@ -1,0 +1,7 @@
+Reentrancy in SoladyTokenVault.depositSolady(IERC20,uint256) (tests/e2e/detectors/test_data/reentrancy-benign/0.8.28/yul_calls.sol#129-133):
+	External calls:
+	- address(token).safeTransferFrom(msg.sender,address(this),amount) (tests/e2e/detectors/test_data/reentrancy-benign/0.8.28/yul_calls.sol#131) [token call]
+		- ! call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),token,0,0x1c,0x64,0x00,0x20) (tests/e2e/detectors/test_data/reentrancy-benign/0.8.28/yul_calls.sol#98-100)
+	State variables written after the call(s):
+	- credit[msg.sender] += token.balanceOf(address(this)) - start (tests/e2e/detectors/test_data/reentrancy-benign/0.8.28/yul_calls.sol#132)
+

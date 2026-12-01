@@ -60,50 +60,25 @@ Additionally, the for-loop uses the variable `max`, which is declared in a previ
 
     VULNERABLE_SOLC_VERSIONS = ALL_SOLC_VERSIONS_04
 
-    def detect_predeclared_local_usage(
-        self,
-        node: Node,
-        results: list[tuple[Node, LocalVariable]],
-        already_declared: set[LocalVariable],
-        visited: set[Node],
-    ) -> None:
+    @staticmethod
+    def detect_predeclared_local_usage(function: Function) -> list[tuple[Node, LocalVariable]]:
         """
-        Detects if a given node uses a variable prior to declaration in any code path.
-        :param node: The node to initiate the scan from (searches recursively through all sons)
-        :param already_declared: A set of variables already known to be declared in this path currently.
-        :param already_visited: A set of nodes already visited in this path currently.
-        :param results: A list of tuple(node, local_variable) denoting nodes which used a variable before declaration.
-        :return: None
+        The nodes of function using a local variable that some path from the entry reaches
+        without passing its declaration: the declaration does not dominate the use.
         """
-
-        if node in visited:
-            return
-
-        visited = visited | {node}
-
-        if node.variable_declaration:
-            already_declared = already_declared | {node.variable_declaration}
-
-        if node not in self.fix_point_information:
-            self.fix_point_information[node] = []
-
-        # If we already explored this node with the same information
-        if already_declared:
-            for fix_point in self.fix_point_information[node]:
-                if fix_point == already_declared:
-                    return
-
-        if already_declared:
-            self.fix_point_information[node] += [already_declared]
-
-        for variable in set(node.local_variables_read + node.local_variables_written):
-            if variable not in already_declared:
-                result = (node, variable)
-                if result not in results:
-                    results.append(result)
-
-        for son in node.sons:
-            self.detect_predeclared_local_usage(son, results, already_declared, visited)
+        declarations: dict[LocalVariable, list[Node]] = {}
+        for node in function.nodes:
+            if node.variable_declaration is not None:
+                declarations.setdefault(node.variable_declaration, []).append(node)
+        declared = set(function.parameters + function.returns)
+        results: list[tuple[Node, LocalVariable]] = []
+        for node in function.nodes:
+            for variable in dict.fromkeys(node.local_variables_read + node.local_variables_written):
+                if variable in declared:
+                    continue
+                if not any(d in node.dominators for d in declarations.get(variable, [])):
+                    results.append((node, variable))
+        return results
 
     def detect_predeclared_in_contract(
         self, contract: Contract
@@ -119,14 +94,7 @@ Additionally, the for-loop uses the variable `max`, which is declared in a previ
 
         # Loop for each function and modifier's nodes and analyze for predeclared local variable usage.
         for function in contract.functions_and_modifiers_declared:
-            predeclared_usage: list[tuple[Node, LocalVariable]] = []
-            if function.nodes:
-                self.detect_predeclared_local_usage(
-                    function.nodes[0],
-                    predeclared_usage,
-                    set(function.parameters + function.returns),
-                    set(),
-                )
+            predeclared_usage = self.detect_predeclared_local_usage(function)
             if predeclared_usage:
                 results.append((function, predeclared_usage))
 
@@ -138,13 +106,6 @@ Additionally, the for-loop uses the variable `max`, which is declared in a previ
         Detect usage of a local variable before it is declared.
         """
         results = []
-
-        # Fix_point_information contains a list of set
-        # Each set contains the already declared variables saw in one path
-        # If a path has the same set as a path already explored
-        # We don't need to continue
-
-        self.fix_point_information = {}
 
         for contract in self.contracts:
             predeclared_usages = self.detect_predeclared_in_contract(contract)

@@ -32,7 +32,7 @@ contract User{
 
         (uint c, uint d) = t.g();
 
-        // Detected as unused return
+        // Not reported: the omitted element is an explicit discard
         (uint e,) = t.g();
     }
 

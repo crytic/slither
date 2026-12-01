@@ -1,0 +1,8 @@
+Reentrancy in HookSale.buy(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_instance_calls.sol#59-64):
+	External calls:
+	- token.mint(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_instance_calls.sol#62)
+	State variables written after the call(s):
+	- sold = total (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_instance_calls.sol#63)
+	HookSale.sold (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_instance_calls.sol#51) can be used in cross function reentrancies:
+	- HookSale.buy(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_instance_calls.sol#59-64)
+

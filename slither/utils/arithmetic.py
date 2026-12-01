@@ -56,11 +56,9 @@ def _unchecked_arithemtic_usage(function: "Function") -> bool:
     score = 0
     for node in function.nodes:
         if not node.scope.is_checked:
-            for ir in node.irs:
-                if isinstance(ir, Binary):
-                    score += 1
-                    if score >= THRESHOLD_ARITHMETIC_USAGE:
-                        return True
+            score += len(node.irs_of(Binary))
+            if score >= THRESHOLD_ARITHMETIC_USAGE:
+                return True
     return False
 
 
@@ -75,10 +73,8 @@ def unchecked_arithemtic_usage(contract: "Contract") -> list["Function"]:
 
     """
 
-    from slither.core.declarations import Function
-
     ret: list[Function] = []
     for function in contract.all_functions_called:
-        if isinstance(function, Function) and _unchecked_arithemtic_usage(function):
+        if _unchecked_arithemtic_usage(function):
             ret.append(function)
     return ret

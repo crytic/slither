@@ -6,30 +6,50 @@ Iterate over all the nodes of the graph until reaching a fixpoint
 """
 
 from collections import defaultdict
+from typing import TypeVar
 
+from slither.analyses.storage_pointer import STORAGE_POINTERS
+from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
-from slither.core.expressions import UnaryOperation, UnaryOperationType
+from slither.core.declarations.binding import CallKind, inline_callee
+from slither.slithir.utils.conditions import is_negated_condition
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
-from slither.slithir.operations import Call, EventCall, Operation, HighLevelCall, InternalCall
+from slither.slithir.operations import (
+    Call,
+    EventCall,
+    HighLevelCall,
+    InternalCall,
+    LibraryCall,
+    Operation,
+)
+from slither.slithir.utils.try_catch import try_call
 from slither.utils.output import Output
 
 
-def union_dict(d1: dict, d2: dict) -> dict:
+_K = TypeVar("_K")
+_V = TypeVar("_V")
+
+# A high level call reading a custom value (e.g. balanceOf), or an internal call to a function
+# containing such a high level call
+CustomCall = HighLevelCall | InternalCall
+
+
+def union_dict(d1: dict[_K, set[_V]], d2: dict[_K, set[_V]]) -> defaultdict[_K, set[_V]]:
     d3 = {k: d1.get(k, set()) | d2.get(k, set()) for k in set(list(d1.keys()) + list(d2.keys()))}
     return defaultdict(set, d3)
 
 
-def dict_are_equal(d1: dict, d2: dict) -> bool:
+def dict_are_equal(d1: dict[_K, set[_V]], d2: dict[_K, set[_V]]) -> bool:
     if set(d1.keys()) != set(d2.keys()):
         return False
     return all(set(d1[k]) == set(d2[k]) for k in d1)
 
 
 def is_subset(
-    new_info: dict,
-    old_info: dict,
+    new_info: dict[_K, set[_V]],
+    old_info: dict[_K, set[_V]],
 ) -> bool:
     for k in new_info:
         if k not in old_info:
@@ -37,11 +57,6 @@ def is_subset(
         if not new_info[k].issubset(old_info[k]):
             return False
     return True
-
-
-def to_hashable(d: dict[Node, set[Node]]) -> tuple:
-    list_tuple = [(k, tuple(sorted(values, key=lambda x: x.node_id))) for k, values in d.items()]
-    return tuple(sorted(list_tuple, key=lambda x: x[0].node_id))
 
 
 class AbstractState:
@@ -54,8 +69,8 @@ class AbstractState:
         self._calls: dict[Node, set[Node]] = defaultdict(set)
         self._reads: dict[Variable, set[Node]] = defaultdict(set)
         self._reads_prior_calls: dict[Node, set[Variable]] = defaultdict(set)
-        self._high_level_custom_calls: dict[HighLevelCall, set[Node]] = defaultdict(set)
-        self._high_level_custom_calls_prior_calls: dict[Node, set[HighLevelCall]] = defaultdict(set)
+        self._high_level_custom_calls: dict[CustomCall, set[Node]] = defaultdict(set)
+        self._high_level_custom_calls_prior_calls: dict[Node, set[CustomCall]] = defaultdict(set)
         self._events: dict[EventCall, set[Node]] = defaultdict(set)
         self._written: dict[Variable, set[Node]] = defaultdict(set)
 
@@ -100,15 +115,15 @@ class AbstractState:
         return self._reads_prior_calls
 
     @property
-    def high_level_custom_calls(self) -> dict[HighLevelCall, set[Node]]:
+    def high_level_custom_calls(self) -> dict[CustomCall, set[Node]]:
         """
-        Return the dictionary HighLevelCall -> Node call
+        Return the dictionary HighLevelCall (or InternalCall containing it) -> Node call
         :return:
         """
         return self._high_level_custom_calls
 
     @property
-    def high_level_custom_calls_prior_calls(self) -> dict[Node, set[HighLevelCall]]:
+    def high_level_custom_calls_prior_calls(self) -> dict[Node, set[CustomCall]]:
         """
         Return the dictionary Node -> HighLevelCall before any call
         :return:
@@ -156,7 +171,7 @@ class AbstractState:
                     father.context[detector.KEY].high_level_custom_calls_prior_calls,
                 )
 
-    def analyze_node(self, node: Node, detector: "Reentrancy") -> bool:
+    def analyze_node(self, binding: Function, node: Node, detector: "Reentrancy") -> bool:
         state_vars_read: dict[Variable, set[Node]] = defaultdict(
             set, {v: {node} for v in node.state_variables_read}
         )
@@ -165,18 +180,9 @@ class AbstractState:
         state_vars_written: dict[Variable, set[Node]] = defaultdict(
             set, {v: {node} for v in node.state_variables_written}
         )
-        slithir_operations = []
-        # Add the state variables written in internal calls
-        for ir in node.internal_calls:
-            # Filter to Function, as internal_call can be a solidity call
-            function = ir.function
-            if isinstance(function, Function):
-                for internal_node in function.all_nodes():
-                    for read in internal_node.state_variables_read:
-                        state_vars_read[read].add(internal_node)
-                    for write in internal_node.state_variables_written:
-                        state_vars_written[write].add(internal_node)
-                slithir_operations += function.all_slithir_operations()
+        slithir_operations = _add_callee_accesses(
+            binding, node, state_vars_read, state_vars_written
+        )
 
         contains_call = False
 
@@ -204,14 +210,10 @@ class AbstractState:
         for ir in node.irs:
             if isinstance(ir, HighLevelCall) and detector.custom_read_high_level_call(ir):
                 self._high_level_custom_calls[ir].add(node)
-            if isinstance(ir, InternalCall):
-                function = ir.function
-                if isinstance(function, Function):
-                    for irr in ir.function.all_slithir_operations():
-                        if isinstance(irr, HighLevelCall) and detector.custom_read_high_level_call(
-                            irr
-                        ):
-                            self._high_level_custom_calls[ir].add(node)
+            if isinstance(ir, InternalCall) and _makes_custom_call(
+                inline_callee(binding, ir), detector
+            ):
+                self._high_level_custom_calls[ir].add(node)
 
         self._reads = union_dict(self._reads, state_vars_read)
 
@@ -243,6 +245,40 @@ class AbstractState:
         return False
 
 
+def _add_callee_accesses(
+    binding: Function,
+    node: Node,
+    reads: dict[Variable, set[Node]],
+    writes: dict[Variable, set[Node]],
+) -> list[Operation]:
+    """Add the state variables accessed in the node's internal and library calls to reads and
+    writes, and return the operations of the callees."""
+    operations: list[Operation] = []
+    calls = binding.calls_at(node)
+    # Internal calls first, then library calls
+    inline = [c for c in calls if c.kind is CallKind.INTERNAL]
+    inline += [c for c in calls if c.kind is CallKind.LIBRARY]
+    for call in inline:
+        ir = call.operation
+        function = call.inline_callee
+        if function is None or not isinstance(ir, (InternalCall, LibraryCall)):
+            continue
+        callee_reads, callee_writes = call_state_variable_nodes(binding, ir)
+        for read, read_nodes in callee_reads.items():
+            reads[read] |= read_nodes
+        for write, write_nodes in callee_writes.items():
+            writes[write] |= write_nodes
+        operations += function.all_slithir_operations()
+    return operations
+
+
+def _makes_custom_call(function: object, detector: "Reentrancy") -> bool:
+    return isinstance(function, Function) and any(
+        isinstance(ir, HighLevelCall) and detector.custom_read_high_level_call(ir)
+        for ir in function.all_slithir_operations()
+    )
+
+
 def _filter_if(node: Node) -> bool:
     """
     Check if the node is a conditional node where
@@ -254,12 +290,14 @@ def _filter_if(node: Node) -> bool:
 
     This will work only on naive implementation
     """
-    expression = node.expression
-    return isinstance(expression, UnaryOperation) and expression.type == UnaryOperationType.BANG
+    return is_negated_condition(node)
 
 
 class Reentrancy(AbstractDetector):
+    ANALYSES = (STORAGE_POINTERS,)
     KEY = "REENTRANCY"
+    # The binding whose nodes _explore walks
+    _binding: Function
 
     # can_callback and can_send_eth are static method
     # allowing inherited classes to define different behaviors
@@ -286,11 +324,35 @@ class Reentrancy(AbstractDetector):
         return isinstance(ir, Call) and ir.can_send_eth()
 
     @staticmethod
-    def custom_read_high_level_call(_: HighLevelCall) -> bool:
+    def custom_read_high_level_call(_: HighLevelCall, /) -> bool:
         """
         Allow to detect custom HighLevelCall, a reentrancy detector should override this if needed
         """
         return False
+
+    def _only_try_call_has_effects(self, try_node: Node) -> bool:
+        """
+        Return true if the try call is the only operation of the TRY node that can reenter or
+        send ether (the arguments of the call may contain other calls)
+        """
+        call = try_call(try_node)
+        operations = self._binding.operations_at(try_node)
+        return all(
+            ir is call or not (self.can_callback(ir) or self.can_send_eth(ir)) for ir in operations
+        )
+
+    def _explore_try_catch_clauses(self, node: Node) -> list[Node]:
+        """
+        A catch clause is entered only when the try call reverted, which also reverted every
+        reentrant call made during it: explore the catch clauses without the calls of the TRY node.
+        Return the sons left to explore.
+        """
+        catch_clauses = node.sons_try_catch
+        if not catch_clauses or not self._only_try_call_has_effects(node):
+            return node.sons
+        for son in catch_clauses:
+            self._explore(son, skip_father=node)
+        return [son for son in node.sons if son not in catch_clauses]
 
     def _explore(self, node: Node | None, skip_father: Node | None = None) -> None:
         """
@@ -320,10 +382,10 @@ class Reentrancy(AbstractDetector):
 
         node.context[self.KEY] = fathers_context
 
-        contains_call = fathers_context.analyze_node(node, self)
+        contains_call = fathers_context.analyze_node(self._binding, node, self)
         node.context[self.KEY] = fathers_context
 
-        sons = node.sons
+        sons = self._explore_try_catch_clauses(node)
         if contains_call and node.type in [NodeType.IF, NodeType.IFLOOP]:
             if _filter_if(node):
                 son = sons[0]
@@ -343,6 +405,7 @@ class Reentrancy(AbstractDetector):
                 if function.is_implemented:
                     if self.KEY in function.context:
                         continue
+                    self._binding = function
                     self._explore(function.entry_point)
                     function.context[self.KEY] = True
 

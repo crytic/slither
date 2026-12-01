@@ -1,65 +1,27 @@
-from slither.tools.mutator.utils.patch import create_patch_with_line
+from slither.slithir.operations import Binary
+from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
-from slither.core.expressions.assignment_operation import (
-    AssignmentOperationType,
-    AssignmentOperation,
-)
+from slither.utils.source_mapping import source_of
 
-assignment_operators = [
-    AssignmentOperationType.ASSIGN_ADDITION,
-    AssignmentOperationType.ASSIGN_SUBTRACTION,
-    AssignmentOperationType.ASSIGN,
-    AssignmentOperationType.ASSIGN_OR,
-    AssignmentOperationType.ASSIGN_CARET,
-    AssignmentOperationType.ASSIGN_AND,
-    AssignmentOperationType.ASSIGN_LEFT_SHIFT,
-    AssignmentOperationType.ASSIGN_RIGHT_SHIFT,
-    AssignmentOperationType.ASSIGN_MULTIPLICATION,
-    AssignmentOperationType.ASSIGN_DIVISION,
-    AssignmentOperationType.ASSIGN_MODULO,
-]
+assignment_operators = ["+=", "-=", "=", "|=", "^=", "&=", "<<=", ">>=", "*=", "/=", "%="]
 
 
 class ASOR(AbstractMutator):
     NAME = "ASOR"
     HELP = "Assignment Operator Replacement"
 
-    def _mutate(self) -> dict:
-        result: dict = {}
-
-        for function in self.contract.functions_and_modifiers_declared:
-            if not self.should_mutate_function(function):
-                continue
-            for node in function.nodes:
-                if not self.should_mutate_node(node):
-                    continue
-                for ir in node.irs:
-                    if (
-                        isinstance(ir.expression, AssignmentOperation)
-                        and ir.expression.type in assignment_operators
-                    ):
-                        if ir.expression.type == AssignmentOperationType.ASSIGN:
-                            continue
-                        alternative_ops = assignment_operators[:]
-                        try:
-                            alternative_ops.remove(ir.expression.type)
-                        except ValueError:
-                            continue
-                        for op in alternative_ops:
-                            if op != ir.expression:
-                                start = node.source_mapping.start
-                                stop = start + node.source_mapping.length
-                                old_str = node.source_mapping.content
-                                line_no = node.source_mapping.lines
-                                # Replace the expression with true
-                                new_str = f"{old_str.split(str(ir.expression.type))[0]}{op}{old_str.split(str(ir.expression.type))[1]}"
-                                create_patch_with_line(
-                                    result,
-                                    self.in_file,
-                                    start,
-                                    stop,
-                                    old_str,
-                                    new_str,
-                                    line_no[0],
-                                )
+    def _mutate(self) -> MutationResult:
+        result: MutationResult = {}
+        for node in self._mutable_nodes():
+            operators = [
+                ir.assignment_operator
+                for ir in node.irs
+                if isinstance(ir, Binary) and ir.assignment_operator is not None
+            ]
+            for operator in operators:
+                old_str = source_of(node).content
+                halves = old_str.split(operator)
+                for op in assignment_operators:
+                    if op != operator:
+                        self._replace_node(result, node, f"{halves[0]}{op}{halves[1]}")
         return result

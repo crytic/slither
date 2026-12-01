@@ -31,7 +31,7 @@ class MartinContractMetrics:
             self.i = float(self.ce / (self.ce + self.ca))
             self.d = float(abs(self.i - self.abstractness))
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, int | str]:
         return {
             "Dependents": self.ca,
             "Dependencies": self.ce,
@@ -53,17 +53,18 @@ class SectionInfo:
 class MartinMetrics:
     contracts: list[Contract] = field(default_factory=list)
     abstractness: float = 0.0
-    contract_metrics: OrderedDict = field(default_factory=OrderedDict)
+    contract_metrics: OrderedDict[str, MartinContractMetrics] = field(default_factory=OrderedDict)
     title: str = "Martin complexity metrics"
     full_text: str = ""
-    core: SectionInfo = field(default=SectionInfo)
+    # Set by __post_init__ for each entry of SECTIONS
+    core: SectionInfo = field(init=False)
     CORE_KEYS = (
         "Dependents",
         "Dependencies",
         "Instability",
         "Distance from main sequence",
     )
-    SECTIONS: tuple[tuple[str, str, tuple[str]]] = (("Core", "core", CORE_KEYS),)
+    SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (("Core", "core", CORE_KEYS),)
 
     def __post_init__(self) -> None:
         self.update_abstractness()
@@ -110,35 +111,13 @@ class MartinMetrics:
         for contract in self.contracts:
             external_calls = []
             for func in contract.functions:
-                high_level_calls = [
-                    ir
-                    for node in func.nodes
-                    for ir in node.irs_ssa
-                    if isinstance(ir, HighLevelCall)
+                new_external_calls = [
+                    call.target_contract.name
+                    for call in func.calls
+                    if call.is_high_level
+                    and call.target_contract is not None
+                    and call.target_contract is not contract
                 ]
-                # convert irs to string with target function and contract name
-                # Get the target contract name for each high level call
-                new_external_calls = []
-                for high_level_call in high_level_calls:
-                    if isinstance(high_level_call.destination, Contract):
-                        new_external_call = high_level_call.destination.name
-                    elif isinstance(high_level_call.destination, str):
-                        new_external_call = high_level_call.destination
-                    elif not hasattr(high_level_call.destination, "type"):
-                        continue
-                    elif isinstance(high_level_call.destination.type, Contract):
-                        new_external_call = high_level_call.destination.type.name
-                    elif isinstance(high_level_call.destination.type, str):
-                        new_external_call = high_level_call.destination.type
-                    elif not hasattr(high_level_call.destination.type, "type"):
-                        continue
-                    elif isinstance(high_level_call.destination.type.type, Contract):
-                        new_external_call = high_level_call.destination.type.type.name
-                    elif isinstance(high_level_call.destination.type.type, str):
-                        new_external_call = high_level_call.destination.type.type
-                    else:
-                        continue
-                    new_external_calls.append(new_external_call)
                 external_calls.extend(new_external_calls)
             dependencies[contract.name] = set(external_calls)
         dependents = {}

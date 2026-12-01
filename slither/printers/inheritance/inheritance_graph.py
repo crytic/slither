@@ -6,9 +6,9 @@ and their functions/modifiers/public variables.
 The output is a dot file named filename.dot
 """
 
-from slither.core.declarations.contract import Contract
-from slither.core.solidity_types.user_defined_type import UserDefinedType
+from slither.core.solidity_types.user_defined_type import ContractType
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.utils.output import Output
 from slither.utils.inheritance_analysis import (
     detect_c3_function_shadowing,
     detect_state_variable_shadowing,
@@ -23,10 +23,6 @@ def _get_pattern_func(func):
     if func.shadows:
         return pattern_shadow % func_name
     return pattern % func_name
-
-
-def _get_port_id(var, contract):
-    return f"{var.name}{contract.name}"
 
 
 class PrinterInheritanceGraph(AbstractPrinter):
@@ -62,7 +58,7 @@ class PrinterInheritanceGraph(AbstractPrinter):
         pattern_shadow = '<TR><TD align="left"><font color="red">    %s</font></TD></TR>'
         pattern_contract_shadow = '<TR><TD align="left"><font color="red">    %s</font><font color="blue" POINT-SIZE="10"> (%s)</font></TD></TR>'
 
-        if isinstance(var.type, UserDefinedType) and isinstance(var.type.type, Contract):
+        if isinstance(var.type, ContractType):
             if var in self.overshadowing_state_variables:
                 return pattern_contract_shadow % (var_name, var.type.type.name)
             return pattern_contract % (var_name, var.type.type.name)
@@ -109,7 +105,7 @@ class PrinterInheritanceGraph(AbstractPrinter):
 
         # Add arrows (number them if there is more than one path so we know order of declaration for inheritance).
         if len(inheritance) == 1:
-            immediate_inheritance = contract.immediate_inheritance[0]
+            immediate_inheritance = inheritance[0]
             ret += f"c{contract.id}_{contract.name} -> c{immediate_inheritance.id}_{immediate_inheritance};\n"
         else:
             for i, immediate_inheritance in enumerate(inheritance):
@@ -187,7 +183,7 @@ class PrinterInheritanceGraph(AbstractPrinter):
 
         return ret
 
-    def output(self, filename):
+    def output(self, filename: str) -> Output:
         """
         Output the graph in filename
         Args:

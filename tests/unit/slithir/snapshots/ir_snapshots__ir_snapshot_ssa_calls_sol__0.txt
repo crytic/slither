@@ -1,0 +1,544 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.19", via_ir = false, ssa}
+
+slithir.contract @FreeFunctionProperties {
+}
+
+slithir.contract @SsaInterTransactional {
+  slithir.state @my_var_A : uint256 {visibility = internal}
+  slithir.state @my_var_B : uint256 {visibility = internal}
+  slithir.func public @direct_set(%i: uint256) {
+    slithir.ssa_signature(%i#0) -> ()
+  ^bb0(%i#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @SsaInterTransactional.my_var_A = slithir.assign %i {rtype = "uint256"}
+  ssa:
+    @SsaInterTransactional.my_var_A#1 = slithir.assign %i#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @direct_set_plus_one(%i: uint256) {
+    slithir.ssa_signature(%i#0) -> ()
+  ^bb0(%i#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.add %i, 1:uint256 : uint256
+    @SsaInterTransactional.my_var_A = slithir.assign %0 {rtype = "uint256"}
+  ssa:
+    %0 = slithir.add %i#0, 1:uint256 : uint256
+    @SsaInterTransactional.my_var_A#2 = slithir.assign %0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @indirect_set() {
+  ^bb0(@SsaInterTransactional.my_var_A#3: uint256) entry_point {entry_args = [[@SsaInterTransactional.my_var_A#0, @SsaInterTransactional.my_var_A#1, @SsaInterTransactional.my_var_A#2]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @SsaInterTransactional.my_var_B = slithir.assign @SsaInterTransactional.my_var_A {rtype = "uint256"}
+  ssa:
+    @SsaInterTransactional.my_var_B#1 = slithir.assign @SsaInterTransactional.my_var_A#3 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @SsaPhiCallbacksA {
+  slithir.state @my_var_A : uint256 {visibility = internal}
+  slithir.state @my_var_B : uint256 {visibility = internal}
+  slithir.func public @direct_set(%i: uint256) {
+    slithir.ssa_signature(%i#0) -> ()
+  ^bb0(%i#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @SsaPhiCallbacksA.my_var_A = slithir.assign %i {rtype = "uint256"}
+  ssa:
+    @SsaPhiCallbacksA.my_var_A#1 = slithir.assign %i#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @use_a() {
+    slithir.var %b: SsaPhiCallbacksB
+  ^bb0(@SsaPhiCallbacksA.my_var_A#2: uint256) entry_point {entry_args = [[@SsaPhiCallbacksA.my_var_A#0, @SsaPhiCallbacksA.my_var_A#1, @SsaPhiCallbacksA.my_var_A#4]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @SsaPhiCallbacksA.my_var_B = slithir.assign @SsaPhiCallbacksA.my_var_A {rtype = "uint256"}
+  ssa:
+    @SsaPhiCallbacksA.my_var_B#1 = slithir.assign @SsaPhiCallbacksA.my_var_A#2 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 variable {decl = %b}:
+    %2 = slithir.new_contract @SsaPhiCallbacksB() : SsaPhiCallbacksB
+    %b = slithir.assign %2
+  ssa:
+    %2 = slithir.new_contract @SsaPhiCallbacksB() : SsaPhiCallbacksB
+    %b#1 = slithir.assign %2
+    slithir.br ^bb3
+  ^bb3 expression:
+    @SsaPhiCallbacksA.my_var_A = slithir.assign 3:uint256 {rtype = "uint256"}
+  ssa:
+    @SsaPhiCallbacksA.my_var_A#3 = slithir.assign 3:uint256 {rtype = "uint256"}
+    slithir.br ^bb4
+  ^bb4 expression:
+    %3 = slithir.call.external %b, "do_stuff"() {target = func @SsaPhiCallbacksB.do_stuff()} : uint256
+  ssa:
+    %3, @SsaPhiCallbacksA.my_var_A#4 = slithir.call.external %b#1, "do_stuff"() {target = func @SsaPhiCallbacksB.do_stuff(), results = [state(@SsaPhiCallbacksA.my_var_A#3, @SsaPhiCallbacksA.my_var_A#1, @SsaPhiCallbacksA.my_var_A#4)]} : uint256
+    slithir.br ^bb5
+  ^bb5 expression:
+    @SsaPhiCallbacksA.my_var_B = slithir.assign @SsaPhiCallbacksA.my_var_A {rtype = "uint256"}
+  ssa:
+    @SsaPhiCallbacksA.my_var_B#2 = slithir.assign @SsaPhiCallbacksA.my_var_A#4 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @SsaPhiCallbacksB {
+  slithir.func public @do_stuff() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.exit
+  }
+}
+
+slithir.contract @InitialVersionExistsForStateVariablesFunctionAssign {
+  slithir.state @a : uint256 {visibility = internal}
+  slithir.func internal @f() -> (uint256) {
+  ^bb0(@InitialVersionExistsForStateVariablesFunctionAssign.a#1: uint256) entry_point {entry_args = [[@InitialVersionExistsForStateVariablesFunctionAssign.a#0, @InitialVersionExistsForStateVariablesFunctionAssign.a#2]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return @InitialVersionExistsForStateVariablesFunctionAssign.a
+  ssa:
+    slithir.return @InitialVersionExistsForStateVariablesFunctionAssign.a#1
+  }
+  slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
+  ^bb0 other_entry_point {dead, dispatch = [@InitialVersionExistsForStateVariablesFunctionAssign.f() -> virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign]}:
+    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() {dispatch = virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign} : uint256
+    @InitialVersionExistsForStateVariablesFunctionAssign.a = slithir.assign %4
+  ssa:
+    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() {dispatch = virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign} : uint256
+    @InitialVersionExistsForStateVariablesFunctionAssign.a#2 = slithir.assign %4
+    slithir.exit
+  }
+}
+
+slithir.contract @MultipleNamedArgsReturns {
+  slithir.func internal @multi(%arg1: uint256, %arg2: uint256) -> (%ret1: uint256, %ret2: uint256) {
+    slithir.ssa_signature(%arg1#0, %arg2#0) -> (%ret1#0, %ret2#0)
+  ^bb0(%arg1#0: uint256, %arg2#0: uint256) entry_point {entry_args = [[], []]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %5 = slithir.add %arg1, 1:uint256 : uint256
+    %arg1 = slithir.assign %5 {rtype = "uint256"}
+  ssa:
+    %5 = slithir.add %arg1#0, 1:uint256 : uint256
+    %arg1#1 = slithir.assign %5 {rtype = "uint256"}
+    slithir.br ^bb2
+  ^bb2 expression:
+    %6 = slithir.add %arg2, 2:uint256 : uint256
+    %arg2 = slithir.assign %6 {rtype = "uint256"}
+  ssa:
+    %6 = slithir.add %arg2#0, 2:uint256 : uint256
+    %arg2#1 = slithir.assign %6 {rtype = "uint256"}
+    slithir.br ^bb3
+  ^bb3 expression:
+    %7 = slithir.add %arg1, 3:uint256 : uint256
+    %ret1 = slithir.assign %7 {rtype = "uint256"}
+  ssa:
+    %7 = slithir.add %arg1#1, 3:uint256 : uint256
+    %ret1#1 = slithir.assign %7 {rtype = "uint256"}
+    slithir.br ^bb4
+  ^bb4 expression:
+    %8 = slithir.add %arg2, 4:uint256 : uint256
+    %ret2 = slithir.assign %8 {rtype = "uint256"}
+  ssa:
+    %8 = slithir.add %arg2#1, 4:uint256 : uint256
+    %ret2#1 = slithir.assign %8 {rtype = "uint256"}
+    slithir.br ^bb5
+  ^bb5 return:
+    slithir.return %ret1, %ret2
+  ssa:
+    slithir.return %ret1#1, %ret2#1
+  }
+}
+
+slithir.contract @Issue2210 {
+  slithir.state @x : int256 {visibility = internal}
+  slithir.state @y : int256 {visibility = internal}
+  slithir.func public @f(%x: int256) -> (int256) {
+    slithir.var %h: int256
+    slithir.var %k: int256
+    slithir.var %arr: int256[5] memory
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: int256, @Issue2210.x#1: int256, @Issue2210.y#1: int256) entry_point {entry_args = [[], [@Issue2210.x#0, @Issue2210.x#2], [@Issue2210.y#0, @Issue2210.y#2]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %h}:
+    %h = slithir.assign 1:int256
+  ssa:
+    %h#1 = slithir.assign 1:int256
+    slithir.br ^bb2
+  ^bb2 variable {decl = %k}:
+    %k = slithir.assign 5:int256
+  ssa:
+    %k#1 = slithir.assign 5:int256
+    slithir.br ^bb3
+  ^bb3 variable {decl = %arr}:
+    %9 = slithir.sub %h, %k : int256
+    %10 = slithir.add %h, %k : int256
+    %11 = slithir.init_array [%x, @Issue2210.x, @Issue2210.y, %9, %10] : int256[5]
+    %arr = slithir.assign %11
+  ssa:
+    %9 = slithir.sub %h#1, %k#1 : int256
+    %10 = slithir.add %h#1, %k#1 : int256
+    %11 = slithir.init_array [%x#0, @Issue2210.x#1, @Issue2210.y#1, %9, %10] : int256[5]
+    %arr#1 = slithir.assign %11
+    slithir.exit
+  }
+  slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
+  ^bb0 other_entry_point {dead}:
+    @Issue2210.x = slithir.assign 4:int256
+  ssa:
+    @Issue2210.x#2 = slithir.assign 4:int256
+    slithir.br ^bb1
+  ^bb1 other_entry_point {dead}:
+    @Issue2210.y = slithir.assign 5:int256
+  ssa:
+    @Issue2210.y#2 = slithir.assign 5:int256
+    slithir.exit
+  }
+}
+
+slithir.contract @Issue2210_ {
+  slithir.func private @_toInts(%a: uint256[] memory) -> (%casted: int256[] memory) attributes {view, pure} {
+    slithir.ssa_signature(%a#0) -> (%casted#0)
+  ^bb0(%a#0: uint256[]) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 assembly {unchecked, yul}:
+    slithir.br ^bb2
+  ^bb2 expression {unchecked, yul}:
+    %casted = slithir.assign %a {rtype = uint256}
+  ssa:
+    %casted#1 = slithir.assign %a#0 {rtype = uint256}
+    slithir.br ^bb3
+  ^bb3 end_assembly:
+    slithir.br ^bb4
+  ^bb4 return:
+    slithir.return %casted
+  ssa:
+    slithir.return %casted#1
+  }
+}
+
+slithir.contract @Issue1683ParameterWithoutInternalCaller {
+  slithir.func public @f(%a: int256, %b: int256) -> (int256) {
+    slithir.ssa_signature(%a#0, %b#0) -> ()
+  ^bb0(%a#0: int256, %b#0: int256) entry_point {entry_args = [[], []]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %12 = slithir.add %a, %b : int256
+    slithir.return %12
+  ssa:
+    %12 = slithir.add %a#0, %b#0 : int256
+    slithir.return %12
+  }
+}
+
+slithir.contract @PublicParameterMergesExternalAndInternalCallers {
+  slithir.func public @f(%a: uint256) -> (uint256) {
+    slithir.local %"PublicParameterMergesExternalAndInternalCallers.g(uint256)::x": uint256
+    slithir.ssa_signature(%a#0) -> ()
+  ^bb0(%a#0: uint256) entry_point {entry_args = [[%"PublicParameterMergesExternalAndInternalCallers.g(uint256)::x"#0]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return %a
+  ssa:
+    slithir.return %a#0
+  }
+  slithir.func external @g(%x: uint256) -> (uint256) {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return {dispatch = [@PublicParameterMergesExternalAndInternalCallers.f(uint256) -> virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers]}:
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x) {dispatch = virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers} : uint256
+    slithir.return %13
+  ssa:
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x#0) {dispatch = virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers} : uint256
+    slithir.return %13
+  }
+}
+
+slithir.contract @StateReadAfterInternalCallIsDefined {
+  slithir.state @x : uint256[1] {visibility = internal}
+  slithir.func public @f() -> (uint256) {
+  ^bb0(@StateReadAfterInternalCallIsDefined.x#1: uint256[1]) entry_point {entry_args = [[@StateReadAfterInternalCallIsDefined.x#0, @StateReadAfterInternalCallIsDefined.x#1]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@StateReadAfterInternalCallIsDefined.g(uint256[1]) -> virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined]}:
+    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x) {dispatch = virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined}
+  ssa:
+    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x#1) {dispatch = virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined}
+    slithir.br ^bb2
+  ^bb2 return:
+    %ref.1 = slithir.index @StateReadAfterInternalCallIsDefined.x[0:uint256] {points_to = @StateReadAfterInternalCallIsDefined.x} : uint256
+    slithir.return %ref.1
+  ssa:
+    %ref.1 = slithir.index @StateReadAfterInternalCallIsDefined.x#1[0:uint256] {points_to = @StateReadAfterInternalCallIsDefined.x#1} : uint256
+    slithir.return %ref.1
+  }
+  slithir.func public @g(%arr: uint256[1] memory) {
+    slithir.ssa_signature(%arr#0) -> ()
+  ^bb0(%arr#0: uint256[1]) entry_point {entry_args = [[@StateReadAfterInternalCallIsDefined.x#1]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %ref.2 = slithir.index %arr[0:uint256] {points_to = %arr} : uint256
+    %ref.2 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr} : uint256
+  ssa:
+    %ref.2 = slithir.index %arr#0[0:uint256] {points_to = %arr#1} : uint256
+    %ref.2, %arr#1 = slithir.assign 2:uint256 {rtype = "uint256", points_to = %arr#1, results = [weak(%arr#0)]} : uint256
+    slithir.exit
+  }
+}
+
+slithir.contract @ConstructorVariablesHaveSsa {
+  slithir.state @a : uint256 {visibility = internal}
+  slithir.func internal @f() -> (uint256) {
+  ^bb0(@ConstructorVariablesHaveSsa.a#1: uint256) entry_point {entry_args = [[@ConstructorVariablesHaveSsa.a#0, @ConstructorVariablesHaveSsa.a#2]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return @ConstructorVariablesHaveSsa.a
+  ssa:
+    slithir.return @ConstructorVariablesHaveSsa.a#1
+  }
+  slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
+  ^bb0 other_entry_point {dead, dispatch = [@ConstructorVariablesHaveSsa.f() -> virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa]}:
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() {dispatch = virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa} : uint256
+    @ConstructorVariablesHaveSsa.a = slithir.assign %15
+  ssa:
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() {dispatch = virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa} : uint256
+    @ConstructorVariablesHaveSsa.a#2 = slithir.assign %15
+    slithir.exit
+  }
+}
+
+slithir.contract @ModifierPlaceholderMayModifyState {
+  slithir.state @counter : uint256 {visibility = internal}
+  slithir.func public @inc() {
+    slithir.modifier_call func @ModifierPlaceholderMayModifyState.track() {entry = ^bb0, nodes = [^bb0, ^bb2]}
+  ^bb0(@ModifierPlaceholderMayModifyState.counter#1: uint256) entry_point {entry_args = [[@ModifierPlaceholderMayModifyState.counter#0, @ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#5]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 expression:
+    @ModifierPlaceholderMayModifyState.counter = slithir.add @ModifierPlaceholderMayModifyState.counter, 1:uint256
+  ssa:
+    @ModifierPlaceholderMayModifyState.counter#3 = slithir.add @ModifierPlaceholderMayModifyState.counter#2, 1:uint256
+    slithir.exit
+  ^bb2 expression {dispatch = [@ModifierPlaceholderMayModifyState.track() -> virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState]}:
+    slithir.call @ModifierPlaceholderMayModifyState.track()() {dispatch = virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState}
+  ssa:
+    @ModifierPlaceholderMayModifyState.counter#2 = slithir.call @ModifierPlaceholderMayModifyState.track()() {dispatch = virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState, results = [state(@ModifierPlaceholderMayModifyState.counter#1, @ModifierPlaceholderMayModifyState.counter#5)]}
+    slithir.br ^bb1
+  }
+  slithir.modifier internal @track() {
+    slithir.var %before: uint256
+  ^bb0(@ModifierPlaceholderMayModifyState.counter#4: uint256) entry_point {entry_args = [[@ModifierPlaceholderMayModifyState.counter#0, @ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#5]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %before}:
+    %before = slithir.assign @ModifierPlaceholderMayModifyState.counter
+  ssa:
+    %before#1 = slithir.assign @ModifierPlaceholderMayModifyState.counter#4
+    slithir.br ^bb2
+  ^bb2 placeholder:
+  ssa:
+    @ModifierPlaceholderMayModifyState.counter#5 = slithir.placeholder {results = [state(@ModifierPlaceholderMayModifyState.counter#4, @ModifierPlaceholderMayModifyState.counter#3, @ModifierPlaceholderMayModifyState.counter#5)]}
+    slithir.br ^bb3
+  ^bb3 expression:
+    %17 = slithir.ge @ModifierPlaceholderMayModifyState.counter, %before : bool
+    %18 = slithir.call.builtin "require(bool)"(%17) : none
+  ssa:
+    %17 = slithir.ge @ModifierPlaceholderMayModifyState.counter#5, %before#1 : bool
+    %18 = slithir.call.builtin "require(bool)"(%17) : none
+    slithir.exit
+  }
+}
+
+slithir.contract @TopLevelFunctionParameterMergesCallers {
+  slithir.func external @f(%x: uint256) -> (uint256) attributes {view, pure} {
+    slithir.ssa_signature(%x#0) -> ()
+  ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 return:
+    %19 = slithir.call @square(uint256)(%x) : uint256
+    slithir.return %19
+  ssa:
+    %19 = slithir.call @square(uint256)(%x#0) : uint256
+    slithir.return %19
+  }
+}
+
+slithir.contract @ImmutableBase {
+  slithir.state @i : uint256 {visibility = internal, immutable}
+  slithir.func public @constructor(%v: uint256) attributes {kind = constructor} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @ImmutableBase.i = slithir.assign %v {rtype = "uint256"}
+  ssa:
+    @ImmutableBase.i#1 = slithir.assign %v#0 {rtype = "uint256"}
+    slithir.exit
+  }
+}
+
+slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
+  slithir.state @K : uint256 {visibility = internal, constant, value = 3}
+  slithir.state @j : uint256 {visibility = internal, immutable}
+  slithir.state @s : uint256 {visibility = internal}
+  slithir.func public @constructor(%v: uint256) attributes {kind = constructor, from = @ImmutableBase} {
+    slithir.ssa_signature(%v#0) -> ()
+  ^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @ImmutableBase.i = slithir.assign %v {rtype = "uint256"}
+  ssa:
+    @ImmutableBase.i#1 = slithir.assign %v#0 {rtype = "uint256"}
+    slithir.exit
+  }
+  slithir.func public @constructor() attributes {kind = constructor} {
+    slithir.base_constructor_call contract @ImmutableBase {entry = ^bb0, nodes = [^bb0, ^bb2]}
+  ^bb0(@ImmutableBase.i#2: uint256) entry_point {entry_args = [[@ImmutableBase.i#0, @ImmutableBase.i#1, @ImmutableBase.i#3]]}:
+  ssa:
+    slithir.br ^bb2
+  ^bb1 expression:
+    %20 = slithir.add @ImmutableBase.i, 1:uint256 : uint256
+    @CallsKeepConstants.j = slithir.assign %20 {rtype = "uint256"}
+  ssa:
+    %20 = slithir.add @ImmutableBase.i#3, 1:uint256 : uint256
+    @CallsKeepConstants.j#1 = slithir.assign %20 {rtype = "uint256"}
+    slithir.exit
+  ^bb2 expression:
+    slithir.call @ImmutableBase.constructor(uint256)(4:uint256)
+  ssa:
+    @ImmutableBase.i#3 = slithir.call @ImmutableBase.constructor(uint256)(4:uint256) {results = [state(@ImmutableBase.i#2, @ImmutableBase.i#1)]}
+    slithir.br ^bb1
+  }
+  slithir.func internal @g() {
+  ^bb0(@CallsKeepConstants.s#1: uint256) entry_point {entry_args = [[@CallsKeepConstants.s#0, @CallsKeepConstants.s#2, @CallsKeepConstants.s#4]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression:
+    @CallsKeepConstants.s = slithir.add @CallsKeepConstants.s, 1:uint256
+  ssa:
+    @CallsKeepConstants.s#2 = slithir.add @CallsKeepConstants.s#1, 1:uint256
+    slithir.exit
+  }
+  slithir.func public @f() -> (uint256) {
+  ^bb0(@ImmutableBase.i#4: uint256, @CallsKeepConstants.K#1: uint256, @CallsKeepConstants.j#2: uint256, @CallsKeepConstants.s#3: uint256) entry_point {entry_args = [[@ImmutableBase.i#0, @ImmutableBase.i#1, @ImmutableBase.i#3], [@CallsKeepConstants.K#0, @CallsKeepConstants.K#2], [@CallsKeepConstants.j#0, @CallsKeepConstants.j#1], [@CallsKeepConstants.s#0, @CallsKeepConstants.s#2, @CallsKeepConstants.s#4]]}:
+  ssa:
+    slithir.br ^bb1
+  ^bb1 expression {dispatch = [@CallsKeepConstants.g() -> virtual @CallsKeepConstants.g() from @CallsKeepConstants]}:
+    slithir.call @CallsKeepConstants.g()() {dispatch = virtual @CallsKeepConstants.g() from @CallsKeepConstants}
+  ssa:
+    @CallsKeepConstants.s#4 = slithir.call @CallsKeepConstants.g()() {dispatch = virtual @CallsKeepConstants.g() from @CallsKeepConstants, results = [state(@CallsKeepConstants.s#3, @CallsKeepConstants.s#2)]}
+    slithir.br ^bb2
+  ^bb2 return:
+    %23 = slithir.add @CallsKeepConstants.K, @ImmutableBase.i : uint256
+    %24 = slithir.add %23, @CallsKeepConstants.j : uint256
+    %25 = slithir.add %24, @CallsKeepConstants.s : uint256
+    slithir.return %25
+  ssa:
+    %23 = slithir.add @CallsKeepConstants.K#1, @ImmutableBase.i#4 : uint256
+    %24 = slithir.add %23, @CallsKeepConstants.j#2 : uint256
+    %25 = slithir.add %24, @CallsKeepConstants.s#4 : uint256
+    slithir.return %25
+  }
+  slithir.func internal @slitherConstructorConstantVariables() attributes {unimplemented, kind = constructor_constant_variables} {
+  ^bb0 other_entry_point {dead}:
+    @CallsKeepConstants.K = slithir.assign 3:uint256
+  ssa:
+    @CallsKeepConstants.K#2 = slithir.assign 3:uint256
+    slithir.exit
+  }
+}
+
+slithir.func internal @free_looping(%v: uint256) -> (uint256) {
+  slithir.var %val: uint256
+  slithir.var %i: uint256
+  slithir.ssa_signature(%v#0) -> ()
+^bb0(%v#0: uint256) entry_point {entry_args = [[]]}:
+ssa:
+  slithir.br ^bb1
+^bb1 variable {decl = %val}:
+  %val = slithir.assign 0:uint256
+ssa:
+  %val#1 = slithir.assign 0:uint256
+  slithir.br ^bb4
+^bb2 start_loop:
+  slithir.br ^bb5(%val#1, %i#1)
+^bb3 end_loop:
+  slithir.br ^bb11
+^bb4 variable {decl = %i}:
+  %i = slithir.assign 0:uint256
+ssa:
+  %i#1 = slithir.assign 0:uint256
+  slithir.br ^bb2
+^bb5(%val#2: uint256, %i#2: uint256) if_loop:
+  %26 = slithir.lt %i, %v : bool
+  slithir.condition %26
+ssa:
+  %26 = slithir.lt %i#2, %v#0 : bool
+  slithir.cond_br %26, ^bb6, ^bb3
+^bb6 if:
+  %27 = slithir.gt %val, %i : bool
+  slithir.condition %27
+ssa:
+  %27 = slithir.gt %val#2, %i#2 : bool
+  slithir.cond_br %27, ^bb7, ^bb8
+^bb7 expression:
+  %val = slithir.assign %i {rtype = "uint256"}
+ssa:
+  %val#3 = slithir.assign %i#2 {rtype = "uint256"}
+  slithir.br ^bb9(%val#3)
+^bb8 expression:
+  %val = slithir.assign 3:uint256 {rtype = "uint256"}
+ssa:
+  %val#4 = slithir.assign 3:uint256 {rtype = "uint256"}
+  slithir.br ^bb9(%val#4)
+^bb9(%val#5: uint256) end_if:
+ssa:
+  slithir.br ^bb10
+^bb10 expression:
+  %28 = slithir.assign %i : uint256
+  %i = slithir.add %i, 1:uint256
+ssa:
+  %28 = slithir.assign %i#2 : uint256
+  %i#3 = slithir.add %i#2, 1:uint256
+  slithir.br ^bb5(%val#5, %i#3)
+^bb11 return:
+  slithir.return %val
+ssa:
+  slithir.return %val#2
+}
+
+slithir.func internal @square(%val: uint256) -> (uint256) attributes {view, pure} {
+  slithir.local %"TopLevelFunctionParameterMergesCallers.f(uint256)::x": uint256
+  slithir.ssa_signature(%val#0) -> ()
+^bb0(%val#0: uint256) entry_point {entry_args = [[%"TopLevelFunctionParameterMergesCallers.f(uint256)::x"#0]]}:
+ssa:
+  slithir.br ^bb1
+^bb1 return:
+  %29 = slithir.mul %val, %val : uint256
+  slithir.return %29
+ssa:
+  %29 = slithir.mul %val#0, %val#0 : uint256
+  slithir.return %29
+}

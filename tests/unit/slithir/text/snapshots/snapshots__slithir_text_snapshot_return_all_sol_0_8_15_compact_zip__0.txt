@@ -1,0 +1,66 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.15"}
+
+slithir.contract @C {
+  slithir.state @m : mapping<uint256, uint256> {visibility = internal}
+  slithir.func public @returnConstant() -> (uint256) {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    slithir.return 0:uint256
+  }
+  slithir.func public @returnVariable() -> (uint256) {
+    slithir.var %x: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 return:
+    slithir.return %x
+  }
+  slithir.func public @returnTuple() -> (uint256, uint256) {
+    slithir.var %x: uint256
+    slithir.var %y: uint256
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb2
+  ^bb2 variable {decl = %y}:
+    %y = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb3 return:
+    slithir.return %x, %y
+  }
+  slithir.func public @returnTernary() -> (uint256) {
+    slithir.var %x: uint256
+    slithir.var %ternary_0: uint8
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 variable {decl = %x}:
+    %x = slithir.assign 0:uint256
+    slithir.br ^bb3
+  ^bb2 return:
+    %1 = slithir.convert %ternary_0 to uint256 : uint256
+    slithir.return %1
+  ^bb3 if:
+    %0 = slithir.eq %x, 0:uint256 : bool
+    slithir.cond_br %0, ^bb5, ^bb6
+  ^bb4 end_if:
+    slithir.br ^bb2
+  ^bb5 expression:
+    %ternary_0 = slithir.assign 1:uint8 {rtype = "uint8"}
+    slithir.br ^bb4
+  ^bb6 expression:
+    %ternary_0 = slithir.assign 2:uint8 {rtype = "uint8"}
+    slithir.br ^bb4
+  }
+  slithir.func public @returnDelete() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 return:
+    %ref.0 = slithir.index @C.m[0:uint256] {points_to = @C.m} : uint256
+    @C.m = slithir.delete %ref.0
+    slithir.return %ref.0
+  }
+}

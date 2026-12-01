@@ -17,11 +17,11 @@ class ContractSummary(AbstractPrinter):
 
     WIKI = "https://github.com/trailofbits/slither/wiki/Printer-documentation#contract-summary"
 
-    def output(self, _filename: str) -> Output:
+    def output(self, filename: str) -> Output:
         """
-        _filename is not used
+        filename is not used
         Args:
-            _filename(string)
+            filename(string)
         """
 
         txt = ""
@@ -39,7 +39,7 @@ class ContractSummary(AbstractPrinter):
             if is_upgradeable:
                 additional_txt_info += " (Upgradeable)"
 
-            if c in self.slither.contracts_derived:
+            if c in self.compilation_unit.contracts_derived:
                 additional_txt_info += " (Most derived contract)"
 
             txt += blue(f"\n+ Contract {c.name}{additional_txt_info}\n")
@@ -48,7 +48,7 @@ class ContractSummary(AbstractPrinter):
                 additional_fields={
                     "is_upgradeable_proxy": is_upgradeable_proxy,
                     "is_upgradeable": is_upgradeable,
-                    "is_most_derived": c in self.slither.contracts_derived,
+                    "is_most_derived": c in self.compilation_unit.contracts_derived,
                 },
             )
 

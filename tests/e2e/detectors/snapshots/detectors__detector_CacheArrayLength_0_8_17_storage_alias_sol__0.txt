@@ -1,0 +1,2 @@
+Loop condition i < array.length (tests/e2e/detectors/test_data/cache-array-length/0.8.17/storage_alias.sol#25) should use cached array length instead of referencing `length` member of the storage array.
+ 

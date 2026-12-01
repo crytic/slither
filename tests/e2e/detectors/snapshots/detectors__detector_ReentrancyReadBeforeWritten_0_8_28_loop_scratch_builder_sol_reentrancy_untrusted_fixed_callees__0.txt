@@ -1,0 +1,10 @@
+Reentrancy in Tally.init(address[]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#40-47):
+	External calls:
+	- token.mint(users[i]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#42)
+	- token.mint(users[i]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#44)
+	State variables written after the call(s):
+	- total = seen * 2 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#45)
+	Tally.total (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#37) can be used in cross function reentrancies:
+	- Tally.init(address[]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#40-47)
+	- Tally.reset() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/loop_scratch_builder.sol#49-51)
+

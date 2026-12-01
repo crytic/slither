@@ -6,7 +6,9 @@ from crytic_compile import CompilationUnit, CryticCompile
 from crytic_compile.compiler.compiler import CompilerVersion
 from crytic_compile.utils.naming import Filename
 
+from slither.analyses.manager import Analysis, AnalysisContext, AnalysisManager
 from slither.core.context.context import Context
+from slither.exceptions import SlitherException
 from slither.core.declarations import (
     Contract,
     Pragma,
@@ -21,6 +23,7 @@ from slither.core.declarations.function_top_level import FunctionTopLevel
 from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.declarations.using_for_top_level import UsingForTopLevel
 from slither.core.scope.scope import FileScope
+from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasTopLevel
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
@@ -31,12 +34,18 @@ if TYPE_CHECKING:
     from slither.core.slither_core import SlitherCore
 
 
+def parse_version(version: str) -> tuple[int, int, int]:
+    """A compiler version such as "0.8.19+commit.7dd6d404" as (0, 8, 19)"""
+    major, minor, patch = (int(part) for part in version.split("+")[0].split(".")[:3])
+    return major, minor, patch
+
+
 class Language(Enum):
     SOLIDITY = "solidity"
     VYPER = "vyper"
 
     @staticmethod
-    def from_str(label: str):
+    def from_str(label: str) -> "Language":
         if label == "solc":
             return Language.SOLIDITY
         if label == "vyper":
@@ -46,12 +55,29 @@ class Language(Enum):
 
 
 class SlitherCompilationUnit(Context):
-    def __init__(self, core: "SlitherCore", crytic_compilation_unit: CompilationUnit) -> None:
+    def __init__(
+        self,
+        core: "SlitherCore",
+        crytic_compilation_unit: CompilationUnit | None,
+        compiler_version: CompilerVersion | None = None,
+    ) -> None:
+        """
+        A compilation unit is built either from crytic-compile's output, or, without any
+        compilation artifact, from a compiler version alone (e.g. when loading SlithIR text).
+        """
         super().__init__()
+        # The analyses of the unit, computed on demand (slither.analyses.manager)
+        self.analyses = AnalysisManager(self)
+        self._context = AnalysisContext(self)
 
         self._core = core
         self._crytic_compile_compilation_unit = crytic_compilation_unit
-        self._language = Language.from_str(crytic_compilation_unit.compiler_version.compiler)
+        if crytic_compilation_unit is not None:
+            compiler_version = crytic_compilation_unit.compiler_version
+        if compiler_version is None:
+            raise ValueError("A compilation unit needs a crytic-compile unit or a compiler version")
+        self._compiler_version: CompilerVersion = compiler_version
+        self._language = Language.from_str(compiler_version.compiler)
 
         # Top level object
         self.contracts: list[Contract] = []
@@ -66,11 +92,12 @@ class SlitherCompilationUnit(Context):
         self._custom_errors: list[CustomErrorTopLevel] = []
         self._type_aliases: dict[str, TypeAliasTopLevel] = {}
 
-        self._all_functions: set[Function] = set()
-        self._all_modifiers: set[Modifier] = set()
+        # Insertion ordered: a set would order them by address, which changes between runs
+        self._all_functions: dict[Function, None] = {}
+        self._all_modifiers: dict[Modifier, None] = {}
 
         # Memoize
-        self._all_state_variables: set[StateVariable] | None = None
+        self._all_state_variables: dict[StateVariable, None] | None = None
 
         self._persistent_storage_layouts: dict[str, dict[str, tuple[int, int]]] = {}
         self._transient_storage_layouts: dict[str, dict[str, tuple[int, int]]] = {}
@@ -120,20 +147,61 @@ class SlitherCompilationUnit(Context):
 
     @property
     def compiler_version(self) -> CompilerVersion:
-        return self._crytic_compile_compilation_unit.compiler_version
+        return self._compiler_version
+
+    @property
+    def via_ir(self) -> bool | None:
+        """Whether solc generated the code through Yul (`--via-ir`, `settings.viaIR`).
+
+        None when the compilation artifacts do not say (e.g. crytic-compile's standard export),
+        and for Vyper, which has a single pipeline. The two solc pipelines differ in evaluation
+        order, constructor order and modifiers; see `legacy_codegen`.
+        """
+        if self.is_vyper:
+            return None
+        return self._compiler_version.via_ir
+
+    @property
+    def legacy_codegen(self) -> bool:
+        """Whether SlithIR follows solc's legacy code generator rather than via-IR.
+
+        An unknown pipeline is solc's default, the legacy code generator. Always False for Vyper.
+        """
+        return self.is_solidity and self.via_ir is not True
 
     @property
     def solc_version(self) -> str:
         # TODO: make version a non optional argument of compiler version in cc
-        return self._crytic_compile_compilation_unit.compiler_version.version  # type:ignore
+        version = self._compiler_version.version
+        if version is None:
+            raise SlitherException("The compiler version is unknown")
+        return version
+
+    @property
+    def solc_version_tuple(self) -> tuple[int, int, int]:
+        """solc_version as (major, minor, patch)"""
+        return parse_version(self.solc_version)
+
+    def solc_at_least(self, major: int, minor: int, patch: int = 0) -> bool:
+        """Whether the compiler version is major.minor.patch or later"""
+        return self.solc_version_tuple >= (major, minor, patch)
+
+    @property
+    def has_crytic_compile(self) -> bool:
+        """False when the unit was built without compilation artifacts (e.g. from SlithIR text)."""
+        return self._crytic_compile_compilation_unit is not None
 
     @property
     def crytic_compile_compilation_unit(self) -> CompilationUnit:
+        if self._crytic_compile_compilation_unit is None:
+            raise SlitherException(
+                "This compilation unit has no compilation artifacts (it was built from SlithIR)"
+            )
         return self._crytic_compile_compilation_unit
 
     @property
     def crytic_compile(self) -> CryticCompile:
-        return self._crytic_compile_compilation_unit.crytic_compile
+        return self.crytic_compile_compilation_unit.crytic_compile
 
     # endregion
     ###################################################################################
@@ -162,9 +230,8 @@ class SlitherCompilationUnit(Context):
     @property
     def contracts_derived(self) -> list[Contract]:
         """list(Contract): List of contracts that are derived and not inherited."""
-        inheritances = [x.inheritance for x in self.contracts]
-        inheritance = [item for sublist in inheritances for item in sublist]
-        return [c for c in self.contracts if c not in inheritance]
+        inherited = {id(base) for contract in self.contracts for base in contract.inheritance}
+        return [c for c in self.contracts if id(c) not in inherited]
 
     def get_contract_from_name(self, contract_name: str | Constant) -> list[Contract]:
         """
@@ -188,30 +255,32 @@ class SlitherCompilationUnit(Context):
         return list(self._all_functions)
 
     def add_function(self, func: Function) -> None:
-        self._all_functions.add(func)
+        self._all_functions[func] = None
 
     @property
     def modifiers(self) -> list[Modifier]:
         return list(self._all_modifiers)
 
     def add_modifier(self, modif: Modifier) -> None:
-        self._all_modifiers.add(modif)
+        self._all_modifiers[modif] = None
 
     @property
     def functions_and_modifiers(self) -> list[Function]:
         return self.functions + list(self.modifiers)
 
     def propagate_function_calls(self) -> None:
-        """This info is used to compute the rvalues of Phi operations in `fix_phi` and ultimately
-        is responsible for the `read` property of Phi operations which is vital to
-        propagating taints inter-procedurally
-        """
+        """The internal call sites of each function, whose arguments Function.link_ssa binds
+        to the function's entry parameters"""
+        from slither.core.declarations.binding import CallKind, call_of
+
         for f in self.functions_and_modifiers:
             for node in f.nodes:
-                for ir in node.irs_ssa:
-                    if isinstance(ir, InternalCall):
-                        assert ir.function
-                        ir.function.add_reachable_from_node(node, ir)
+                for ir in node.irs_ssa_of(InternalCall):
+                    call = call_of(f, ir)
+                    assert call is not None and call.kind is CallKind.INTERNAL
+                    callee = call.inline_callee
+                    assert callee is not None, f"Unresolved internal call {ir}"
+                    callee.add_reachable_from_node(node, ir, f)
 
     # endregion
     ###################################################################################
@@ -225,7 +294,7 @@ class SlitherCompilationUnit(Context):
         if self._all_state_variables is None:
             state_variabless = [c.state_variables for c in self.contracts]
             state_variables = [item for sublist in state_variabless for item in sublist]
-            self._all_state_variables = set(state_variables)
+            self._all_state_variables = dict.fromkeys(state_variables)
         return list(self._all_state_variables)
 
     # endregion
@@ -304,9 +373,7 @@ class SlitherCompilationUnit(Context):
     ###################################################################################
 
     def get_scope(self, filename_str: str) -> FileScope:
-        filename = self._crytic_compile_compilation_unit.crytic_compile.filename_lookup(
-            filename_str
-        )
+        filename = self.crytic_compile.filename_lookup(filename_str)
 
         if filename not in self.scopes:
             self.scopes[filename] = FileScope(filename)
@@ -321,9 +388,12 @@ class SlitherCompilationUnit(Context):
     ###################################################################################
 
     def compute_storage_layout(self) -> None:
+        """The slots solc assigns to the state variables (Vyper's come from the compiler's
+        layout, see set_storage_slot). Request STORAGE_LAYOUT rather than calling this."""
         assert self.is_solidity
 
-        for contract in self.contracts_derived:
+        # Every contract, not only the most derived ones: a base can be deployed too
+        for contract in self.contracts:
             self._compute_storage_layout(
                 contract.name,
                 contract.storage_variables_ordered,
@@ -345,13 +415,14 @@ class SlitherCompilationUnit(Context):
             slot = 0
             self._transient_storage_layouts[contract_name] = {}
         else:
-            slot = custom_storage_layout if custom_storage_layout else 0
+            slot = custom_storage_layout if custom_storage_layout is not None else 0
             self._persistent_storage_layouts[contract_name] = {}
 
         offset = 0
         for var in state_variables_ordered:
-            assert var.type
-            size, new_slot = var.type.storage_size
+            var_type = var.type
+            assert var_type is not None, f"{var} is untyped"
+            size, new_slot = var_type.storage_size
 
             if new_slot:
                 if offset > 0:
@@ -377,9 +448,28 @@ class SlitherCompilationUnit(Context):
             else:
                 offset += size
 
+    def set_storage_slot(
+        self, contract: Contract, var: StateVariable, slot: int, offset: int
+    ) -> None:
+        """Record the slot of var in contract, for compilers that report the layout (Vyper)."""
+        layouts = (
+            self._persistent_storage_layouts if var.is_stored else self._transient_storage_layouts
+        )
+        layouts.setdefault(contract.name, {})[var.canonical_name] = (slot, offset)
+
     def storage_layout_of(self, contract: Contract, var: StateVariable) -> tuple[int, int]:
+        self.analyses.get(STORAGE_LAYOUT)
         if var.is_stored:
             return self._persistent_storage_layouts[contract.name][var.canonical_name]
         return self._transient_storage_layouts[contract.name][var.canonical_name]
 
     # endregion
+
+
+def _storage_layout(compilation_unit: SlitherCompilationUnit) -> None:
+    if compilation_unit.is_solidity:
+        compilation_unit.compute_storage_layout()
+
+
+# The storage slot and offset of every state variable, per contract (storage_layout_of)
+STORAGE_LAYOUT: Analysis[None] = Analysis("storage-layout", _storage_layout)

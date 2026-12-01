@@ -1,0 +1,39 @@
+slithir.module {version = 1, language = solidity, compiler = "0.8.0"}
+
+slithir.contract @Test {
+  slithir.func public @test() {
+  ^bb0 entry_point:
+    slithir.br ^bb1
+  ^bb1 expression:
+    %0 = slithir.call @top_level_yul(int256)(10:int256) : uint256
+    slithir.exit
+  }
+}
+
+slithir.func internal @top_level_yul(%c: int256) -> (%result: uint256) attributes {view, pure} {
+^bb0 entry_point:
+  slithir.br ^bb1
+^bb1 assembly {unchecked, yul}:
+  slithir.br ^bb2
+^bb2 expression {unchecked, yul}:
+  %1 = slithir.call @top_level_yul.asm_0.internal_yul(uint256)(%c) : uint256
+  %result = slithir.assign %1
+  slithir.br ^bb3
+^bb3 end_assembly:
+  slithir.br ^bb4
+^bb4 return:
+  slithir.return %result
+}
+
+slithir.func private @internal_yul(%a_top_level_yul_asm_0_internal_yul: uint256 memory) -> (%b_top_level_yul_asm_0_internal_yul: uint256 memory) attributes {kind = none, language = yul, scope = ["top_level_yul", "asm_0"], unlisted} {
+^bb0 assembly {unchecked, yul}:
+  slithir.br ^bb1
+^bb1 entry_point {unchecked, yul}:
+  slithir.br ^bb2
+^bb2 variable {unchecked, yul, decl = %a_top_level_yul_asm_0_internal_yul}:
+  slithir.br ^bb3
+^bb3 variable {unchecked, yul, decl = %b_top_level_yul_asm_0_internal_yul}:
+  slithir.br ^bb4
+^bb4 expression {unchecked, yul}:
+  slithir.exit
+}
