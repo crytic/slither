@@ -31,7 +31,7 @@ function add(uint256 n) public returns (uint256) {
 from slither.slithir.utils.ssa_form import block_parameters
 
 for node in function.nodes:
-    for param in block_parameters(node):
+    for param in block_parameters(node, function.ssa_links):
         print(param.lvalue, [(str(pred), str(arg)) for pred, arg in param.incoming])
 ```
 
@@ -43,8 +43,11 @@ refined.
 
 The parameters of the entry node are the function's parameters, always at version 0, and the
 state variables the function reads before writing them. They receive their values from outside
-the function, `entry.ssa_entry_args` (one list per parameter, `None` on the other nodes), which
-`block_parameters` gives with a `None` predecessor (`param.is_entry`):
+the function. What they receive depends on the contract the function is reached in, so it is
+not part of the IR but of the function's links, `function.ssa_links`
+(`slither.slithir.utils.ssa_form.SSALinks`): `links.entry_args` has one list per entry
+parameter, which `block_parameters(entry, links)` gives with a `None` predecessor
+(`param.is_entry`):
 
 - a parameter receives the arguments of the internal call sites (constants left out; a function
   callable from outside also receives arguments the IR cannot see);
@@ -60,8 +63,10 @@ value (at entry, and again at a declaration without value).
 An operation that changes a variable without naming it as its lvalue defines the new version as
 a result, `ir.ssa_results` (`slither.slithir.operations.SSAResult`). A result has a `kind`
 (`ResultKind`), the version it defines (`lvalue`), the version before the operation
-(`previous`) and the other values it may take (`sources`); `result.read` is
-`[previous, *sources]`.
+(`previous`) and the other values it may take: `links.sources(result)`, with `links` the
+function's `ssa_links`. `links.read(result)` is `[previous, *sources]`. The sources of a `STATE`
+result depend on the contract the function is reached in and are only in the links;
+`result.sources` holds the sources the declaration fixes (the pointer of an `ALIAS` result).
 
 - `WEAK`: the variable written through a reference (`x[i] = v` defines a new version of `x`).
   It is defined just before the operation, holding the previous value, and the operation writes
@@ -95,7 +100,7 @@ calls).
 On the exceptional edges of a try statement (from `TRY` to its `CATCH_ERROR` clauses), the
 tried call has no effect: the clauses see the versions from before the call.
 
-`slither.slithir.utils.ssa_form.ssa_sequence(node)` lists a node's definitions and operations
+`slither.slithir.utils.ssa_form.ssa_sequence(node, links)` lists a node's definitions and operations
 in execution order: its block parameters, then each operation preceded by its `WEAK` results
 and followed by its other results. `ssa_definitions(node)` lists the versions it defines.
 
@@ -103,12 +108,13 @@ and followed by its other results. `ssa_definitions(node)` lists the versions it
 from slither.slithir.operations import ResultKind
 from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
 
+links = function.ssa_links
 for node in function.nodes:
-    for step in ssa_sequence(node):
+    for step in ssa_sequence(node, links):
         if isinstance(step, BlockParameter):
             ...  # step.lvalue merges step.read
         elif isinstance(step, SSAResult) and step.kind is ResultKind.STATE:
-            ...  # step.operation may change step.lvalue, from step.previous or step.sources
+            ...  # step.operation may change step.lvalue, from links.read(step)
         elif isinstance(step, SSAResult):
             ...  # a weak or alias update
         else:

@@ -39,7 +39,8 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
-from slither.analyses.reentrancy.copies import call_graph_components, representatives, targets
+from slither.analyses.binding_classes import BINDING_CLASSES, targets
+from slither.analyses.reentrancy.call_graph import call_graph_components
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.origins import Origins
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
@@ -214,9 +215,6 @@ class _CodeFacts:
     trusted: the instances deciding trust (see EffectSummaries.is_trusted) share it."""
 
     relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
-    representatives: dict["SlitherCompilationUnit", dict[Function, Function]] = field(
-        default_factory=dict
-    )
     components: dict["SlitherCompilationUnit", dict[Function, frozenset[Function]]] = field(
         default_factory=dict
     )
@@ -250,7 +248,6 @@ class EffectSummaries:
         self._trusted: dict[StateVariable, bool] = {}
         self._code = code if code is not None else _CodeFacts()
         self._relative = self._code.relative
-        self._representatives = self._code.representatives
         self._components = self._code.components
         self._origins = self._code.origins
         self._restored = self._code.restored
@@ -320,13 +317,10 @@ class EffectSummaries:
         self._relative.clear()
 
     def representative(self, function: Function) -> Function:
-        """The copy of function summarized for every copy behaving like it (see copies)."""
-        unit = function.compilation_unit
-        mapping = self._representatives.get(unit)
-        if mapping is None:
-            mapping = representatives(unit)
-            self._representatives[unit] = mapping
-        return mapping.get(function, function)
+        """The function summarized for function's class of bindings: every binding with the
+        same declaration and dispatch resolutions has the same summary
+        (slither.analyses.binding_classes)."""
+        return function.compilation_unit.analyses.get(BINDING_CLASSES).body(function)
 
     def _cut(self, function: Function) -> bool:
         """Whether a call to function gets the conservative summary: a recursive call (the

@@ -81,6 +81,7 @@ class EffectCollector:
     ) -> None:
         self._solver = solver
         self._function = solver.function
+        self._links = solver.function.ssa_links
         self._summaries = summaries
         self._dependencies = self._value_dependencies()
         self._write_dependencies: dict[ParamRoot, set[int]] = {}
@@ -107,7 +108,7 @@ class EffectCollector:
         variables, parameters and locals at entry)."""
         points_to = dict(self._solver.points_to)
         for ir in self._solver.operations:
-            for variable in ir.read:
+            for variable in self._links.read(ir):
                 if variable not in points_to and isinstance(variable, Variable):
                     paths = self._solver.paths(variable)
                     if paths:
@@ -127,7 +128,7 @@ class EffectCollector:
         definitions: list[Operation | BlockParameter | SSAResult] = [
             ir
             for node in self._function.nodes
-            for ir in ssa_sequence(node)
+            for ir in ssa_sequence(node, self._links)
             if isinstance(ir, (BlockParameter, SSAResult)) or ir.lvalue is not None
         ]
         changed = True
@@ -153,12 +154,13 @@ class EffectCollector:
         dependencies[lvalue] = current | new
         return True
 
-    @staticmethod
     def _read_dependencies(
-        ir: Operation | BlockParameter | SSAResult, dependencies: Mapping[object, frozenset[int]]
+        self,
+        ir: Operation | BlockParameter | SSAResult,
+        dependencies: Mapping[object, frozenset[int]],
     ) -> frozenset[int]:
         result: frozenset[int] = frozenset()
-        for read in ir.read:
+        for read in self._links.read(ir):
             result |= dependencies.get(read, frozenset())
         return result
 

@@ -46,15 +46,15 @@ and `PhiCallback` operations are removed from `slither.slithir.operations`, and
 | Before | Now |
 | --- | --- |
 | a `Phi` at the start of a node (a join) | `node.ssa_block_params`; `pred.ssa_jump_args(node)`; or `block_parameters(node)` (`slither.slithir.utils.ssa_form`), whose `.lvalue` is the parameter and `.incoming` the `(predecessor, argument)` pairs |
-| a `Phi` in the entry node (`x_1 = phi(x_0, callers' arguments)`, `s_1 = phi(s_0, end versions)`) | the entry block's parameters: a function parameter is its version 0 (`function.parameters_ssa`), a state variable its version at entry; `entry.ssa_entry_args` (or `block_parameters(entry)`, with a `None` predecessor) gives what the callers bind to them |
-| a `PhiCallback` after a call or in a modifier's placeholder | the call's `STATE` results: `ir.ssa_results` (`SSAResult`, kind `ResultKind.STATE`), or `ir.state_results` for the versions. `result.previous` is the former `rvalue_no_callback`, `result.sources` the versions the callee (or any function) may leave, `result.operation` the former `callee_ir`. The placeholder is a `Placeholder` operation |
+| a `Phi` in the entry node (`x_1 = phi(x_0, callers' arguments)`, `s_1 = phi(s_0, end versions)`) | the entry block's parameters: a function parameter is its version 0 (`function.parameters_ssa`), a state variable its version at entry; `function.ssa_links.entry_args` (or `block_parameters(entry, function.ssa_links)`, with a `None` predecessor) gives what the callers bind to them |
+| a `PhiCallback` after a call or in a modifier's placeholder | the call's `STATE` results: `ir.ssa_results` (`SSAResult`, kind `ResultKind.STATE`), or `ir.state_results` for the versions. `result.previous` is the former `rvalue_no_callback`, `function.ssa_links.sources(result)` the versions the callee (or any function) may leave, `result.operation` the former `callee_ir`. The placeholder is a `Placeholder` operation |
 | a `Phi` before a write through a reference (`x_2 = phi(x_1)`) | the store's `WEAK` result (`result.lvalue` is `x_2`, `result.previous` is `x_1`) |
 | a `Phi` after a write through a storage pointer (`s_3 = phi(s_2, p_2)`) | the store's `ALIAS` results (`result.previous` is `s_2`, `result.sources` is `[p_2]`) |
-| `phi.rvalues`, `phi.read` | `param.read`, `result.read` (the previous version, then the sources) |
+| `phi.rvalues`, `phi.read` | `param.read`, `function.ssa_links.read(result)` (the previous version, then the sources) |
 | `Function.fix_phi`, `Contract.fix_phi`, `SlitherCompilationUnit.finish_ssa(fix_phi=...)` | `Function.link_ssa`, `Contract.link_ssa`, `slither.pipeline.link_ssa(unit, link=...)` |
 | `parameter_entry_versions` (`slither.analyses.dataflow.ssa`) | `parameter_versions`: the entry version of a parameter is always its version 0 |
 
-To walk a node's definitions in execution order, use `ssa_sequence(node)`: its block
+To walk a node's definitions in execution order, use `ssa_sequence(node, function.ssa_links)`: its block
 parameters, then each operation preceded by its `WEAK` results and followed by its other
 results. `ssa_definitions(node)` lists the versions a node defines.
 

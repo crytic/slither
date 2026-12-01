@@ -302,7 +302,7 @@ class _Witness:
         if isinstance(definition, Operation):
             return self._walk_operation(function, definition, depth)
         # A merge or another version of a variable: follow its incoming values
-        for incoming in definition.read:
+        for incoming in function.ssa_links.read(definition):
             if self._is_source(incoming):
                 return [FlowStep("source", definition.node)], incoming
             found = self.walk(function, incoming, depth + 1)

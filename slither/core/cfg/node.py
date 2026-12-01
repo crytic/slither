@@ -53,7 +53,6 @@ if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.cfg.scope import Scope
     from slither.core.scope.scope import FileScope
-    from slither.slithir.utils.ssa_form import IncomingValue
 
 
 ###################################################################################
@@ -205,7 +204,6 @@ class Node(SourceMapping):
         "_solidity_vars_read",
         "_sons",
         "_ssa_block_params",
-        "_ssa_entry_args",
         "_ssa_jump_args",
         "_ssa_local_vars_read",
         "_ssa_local_vars_written",
@@ -253,7 +251,6 @@ class Node(SourceMapping):
         # (slither.core.declarations.dispatch); None for one referred to by different sites
         self._dispatch_sites: dict[Function, DispatchSite | None] | None = None
         # Entry node: the values the callers bind to each block parameter
-        self._ssa_entry_args: list[list[IncomingValue]] | None = None
 
         self._expression: Expression | None = None
         self._variable_declaration: LocalVariable | None = None
@@ -1002,7 +999,7 @@ class Node(SourceMapping):
 
         Each predecessor passes one argument per parameter (see ssa_jump_args). The
         parameters of the entry node are the parameters of the function and the state
-        variables it reads, bound by the callers (see ssa_entry_args).
+        variables it reads, bound by the callers (see SSALinks.entry_args).
         """
         return list(self._ssa_block_params)
 
@@ -1036,23 +1033,6 @@ class Node(SourceMapping):
         self, successor: "Node", args: list[LocalIRVariable | StateIRVariable]
     ) -> None:
         self._ssa_jump_args[successor] = args
-
-    @property
-    def ssa_entry_args(self) -> list[list["IncomingValue"]] | None:
-        """Entry node: the values each block parameter may receive from outside the function,
-        in the order of the parameters (None for the other nodes).
-
-        A parameter of the function receives the arguments of its internal call sites, and a
-        state variable its versions at the end of every function of the contract and its
-        initial version. A function callable from outside also receives arguments it cannot
-        see: the values listed are those the IR knows.
-        """
-        if self._ssa_entry_args is None:
-            return None
-        return [list(values) for values in self._ssa_entry_args]
-
-    def set_ssa_entry_args(self, args: list[list["IncomingValue"]]) -> None:
-        self._ssa_entry_args = args
 
     # endregion
     ###################################################################################

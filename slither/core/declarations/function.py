@@ -50,7 +50,7 @@ if TYPE_CHECKING:
         SolidityCall,
         Operation,
     )
-    from slither.slithir.utils.ssa_form import SSAStep
+    from slither.slithir.utils.ssa_form import IncomingValue, SSALinks, SSAStep
     from slither.core.compilation_unit import SlitherCompilationUnit
     from slither.core.scope.scope import FileScope
 
@@ -177,6 +177,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._is_implemented: bool | None = None
         self._is_empty: bool | None = None
         self._entry_point: Node | None = None
+        self._ssa_links: SSALinks | None = None
         self._nodes: list[Node] = []
         self._variables: dict[str, LocalVariable] = {}
         # slithir Temporary and references variables (but not SSA)
@@ -668,6 +669,20 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @entry_point.setter
     def entry_point(self, node: "Node"):
         self._entry_point = node
+
+    @property
+    def ssa_links(self) -> "SSALinks":
+        """What the SSA of this function receives from other functions (each function object
+        is its own binding)."""
+        if self._ssa_links is None:
+            from slither.slithir.utils.ssa_form import SSALinks
+
+            self._ssa_links = SSALinks()
+        return self._ssa_links
+
+    @ssa_links.setter
+    def ssa_links(self, links: "SSALinks") -> None:
+        self._ssa_links = links
 
     def add_node(self, node: "Node") -> None:
         if not self._entry_point:
@@ -1826,7 +1841,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             to_explore = to_explore[1::]
 
             if node.type != NodeType.ENTRYPOINT:
-                for step in ssa_sequence(node):
+                for step in ssa_sequence(node, self.ssa_links):
                     lvalue = step.lvalue
                     if isinstance(lvalue, ReferenceVariable):
                         lvalue = lvalue.points_to_origin
@@ -1896,7 +1911,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 entry_args.append(state_entry_values[name])
             else:
                 entry_args.append(self._caller_arguments(param))
-        node.set_ssa_entry_args(entry_args)
+        self.ssa_links.entry_args = entry_args
 
     def _caller_arguments(self, version: "LocalIRVariable") -> list[Any]:
         """The arguments the internal callers pass to the parameter whose entry version is
@@ -1937,7 +1952,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 )
             for ir in node.irs_ssa:
                 self._link_state_results(ir, last_state_variables_instances, callee_ends)
-            for step in ssa_sequence(node):
+            for step in ssa_sequence(node, self.ssa_links):
                 # A storage pointer version whose targets come from the callers (a storage
                 # parameter merged with the pointers passed to it)
                 if not isinstance(step, (BlockParameter, SSAResult)):
@@ -1945,12 +1960,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 lvalue = step.lvalue
                 if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
                     if not lvalue.refers_to:
-                        lvalue.refers_to = _storage_targets(step.read, self)
+                        lvalue.refers_to = _storage_targets(self.ssa_links.read(step), self)
 
-        propagate_storage_references(self.nodes)
+        propagate_storage_references(self.nodes, self.ssa_links)
 
-    @staticmethod
     def _link_state_results(
+        self,
         ir: "Operation",
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         callee_ends: "dict[Function, dict[str, set[StateIRVariable]]]",
@@ -1970,8 +1985,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 written = list(callee_ends[callee].get(name, set()))
             else:
                 written = last_state_variables_instances[name]
-            sources = [v for v in _ordered_merge(written) if v is not result.previous]
-            result.sources = list(sources)
+            sources: list[IncomingValue] = [
+                v for v in _ordered_merge(written) if v is not result.previous
+            ]
+            self.ssa_links.state_sources[result] = sources
 
     def generate_slithir_and_analyze(self) -> None:
         from slither.utils.control_flow_lowering import lower_control_flow

@@ -90,6 +90,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.codesize import CodeSize
 from slither.slithir.text.lexer import is_plain_identifier, quote_name
+from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -593,11 +594,11 @@ def _value_list(values: list[Any]) -> str:
     return "[" + ", ".join(sorted(_incoming_operand(v) for v in values)) + "]"
 
 
-def _format_result(result: SSAResult) -> str:
+def _format_result(result: SSAResult, links: SSALinks) -> str:
     """kind(previous, sources...): the sources come from sets, they are sorted"""
     values = [
         format_operand(result.previous),
-        *sorted(_incoming_operand(v) for v in result.sources),
+        *sorted(_incoming_operand(v) for v in links.sources(result)),
     ]
     return f"{result.kind.value}({', '.join(values)})"
 
@@ -674,7 +675,8 @@ _OPERATION_FORMATTERS: dict[type, Callable[..., Formatted]] = {
 }
 
 
-def format_operation(op: Operation) -> str:
+def format_operation(op: Operation, links: SSALinks) -> str:
+    """The text of op; links: those of the binding printed, for the sources of its results"""
     formatter = _OPERATION_FORMATTERS.get(type(op))
     if formatter is None:
         raise IRTextPrintError(f"Unsupported operation {type(op).__name__}: {op}")
@@ -689,7 +691,8 @@ def format_operation(op: Operation) -> str:
         if isinstance(lvalue, ReferenceVariable) and points_to is not None:
             attributes.append(f"points_to = {format_operand(points_to)}")
     if results:
-        attributes.append("results = [" + ", ".join(_format_result(r) for r in results) + "]")
+        formatted = ", ".join(_format_result(r, links) for r in results)
+        attributes.append(f"results = [{formatted}]")
     text += attribute_dict(attributes)
     if names:
         text = f"{', '.join(names)} = {text}"
@@ -746,16 +749,18 @@ def _folds_condition(node: Node, operations: Sequence[Operation]) -> bool:
     )
 
 
-def terminator(node: Node, operations: Sequence[Operation], ssa: bool) -> list[str]:
+def terminator(
+    node: Node, operations: Sequence[Operation], ssa: bool, links: SSALinks
+) -> list[str]:
     """The lines ending the block of node, given the operations of its last printed section."""
     successors = [_successor(node, son, ssa) for son in node.sons]
     if _folds_condition(node, operations):
         condition = operations[-1]
         assert isinstance(condition, Condition)
-        lines = [format_operation(op) for op in operations[:-1]]
+        lines = [format_operation(op, links) for op in operations[:-1]]
         value = format_operand(condition.value)
         return [*lines, f"{DIALECT}cond_br {value}, " + ", ".join(successors)]
-    lines = [format_operation(op) for op in operations]
+    lines = [format_operation(op, links) for op in operations]
     if successors:
         return [*lines, f"{DIALECT}br " + ", ".join(successors)]
     if operations and isinstance(operations[-1], Return):
@@ -783,15 +788,14 @@ def _clause(node: Node) -> list[str]:
     return [f"clause = {clause.kind.name.lower()}({params})"]
 
 
-def _block_label(node: Node, ssa: bool) -> str:
+def _block_label(node: Node, ssa: bool, links: SSALinks) -> str:
     text = block_name(node)
     if ssa and node.ssa_block_params:
         params = [f"{format_operand(p)}: {format_type(p.type)}" for p in node.ssa_block_params]
         text += "(" + ", ".join(params) + ")"
     attributes = _scope_attributes(node)
-    entry_args = node.ssa_entry_args if ssa else None
-    if entry_args is not None and len(entry_args) > 0:
-        values = ", ".join(_value_list(values) for values in entry_args)
+    if ssa and node is links.entry and len(links.entry_args) > 0:
+        values = ", ".join(_value_list(values) for values in links.entry_args)
         attributes.append(f"entry_args = [{values}]")
     if node.variable_declaration is not None:
         attributes.append(f"decl = {format_operand(node.variable_declaration)}")
@@ -932,15 +936,15 @@ class IRPrinter:
             sections.append(list(node.irs_ssa))
         return sections
 
-    def _block(self, node: Node, indent: str) -> list[str]:
-        lines: list[str] = [indent + _block_label(node, self.ssa)]
+    def _block(self, node: Node, indent: str, links: SSALinks) -> list[str]:
+        lines: list[str] = [indent + _block_label(node, self.ssa, links)]
         sections = self._sections(node)
         last: list[Operation] = sections.pop() if sections else []
         for section in sections:
-            lines += [indent + INDENT + format_operation(op) for op in section]
+            lines += [indent + INDENT + format_operation(op, links) for op in section]
         if self.irs and self.ssa and _has_ssa(node):
             lines.append(indent + "ssa:")
-        lines += [indent + INDENT + line for line in terminator(node, last, self.ssa)]
+        lines += [indent + INDENT + line for line in terminator(node, last, self.ssa, links)]
         return lines
 
     def _declaration_lines(self, function: Function) -> list[str]:
@@ -980,7 +984,7 @@ class IRPrinter:
         try:
             body = [prefix + INDENT + line for line in self._declaration_lines(function)]
             for node in function.nodes:
-                body += self._block(node, prefix)
+                body += self._block(node, prefix, function.ssa_links)
         finally:
             _LOCAL_NAMES.reset(token)
         if not body:
@@ -1055,12 +1059,13 @@ def _unlisted_locals(function: Function, ssa: bool) -> list[LocalVariable]:
     functions follow the function's own, ordered by their text name (_local_text_names).
     """
     found: dict[int, LocalVariable] = {}
+    links = function.ssa_links
     for node in function.nodes:
         _locals_in(node.variable_declaration, found)
         for op in node.irs + (node.irs_ssa if ssa else []):
             _locals_in([value for _, value in op.attributes()], found)
-        if ssa:
-            _locals_in(node.ssa_entry_args or [], found)
+        if ssa and node is links.entry:
+            _locals_in(links.entry_args, found)
     listed = function.variables + function.parameters + function.returns
     listed_ids = {id(v) for v in listed}
     unlisted = [v for key, v in found.items() if key not in listed_ids]

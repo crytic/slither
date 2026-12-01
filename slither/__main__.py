@@ -4,6 +4,7 @@ import argparse
 import cProfile
 import json
 import gc
+import hashlib
 import logging
 import os
 import pstats
@@ -173,8 +174,13 @@ def _process(
                 )
             # Add unused ignores to JSON output for structured output support
             if unused_ignores:
+                # Results are deduplicated across compilation units by id
+                ignores_id = hashlib.sha3_256(
+                    json.dumps(unused_ignores, sort_keys=True).encode("utf8")
+                ).hexdigest()
                 results_detectors.append(
                     {
+                        "id": ignores_id,
                         "check": "unused-ignore-directive",
                         "impact": "Informational",
                         "confidence": "High",
