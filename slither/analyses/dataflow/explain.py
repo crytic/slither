@@ -203,7 +203,7 @@ class _Witness:
     _low: int = _NO_CYCLE
     # Failures that reached a value still being walked, with the lowest depth reached: they
     # hold only once that value fails too (Tarjan's strongly connected components)
-    _provisional: list[tuple[tuple[Function, object], int]] = field(default_factory=list)
+    _provisional: dict[tuple[Function, object], int] = field(default_factory=dict)
 
     # region dependencies
 
@@ -315,6 +315,11 @@ class _Witness:
         if key in self._walking:
             self._low = min(self._low, self._walking[key])
             return None
+        if key in self._provisional:
+            # Failed while a value it reached was being walked, which is still the case: it
+            # fails again (as Tarjan's algorithm visits each value of a component once)
+            self._low = min(self._low, self._provisional[key])
+            return None
         if depth > _MAX_DEPTH:
             # A failure of the depth bound holds for no value of the walk
             self._low = -1
@@ -345,15 +350,16 @@ class _Witness:
     ) -> None:
         """Cache what the walk of key proved: a path, or a failure that reached no value still
         being walked below key (with the failures that only reached key or values above it)."""
-        inner = [k for k, at in self._provisional if at >= position]
-        self._provisional = [(k, at) for k, at in self._provisional if at < position]
+        inner = [k for k, at in self._provisional.items() if at >= position]
+        for k in inner:
+            del self._provisional[k]
         if found is not None:
             self._walked[key] = (found, entered)
         elif low >= position:
             for failed in [*inner, key]:
                 self._walked[failed] = (None, False)
         else:
-            self._provisional.append((key, low))
+            self._provisional[key] = low
 
     def _walk_definition(
         self, function: Function, value: object, depth: int
