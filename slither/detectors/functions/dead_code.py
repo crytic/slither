@@ -28,7 +28,7 @@ def _imported_vyper_modules(compilation_unit: SlitherCompilationUnit) -> set[Con
 def _used_directly(function: Function) -> list[Function]:
     """Functions that function calls, its modifiers, and functions it reads as values
     (assigned to a function-type variable, passed as an argument, returned)."""
-    callees = [ir.function for ir in function.internal_calls + function.library_calls]
+    callees = [call.inline_callee for call in function.calls]
     referenced = [value for node in function.nodes for ir in node.irs for value in ir.read]
     return [f for f in [*callees, *function.modifiers, *referenced] if isinstance(f, Function)]
 

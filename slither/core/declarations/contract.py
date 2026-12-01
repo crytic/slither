@@ -3,6 +3,7 @@ Contract module
 """
 
 import logging
+import warnings
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING, Union, Any
@@ -42,7 +43,8 @@ if TYPE_CHECKING:
         FunctionContract,
         CustomErrorContract,
     )
-    from slither.slithir.operations import HighLevelCall, LibraryCall
+    from slither.slithir.operations import HighLevelCall, LibraryCall, Operation
+    from slither.core.declarations.binding import Call
     from slither.slithir.variables import (
         ReferenceVariable,
         StateIRVariable,
@@ -1107,10 +1109,29 @@ class Contract(SourceMapping):
     def all_high_level_calls(self) -> list[tuple["Contract", "HighLevelCall"]]:
         """
         list(Tuple("Contract", "HighLevelCall")): List all of the external high level calls
+
+        Deprecated: use `all_calls` (kinds EXTERNAL and LIBRARY, `Call.target_contract`).
         """
-        all_high_level_callss = [f.all_high_level_calls() for f in self.functions + self.modifiers]
+        warnings.warn(
+            "Contract.all_high_level_calls is deprecated: use Contract.all_calls "
+            "(slither.core.declarations.binding)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        all_high_level_callss = [
+            f._all_high_level_call_pairs() for f in self.functions + self.modifiers
+        ]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
         return list(set(all_high_level_calls))
+
+    def all_calls(self) -> list["Call"]:
+        """The calls of the functions and modifiers of the contract and of what they reach
+        (Function.all_calls), each operation once, in the order first reached."""
+        calls: dict[Operation, Call] = {}
+        for function in self.functions + self.modifiers:
+            for call in function.all_calls():
+                calls.setdefault(call.operation, call)
+        return list(calls.values())
 
     # endregion
     ###################################################################################

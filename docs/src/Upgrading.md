@@ -77,6 +77,43 @@ the lvalue (see [SlithIR text format](./api/SlithIR-text.md#ssa)).
   `slither.slithir.utils.ssa_builder`, run by `Function.generate_slithir_ssa`.
 - SSA version numbers can differ from previous releases.
 
+### Calls of a binding
+
+A function body declared in a contract runs in every contract inheriting it, and what its
+calls reach depends on that contract. The functions and modifiers a contract lists are its
+bindings: `binding.function` is the declaration and `binding.contract` the contract it is
+reached in. The calls of a binding are `binding.calls`, `binding.calls_at(node)` and, through
+internal and library calls and modifiers, `binding.all_calls()` (`Contract.all_calls()` for
+every function and modifier of a contract). Each is a `Call`
+(`slither.core.declarations.binding`) with its `operation`, `node`, `caller`, `kind`
+(`CallKind`), `target` and `target_contract`:
+
+| Kind | Operation | `target` |
+| --- | --- | --- |
+| `INTERNAL` | `InternalCall` | the binding called (the override the contract reaches) |
+| `EXTERNAL` | `HighLevelCall`, `this.f()` included | the function called, or the `StateVariable` whose getter is called |
+| `LIBRARY` | `LibraryCall` | the library function |
+| `DELEGATE` | `LowLevelCall` (`delegatecall`, `callcode`) | None |
+| `LOW_LEVEL` | `LowLevelCall` (`call`, `staticcall`) | None |
+| `BUILTIN` | `SolidityCall` | the `SolidityFunction` |
+| `DYNAMIC` | `InternalDynamicCall` | None |
+
+`call.inline_callee` is the function an internal or library call runs on the caller's storage
+(`inline_callee(caller, ir)` for an operation, SSA or not); it replaces
+`storage_callee` (`slither.analyses.storage_pointer.results`), which is removed.
+
+| Before | Now |
+| --- | --- |
+| `function.high_level_calls`, `node.high_level_calls` (deprecated) | `[c for c in function.calls if c.is_high_level]` (`function.calls_at(node)`); the contract is `c.target_contract` |
+| `function.all_high_level_calls()`, `contract.all_high_level_calls` (deprecated) | `function.all_calls()`, `contract.all_calls()`, filtered the same way |
+| `HighLevelCall.destination_contract` (deprecated) | `Call.target_contract`, which takes `this` from the binding, not from `node.function` |
+| `ir.called_function if isinstance(ir, HighLevelCall) else ir.function` | `call.target` |
+| `slither.core.declarations.dispatch.resolve` (now private) | `call.target` |
+
+The deprecated forms keep their tuple results and raise a `DeprecationWarning`.
+`function.internal_calls` and `function.library_calls` are views over `calls`: they list the
+operations in node and IR order, without duplicates as before.
+
 ### try/catch control flow
 
 - `NodeType.CATCH` is a deprecated alias of the new `NodeType.CATCH_ERROR`, and its value is

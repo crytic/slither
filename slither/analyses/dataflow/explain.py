@@ -59,6 +59,7 @@ from slither.slithir.variables import (
     TemporaryVariableSSA,
     TupleVariableSSA,
 )
+from slither.core.declarations.binding import inline_callee
 
 _MAX_DEPTH = 64
 _SSA_VERSIONS = (
@@ -367,8 +368,9 @@ class _Witness:
             if found is not None:
                 path, source = found
                 return [*path, FlowStep("flow", ir.node)], source
-        if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(ir.function, Function):
-            returned = self._walk_return(ir.function, depth)
+        callee = inline_callee(function, ir)
+        if callee is not None:
+            returned = self._walk_return(callee, depth)
             if returned is not None:
                 path, source = returned
                 return [*path, FlowStep("return", ir.node)], source
@@ -520,7 +522,8 @@ _NO_FUNCTION: _FunctionKey = (("", 0, ""), ("", ""))
 def _dependency_key(value: object) -> tuple[str, str, _FunctionKey, int]:
     """Orders dependencies by what they denote (kind, name, owning function, position), not by
     their address: the walk follows the first one leading to a source."""
-    owner = getattr(value, "function", None)
+    # A function's own `function` is its declaration, not an owner
+    owner = None if isinstance(value, Function) else getattr(value, "function", None)
     owner_key = _function_key(owner) if isinstance(owner, Function) else _NO_FUNCTION
     source = getattr(value, "source_mapping", None)
     start = source.start if isinstance(source, Source) else -1

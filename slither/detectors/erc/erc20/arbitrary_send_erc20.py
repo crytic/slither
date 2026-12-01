@@ -3,6 +3,7 @@ from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.cfg.node import Node
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Contract, Function, SolidityVariableComposed, FunctionContract
+from slither.core.declarations.binding import CallKind
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LibraryCall
@@ -55,12 +56,14 @@ class ArbitrarySendErc20:
     def _detect_arbitrary_from(self, contract: Contract) -> None:
         for f in contract.functions:
             all_high_level_calls = [
-                ir.called_function.solidity_signature
-                for _, ir in f.high_level_calls
-                if ir.called_function is not None
+                call.target.solidity_signature
+                for call in f.calls
+                if call.is_high_level and isinstance(call.target, Function)
             ]
             all_library_calls = [
-                ir.function.solidity_signature for ir in f.library_calls if ir.function is not None
+                call.target.solidity_signature
+                for call in f.calls
+                if call.kind is CallKind.LIBRARY and isinstance(call.target, Function)
             ]
             if (
                 "transferFrom(address,address,uint256)" in all_high_level_calls
@@ -77,7 +80,10 @@ class ArbitrarySendErc20:
     @staticmethod
     def _arbitrary_from(function: FunctionContract, results: list[Node]) -> None:
         """Finds instances of (safe)transferFrom that do not use msg.sender or address(this) as from parameter."""
-        for _, ir in function.high_level_calls:
+        for call in function.calls:
+            ir = call.operation
+            if not isinstance(ir, HighLevelCall):
+                continue
             if (
                 isinstance(ir, LibraryCall)
                 and ir.function is not None

@@ -97,8 +97,8 @@ def compute_context_sensitive(
 def _called_libraries(contract: Contract) -> set[Contract]:
     called: set[Contract] = set()
     for function in contract.functions + list(contract.modifiers):
-        for ir in function.internal_calls + function.library_calls:
-            callee = ir.function
+        for call in function.calls:
+            callee = call.inline_callee
             if isinstance(callee, FunctionContract) and callee.contract.is_library:
                 called.add(callee.contract)
     return called

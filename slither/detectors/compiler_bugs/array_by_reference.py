@@ -13,10 +13,10 @@ from slither.core.solidity_types.array_type import ArrayType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.cfg.node import Node
+from slither.core.declarations.binding import CallKind
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.utils.utils import CallArgument
-from slither.slithir.operations import HighLevelCall
 from slither.utils.output import Output
 
 
@@ -40,6 +40,9 @@ def _storage_arrays_passed_by_value(
         ):
             found.append(arg)
     return found
+
+
+_FUNCTION_CALLS = frozenset({CallKind.INTERNAL, CallKind.EXTERNAL, CallKind.LIBRARY})
 
 
 class ArrayByReference(AbstractDetector):
@@ -136,9 +139,12 @@ As a result, Bob's usage of the contract is incorrect."""
         # Loop for each node in each function/modifier in each contract
         for contract in contracts:
             for function in contract.functions_and_modifiers_declared:
-                for ir in [ir for _, ir in function.high_level_calls] + function.internal_calls:
+                for call in function.calls:
+                    if call.kind not in _FUNCTION_CALLS:
+                        continue
                     # Verify this references a function in our array modifying functions collection.
-                    called = ir.called_function if isinstance(ir, HighLevelCall) else ir.function
+                    called = call.target
+                    ir = call.operation
                     if (
                         not isinstance(called, FunctionContract)
                         or called not in array_modifying_funcs

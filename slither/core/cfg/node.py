@@ -3,6 +3,7 @@ Node module
 """
 
 import builtins
+import warnings
 from collections.abc import Iterable, Mapping
 from enum import Enum
 from types import MappingProxyType
@@ -539,7 +540,16 @@ class Node(SourceMapping):
         list((Contract, HighLevelCall)): List of IR operations with high level calls
         (external calls), with the destination contract.
         Include library calls
+
+        Deprecated: use `function.calls_at(node)` (kinds EXTERNAL and LIBRARY,
+        `Call.target_contract`).
         """
+        warnings.warn(
+            "Node.high_level_calls is deprecated: use Function.calls_at "
+            "(slither.core.declarations.binding)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         return list(self._high_level_calls)
 
     @property
@@ -1116,7 +1126,9 @@ class Node(SourceMapping):
 
     def _high_level_call_destination(self, ir: HighLevelCall) -> Contract:
         """The contract called by a high level call (not a library call)"""
-        contract = ir.destination_contract
+        from slither.core.declarations.binding import destination_contract
+
+        contract = destination_contract(self.function, ir)
         if contract is not None:
             return contract
         destination = ir.destination
