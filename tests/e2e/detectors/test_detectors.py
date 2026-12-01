@@ -238,6 +238,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.UncheckedLowLevel,
+        "unread_success.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.UnindexedERC20EventParameters,
         "erc20_indexed.sol",
         "0.4.25",

@@ -1,5 +1,5 @@
-"""Whether a value an oracle returns is checked, on the def-use chains of the SSA form, for the
-oracle detectors (pyth-unchecked-*, chronicle-unchecked-price).
+"""Whether a value is read, or checked, on the def-use chains of the SSA form: for the oracle
+detectors (pyth-unchecked-*, chronicle-unchecked-price) and unchecked-lowlevel.
 
 A value is checked when it, or a value computed from it, decides a branch or a revert: it is
 compared, or it is the condition of a require, an assert or an if. The chains follow copies,
@@ -91,6 +91,15 @@ def copies(function: Function, value: Variable) -> Iterator[Value]:
             if copied is not None:
                 worklist.append((owner, copied))
             worklist += _into_callee(step, variable)
+
+
+def is_read(function: Function, value: Variable) -> bool:
+    """Whether an operation reads value or a copy of it, other than to copy it."""
+    return any(
+        _copy(step) is None
+        for owner, copy in copies(function, value)
+        for step in owner.ssa_uses(copy)
+    )
 
 
 def _derived(step: SSAStep, value: Variable) -> Variable | None:
