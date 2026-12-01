@@ -37,6 +37,7 @@ from slither.slithir.operations import (
     Return,
     Operation,
 )
+from slither.slithir.utils.ssa_form import pointer_targets
 from slither.slithir.utils.try_catch import try_clause_irs
 from slither.slithir.utils.utils import RVALUE
 from slither.slithir.variables import (
@@ -1191,7 +1192,7 @@ class Node(SourceMapping):
 
                 # If we read from a storage variable
                 if isinstance(var, LocalIRVariable) and var.is_storage:
-                    for refer_to in var.refers_to:
+                    for refer_to in pointer_targets(var):
                         # the following should always be true
                         if isinstance(refer_to, (StateIRVariable, LocalIRVariable)):
                             self._ssa_vars_read.append(refer_to)
@@ -1232,7 +1233,7 @@ class Node(SourceMapping):
 
         # If we write through a storage pointer, add everything it points to as target
         if isinstance(var, LocalIRVariable) and var.is_storage and writes_through_pointer:
-            candidates += var.refers_to
+            candidates += pointer_targets(var)
 
         # Only store non-slithIR variables
         self._ssa_vars_written += [

@@ -40,6 +40,7 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.variable import Variable
 from slither.core.solidity_types import FunctionType
 from slither.slithir.operations import InternalCall, InternalDynamicCall, LibraryCall, Return
+from slither.slithir.utils.ssa_form import pointer_targets
 from slither.slithir.variables import Constant, LocalIRVariable, StateIRVariable, TupleVariable
 from slither.core.declarations.binding import inline_callee
 
@@ -397,7 +398,7 @@ def substitute(deps: Deps, binding: dict[Formal, Deps]) -> Deps:
 def _pointed_state_variables(var: Variable) -> list[StateIRVariable]:
     if not isinstance(var, LocalIRVariable) or not var.is_storage:
         return []
-    return [target for target in var.refers_to if isinstance(target, StateIRVariable)]
+    return [t for t in pointer_targets(var) if isinstance(t, StateIRVariable)]
 
 
 def _at(values: tuple[Deps, ...], index: int) -> Deps:

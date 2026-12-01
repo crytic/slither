@@ -158,6 +158,7 @@ def _storage_targets(
     """What a storage pointer of function merging rvalues refers to: the state variables, and
     the targets of the storage pointers (ssa_builder.own_targets)"""
     from slither.slithir.utils.ssa_builder import own_targets
+    from slither.slithir.utils.ssa_form import pointer_targets
     from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
     targets: set[SlithIRVariable | TemporaryVariable] = set()
@@ -165,7 +166,7 @@ def _storage_targets(
         if isinstance(rvalue, StateIRVariable):
             targets.add(rvalue)
         elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
-            targets |= own_targets(rvalue.refers_to, function)
+            targets |= own_targets(pointer_targets(rvalue), function)
     return targets
 
 
@@ -1990,7 +1991,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         arguments = unroll([n.ir.arguments[index] for n in self.reachable_from_nodes])
         arguments = _ordered_merge([a for a in arguments if not isinstance(a, Constant)])
         if version.is_storage:
-            version.refers_to = set(version.refers_to) | _storage_targets(arguments, self)
+            links = self.ssa_links
+            links.pointers[version] = set(links.refers_to(version)) | _storage_targets(
+                arguments, self
+            )
         return arguments
 
     def link_ssa(
@@ -2001,13 +2005,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ) -> None:
         """Bind what the SSA of this function receives from other functions, once every
         function has its SSA: the values of the entry parameters (callers' arguments, state
-        versions at the end of the functions), and the sources of the state results of calls
+        versions at the end of the functions), the sources of the state results of calls
         and placeholders (the versions at the end of the callee, or of every function of the
-        contract for a call that may reenter and for a placeholder)."""
+        contract for a call that may reenter and for a placeholder), and what the storage
+        pointers refer to through the storage the callers pass (SSALinks.pointers)."""
         from slither.slithir.utils.ssa_builder import propagate_storage_references
         from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
         from slither.slithir.variables import LocalIRVariable
 
+        links = self.ssa_links
         # The end versions of each callee, computed once
         callee_ends: dict[Function, dict[str, set[StateIRVariable]]] = {}
         for node in self.nodes:
@@ -2020,17 +2026,17 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 )
             for ir in node.irs_ssa:
                 self._link_state_results(ir, last_state_variables_instances, callee_ends)
-            for step in ssa_sequence(node, self.ssa_links):
+            for step in ssa_sequence(node, links):
                 # A storage pointer version whose targets come from the callers (a storage
                 # parameter merged with the pointers passed to it)
                 if not isinstance(step, (BlockParameter, SSAResult)):
                     continue
                 lvalue = step.lvalue
                 if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
-                    if not lvalue.refers_to:
-                        lvalue.refers_to = _storage_targets(self.ssa_links.read(step), self)
+                    if not links.refers_to(lvalue):
+                        links.pointers[lvalue] = _storage_targets(links.read(step), self)
 
-        propagate_storage_references(self.nodes, self.ssa_links)
+        propagate_storage_references(self.nodes, links, bound=True)
 
     def _link_state_results(
         self,
