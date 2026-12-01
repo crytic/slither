@@ -18,6 +18,15 @@ from slither.core.declarations import Function
 from slither.utils.output import Output
 
 
+# The Yul builtins ending the call: they neither return the default value nor run `_`
+_YUL_ENDS = (
+    "revert(uint256,uint256)",
+    "return(uint256,uint256)",
+    "stop()",
+    "invalid()",
+)
+
+
 def is_revert(node: Node) -> bool:
     return node.type is NodeType.THROW or any(
         ir.function is not None
@@ -25,6 +34,7 @@ def is_revert(node: Node) -> bool:
             ir.function.name == "revert()"
             or ir.function.name == "revert(string)"
             or ir.function.name.startswith("revert ")  # SolidityCustomRevert
+            or (node.is_yul and ir.function.name in _YUL_ENDS)
         )
         for ir in node.solidity_calls
     )
