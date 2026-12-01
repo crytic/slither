@@ -334,13 +334,13 @@ def _extract_constants(
                 context_explored,
             )
 
-            # Note: use list(set()) instead of set
+            # Note: use a list instead of a set
             # As this is meant to be serialized in JSON, and JSON does not support set
             if all_cst_used:
-                ret_cst_used[contract.name][_get_name(function)] = list(set(all_cst_used))
+                ret_cst_used[contract.name][_get_name(function)] = list(dict.fromkeys(all_cst_used))
             if all_cst_used_in_binary:
                 ret_cst_used_in_binary[contract.name][_get_name(function)] = {
-                    k: list(set(v)) for k, v in all_cst_used_in_binary.items()
+                    k: list(dict.fromkeys(v)) for k, v in all_cst_used_in_binary.items()
                 }
     return ret_cst_used, ret_cst_used_in_binary
 
@@ -387,7 +387,7 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
             if any(call.is_high_level or call.kind in _LOW_LEVEL for call in calls):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:
-            ret[contract.name] = list(set(ret[contract.name]))
+            ret[contract.name] = list(dict.fromkeys(ret[contract.name]))
     return ret
 
 
@@ -406,7 +406,7 @@ def _use_balance(contracts: list[Contract]) -> dict[str, list[str]]:
                 ):
                     ret[contract.name].append(_get_name(function))
         if contract.name in ret:
-            ret[contract.name] = list(set(ret[contract.name]))
+            ret[contract.name] = list(dict.fromkeys(ret[contract.name]))
     return ret
 
 

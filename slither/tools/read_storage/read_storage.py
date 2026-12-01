@@ -579,7 +579,7 @@ class SlitherReadStorage:
                 for f in c.functions
                 if slot is not None and any(_slot_value(v) == slot for v in f.variables)
             )
-            c_funcs = list(set(c_funcs))
+            c_funcs = list(dict.fromkeys(c_funcs))
             funcs.extend(c_funcs)
         fallback = [f for f in var.contract.functions if f.is_fallback]
         funcs += fallback

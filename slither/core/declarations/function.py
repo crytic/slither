@@ -904,7 +904,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         Return all local variables (dont include parameters and return values)
         """
-        return list(set(self.variables) - set(self.returns) - set(self.parameters))
+        excluded = {*self.returns, *self.parameters}
+        return [v for v in dict.fromkeys(self.variables) if v not in excluded]
 
     @property
     def variables_as_dict(self) -> dict[str, LocalVariable]:
@@ -1110,7 +1111,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
             return_values = []
             returns = [n for n in self.nodes if n.type == NodeType.RETURN]
             [return_values.extend(ir.values) for node in returns for ir in node.irs_of(Return)]
-            self._return_values = list({x for x in return_values if not isinstance(x, Constant)})
+            self._return_values = list(
+                dict.fromkeys(x for x in return_values if not isinstance(x, Constant))
+            )
         return self._return_values
 
     @property
@@ -1335,7 +1338,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             read = self._explore_functions(context_free_state_variables_read)
             read += self.state_variables_read
             read += transitive_state_variables_read(self)
-            self._all_state_variables_read = list(set(read))
+            self._all_state_variables_read = list(dict.fromkeys(read))
         return self._all_state_variables_read
 
     def all_solidity_variables_read(self) -> list[SolidityVariable]:
@@ -1384,7 +1387,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             written = self._explore_functions(context_free_state_variables_written)
             written += self.state_variables_written
             written += transitive_state_variables_written(self)
-            self._all_state_variables_written = list(set(written))
+            self._all_state_variables_written = list(dict.fromkeys(written))
         return self._all_state_variables_written
 
     def all_internal_calls(self) -> list["InternalCall"]:
@@ -1778,11 +1781,11 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if self._expression_vars_read is None:
             uses = [node._expression_uses() for node in self.nodes]
             self._expression_vars_written = _distinct_by_text(
-                list({e for node_uses in uses for e in node_uses[1]})
+                list(dict.fromkeys(e for node_uses in uses for e in node_uses[1]))
             )
             self._expression_vars_read = _distinct_by_text([e for u in uses for e in u[0]])
-            self._expression_calls = list({e for u in uses for e in u[2]})
-            self._external_calls_as_expressions = list({e for u in uses for e in u[4]})
+            self._expression_calls = list(dict.fromkeys(e for u in uses for e in u[2]))
+            self._external_calls_as_expressions = list(dict.fromkeys(e for u in uses for e in u[4]))
         return (
             self._expression_vars_read,
             self._expression_vars_written,
@@ -1824,12 +1827,12 @@ class Function(SourceMapping, metaclass=ABCMeta):
         low_level_calls = [x.low_level_calls for x in self.nodes]
         low_level_calls = [x for x in low_level_calls if x]
         low_level_calls = [item for sublist in low_level_calls for item in sublist]
-        self._low_level_calls = list(set(low_level_calls))
+        self._low_level_calls = list(dict.fromkeys(low_level_calls))
 
         high_level_calls = [x._high_level_calls for x in self.nodes]
         high_level_calls = [x for x in high_level_calls if x]
         high_level_calls = [item for sublist in high_level_calls for item in sublist]
-        self._high_level_calls = list(set(high_level_calls))
+        self._high_level_calls = list(dict.fromkeys(high_level_calls))
 
     # endregion
     ###################################################################################

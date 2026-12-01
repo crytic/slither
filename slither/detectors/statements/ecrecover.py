@@ -33,7 +33,7 @@ from slither.core.declarations import (
 )
 from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
@@ -205,7 +205,7 @@ def _depends_on_written_state(function: Function, digest: object) -> bool:
     if not isinstance(digest, Variable) or isinstance(digest, Constant):
         return False
     for dependency in get_dependencies_ssa(digest, function):
-        base = getattr(dependency, "non_ssa_version", None)
+        base = non_ssa(dependency)
         if isinstance(base, StateVariable) and base in written:
             return True
     return False
@@ -277,7 +277,7 @@ def _flow_sources(
             if source in found:
                 continue
             found.add(source)
-            work += arguments.get(getattr(source, "non_ssa_version", None), [])
+            work += arguments.get(non_ssa(source), [])
     return found
 
 
@@ -315,7 +315,7 @@ def _compared_with_signed(
 
 
 def _is_version_of(value: object, state: object) -> bool:
-    return getattr(value, "non_ssa_version", None) is state
+    return non_ssa(value) is state
 
 
 def _sources(value: object, contract: Contract) -> set[object]:
@@ -475,7 +475,7 @@ def _parameter_indices(function: Function, values: list[object]) -> set[int]:
         if not isinstance(value, Variable) or isinstance(value, Constant):
             continue
         for source in {value, *get_dependencies_ssa(value, function)}:
-            bases.add(getattr(source, "non_ssa_version", None) or source)
+            bases.add(non_ssa(source))
     return {i for i, parameter in enumerate(function.parameters) if parameter in bases}
 
 
@@ -488,10 +488,6 @@ def _at_most_half_order(value: AbstractValue | None) -> bool:
     return value is not None and value.high is not None and value.high <= HALF_ORDER
 
 
-def _base(value: object) -> object:
-    return getattr(value, "non_ssa_version", None) or value
-
-
 def _keys_or_stores(
     function: Function, contract: Contract, values: list[object], recovered: _Recovered
 ) -> bool:
@@ -501,9 +497,9 @@ def _keys_or_stores(
     second signature of the same digest hits the same entry."""
     arguments = _arguments_of_parameters(function)
     # s, and what it is computed from (the packed signature, vs)
-    bases = {_base(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
+    bases = {non_ssa(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
     signers = {
-        _base(ir.lvalue)
+        non_ssa(ir.lvalue)
         for node in function.all_nodes()
         for ir in node.irs_ssa
         if ir.lvalue is not None
@@ -511,7 +507,7 @@ def _keys_or_stores(
     }
 
     def from_values(value: object) -> bool:
-        sources = {_base(src) for src in _flow_sources(value, contract, arguments)}
+        sources = {non_ssa(src) for src in _flow_sources(value, contract, arguments)}
         # The signer (nonces[signer]++) depends on s through ecrecover, but a second
         # signature recovers the same signer
         return bool(sources & bases) and not sources & signers

@@ -1155,20 +1155,20 @@ class Node(SourceMapping):
                 self._high_level_calls.append((ir.destination, ir))
                 self._library_calls.append(ir)
 
-        self._vars_read = list(set(self._vars_read))
+        self._vars_read = list(dict.fromkeys(self._vars_read))
         self._state_vars_read = [v for v in self._vars_read if isinstance(v, StateVariable)]
         self._local_vars_read = [v for v in self._vars_read if isinstance(v, LocalVariable)]
         self._solidity_vars_read = [
             v_ for v_ in self._vars_read if isinstance(v_, SolidityVariable)
         ]
-        self._vars_written = list(set(self._vars_written))
+        self._vars_written = list(dict.fromkeys(self._vars_written))
         self._state_vars_written = [v for v in self._vars_written if isinstance(v, StateVariable)]
         self._local_vars_written = [v for v in self._vars_written if isinstance(v, LocalVariable)]
-        self._internal_calls = list(set(self._internal_calls))
-        self._solidity_calls = list(set(self._solidity_calls))
-        self._high_level_calls = list(set(self._high_level_calls))
-        self._library_calls = list(set(self._library_calls))
-        self._low_level_calls = list(set(self._low_level_calls))
+        self._internal_calls = list(dict.fromkeys(self._internal_calls))
+        self._solidity_calls = list(dict.fromkeys(self._solidity_calls))
+        self._high_level_calls = list(dict.fromkeys(self._high_level_calls))
+        self._library_calls = list(dict.fromkeys(self._library_calls))
+        self._low_level_calls = list(dict.fromkeys(self._low_level_calls))
 
     def _high_level_call_destination(self, ir: HighLevelCall) -> Contract:
         """The contract called by a high level call (not a library call)"""
@@ -1283,14 +1283,14 @@ class Node(SourceMapping):
             self._update_read_using_ssa(ir)
             self._update_write_using_ssa(ir)
 
-        self._ssa_vars_read = list(set(self._ssa_vars_read))
+        self._ssa_vars_read = list(dict.fromkeys(self._ssa_vars_read))
         self._ssa_state_vars_read = [
             v for v in self._ssa_vars_read if isinstance(v, StateIRVariable)
         ]
         self._ssa_local_vars_read = [
             v for v in self._ssa_vars_read if isinstance(v, LocalIRVariable)
         ]
-        self._ssa_vars_written = list(set(self._ssa_vars_written))
+        self._ssa_vars_written = list(dict.fromkeys(self._ssa_vars_written))
         self._ssa_state_vars_written = [
             v for v in self._ssa_vars_written if v and isinstance(v, StateIRVariable)
         ]

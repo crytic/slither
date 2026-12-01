@@ -43,7 +43,7 @@ def detect_unused(contract: Contract) -> list[StateVariable]:
 
     # Flat list
     variables_used: list[StateVariable] = [item for sublist in variables_used_ for item in sublist]
-    variables_used = list(set(variables_used + array_state_variables))
+    variables_used = list(dict.fromkeys(variables_used + array_state_variables))
 
     # If the contract is abstract, only consider private variables as other visibilities may be used in dependencies
     if contract.is_abstract:
