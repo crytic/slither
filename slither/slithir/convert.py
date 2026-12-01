@@ -649,9 +649,11 @@ def _convert_type_contract(ir: Member) -> Assignment | None:
     if ir.variable_right == "interfaceId":
         if not isinstance(contract, Contract):
             raise SlithIRError(f"type({contract.name}).interfaceId requires a contract")
+        # The functions the interface declares, not the ones it inherits
         interface_id = 0
         for entry_point in contract.functions_entry_points:
-            interface_id = interface_id ^ get_function_id(entry_point.full_name)
+            if entry_point.contract_declarer == contract:
+                interface_id = interface_id ^ get_function_id(entry_point.full_name)
         value = Constant(str(interface_id), constant_type=ElementaryType("bytes4"))
         return _constant_member(ir, value, "bytes4")
     if ir.variable_right == "name":
