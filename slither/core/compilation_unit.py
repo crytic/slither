@@ -256,11 +256,16 @@ class SlitherCompilationUnit(Context):
     def propagate_function_calls(self) -> None:
         """The internal call sites of each function, whose arguments Function.link_ssa binds
         to the function's entry parameters"""
+        from slither.core.declarations.binding import CallKind, call_of
+
         for f in self.functions_and_modifiers:
             for node in f.nodes:
                 for ir in node.irs_ssa_of(InternalCall):
-                    assert ir.function
-                    ir.function.add_reachable_from_node(node, ir)
+                    call = call_of(f, ir)
+                    assert call is not None and call.kind is CallKind.INTERNAL
+                    callee = call.inline_callee
+                    assert callee is not None, f"Unresolved internal call {ir}"
+                    callee.add_reachable_from_node(node, ir)
 
     # endregion
     ###################################################################################
