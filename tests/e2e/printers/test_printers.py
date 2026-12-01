@@ -376,3 +376,20 @@ def test_printer_prints_each_unit_once(printer, solc_binary_path, tmp_path, monk
     together = _descriptions(Slither(two_units), printer)
     assert alone.count("UnitB") > 0
     assert together.count("UnitB") == alone.count("UnitB")
+
+
+def test_inheritance_graph_single_shown_base(solc_binary_path, tmp_path, monkeypatch) -> None:
+    """When interfaces are left out and one base remains, the edge goes to that base"""
+    solc_path = solc_binary_path("0.8.0")
+    monkeypatch.chdir(tmp_path)
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_inheritance_graph", "interface_first.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(PrinterInheritanceGraph)
+    output = slither._printers[0].output("test_printer.dot")
+    content = output.elements[0]["name"]["content"]
+
+    edges = re.findall(r"c\d+_(\w+) -> c\d+_(\w+)", content)
+    assert ("Derived", "Base") in edges
+    assert ("Derived", "IThing") not in edges
