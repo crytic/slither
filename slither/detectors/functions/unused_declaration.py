@@ -49,6 +49,9 @@ class UnusedDeclaration(AbstractDetector):
     Declarations nothing uses
     """
 
+    # Opt-in: on the gate projects most findings are not actionable (Yul function returns,
+    # errors whose selectors assembly writes as constants, logging events of test libraries)
+    DEFAULT = False
     ARGUMENT = "unused-declaration"
     HELP = "Unused custom errors, events, modifiers and local variables"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -63,7 +66,8 @@ class UnusedDeclaration(AbstractDetector):
         "emitted, invoked or named, as the name resolver binds every name), and local variables, "
         "Yul ones included, that no operation reads (crytic/slither#2324, #2587, #2782). The "
         "declarations of interfaces are not reported: they describe another contract. A modifier "
-        "counts as used if a modifier it overrides, or one overriding it, is invoked."
+        "counts as used if a modifier it overrides, or one overriding it, is invoked. The "
+        "detector is opt-in: run it with `--detect unused-declaration`."
     )
 
     # region wiki_exploit_scenario

@@ -134,4 +134,5 @@ def test_opt_in_detectors_run_only_when_named() -> None:
     named = {d.ARGUMENT for d in _choose("loop-index-overflow,arithmetic-before-widening")}
     assert "loop-index-overflow" not in default
     assert "arithmetic-before-widening" not in default
+    assert "unused-declaration" not in default
     assert named == {"loop-index-overflow", "arithmetic-before-widening"}
