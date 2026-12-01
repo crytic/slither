@@ -27,7 +27,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.variables import Constant, TemporaryVariable
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 _CHECKS = ("require(bool)", "require(bool,string)", "require(bool,error)", "assert(bool)")
@@ -206,10 +206,7 @@ class Timestamp(AbstractDetector):
                 info += ["\t- ", comparison.node, "\n"]
                 for site in sorted(comparison.sites.values(), key=_location):
                     info += ["\t\t- timestamp-dependent argument passed at ", site, "\n"]
-                flow = comparison.flow()
-                if flow is not None:
-                    info += [flow_description(flow)]
-                    flows.append(flow_element(flow, comparison.node))
+                add_flow(info, flows, comparison.flow(), comparison.node)
             additional_fields = {"flow": flows} if flows else None
             results.append(self.generate_result(info, additional_fields))
 

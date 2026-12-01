@@ -4,7 +4,6 @@ Module detecting tautologies and contradictions based on types in comparison ope
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function
-from slither.core.declarations.contract import Contract
 from slither.core.solidity_types.elementary_type import Int, Uint
 from slither.core.variables.variable import Variable
 from slither.detectors.scope import Scope
@@ -83,7 +82,7 @@ class TypeBasedTautology(AbstractDetector):
     Type-based tautology or contradiction
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "tautology"
     HELP = "Tautology or contradiction"
     IMPACT = DetectorClassification.MEDIUM
@@ -147,38 +146,29 @@ contract A {
             ir.variable_right, left, ir.type
         )
 
-    def detect_type_based_tautologies(self, contract: Contract) -> list[tuple[Function, set[Node]]]:
+    def detect_type_based_tautologies(self, function: Function) -> set[Node]:
         """
-        Detects and returns all nodes with tautology/contradiction comparisons (based on type alone).
-        :param contract: Contract to detect assignment within.
-        :return: A list of nodes with tautolgies/contradictions.
+        Detects and returns all nodes with tautology/contradiction comparisons (based on type
+        alone).
+        :param function: Function or modifier to detect assignment within.
+        :return: A set of nodes with tautolgies/contradictions.
         """
+        return {
+            node
+            for node in function.nodes
+            for ir in node.irs_of(Binary)
+            if self._is_tautology(ir, node)
+        }
 
-        results: list[tuple[Function, set[Node]]] = []
-        for function in contract.functions_declared:
-            f_results = {
-                node
-                for node in function.nodes
-                for ir in node.irs_of(Binary)
-                if self._is_tautology(ir, node)
-            }
-            results.append((function, f_results))
-
-        # Return the resulting set of nodes with tautologies and contradictions
-        return results
-
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect tautological (or contradictory) comparisons
         """
         results: list[Output] = []
-        tautologies = self.detect_type_based_tautologies(contract)
-        if tautologies:
-            for func, nodes in tautologies:
-                for node in nodes:
-                    info: DETECTOR_INFO = [func, " contains a tautology or contradiction:\n"]
-                    info += ["\t- ", node, "\n"]
+        for node in self.detect_type_based_tautologies(function):
+            info: DETECTOR_INFO = [function, " contains a tautology or contradiction:\n"]
+            info += ["\t- ", node, "\n"]
 
-                    res = self.generate_result(info)
-                    results.append(res)
+            res = self.generate_result(info)
+            results.append(res)
         return results

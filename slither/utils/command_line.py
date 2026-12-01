@@ -69,6 +69,7 @@ defaults_flag_in_config = {
     # debug command
     "skip_assembly": False,
     "context_insensitive_data_dependency": False,
+    "reentrancy_untrusted_fixed_callees": False,
     "legacy_ast": False,
     "zip": None,
     "zip_type": "lzma",

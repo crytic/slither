@@ -70,23 +70,23 @@ slithir.contract @TestTupleReassign {
     slithir.br ^bb3
   ^bb3 variable {decl = %c}:
     slithir.br ^bb4
-  ^bb4 expression:
-    %tuple.1 = slithir.call @TestTupleReassign.threeRet(int256)(3:int256) : (int256, int256, int256)
+  ^bb4 expression {dispatch = [@TestTupleReassign.threeRet(int256) -> virtual @TestTupleReassign.threeRet(int256) from @TestTupleReassign]}:
+    %tuple.1 = slithir.call @TestTupleReassign.threeRet(int256)(3:int256) {dispatch = virtual @TestTupleReassign.threeRet(int256) from @TestTupleReassign} : (int256, int256, int256)
     %a = slithir.unpack %tuple.1[0]
     %b = slithir.unpack %tuple.1[1]
     %c = slithir.unpack %tuple.1[2]
   ssa:
-    %tuple.1 = slithir.call @TestTupleReassign.threeRet(int256)(3:int256) : (int256, int256, int256)
+    %tuple.1 = slithir.call @TestTupleReassign.threeRet(int256)(3:int256) {dispatch = virtual @TestTupleReassign.threeRet(int256) from @TestTupleReassign} : (int256, int256, int256)
     %a#1 = slithir.unpack %tuple.1[0]
     %b#1 = slithir.unpack %tuple.1[1]
     %c#1 = slithir.unpack %tuple.1[2]
     slithir.br ^bb5
-  ^bb5 expression:
-    %tuple.2 = slithir.call @TestTupleReassign.twoRet(int256)(%b) : (int256, int256)
+  ^bb5 expression {dispatch = [@TestTupleReassign.twoRet(int256) -> virtual @TestTupleReassign.twoRet(int256) from @TestTupleReassign]}:
+    %tuple.2 = slithir.call @TestTupleReassign.twoRet(int256)(%b) {dispatch = virtual @TestTupleReassign.twoRet(int256) from @TestTupleReassign} : (int256, int256)
     %a = slithir.unpack %tuple.2[0]
     %c = slithir.unpack %tuple.2[1]
   ssa:
-    %tuple.2 = slithir.call @TestTupleReassign.twoRet(int256)(%b#1) : (int256, int256)
+    %tuple.2 = slithir.call @TestTupleReassign.twoRet(int256)(%b#1) {dispatch = virtual @TestTupleReassign.twoRet(int256) from @TestTupleReassign} : (int256, int256)
     %a#2 = slithir.unpack %tuple.2[0]
     %c#2 = slithir.unpack %tuple.2[1]
     slithir.br ^bb6

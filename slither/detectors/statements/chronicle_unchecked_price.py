@@ -125,7 +125,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
         calls = [call for call in contract.all_calls() if call.is_high_level]
-        for call in sorted(calls, key=lambda c: (c.node.node_id, c.node.function.full_name)):
+        for call in sorted(calls, key=lambda c: (c.node.node_id, c.caller.full_name)):
             ir = call.operation
             target_contract = call.target_contract
             if not isinstance(ir, HighLevelCall) or target_contract is None:
@@ -138,7 +138,7 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 continue
             info: DETECTOR_INFO = [
                 "Chronicle price is not checked to be valid in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",

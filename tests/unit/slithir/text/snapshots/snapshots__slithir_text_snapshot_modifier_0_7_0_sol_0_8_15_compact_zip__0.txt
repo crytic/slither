@@ -5,8 +5,8 @@ slithir.contract @A {abstract} {
     slithir.modifier_call func @A.m() {entry = ^bb0, nodes = [^bb0, ^bb1]}
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @A.m()()
+  ^bb1 expression {dispatch = [@A.m() -> virtual @A.m() from @A]}:
+    slithir.call @A.m()() {dispatch = virtual @A.m() from @A}
     slithir.exit
   }
   slithir.modifier internal @m() attributes {virtual, unimplemented}

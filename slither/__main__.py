@@ -388,6 +388,15 @@ def _add_debug_and_analysis_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
     parser.add_argument(
+        "--reentrancy-untrusted-fixed-callees",
+        help="Reentrancy detectors: let state-changing calls to addresses fixed at deployment "
+        "(immutable, set in the constructor, or only by owner-guarded setters) call back. By "
+        "default only their view calls can't",
+        action="store_true",
+        default=defaults_flag_in_config["reentrancy_untrusted_fixed_callees"],
+    )
+
+    parser.add_argument(
         "--skip-assembly",
         help=argparse.SUPPRESS,
         action="store_true",

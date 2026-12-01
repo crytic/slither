@@ -387,17 +387,36 @@ def _create_parent_element(element: SourceMapping) -> JsonDict | None:
     return None
 
 
-def _contract_element(contract: Contract) -> JsonDict:
-    return _create_base_element("contract", contract.name, source_of(contract).to_json(), {})
-
-
-def _function_element(function: Function) -> JsonDict:
-    type_specific_fields = {
-        "parent": _create_parent_element(function),
-        "signature": function.full_name,
-    }
+def _element(
+    kind: str,
+    declaration: Contract | Function | Variable | Enum | Structure | Event | CustomError,
+    parent: bool = True,
+    signature: str | None = None,
+    additional_fields: JsonDict | None = None,
+) -> JsonDict:
+    """The element of a declaration, with the element of what contains it if parent and with
+    its signature if given."""
+    type_specific_fields: JsonDict = {}
+    if parent:
+        type_specific_fields["parent"] = _create_parent_element(declaration)
+    if signature is not None:
+        type_specific_fields["signature"] = signature
     return _create_base_element(
-        "function", function.name, source_of(function).to_json(), type_specific_fields
+        kind,
+        declaration.name,
+        source_of(declaration).to_json(),
+        type_specific_fields,
+        additional_fields,
+    )
+
+
+def _contract_element(contract: Contract, additional_fields: JsonDict | None = None) -> JsonDict:
+    return _element("contract", contract, parent=False, additional_fields=additional_fields)
+
+
+def _function_element(function: Function, additional_fields: JsonDict | None = None) -> JsonDict:
+    return _element(
+        "function", function, signature=function.full_name, additional_fields=additional_fields
     )
 
 
@@ -473,6 +492,17 @@ def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
             {"parent": _create_parent_element(sink)},
         )
     return element
+
+
+def add_flow(
+    info: list[Any], flows: list[JsonDict], flow: "Flow | None", sink: Node, indent: str = "\t\t"
+) -> None:
+    """Describe flow, which reaches sink, at the end of info and add its element to flows.
+    Nothing is added without a flow."""
+    if flow is None:
+        return
+    info.append(flow_description(flow, indent))
+    flows.append(flow_element(flow, sink))
 
 
 # endregion
@@ -557,17 +587,9 @@ class Output:
     ###################################################################################
 
     def add_variable(self, variable: Variable, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {"parent": _create_parent_element(variable)}
-        element = _create_base_element(
-            "variable",
-            variable.name,
-            source_of(variable).to_json(),
-            type_specific_fields,
-            additional_fields,
+        self._data["elements"].append(
+            _element("variable", variable, additional_fields=additional_fields)
         )
-        self._data["elements"].append(element)
 
     def add_variables(self, variables: list[Variable]) -> None:
         for variable in sorted(variables, key=lambda x: x.name or ""):
@@ -581,12 +603,7 @@ class Output:
     ###################################################################################
 
     def add_contract(self, contract: Contract, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        element = _create_base_element(
-            "contract", contract.name, source_of(contract).to_json(), {}, additional_fields
-        )
-        self._data["elements"].append(element)
+        self._data["elements"].append(_contract_element(contract, additional_fields))
 
     # endregion
     ###################################################################################
@@ -596,20 +613,7 @@ class Output:
     ###################################################################################
 
     def add_function(self, function: Function, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {
-            "parent": _create_parent_element(function),
-            "signature": function.full_name,
-        }
-        element = _create_base_element(
-            "function",
-            function.name,
-            source_of(function).to_json(),
-            type_specific_fields,
-            additional_fields,
-        )
-        self._data["elements"].append(element)
+        self._data["elements"].append(_function_element(function, additional_fields))
 
     def add_functions(
         self, functions: list[Function], additional_fields: JsonDict | None = None
@@ -627,17 +631,7 @@ class Output:
     ###################################################################################
 
     def add_enum(self, enum: Enum, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {"parent": _create_parent_element(enum)}
-        element = _create_base_element(
-            "enum",
-            enum.name,
-            source_of(enum).to_json(),
-            type_specific_fields,
-            additional_fields,
-        )
-        self._data["elements"].append(element)
+        self._data["elements"].append(_element("enum", enum, additional_fields=additional_fields))
 
     # endregion
     ###################################################################################
@@ -647,17 +641,9 @@ class Output:
     ###################################################################################
 
     def add_struct(self, struct: Structure, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {"parent": _create_parent_element(struct)}
-        element = _create_base_element(
-            "struct",
-            struct.name,
-            source_of(struct).to_json(),
-            type_specific_fields,
-            additional_fields,
+        self._data["elements"].append(
+            _element("struct", struct, additional_fields=additional_fields)
         )
-        self._data["elements"].append(element)
 
     # endregion
     ###################################################################################
@@ -667,21 +653,9 @@ class Output:
     ###################################################################################
 
     def add_event(self, event: Event, additional_fields: JsonDict | None = None) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {
-            "parent": _create_parent_element(event),
-            "signature": event.full_name,
-        }
-        element = _create_base_element(
-            "event",
-            event.name,
-            source_of(event).to_json(),
-            type_specific_fields,
-            additional_fields,
+        self._data["elements"].append(
+            _element("event", event, signature=event.full_name, additional_fields=additional_fields)
         )
-
-        self._data["elements"].append(element)
 
     # endregion
     ###################################################################################
@@ -693,21 +667,14 @@ class Output:
     def add_custom_error(
         self, custom_error: CustomError, additional_fields: JsonDict | None = None
     ) -> None:
-        if additional_fields is None:
-            additional_fields = {}
-        type_specific_fields = {
-            "parent": _create_parent_element(custom_error),
-            "signature": custom_error.full_name,
-        }
-        element = _create_base_element(
-            "custom_error",
-            custom_error.name,
-            source_of(custom_error).to_json(),
-            type_specific_fields,
-            additional_fields,
+        self._data["elements"].append(
+            _element(
+                "custom_error",
+                custom_error,
+                signature=custom_error.full_name,
+                additional_fields=additional_fields,
+            )
         )
-
-        self._data["elements"].append(element)
 
     # endregion
     ###################################################################################

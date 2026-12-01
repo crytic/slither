@@ -157,12 +157,12 @@ slithir.contract @SliceOfACallResult {
   ^bb0(%data#0: bytes) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
-    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data) : bytes
+  ^bb1 return {dispatch = [@SliceOfACallResult._payload(bytes) -> virtual @SliceOfACallResult._payload(bytes) from @SliceOfACallResult]}:
+    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data) {dispatch = virtual @SliceOfACallResult._payload(bytes) from @SliceOfACallResult} : bytes
     %14 = slithir.index_range %13 {start = 4:uint256} : bytes
     slithir.return %14
   ssa:
-    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data#0) : bytes
+    %13 = slithir.call @SliceOfACallResult._payload(bytes)(%data#0) {dispatch = virtual @SliceOfACallResult._payload(bytes) from @SliceOfACallResult} : bytes
     %14 = slithir.index_range %13 {start = 4:uint256} : bytes
     slithir.return %14
   }

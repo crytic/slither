@@ -4,7 +4,6 @@ Tests for immutable and constant variable support in slither-read-storage
 
 import pytest
 
-from slither import Slither
 from slither.tools.read_storage.read_storage import SlitherReadStorage
 
 
@@ -41,12 +40,10 @@ contract TestConstantImmutable {
 
 
 @pytest.fixture
-def slither_from_source(tmp_path, solc_binary_path):
+def slither_from_source(slither_from_solidity_source):
     """Create a Slither instance from source code."""
-    file_path = tmp_path / "test_constant_immutable.sol"
-    file_path.write_text(TEST_CONTRACT)
-    solc_path = solc_binary_path("0.8.19")
-    return Slither(str(file_path), solc=solc_path)
+    with slither_from_solidity_source(TEST_CONTRACT, "0.8.19") as slither:
+        yield slither
 
 
 def test_immutable_constant_detection(slither_from_source):

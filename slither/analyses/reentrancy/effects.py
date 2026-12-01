@@ -12,8 +12,8 @@ storage facts are pruned, so a function reentered while a lock is held is seen t
 revert.
 """
 
-from collections.abc import Callable, Hashable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Hashable, Sequence
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
@@ -42,6 +42,7 @@ from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
 from slither.analyses.binding_classes import BINDING_CLASSES, targets
 from slither.analyses.reentrancy.call_graph import call_graph_components
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
+from slither.analyses.reentrancy.origins import Origins
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
     Access,
@@ -60,9 +61,12 @@ from slither.analyses.reentrancy.values import (
     STORED_LENGTH,
     THIS,
     CallSuccess,
+    Derived,
     Stored,
     SymValue,
+    TokenMove,
     PASSED,
+    CallSiteId,
     Unchanged,
     constant_value,
     fixed_address,
@@ -75,6 +79,7 @@ from slither.analyses.reentrancy.values import (
     passed,
     solidity_variable_value,
     storage_dependencies,
+    token_balance,
 )
 from slither.analyses.storage_pointer import (
     node_state_variables_written_through_parameters,
@@ -91,6 +96,7 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.utils.function import get_function_id
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -203,6 +209,21 @@ class EffectEntry:
         return CallContext(entry=self)
 
 
+@dataclass
+class _CodeFacts:
+    """What the summaries derive from the code alone, whichever variables they assume
+    trusted: the instances deciding trust (see EffectSummaries.is_trusted) share it."""
+
+    relative: dict[Node, RelativeUpdates] = field(default_factory=dict)
+    components: dict["SlitherCompilationUnit", dict[Function, frozenset[Function]]] = field(
+        default_factory=dict
+    )
+    origins: dict["SlitherCompilationUnit", Origins] = field(default_factory=dict)
+    restored: dict[StateVariable, bool] = field(default_factory=dict)
+    fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
+    applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
+
+
 class EffectSummaries:
     """Effect summaries of functions, computed by the shared interprocedural engine.
 
@@ -222,15 +243,16 @@ class EffectSummaries:
     this analysis has no meaning for: it needs the frame and the entry facts).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, code: "_CodeFacts | None" = None) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
-        self._relative: dict[Node, RelativeUpdates] = {}
-        self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
         self._trusted: dict[StateVariable, bool] = {}
-        self._created: dict[StateVariable, Contract | None] = {}
-        self._restored: dict[StateVariable, bool] = {}
-        self._fixed: dict[StateVariable, Hashable | None] = {}
-        self._applied: dict[SlitherCompilationUnit, frozenset[str]] = {}
+        self._code = code if code is not None else _CodeFacts()
+        self._relative = self._code.relative
+        self._components = self._code.components
+        self._origins = self._code.origins
+        self._restored = self._code.restored
+        self._fixed = self._code.fixed
+        self._applied = self._code.applied
 
     # region InterproceduralAnalysis
 
@@ -351,7 +373,7 @@ class EffectSummaries:
             trusted = variable.is_immutable or variable.is_constant
             trusted = trusted or self.is_deployment_fixed(variable)
             if not trusted:
-                assuming = EffectSummaries()
+                assuming = EffectSummaries(self._code)
                 assuming._trusted = {**self._trusted, variable: True}
                 trusted = not assuming._set_by_anyone(variable)
             self._trusted[variable] = trusted
@@ -412,12 +434,15 @@ class EffectSummaries:
             self._restored[variable] = _is_restored_lock(variable)
         return self._restored[variable]
 
-    def created_contract(self, variable: StateVariable) -> Contract | None:
-        """The contract every value written to the variable is a new instance of: calls to
-        the variable run that contract's code."""
-        if variable not in self._created:
-            self._created[variable] = _created_contract(variable)
-        return self._created[variable]
+    def created_instance(self, function: Function, value: object) -> Contract | None:
+        """The contract value is an instance the codebase created, in function (see
+        origins): a call to it runs that contract's code."""
+        unit = function.compilation_unit
+        origins = self._origins.get(unit)
+        if origins is None:
+            origins = Origins()
+            self._origins[unit] = origins
+        return origins.of_value(function, value)
 
     def is_storage_backed(self, variable: StateVariable) -> bool:
         """Constants are not storage, unless inline assembly stores to them (slot names)."""
@@ -456,7 +481,7 @@ class EffectSummaries:
         statement = modifiers[entry.stage]
         modifier = statement.modifier
         assert isinstance(modifier, Function)
-        modifier_env = self._modifier_bindings(modifier, statement.nodes, env)
+        modifier_env = self._modifier_bindings(modifier, statement.nodes, env, entry.frame)
 
         def placeholder(state: EffectState) -> None:
             body_entry = replace(entry, stage=entry.stage + 1, facts=frozenset(state.facts.items()))
@@ -467,15 +492,18 @@ class EffectSummaries:
 
     @staticmethod
     def _modifier_bindings(
-        modifier: Function, nodes: list[Node], env: dict[Variable, SymValue]
+        modifier: Function, nodes: list[Node], env: dict[Variable, SymValue], frame: Frame
     ) -> dict[Variable, SymValue]:
-        calls = [ir for node in nodes for ir in node.irs if isinstance(ir, InternalCall)]
+        calls = [ir for node in nodes for ir in node.irs_of(InternalCall)]
         if not calls:
             return {}
         bindings: dict[Variable, SymValue] = {}
         for parameter, argument in zip(modifier.parameters, calls[-1].arguments, strict=False):
             if isinstance(argument, Constant):
                 bindings[parameter] = constant_value(argument)
+            elif isinstance(argument, SolidityVariable):
+                # ownerExists(msg.sender): the caller
+                bindings[parameter] = solidity_variable_value(argument, frame.principal)
             else:
                 bindings[parameter] = env.get(argument, TOP)
         return bindings
@@ -625,7 +653,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if node.type is NodeType.TRY:
             return _try_successors(node, post)
         son_true, son_false = node.son_true, node.son_false
-        conditions = [ir for ir in node.irs if isinstance(ir, Condition)]
+        conditions = node.irs_of(Condition)
         if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
         transfer = NodeTransfer(self.summaries, self.frame, node, post)
@@ -690,9 +718,8 @@ class NodeTransfer:
         self._missed_writes()
         if self.node.type not in (NodeType.IF, NodeType.IFLOOP):
             return
-        for ir in self.node.irs:
-            if isinstance(ir, Condition):
-                self.state.recheck(loads(self.value(ir.value)))
+        for ir in self.node.irs_of(Condition):
+            self.state.recheck(loads(self.value(ir.value)))
         if not _guards_revert(self.node):
             # A slot the transaction wrote since the last call holds what it wrote
             read = self.state.reads.paths_from(self.node, reads_before)
@@ -709,7 +736,7 @@ class NodeTransfer:
         """(slot, constant, True) if condition is `slot == constant` with the slot loaded
         from storage (False for !=)."""
         binary = next(
-            (ir for ir in self.node.irs if isinstance(ir, Binary) and ir.lvalue is condition),
+            (ir for ir in self.node.irs_of(Binary) if ir.lvalue is condition),
             None,
         )
         if binary is None or binary.type not in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
@@ -721,10 +748,50 @@ class NodeTransfer:
                     return (loaded.path, constant, binary.type is BinaryType.EQUAL)
         return None
 
-    def _load_balance(self) -> Stored:
-        access = Access(BALANCE, (self.node,), AccessKind.READ, self.feeds_call)
+    def _load_ghost(self, path: AccessPath) -> Stored:
+        access = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
         self.state.add_accesses(frozenset({access}), frozenset())
-        return Stored(BALANCE, frozenset(self.state.active))
+        return Stored(path, frozenset(self.state.active))
+
+    def _call_result(self, ir: Operation) -> SymValue:
+        """What an argument-free call to an address no attacker sets returns is fixed by
+        that contract (Oraclize's `oraclize.cbAddress()`): an attacker calling is not it."""
+        if not isinstance(ir, HighLevelCall) or ir.arguments or isinstance(ir, LibraryCall):
+            return TOP
+        variable = _destination_variable(self.node, ir.destination)
+        if variable is None or not self.summaries.is_trusted(variable):
+            return TOP
+        return fixed_address(f"{variable.canonical_name}.{ir.function_name}")
+
+    def _pointer_paths(self, value: object) -> frozenset[AccessPath]:
+        """What a storage pointer assigned value refers to: the storage value refers to, or
+        the slot a number names (`assembly { $.slot := LOCATION }`, ERC-7201 namespaces)."""
+        paths = self.paths(value)
+        if paths:
+            return paths
+        slot = self.value(value)
+        if isinstance(slot, Const) and type(slot.value) is int:
+            return frozenset({AccessPath(SlotRoot(slot))})
+        return frozenset({ANY_PATH})
+
+    def _trusted_callee(self, ir: Operation) -> bool:
+        """A call to an address no attacker sets (immutable, set in the constructor, or only
+        by privileged accounts) does not call back: its views always, its state-changing
+        functions unless the reentrancy_untrusted_fixed_callees option is set. Code the
+        codebase created is analyzed instead (see _known_code_reenters), and a delegatecall
+        runs its target's code here."""
+        if self._trusted_view(ir):
+            return True
+        if not isinstance(ir, (HighLevelCall, LowLevelCall)) or isinstance(ir, LibraryCall):
+            return False
+        if self.node.function.compilation_unit.core.reentrancy_untrusted_fixed_callees:
+            return False
+        if isinstance(ir, LowLevelCall) and ir.function_name != "call":
+            return False
+        if self.summaries.created_instance(self.node.function, ir.destination) is not None:
+            return False
+        variable = _destination_variable(self.node, ir.destination)
+        return variable is not None and self.summaries.is_trusted(variable)
 
     def _trusted_view(self, ir: Operation) -> bool:
         """A view function (constant before solc 0.5, compiled as a CALL) of an address no
@@ -741,8 +808,7 @@ class NodeTransfer:
     def _known_code_reenters(self, ir: HighLevelCall) -> bool:
         """Whether the callee can reenter, if the destination is an instance this codebase
         created (it runs that contract's function): only through the calls it makes."""
-        variable = _destination_variable(self.node, ir.destination)
-        created = self.summaries.created_contract(variable) if variable is not None else None
+        created = self.summaries.created_instance(self.node.function, ir.destination)
         target = ir.called_function
         if created is None or isinstance(ir, LibraryCall):
             return True
@@ -812,7 +878,7 @@ class NodeTransfer:
             return constant_value(variable)
         if isinstance(variable, SolidityVariable):
             if variable.name == "self.balance":
-                return self._load_balance()
+                return self._load_ghost(BALANCE)
             return solidity_variable_value(variable, self.frame.principal)
         if isinstance(variable, StateVariable) and not self.summaries.is_storage_backed(variable):
             value = literal_value(variable) if variable.is_constant else TOP
@@ -837,22 +903,27 @@ class NodeTransfer:
             return self.state.facts[path]
         if path in self.state.stores:
             return self.state.stores[path]
-        if self._is_unprivileged_membership(path):
-            return Const(False)
+        default = self._unprivileged_entry(path)
+        if default is not None:
+            return default
         return Stored(path, frozenset(self.state.active))
 
-    def _is_unprivileged_membership(self, path: AccessPath) -> bool:
-        """roles[msg.sender] in an attacker's frame, for a table of booleans that only
-        privileged accounts or constructors write: the attacker is in no such table."""
+    def _unprivileged_entry(self, path: AccessPath) -> Const | None:
+        """roles[msg.sender] in an attacker's frame, for a table that only privileged
+        accounts or constructors write (owners, owner indexes): the attacker is in no such
+        table, its entry holds the default value (false, zero)."""
         frame = self.frame
         if not frame.is_attacker or frame.principal == THIS or len(path.steps) != 1:
-            return False
+            return None
         step, root = path.steps[0], path.root
         if not isinstance(step, Element) or step.key != frame.principal:
-            return False
-        if not isinstance(root, StateRoot) or not _is_bool_mapping(root.variable):
-            return False
-        return self.summaries.is_trusted(root.variable)
+            return None
+        if not isinstance(root, StateRoot):
+            return None
+        default = _table_default(root.variable)
+        if default is None or not self.summaries.is_trusted(root.variable):
+            return None
+        return default
 
     def paths(self, variable: object) -> frozenset[AccessPath]:
         if isinstance(variable, StateVariable):
@@ -895,6 +966,11 @@ class NodeTransfer:
     def write(self, paths: frozenset[AccessPath], value: SymValue, kind: AccessKind) -> None:
         if not paths:
             return
+        if kind is AccessKind.WRITE and len(paths) == 1:
+            # `if (x == 0) x = v; else x += v`: writing v where x is zero adds v
+            (path,) = paths
+            if (path, Const(0), True) in self.state.branch:
+                kind = AccessKind.WRITE_INCREMENT
         for path in paths:
             self.state.facts = kill_facts(self.state.facts, path)
             self.state.kill_store(path)
@@ -963,16 +1039,22 @@ class NodeTransfer:
 
     def simple(self, ir: Operation) -> None:
         flags = classify_call(ir)
+        during: frozenset[AccessPath] = frozenset()
+        result: SymValue = TOP
         if isinstance(ir, HighLevelCall) and not isinstance(ir, LibraryCall):
-            self.remote_accesses(ir)
-        if flags is not None and self._trusted_view(ir):
-            flags = None
+            during, result = self.remote_accesses(ir)
+        elif isinstance(ir, LowLevelCall):
+            during = self._encoded_move(ir)
+        if flags is not None and self._trusted_callee(ir):
+            flags = replace(flags, callback=False) if flags.sends_eth else None
         if (
             flags is not None
             and isinstance(ir, HighLevelCall)
             and not self._known_code_reenters(ir)
         ):
             flags = replace(flags, callback=False) if flags.sends_eth else None
+        if flags is not None and flags.sends_eth and self._sends_nothing(ir):
+            flags = replace(flags, sends_eth=False) if flags.callback else None
         if flags is not None:
             if isinstance(ir, LowLevelCall) and self._delegates_to_this(ir):
                 flags = replace(flags, self_delegate=True)
@@ -984,20 +1066,26 @@ class NodeTransfer:
             if any(self.value(a) == self.frame.principal for a in getattr(ir, "arguments", [])):
                 for variable in ir.read:
                     self._consider(self.value(variable))
-            self.state.add_call((ir,), flags, self._dependencies(ir), inverse)
+            self.state.add_call((ir,), flags, self._dependencies(ir), inverse, during)
             if isinstance(ir, OperationWithLValue):
                 success = isinstance(ir, (LowLevelCall, Send))
-                self.define(ir.lvalue, CallSuccess(ir) if success else TOP)
+                # What the call returns it read during the call (a balanceOf compiled as
+                # CALL before solc 0.5), after the calls back it made
+                returned = _read_now(result, frozenset(self.state.active))
+                self.define(ir.lvalue, CallSuccess(ir) if success else returned)
             return
         if isinstance(ir, Assignment):
             lvalue = ir.lvalue
             if is_storage_pointer(lvalue):
-                self.state.refs[lvalue] = self.paths(ir.rvalue) or frozenset({ANY_PATH})
+                self.state.refs[lvalue] = self._pointer_paths(ir.rvalue)
                 return
         if isinstance(ir, Delete):
             self.write(self.paths(ir.variable), TOP, AccessKind.WRITE)
             return
         self.reads(ir)
+        if isinstance(ir, HighLevelCall):
+            self.define(ir.lvalue, result)
+            return
         self.assign(ir)
 
     def assign(self, ir: Operation) -> None:
@@ -1052,14 +1140,18 @@ class NodeTransfer:
             self.define(ir.lvalue, self.state.facts.get(path, TOP))
         elif name.startswith("keccak256("):
             self.define(ir.lvalue, Hashed(ir))
+        elif name.startswith(("abi.encodeCall(", "abi.encodeWith")):
+            self.define(ir.lvalue, self._encoded_call(ir))
         elif name == "balance(address)" and self.value(arguments[0]) == THIS:
-            self.define(ir.lvalue, self._load_balance())
+            self.define(ir.lvalue, self._load_ghost(BALANCE))
         else:
             self.define(ir.lvalue, TOP)
 
-    def remote_accesses(self, ir: HighLevelCall) -> None:
-        """Storage of another contract of the codebase read or written by the call, when the
-        destination runs that contract's code: a getter, or a function analyzed from scratch.
+    def remote_accesses(self, ir: HighLevelCall) -> tuple[frozenset[AccessPath], SymValue]:
+        """Storage of another contract read or written by the call, when the destination
+        runs that contract's code: a getter, or a function analyzed from scratch. Otherwise,
+        the balances of a token (see token_balance). Return the paths the call writes and
+        what it returns.
 
         Only the reads of getters and views are the caller's: they return the stored value."""
         instance = self.value(ir.destination)
@@ -1068,18 +1160,84 @@ class NodeTransfer:
             path = remote_path(state_path(variable), instance)
             getter = Access(path, (self.node,), AccessKind.READ, self.feeds_call)
             self.state.add_accesses(frozenset({getter}), frozenset())
-            return
+            returned = (
+                self._loaded(frozenset({path})) if _is_balance_of(ir) else self._call_result(ir)
+            )
+            return frozenset(), returned
         target = ir.called_function
         if target is None or target.entry_point is None:
-            return
+            return self._token_accesses(ir, instance)
         summary = self.summaries.remote_summary(target)
         # A state-changing function's reads are checks of its own consistency; the caller
         # observes the storage it reads through views and getters
         observed = target.view or target.pure
         remote = self.state.add_remote(self.node, summary, observed, instance, self.feeds_call)
-        for key in remote:
-            if not key.kind.is_read:
-                self.state.facts = kill_facts(self.state.facts, key.path)
+        written = frozenset(k.path for k in remote if not k.kind.is_read)
+        for path in written:
+            self.state.facts = kill_facts(self.state.facts, path)
+        read = frozenset(k.path for k in remote if k.kind.is_read)
+        returned = self._loaded(read) if _is_balance_of(ir) and read else self._call_result(ir)
+        return written, returned
+
+    def _token_accesses(
+        self, ir: HighLevelCall, token: SymValue
+    ) -> tuple[frozenset[AccessPath], SymValue]:
+        """A call to code the codebase does not have, as an ERC20 token: balanceOf(holder)
+        loads the holder's balance, the calls moving tokens write the balances they move."""
+        if _is_balance_of(ir):
+            path = token_balance(token, self.value(ir.arguments[0]))
+            return frozenset(), self._load_ghost(path)
+        holders = _moved_holders(ir.function_name, ir.arguments)
+        if holders is None:
+            return frozenset(), self._call_result(ir)
+        return self._move(token, self._holder_values(holders)), self._call_result(ir)
+
+    def _holder_values(self, holders: tuple[object, ...]) -> tuple[SymValue, ...]:
+        return tuple(THIS if h is None else self.value(h) for h in holders)
+
+    def _move(self, token: SymValue, holders: tuple[SymValue, ...]) -> frozenset[AccessPath]:
+        written = frozenset(token_balance(token, h) for h in holders)
+        self.write(written, TOP, AccessKind.WRITE)
+        return written
+
+    def _sends_nothing(self, ir: Operation) -> bool:
+        """`target.call{value: value}(data)` with value zero (Address.functionCall)."""
+        value = getattr(ir, "call_value", None)
+        return value is not None and self.value(value) == Const(0)
+
+    def _encoded_move(self, ir: LowLevelCall) -> frozenset[AccessPath]:
+        """`token.call(data)` with data encoding a transfer (SafeERC20 before OpenZeppelin
+        5.1): the transfer itself."""
+        if ir.function_name != "call" or not ir.arguments:
+            return frozenset()
+        data = self.value(ir.arguments[0])
+        if not isinstance(data, TokenMove):
+            return frozenset()
+        return self._move(self.value(ir.destination), data.holders)
+
+    def _encoded_call(self, ir: SolidityCall) -> SymValue:
+        """abi.encodeCall, encodeWithSelector or encodeWithSignature of a call moving
+        tokens, with a constant selector: the holders it moves (see TokenMove)."""
+        name = ir.function.name
+        arguments = ir.arguments
+        if not arguments:
+            return TOP
+        if name.startswith("abi.encodeCall("):
+            called = _encoded_function(self.node, arguments[0])
+            rest = arguments[1] if len(arguments) > 1 and isinstance(arguments[1], list) else []
+            moved = None if called is None else _moved_holders(called, rest)
+        else:
+            head = self.value(arguments[0])
+            signature = _MOVING_SELECTORS.get(_selector(head, name), None)
+            moved = None if signature is None else _moved_holders(signature, arguments[1:])
+        return TOP if moved is None else TokenMove(self._holder_values(moved))
+
+    def _loaded(self, paths: frozenset[AccessPath]) -> SymValue:
+        """The value of a call returning what it read at paths, read now."""
+        epoch = frozenset(self.state.active)
+        if len(paths) == 1:
+            return Stored(next(iter(paths)), epoch)
+        return Derived(frozenset(Stored(p, epoch) for p in paths))
 
     def internal_call(self, ir: InternalCall | HighLevelCall, callee: object, frame: Frame) -> None:
         """Append the callee's summary; frame runs it (a call to this has this as msg.sender)."""
@@ -1180,7 +1338,7 @@ def _fixed_value(
                 return ("network", node.function.canonical_name)
             return ("constant", str(value.value))
         producer = next(
-            (o for o in node.irs if isinstance(o, OperationWithLValue) and o.lvalue is value),
+            (o for o in node.irs_of(OperationWithLValue) if o.lvalue is value),
             None,
         )
         if isinstance(producer, TypeConversion):
@@ -1237,74 +1395,87 @@ def _restores(modifier: Modifier, variable: StateVariable) -> bool:
     return False
 
 
-def _created_contract(variable: StateVariable) -> Contract | None:
-    created: set[Contract | None] = set()
-    for contract in variable.contract.compilation_unit.contracts:
-        for function in contract.functions_and_modifiers_declared:
-            if variable not in function.state_variables_written:
-                continue
-            for node in function.nodes:
-                for ir in node.irs:
-                    if _writes_into(ir, variable):
-                        value = ir.rvalue if isinstance(ir, Assignment) else None
-                        created.add(_instance_of(function, value))
-    return _single(created)
+def _read_now(value: SymValue, epoch: frozenset[CallSiteId]) -> SymValue:
+    if isinstance(value, Stored):
+        return Stored(value.path, epoch)
+    if isinstance(value, Derived):
+        return Derived(frozenset(Stored(s.path, epoch) for s in value.sources), value.inverse)
+    return value
 
 
-def _writes_into(ir: Operation, variable: StateVariable) -> bool:
-    """ir writes the variable, or an element of it (an array or a mapping of instances),
-    not its length."""
-    lvalue = ir.lvalue
-    if lvalue is variable:
-        return True
-    if isinstance(ir, (Index, Member, Length)):
-        return False
-    if not isinstance(lvalue, ReferenceVariable) or lvalue.points_to_origin is not variable:
-        return False
-    return not any(isinstance(o, Length) and o.lvalue is lvalue for o in ir.node.irs)
+def _is_balance_of(ir: HighLevelCall) -> bool:
+    return ir.function_name == "balanceOf" and len(ir.arguments) == 1
 
 
-def _instance_of(function: Function, value: object, depth: int = 0) -> Contract | None:
-    """The contract value is a new instance of in function (`x = new C()`), directly,
-    converted, or returned by an internal call."""
-    if value is None or depth > _MAX_BRANCH_WALK:
+# The holders whose token balances a call moves, by argument position (None: the caller)
+_MOVES: dict[tuple[str, int], tuple[int | None, ...]] = {
+    ("transfer", 2): (None, 0),
+    ("transferFrom", 3): (0, 1),
+    ("mint", 1): (None,),
+    ("mint", 2): (0,),
+    ("burn", 1): (None,),
+    ("burn", 2): (0,),
+    ("burnFrom", 2): (0,),
+}
+
+
+def _moved_holders(function_name: object, arguments: Sequence[object]) -> tuple[object, ...] | None:
+    """The arguments naming the holders a call of function_name moves tokens of (None for
+    this contract)."""
+    positions = _MOVES.get((str(function_name), len(arguments)))
+    if positions is None:
         return None
-    for node in function.nodes:
-        for ir in node.irs:
-            if ir.lvalue is not value:
-                continue
-            if isinstance(ir, NewContract):
-                return ir.contract_created
-            if isinstance(ir, TypeConversion):
-                return _instance_of(function, ir.variable, depth + 1)
-            if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-                return _returned_instance(ir.function, depth + 1)
-    return None
+    return tuple(None if p is None else arguments[p] for p in positions)
 
 
-def _returned_instance(function: Function, depth: int) -> Contract | None:
-    created: set[Contract | None] = set()
-    for node in function.nodes:
-        for ir in node.irs:
-            if isinstance(ir, Return):
-                value = ir.values[0] if len(ir.values) == 1 else None
-                created.add(_instance_of(function, value, depth))
-    return _single(created)
+_MOVING_SIGNATURES = (
+    "transfer(address,uint256)",
+    "transferFrom(address,address,uint256)",
+    "mint(uint256)",
+    "mint(address,uint256)",
+    "burn(uint256)",
+    "burn(address,uint256)",
+    "burnFrom(address,uint256)",
+)
+# The selectors of the calls moving tokens, and the functions they name
+_MOVING_SELECTORS: dict[int, str] = {
+    get_function_id(s): s.split("(")[0] for s in _MOVING_SIGNATURES
+}
 
 
-def _single(created: set[Contract | None]) -> Contract | None:
-    if len(created) != 1:
+def _selector(head: SymValue, encoder: str) -> int | None:
+    """The selector the first argument of abi.encodeWithSelector or encodeWithSignature
+    names, if constant."""
+    if not isinstance(head, Const):
         return None
-    return next(iter(created))
+    value = head.value
+    if encoder.startswith("abi.encodeWithSignature("):
+        return get_function_id(value) if isinstance(value, str) else None
+    if isinstance(value, str):
+        try:
+            return int(value, 16)
+        except ValueError:
+            return None
+    return value if type(value) is int else None
 
 
-def _is_bool_mapping(variable: StateVariable) -> bool:
+def _encoded_function(node: Node, function: object) -> str | None:
+    """The name of the function abi.encodeCall encodes a call of (`token.transferFrom`)."""
+    member = next((ir for ir in node.irs_of(Member) if ir.lvalue is function), None)
+    return None if member is None else str(member.variable_right)
+
+
+def _table_default(variable: StateVariable) -> Const | None:
+    """The default value of the entries of a mapping to a boolean or an integer."""
     kind = variable.type
-    return (
-        isinstance(kind, MappingType)
-        and isinstance(kind.type_to, ElementaryType)
-        and kind.type_to.name == "bool"
-    )
+    if not isinstance(kind, MappingType) or not isinstance(kind.type_to, ElementaryType):
+        return None
+    name = kind.type_to.name
+    if name == "bool":
+        return Const(False)
+    if name.startswith(("uint", "int")):
+        return Const(0)
+    return None
 
 
 def _keyed_by(path: AccessPath, principal: Sym) -> bool:
@@ -1322,8 +1493,8 @@ def _destination_variable(node: Node, destination: object, depth: int = 0) -> St
     if isinstance(destination, ReferenceVariable):
         origin = destination.points_to_origin
         return origin if isinstance(origin, StateVariable) else None
-    for ir in node.irs:
-        if isinstance(ir, TypeConversion) and ir.lvalue is destination:
+    for ir in node.irs_of(TypeConversion):
+        if ir.lvalue is destination:
             return _destination_variable(node, ir.variable, depth + 1)
     if isinstance(destination, LocalVariable) and not destination.is_storage:
         return _local_origin(node, destination, depth)

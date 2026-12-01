@@ -29,11 +29,11 @@ slithir.contract @LiteralTypes {
   ssa:
     %b#1 = slithir.assign "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")
     slithir.br ^bb3
-  ^bb3 expression:
-    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) : bytes4
+  ^bb3 expression {dispatch = [@LiteralTypes.g(bytes4) -> virtual @LiteralTypes.g(bytes4) from @LiteralTypes]}:
+    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) {dispatch = virtual @LiteralTypes.g(bytes4) from @LiteralTypes} : bytes4
     %c = slithir.assign %0 {rtype = "bytes4"}
   ssa:
-    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) : bytes4
+    %0 = slithir.call @LiteralTypes.g(bytes4)("0x00000000":bytes4 orig("0")) {dispatch = virtual @LiteralTypes.g(bytes4) from @LiteralTypes} : bytes4
     %c#1 = slithir.assign %0 {rtype = "bytes4"}
     slithir.br ^bb4
   ^bb4 expression:

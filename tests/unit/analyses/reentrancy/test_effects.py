@@ -75,6 +75,7 @@ contract A {
 contract B {
     A a;
     function g() external { a.f(); }
+    function setA(A na) external { a = na; }
 }
 """
 
@@ -137,6 +138,7 @@ contract C {
         }
         last = i;
     }
+    function setHook(IHook h) external { hook = h; }
 }
 """
 

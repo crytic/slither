@@ -13,6 +13,7 @@ from slither.slithir.text.syntax import (
     ContractSyntax,
     DeclarationRef,
     Declarations,
+    DispatchSyntax,
     EnumSyntax,
     ErrorSyntax,
     EventSyntax,
@@ -48,6 +49,8 @@ from slither.slithir.text.syntax import (
 )
 
 T = TypeVar("T")
+
+DISPATCH_KINDS = {"virtual", "static", "super"}
 
 DIALECT = "slithir."
 LOCATIONS = {"memory", "storage", "calldata", "default", "transient", "reference_to_storage"}
@@ -315,6 +318,22 @@ class Parser:
         path = tuple(parts[1:] if len(parts) > 1 else parts)
         return FunctionRef(owner, declarer, path, self._type_list(), start.line)
 
+    def _dispatch(self) -> DispatchSyntax:
+        """kind @Target.f(types) from @Declarer"""
+        line = self._current.line
+        kind = self._expect_word(DISPATCH_KINDS, "a dispatch kind")
+        target = self.function_ref()
+        self._expect("from")
+        return DispatchSyntax(kind, target, self._symbol(), line)
+
+    def _dispatch_value(self) -> tuple[FunctionRef, DispatchSyntax | None]:
+        """@F.f(types) -> site, or -> several (referred to by different sites)"""
+        value = self.function_ref()
+        self._expect("->")
+        if self._accept("several"):
+            return value, None
+        return value, self._dispatch()
+
     def _signature_ref(self) -> SignatureRef:
         start = self._current
         owner, _, name = self._symbol().rpartition(".")
@@ -404,6 +423,8 @@ class Parser:
             op.results = self._bracket_list(self._result)
         elif key == "call_id":
             op.call_id = self._expect_string("a call id")
+        elif key == "dispatch":
+            op.dispatch = self._dispatch()
         elif key in OPERATION_FLAGS:
             op.flags.add(key)
         elif key == "points_to" and op.lvalue is not None:
@@ -615,6 +636,8 @@ class Parser:
             node.inline_asm = self._expect_string("the assembly code")
         elif key == "entry_args":
             node.entry_args = self._bracket_list(self._value_list)
+        elif key == "dispatch":
+            node.dispatch_values = self._bracket_list(self._dispatch_value)
         elif key == "clause":
             node.clause_kind = self._expect_kind(TokenKind.IDENT, "a clause kind").text
             self._expect("(")

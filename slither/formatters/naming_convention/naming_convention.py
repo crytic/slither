@@ -466,10 +466,7 @@ def _explore_variables_declaration(
         variable_source_mapping = source_of(variable)
         filename_source_code = variable_source_mapping.filename.absolute
         full_txt_start = variable_source_mapping.start
-        full_txt_end = full_txt_start + variable_source_mapping.length
-        full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-            full_txt_start:full_txt_end
-        ]
+        full_txt = variable_source_mapping.content.encode("utf8")
 
         _explore_type(
             slither,
@@ -556,10 +553,7 @@ def _explore_structures_declaration(
             st_source_mapping = source_of(st)
             filename_source_code = st_source_mapping.filename.absolute
             full_txt_start = st_source_mapping.start
-            full_txt_end = full_txt_start + st_source_mapping.length
-            full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-                full_txt_start:full_txt_end
-            ]
+            full_txt = st_source_mapping.content.encode("utf8")
 
             # The name is after the space
             matches = re.finditer(b"struct[ ]*", full_txt)
@@ -621,10 +615,7 @@ def _patch_ir_expression(
     source_mapping = source_of(ir.expression)
     filename_source_code = source_mapping.filename.absolute
     full_txt_start = source_mapping.start
-    full_txt_end = full_txt_start + source_mapping.length
-    full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-        full_txt_start:full_txt_end
-    ]
+    full_txt = source_mapping.content.encode("utf8")
 
     target_name = target.name
     if target_name is None:
@@ -668,10 +659,7 @@ def _explore_functions(
             function_source_mapping = source_of(function)
             filename_source_code = function_source_mapping.filename.absolute
             full_txt_start = function_source_mapping.start
-            full_txt_end = full_txt_start + function_source_mapping.length
-            full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-                full_txt_start:full_txt_end
-            ]
+            full_txt = function_source_mapping.content.encode("utf8")
 
             # The name is after the space
             if isinstance(target, Modifier):
@@ -700,10 +688,7 @@ def _explore_enums(
             enum_source_mapping = source_of(enum)
             filename_source_code = enum_source_mapping.filename.absolute
             full_txt_start = enum_source_mapping.start
-            full_txt_end = full_txt_start + enum_source_mapping.length
-            full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-                full_txt_start:full_txt_end
-            ]
+            full_txt = enum_source_mapping.content.encode("utf8")
 
             # The name is after the space
             matches = re.finditer(b"enum([ ]*)", full_txt)
@@ -730,10 +715,7 @@ def _explore_contract(
         contract_source_mapping = source_of(contract)
         filename_source_code = contract_source_mapping.filename.absolute
         full_txt_start = contract_source_mapping.start
-        full_txt_end = full_txt_start + contract_source_mapping.length
-        full_txt = slither.core.source_code[filename_source_code].encode("utf8")[
-            full_txt_start:full_txt_end
-        ]
+        full_txt = contract_source_mapping.content.encode("utf8")
 
         old_str = contract.name
         new_str = convert(old_str, slither)

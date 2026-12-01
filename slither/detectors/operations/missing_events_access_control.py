@@ -6,10 +6,10 @@ Module detecting missing events for critical contract parameters set by owners a
 from slither.analyses.data_dependency.data_dependency import (
     DATA_DEPENDENCY,
     is_tainted,
-    taint_sources,
 )
-from slither.analyses.dataflow.explain import Flow, FlowRules, explain
+from slither.analyses.dataflow.explain import explain_written
 from slither.core.cfg.node import Node
+from slither.core.declarations.function import Function
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
@@ -22,16 +22,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations.event_call import EventCall
-from slither.utils.output import Output, flow_description, flow_element
-
-
-def _written_flow(sv: StateVariable, node: Node) -> Flow | None:
-    """explain for is_tainted(sv, function): how the value node writes to sv depends on
-    user input within the function."""
-    function = node.function
-    sources = taint_sources(function.compilation_unit)
-    rules = FlowRules(expand_parameters=True, resolve_storage=False)
-    return explain(sv, sources, function, rules, at=node)
+from slither.utils.output import Output, add_flow
 
 
 class MissingEventsAccessControl(AbstractDetector):
@@ -121,10 +112,7 @@ contract C {
             flows = []
             for node, sv, _mod in nodes:
                 info += ["\t- ", node, " \n"]
-                flow = _written_flow(sv, node)
-                if flow is not None:
-                    info += [flow_description(flow)]
-                    flows.append(flow_element(flow, node))
+                add_flow(info, flows, explain_written(sv, function, node), node)
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)
         return results

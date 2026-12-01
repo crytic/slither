@@ -1,0 +1,6 @@
+Reentrancy in Vault.withdraw(IReceiver,uint256) (tests/e2e/detectors/test_data/reentrancy-events/0.8.28/cross_function_events.sol#23-27):
+	External calls:
+	- receiver.onPayout(amount) (tests/e2e/detectors/test_data/reentrancy-events/0.8.28/cross_function_events.sol#25)
+	Event emitted after the call(s):
+	- Withdrawal(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-events/0.8.28/cross_function_events.sol#26)
+

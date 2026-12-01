@@ -1,0 +1,9 @@
+Reentrancy in Pair.borrowUntrusted(uint8,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#26-30):
+	External calls:
+	- untrusted[kind].mint(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#28)
+	State variables written after the call(s):
+	- debt[msg.sender] = amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#29)
+	Pair.debt (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#13) can be used in cross function reentrancies:
+	- Pair.borrow(uint8,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#20-24)
+	- Pair.borrowUntrusted(uint8,uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/non_reentrant_array.sol#26-30)
+

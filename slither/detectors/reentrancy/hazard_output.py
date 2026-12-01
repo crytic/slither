@@ -15,9 +15,22 @@ from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
 from slither.detectors.abstract_detector import DETECTOR_INFO
+from slither.slithir.operations import HighLevelCall
 from slither.utils.output import Output
 
 CallGroups = list[tuple[Node, list[Node]]]
+
+
+# The trust of fixed callees, shared by the WIKI_DESCRIPTION of the reentrancy detectors
+TRUSTED_CALLEES = """
+
+A call to an address no attacker can set is no reentrancy point: an immutable or constant
+address, or a variable set only in the constructor, or only by entry points that a privileged
+account completes (`msg.sender == owner`). A contract the codebase creates there is analyzed
+from its code instead. The trade-off: such a callee that calls back anyway is not reported,
+for example a token whose transfer hooks call the receiver (ERC777, the CREAM/AMP exploit).
+`--reentrancy-untrusted-fixed-callees` (`Slither(..., reentrancy_untrusted_fixed_callees=True)`)
+trusts only the view calls of those addresses."""
 
 
 def hazards_by_function(
@@ -124,12 +137,43 @@ def add_calls(info: DETECTOR_INFO, calls: CallGroups, eth_calls: CallGroups) -> 
         add_call_groups(info, eth_calls)
 
 
+# Token functions (ERC20, ERC721, ERC777, ERC1155, and SafeERC20's wrappers): a reentrancy
+# through them is a token's (a transfer hook, a malicious token), tagged in the output
+_TOKEN_FUNCTIONS = frozenset(
+    {
+        "transfer",
+        "transferFrom",
+        "approve",
+        "balanceOf",
+        "safeTransfer",
+        "safeTransferFrom",
+        "safeApprove",
+        "forceApprove",
+        "safeIncreaseAllowance",
+        "safeDecreaseAllowance",
+        "send",
+        "operatorSend",
+        "safeBatchTransferFrom",
+    }
+)
+_TOKEN_TAG = " [token call]"
+
+
+def is_token_call(node: Node) -> bool:
+    """The node calls a token function (see _TOKEN_FUNCTIONS)."""
+    return any(str(ir.function_name) in _TOKEN_FUNCTIONS for ir in node.irs_of(HighLevelCall))
+
+
+def _tag(node: Node) -> str:
+    return _TOKEN_TAG if is_token_call(node) else ""
+
+
 def add_call_groups(info: DETECTOR_INFO, groups: CallGroups) -> None:
     for node, inner in groups:
-        info += ["\t- ", node, "\n"]
+        info += ["\t- ", node, _tag(node), "\n"]
         for other in inner:
             if other != node:
-                info += ["\t\t- ", other, "\n"]
+                info += ["\t\t- ", other, _tag(other), "\n"]
 
 
 def add_node_chain(info: DETECTOR_INFO, chain: tuple[Node, ...]) -> None:
@@ -141,18 +185,22 @@ def add_node_chain(info: DETECTOR_INFO, chain: tuple[Node, ...]) -> None:
             info += ["\t\t- ", other, "\n"]
 
 
+def _call_fields(node: Node, underlying_type: str) -> dict[str, str | bool]:
+    return {"underlying_type": underlying_type, "token_call": is_token_call(node)}
+
+
 def add_calls_to_result(res: Output, calls: CallGroups, eth_calls: CallGroups) -> None:
     for node, inner in calls:
-        res.add(node, {"underlying_type": "external_calls"})
+        res.add(node, _call_fields(node, "external_calls"))
         for other in inner:
             if other != node:
-                res.add(other, {"underlying_type": "external_calls_sending_eth"})
+                res.add(other, _call_fields(other, "external_calls"))
     if calls != eth_calls:
         for node, inner in eth_calls:
-            res.add(node, {"underlying_type": "external_calls_sending_eth"})
+            res.add(node, _call_fields(node, "external_calls_sending_eth"))
             for other in inner:
                 if other != node:
-                    res.add(other, {"underlying_type": "external_calls_sending_eth"})
+                    res.add(other, _call_fields(other, "external_calls_sending_eth"))
 
 
 def add_accesses_to_result(res: Output, accesses: list[Access], underlying_type: str) -> None:

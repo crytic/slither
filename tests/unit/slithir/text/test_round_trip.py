@@ -12,6 +12,7 @@ from slither.slithir.text import (
     compare_compilation_units,
     print_compilation_unit,
 )
+from slither.slithir.utils.dispatch_check import check_dispatch
 from tests.unit.slithir.text.corpus import CORPUS, latest_corpus_zips
 
 
@@ -27,3 +28,5 @@ def test_corpus_round_trip(zip_name: str, ssa: bool) -> None:
         # deterministic, so the regenerated SSA is compared as well
         assert compare_compilation_units(compilation_unit, rebuilt, ssa=True) == []
         assert print_compilation_unit(rebuilt, ssa=ssa) == text
+        # The dispatch sites the text carries resolve to the targets it names
+        assert check_dispatch(rebuilt) == []

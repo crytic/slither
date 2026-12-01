@@ -36,6 +36,7 @@ from slither.analyses.access_path import (
     AccessPath,
     Const,
     Element,
+    PathMap,
     RemoteRoot,
     Root,
     SlotRoot,
@@ -58,7 +59,7 @@ from slither.analyses.reentrancy.state import (
     Provenance,
     after_infos,
 )
-from slither.analyses.reentrancy.values import BALANCE
+from slither.analyses.reentrancy.values import BALANCE, TOKEN_BALANCES
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
@@ -74,6 +75,15 @@ _COMMUTING_POST = (
     AccessKind.WRITE_DECREMENT_CHECKED,
 )
 _COMMUTING_REENTRANT = (AccessKind.READ_UPDATE, AccessKind.WRITE_INCREMENT)
+_COMMUTING_WITH_ADDITION = frozenset(
+    {
+        AccessKind.READ_UPDATE,
+        AccessKind.READ_LOWER_BOUND,
+        AccessKind.WRITE_INCREMENT,
+        AccessKind.WRITE_DECREMENT,
+        AccessKind.WRITE_DECREMENT_CHECKED,
+    }
+)
 
 # An attacker reentering as the same msg.sender, or from another address
 _REENTRANT = (Frame(CALLER, "re:"), Frame(OTHER_CALLER, "re:"))
@@ -134,8 +144,10 @@ class Reentry:
         """The entry point computes a call (an amount sent) from address(this).balance."""
         return any(k.path == BALANCE and k.feeds_call for k in self.state.reads.access_keys)
 
-    def commutes_at(self, path: AccessPath) -> bool:
-        return all(a.kind in _COMMUTING_REENTRANT for a in self.accesses(path))
+    def commutes_at(
+        self, path: AccessPath, kinds: frozenset[AccessKind] = frozenset(_COMMUTING_REENTRANT)
+    ) -> bool:
+        return all(a.kind in kinds for a in self.accesses(path))
 
 
 class ReentrySet:
@@ -148,7 +160,7 @@ class ReentrySet:
         self.reentries = reentries
         self.changes_state = any(r.changes_state for r in reentries)
         self._relevant: dict[AccessPath, list[Reentry]] = {}
-        self._noncommuting: dict[AccessPath, bool] = {}
+        self._noncommuting: dict[tuple[AccessPath, bool], bool] = {}
         self._targets: dict[AccessPath, frozenset[FunctionContract]] = {}
         self._observers: dict[AccessPath, frozenset[FunctionContract]] = {}
         self._writers: dict[AccessPath, frozenset[FunctionContract]] = {}
@@ -167,11 +179,24 @@ class ReentrySet:
             ]
         return self._relevant[path]
 
-    def noncommuting(self, path: AccessPath) -> bool:
-        """Some state-changing reentry does more at the path than add to a balance."""
-        if path not in self._noncommuting:
-            self._noncommuting[path] = any(not r.commutes_at(path) for r in self.relevant(path))
-        return self._noncommuting[path]
+    def noncommuting(
+        self,
+        path: AccessPath,
+        pre: frozenset[AccessKind] = frozenset(),
+        post: frozenset[AccessKind] = frozenset(),
+    ) -> bool:
+        """Some state-changing reentry does more at the path than add to a balance. When
+        the function only updated the slot before the call (no check) and only adds to it
+        after, a reentry updating it (adding or subtracting) or checking a lower bound
+        commutes with the addition too."""
+        widened = pre <= {AccessKind.READ_UPDATE} and post <= {AccessKind.WRITE_INCREMENT}
+        key = (path, widened)
+        if key not in self._noncommuting:
+            kinds = _COMMUTING_WITH_ADDITION if widened else frozenset(_COMMUTING_REENTRANT)
+            self._noncommuting[key] = any(
+                not r.commutes_at(path, kinds) for r in self.relevant(path)
+            )
+        return self._noncommuting[key]
 
     def targets(self, path: AccessPath) -> frozenset[FunctionContract]:
         """Reentries changing state, or views, that access the path."""
@@ -235,16 +260,11 @@ _A = TypeVar("_A", Access, AccessKey)
 
 
 class _PathIndex[A: (Access, AccessKey)]:
-    """Accesses grouped by path, and paths grouped by root and first step: a query compares
-    a path only with the paths that may alias it at their root and first step (see
-    roots_may_alias and steps_may_alias); may_alias decides the rest."""
+    """Accesses grouped by path, in a PathMap: a query compares a path only with the paths
+    that may alias it at their root and first step; may_alias decides the rest."""
 
     def __init__(self, accesses: Iterable[A]) -> None:
-        self.groups: dict[AccessPath, list[A]] = _by_path(accesses)
-        self._buckets: dict[Hashable, dict[Hashable, list[AccessPath]]] = {}
-        for path in self.groups:
-            by_step = self._buckets.setdefault(_root_bucket(path.root), {})
-            by_step.setdefault(_step_bucket(path), []).append(path)
+        self.groups: PathMap[list[A]] = PathMap(_by_path(accesses))
         self._kinds: dict[AccessPath, frozenset[AccessKind]] = {}
 
     def kinds(
@@ -269,57 +289,7 @@ class _PathIndex[A: (Access, AccessKey)]:
         return kinds
 
     def aliasing(self, path: AccessPath) -> list[A]:
-        if path.root is ANY_ROOT:
-            candidates: Iterable[AccessPath] = self.groups
-        else:
-            candidates = (
-                *_candidates(self._buckets.get(_root_bucket(path.root)), path),
-                *_candidates(self._buckets.get(ANY_ROOT), path),
-            )
-        return [a for p in candidates if p.may_alias(path) for a in self.groups[p]]
-
-
-_NO_STEP = "<no step>"
-_OTHER_ELEMENT = "<element>"
-
-
-def _root_bucket(root: Root) -> Hashable:
-    """Roots that may alias share a bucket (see roots_may_alias), the any-root has its own."""
-    if isinstance(root, SlotRoot):
-        return (SlotRoot, root.transient)
-    if isinstance(root, RemoteRoot):
-        return (RemoteRoot, root.variable)
-    return root
-
-
-def _step_bucket(path: AccessPath) -> Hashable:
-    """A field, the length, an element at a constant key: steps only aliasing themselves
-    among these. Elements at other keys share a bucket."""
-    if not path.steps:
-        return _NO_STEP
-    step = path.steps[0]
-    if isinstance(step, Element) and not isinstance(step.key, Const):
-        return _OTHER_ELEMENT
-    return step
-
-
-def _candidates(
-    by_step: dict[Hashable, list[AccessPath]] | None, path: AccessPath
-) -> Iterable[AccessPath]:
-    if by_step is None:
-        return ()
-    if not path.steps:
-        return [p for paths in by_step.values() for p in paths]
-    step = path.steps[0]
-    if isinstance(step, Element) and not isinstance(step.key, Const):
-        keys = [
-            k for k in by_step if k is _NO_STEP or k is _OTHER_ELEMENT or isinstance(k, Element)
-        ]
-    elif isinstance(step, Element):
-        keys = [_NO_STEP, step, _OTHER_ELEMENT]
-    else:
-        keys = [_NO_STEP, step]
-    return [p for key in keys for p in by_step.get(key, ())]
+        return [a for p in self.groups.aliasing(path) for a in self.groups[p]]
 
 
 @dataclass
@@ -534,7 +504,9 @@ class ContractReentrancy:
             if info.flags.limited_gas:
                 if reentrant:
                     hazards.limited_gas_writes = frozenset(
-                        w.plain for w in after.writes if not isinstance(w.path.root, RemoteRoot)
+                        w.plain
+                        for w in after.writes
+                        if not isinstance(w.path.root, RemoteRoot) and w.path.root != TOKEN_BALANCES
                     )
                     hazards.events = after.events
             else:
@@ -565,7 +537,8 @@ class ContractReentrancy:
             # A payment into the function: what the payer receives for it is ordered too
             received = state.consideration if function.payable else frozenset()
             for path in (info.depends | received) - locks:
-                if self._is_released_lock(path, info.facts_at):
+                if path.root == TOKEN_BALANCES or self._is_released_lock(path, info.facts_at):
+                    # A token's balances order the token's transfers, not this payment
                     continue
                 lowered = path in info.inverse
                 changed_by = {
@@ -614,12 +587,20 @@ class ContractReentrancy:
         depends = hazards.info.depends
         updates = _recurring_updates(hazards.info, after)
         observed = frozenset(r.path for r in after.reads)
+        # Slots the function itself wrote before the call: a reentry reads its update. The
+        # callee's own writes may come after it calls back (ERC777 runs the sender's hook
+        # before moving the balances)
+        written = frozenset(k.path for k in hazards.info.writes_before.access_keys)
+        updated = written - hazards.info.written_during
         benign: list[Access] = []
         for path, writes in writes_after.groups.items():
             if hazards.info.flags.self_delegate and path in hazards.info.facts_at:
                 self._pending_write(hazards, path, writes, reentries)
                 continue
             if path in held or self._is_released_lock(path, hazards.info.facts_at):
+                continue
+            if path.root == TOKEN_BALANCES:
+                # The token moves its balances: the function writes nothing of its own
                 continue
             for provenance, group in _by_provenance(writes).items():
                 if _infeasible_after(provenance, hazards.info, reentries, writes_after):
@@ -629,7 +610,7 @@ class ContractReentrancy:
                 kind = self._write_hazard(
                     path,
                     provenance,
-                    (rechecked, updates, observed),
+                    (rechecked, updates, observed, updated),
                     (writes_after, reads_before),
                     reentries,
                     hazards.info.flags.sends_eth,
@@ -663,16 +644,23 @@ class ContractReentrancy:
         self,
         path: AccessPath,
         provenance: Provenance,
-        slots: tuple[frozenset[AccessPath], frozenset[AccessPath], frozenset[AccessPath]],
+        slots: tuple[
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+            frozenset[AccessPath],
+        ],
         indexes: tuple["_PathIndex[Access]", "_PathIndex[AccessKey]"],
         reentries: ReentrySet,
         sends_eth: bool,
     ) -> "_WriteHazard":
-        """slots: those rechecked after the call, those updated in a loop, and those read
-        after the call; sends_eth: the call sends ether."""
-        rechecked, updates, observed = slots
+        """slots: those rechecked after the call, those updated in a loop, those read after
+        the call, and those written before it; sends_eth: the call sends ether."""
+        rechecked, updates, observed, updated = slots
         writes_after, reads_before = indexes
-        if reentries.stale_source(path, provenance.stale, observed):
+        # A source the function updated before the call: a reentry sees the update, as if
+        # it ran after the function (TokenVesting: claimed += x; call; supply += x)
+        if reentries.stale_source(path, provenance.stale - updated, observed):
             return _WriteHazard.STALE
         if sends_eth and reentries.balance_readers(path):
             # The ether sent left before the reentry point: a reentry reading the balance
@@ -690,7 +678,7 @@ class ContractReentrancy:
         if reentries.relevant(path):
             post = writes_after.kinds(path)
             if not _revalidates(pre, post) and (
-                not _pre_post_commute(pre, post) or reentries.noncommuting(path)
+                not _pre_post_commute(pre, post) or reentries.noncommuting(path, pre, post)
             ):
                 return _WriteHazard.STALE
         return _WriteHazard.OBSERVED
