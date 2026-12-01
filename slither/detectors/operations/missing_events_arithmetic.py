@@ -10,6 +10,7 @@ from slither.analyses.data_dependency.data_dependency import (
 )
 from slither.analyses.dataflow.explain import Flow, FlowRules, explain
 from slither.core.cfg.node import Node
+from slither.core.declarations.function import Function
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
@@ -24,10 +25,9 @@ from slither.slithir.operations.event_call import EventCall
 from slither.utils.output import Output, flow_description, flow_element
 
 
-def _written_flow(sv: StateVariable, node: Node) -> Flow | None:
+def _written_flow(sv: StateVariable, function: Function, node: Node) -> Flow | None:
     """explain for is_tainted(sv, function): how the value node writes to sv depends on
     user input within the function."""
-    function = node.function
     sources = taint_sources(function.compilation_unit)
     rules = FlowRules(expand_parameters=True, resolve_storage=False)
     return explain(sv, sources, function, rules, at=node)
@@ -148,7 +148,7 @@ contract C {
             flows = []
             for node, sv, _ in nodes:
                 info += ["\t- ", node, " \n"]
-                flow = _written_flow(sv, node)
+                flow = _written_flow(sv, function, node)
                 if flow is not None:
                     info += [flow_description(flow)]
                     flows.append(flow_element(flow, node))

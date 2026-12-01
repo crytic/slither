@@ -3,11 +3,13 @@
 from collections.abc import Callable
 
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations import Contract
-from slither.slithir.operations import InternalCall, Operation
+from slither.core.declarations import Contract, Function
+from slither.core.declarations.binding import CallKind, call_of
+from slither.slithir.operations import Operation
 
-# The node of each matching operation, with the functions whose internal calls lead to it
-LoopMatches = list[tuple[Node, list[str]]]
+# The binding and node of each matching operation, with the functions whose internal calls
+# lead to it
+LoopMatches = list[tuple[Function, Node, list[str]]]
 
 
 def loop_depth_change(node: Node) -> int:
@@ -29,17 +31,19 @@ def operations_in_loops(
     matches: LoopMatches = []
     for function in contract.functions_entry_points:
         if function.is_implemented and (function.payable or not payable_only):
-            _walk(function.entry_point, 0, [], [], (is_match, matches))
+            _walk(function, function.entry_point, 0, ([], []), (is_match, matches))
     return matches
 
 
 def _walk(
+    binding: Function,
     node: Node | None,
     depth: int,
-    visited: list[Node],
-    calls_stack: list[str],
+    path: tuple[list[Node], list[str]],
     search: tuple[Callable[[Operation], bool], LoopMatches],
 ) -> None:
+    """Walk node of binding; path is the nodes visited and the call stack."""
+    visited, calls_stack = path
     if node is None or node in visited:
         return
     visited.append(node)
@@ -48,14 +52,16 @@ def _walk(
 
     for ir in node.irs:
         if depth > 0 and is_match(ir):
-            matches.append((ir.node, calls_stack.copy()))
-        if isinstance(ir, InternalCall) and ir.function:
-            calls_stack.append(node.function.canonical_name)
-            _walk(ir.function.entry_point, depth, visited, calls_stack, search)
+            matches.append((binding, ir.node, calls_stack.copy()))
+        call = call_of(binding, ir)
+        callee = call.target if call is not None and call.kind is CallKind.INTERNAL else None
+        if isinstance(callee, Function):
+            calls_stack.append(binding.canonical_name)
+            _walk(callee, callee.entry_point, depth, path, search)
             calls_stack.pop()
 
     for son in node.sons:
-        _walk(son, depth, visited, calls_stack, search)
+        _walk(binding, son, depth, path, search)
 
 
 def calls_stack_info(calls_stack: list[str]) -> list[str]:

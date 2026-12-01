@@ -83,10 +83,10 @@ Provide an explicit array of amounts alongside the receivers array, and check th
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for node, calls_stack in operations_in_loops(
+        for binding, node, calls_stack in operations_in_loops(
             contract, _is_reportable_msg_value_use, payable_only=True
         ):
-            info: DETECTOR_INFO = [node.function, " use msg.value in a loop: ", node, "\n"]
+            info: DETECTOR_INFO = [binding, " use msg.value in a loop: ", node, "\n"]
             info += calls_stack_info(calls_stack)
             results.append(self.generate_result(info))
         return results
