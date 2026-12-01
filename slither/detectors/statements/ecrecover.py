@@ -427,10 +427,8 @@ def _restricts_caller(function: Function) -> bool:
     it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
     nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
-    nodes = list(function.all_nodes())
-    for modifier in function.modifiers:
-        nodes += modifier.all_nodes()
-    for node in nodes:
+    # all_nodes reaches the modifiers and the callees, each node once
+    for node in function.all_nodes():
         for ir in node.irs:
             if not isinstance(ir, Binary) or ir.type not in (
                 BinaryType.EQUAL,
