@@ -842,11 +842,22 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @property
     def modifiers(self) -> list["Function"]:
         """
-        list(Modifier): List of the modifiers
+        list(Modifier): List of the modifiers this binding runs, in the contract it runs in
         (constructor's calls of base contracts are in explicit_base_constructor_calls)
 
         """
-        return [c.modifier for c in self._modifiers]
+        return [self.modifier_of(c) for c in self._modifiers]
+
+    def modifier_of(self, statement: "ModifierStatements[Function]") -> "Function":
+        """The modifier a modifier statement of this binding's body invokes in this binding: the
+        target of the statement's modifier call (statement.modifier before the IR exists)."""
+        from slither.core.declarations.modifier import Modifier
+
+        for call in self.calls_at(statement.nodes[-1]):
+            target = call.target
+            if isinstance(target, Modifier):
+                return target
+        return statement.modifier
 
     def add_modifier(self, modif: "ModifierStatements[Function]") -> None:
         self._modifiers.append(modif)
