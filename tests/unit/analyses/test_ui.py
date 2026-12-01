@@ -5,6 +5,7 @@ worker. Select files with `-k`, such as `pytest tests/unit/analyses/test_ui.py -
 """
 
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,6 +27,8 @@ def _cases() -> list[pytest.MarkDecorator | object]:
         test = parse(path)
         bug = test.directives[None].get("known-bug")
         marks = [pytest.mark.xfail(strict=True, reason=bug)] if bug else []
+        if path.suffix == ".vy" and shutil.which("vyper") is None:
+            marks.append(pytest.mark.skip(reason="vyper is not installed"))
         for revision in test.revisions:
             name = path.relative_to(UI).as_posix() + (f"[{revision}]" if revision else "")
             cases.append(pytest.param(path, revision, id=name, marks=marks))

@@ -246,6 +246,8 @@ class VariableDeclaration:
     tuple_index: int | None = None
     # A top level constant's name, when the text names it otherwise (name = "...")
     real_name: str | None = None
+    # A top level constant's integer value
+    value: int | None = None
 
 
 @dataclass

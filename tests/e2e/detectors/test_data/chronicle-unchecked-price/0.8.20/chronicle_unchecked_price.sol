@@ -116,4 +116,24 @@ contract C {
         require(price != 0);
     }
 
+    // The check is in the same statement as the call
+    function good7() public {
+        require(chronicle.read() != 0);
+    }
+
+    // Arithmetic on the price is not a check
+    function bad7() public returns (uint256) {
+        uint256 price = chronicle.read();
+        return price * 2;
+    }
+
+    function good8() public {
+        uint256 price = chronicle.read();
+        _checkPrice(price);
+    }
+
+    function _checkPrice(uint256 price) internal pure {
+        require(price > 0);
+    }
+
 }

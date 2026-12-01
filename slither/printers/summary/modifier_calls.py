@@ -25,10 +25,13 @@ class Modifiers(AbstractPrinter):
         all_txt = ""
         all_tables = []
 
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             txt = f"\nContract {contract.name}"
             table = MyPrettyTable(["Function", "Modifiers"])
             for function in contract.functions:
+                # The functions initializing state variables are no source functions (crytic/slither#865)
+                if function.is_constructor_variables:
+                    continue
                 modifiers = function.modifiers
                 for call in function.all_calls():
                     target = call.target

@@ -85,7 +85,6 @@ To convert the file to svg:
 dot function.dot -Tsvg -o function.sol.png
 ```
 
-
 ## PDG
 
 Export the program dependence graph of each function: its CFG nodes, labeled with their source,
@@ -99,6 +98,7 @@ whether the target runs (from post-dominance).
 One dot file per function, `Contract-function(args).pdg.dot`; with `--json`, the printer's
 `additional_fields.graphs` has, per function, its `nodes` (`id`, `type`, `source`), its `data`
 edges (`from`, `to`, the SSA `value` and its `variable`) and its `control` edges (`from`, `to`).
+
 ## Contract Summary
 
 Output a quick summary of the contract.
@@ -522,7 +522,9 @@ ContractV2:
 
 `slither file.sol --print vars-and-auth`
 
-Print the variables written and the check on `msg.sender` of each function.
+Print the variables written and the checks on `msg.sender` of each function, and whether the
+function is protected: whether an arbitrary caller cannot complete it (`Function.is_protected`,
+which also follows checks through `_msgSender()` and modifiers).
 
 ### Example
 
@@ -532,10 +534,10 @@ $ slither examples/printers/authorization.sol --print vars-and-auth
 [..]
 INFO:Printers:
 Contract MyContract
-+-------------+-------------------------+----------------------------------------+
-|   Function  | State variables written |        Conditions on msg.sender        |
-+-------------+-------------------------+----------------------------------------+
-| constructor |        ['owner']        |                   []                   |
-|     mint    |       ['balances']      | ['require(bool)(msg.sender == owner)'] |
-+-------------+-------------------------+----------------------------------------+
++-------------+-------------------------+----------------------------------------+-----------+
+| Function    | State variables written | Conditions on msg.sender               | Protected |
++-------------+-------------------------+----------------------------------------+-----------+
+| constructor | ['owner']               | []                                     | yes       |
+| mint        | ['balances']            | ['require(bool)(msg.sender == owner)'] | yes       |
++-------------+-------------------------+----------------------------------------+-----------+
 ```

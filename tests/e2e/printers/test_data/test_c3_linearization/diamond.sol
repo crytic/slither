@@ -51,3 +51,10 @@ contract D is B, C {
         return "D";
     }
 }
+
+// No constructor of its own: only A's and B's run
+contract E is B {
+    function foo() public override returns (string memory) {
+        return "E";
+    }
+}

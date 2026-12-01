@@ -2,28 +2,21 @@
 Module detecting unused return values from low level
 """
 
+from slither.detectors.abstract_detector import DetectorClassification
+from slither.detectors.operations.unused_return_values import UnusedReturnValues
 from slither.core.cfg.node import Node
-from slither.slithir.operations import LowLevelCall
-
-from slither.core.declarations.function import Function
-from slither.core.variables.variable import Variable
-from slither.core.variables.state_variable import StateVariable
-from slither.core.declarations import Contract
-from slither.detectors.scope import Scope
-from slither.detectors.abstract_detector import (
-    AbstractDetector,
-    DetectorClassification,
-    DETECTOR_INFO,
-)
-from slither.utils.output import Output
+from slither.core.declarations import Function
+from slither.slithir.operations import Assignment, LowLevelCall, Unpack
+from slither.slithir.operations.operation import Operation
+from slither.slithir.variables import LocalIRVariable, TupleVariable
+from slither.utils.value_checks import is_read
 
 
-class UncheckedLowLevel(AbstractDetector):
+class UncheckedLowLevel(UnusedReturnValues):
     """
     If the return value of a low-level call is not checked, it might lead to losing ether
     """
 
-    SCOPE = Scope.REACHABLE_FUNCTIONS
     ARGUMENT = "unchecked-lowlevel"
     HELP = "Unchecked low-level calls"
     IMPACT = DetectorClassification.MEDIUM
@@ -50,40 +43,36 @@ If the low level is used to prevent blocking operations, consider logging failed
 
     WIKI_RECOMMENDATION = "Ensure that the return value of a low-level call is checked or logged."
 
-    @staticmethod
-    def detect_unused_return_values(f: Function) -> list[Node]:
-        """
-        Return the nodes where the return value of a call is unused
-        Args:
-            f (Function)
-        Returns:
-            list(Node)
-        """
-        values_returned: list[Variable] = []
-        nodes_origin: dict[Variable, LowLevelCall] = {}
-        for n in f.nodes:
-            for ir in n.irs:
-                if isinstance(ir, LowLevelCall):
-                    # if a return value is stored in a state variable, it's ok
-                    if ir.lvalue and not isinstance(ir.lvalue, StateVariable):
-                        values_returned.append(ir.lvalue)
-                        nodes_origin[ir.lvalue] = ir
+    def _is_instance(self, ir: Operation) -> bool:
+        return isinstance(ir, LowLevelCall)
 
-                for read in ir.read_variables:
-                    if read in values_returned:
-                        values_returned.remove(read)
+    def detect_unused_return_values(self, f: Function) -> list[Node]:
+        """The nodes of the calls whose result is not read, or whose success flag is assigned
+        to a local that is never read (`(bool ok, ) = dst.call("")`)."""
+        nodes = super().detect_unused_return_values(f)
+        return nodes + [node for node in _unread_success(f) if node not in nodes]
 
-        return [nodes_origin[value].node for value in values_returned]
 
-    def visit_reachable_function(self, contract: Contract, function: Function) -> list[Output]:
-        """Detect low level calls where the success value is not checked"""
-        results: list[Output] = []
-        unused_return = UncheckedLowLevel.detect_unused_return_values(function)
-        if unused_return:
-            for node in unused_return:
-                info: DETECTOR_INFO = [function, " ignores return value by ", node, "\n"]
-
-                res = self.generate_result(info)
-
-                results.append(res)
-        return results
+def _unread_success(function: Function) -> list[Node]:
+    found: list[Node] = []
+    for node in function.nodes:
+        for ir in node.irs_ssa_of(LowLevelCall):
+            if isinstance(ir.lvalue, TupleVariable):
+                holders = [
+                    step.lvalue
+                    for step in function.ssa_uses(ir.lvalue)
+                    if isinstance(step, Unpack) and step.index == 0
+                ]
+            else:
+                holders = [
+                    step.lvalue
+                    for step in function.ssa_uses(ir.lvalue)
+                    if isinstance(step, Assignment)
+                ]
+            if (
+                holders
+                and all(isinstance(holder, LocalIRVariable) for holder in holders)
+                and not any(is_read(function, holder) for holder in holders)
+            ):
+                found.append(node)
+    return found

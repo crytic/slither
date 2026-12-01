@@ -4,6 +4,7 @@ EventContract module
 
 from typing import TYPE_CHECKING
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.declarations.event_contract import EventContract
 from slither.core.variables.event_variable import EventVariable
 from slither.solc_parsing.ast import nodes as n
@@ -26,6 +27,7 @@ class EventContractSolc:
 
         self._event.name = event_data.name
         self._event.anonymous = event_data.anonymous
+        self._event.natspec = parse_natspec(event_data.documentation)
         self._elemsNotParsed = event_data.parameters.parameters
 
     def analyze(self) -> None:

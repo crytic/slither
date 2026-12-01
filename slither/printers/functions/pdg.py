@@ -79,7 +79,7 @@ class PDG(AbstractPrinter):
         ]
         functions += [
             (function.full_name, function)
-            for unit in self.slither.compilation_units
+            for unit in [self.compilation_unit]
             for function in unit.functions_top_level
         ]
 

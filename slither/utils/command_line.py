@@ -130,9 +130,6 @@ def output_to_markdown(
     print(filter_wiki)
     for detector in detector_classes:
         argument = detector.ARGUMENT
-        # dont show the backdoor example
-        if argument == "backdoor":
-            continue
         if filter_wiki not in detector.WIKI:
             continue
         help_info = extract_help(detector)
@@ -242,10 +239,6 @@ def output_wiki(detector_classes: list[type[AbstractDetector]], filter_wiki: str
     )
 
     for detector in detectors_list:
-        argument = detector.ARGUMENT
-        # dont show the backdoor example
-        if argument == "backdoor":
-            continue
         if filter_wiki not in detector.WIKI:
             continue
         check = detector.ARGUMENT
@@ -274,9 +267,6 @@ def output_detectors(detector_classes: list[type[AbstractDetector]]) -> None:
     detectors_list = []
     for detector in detector_classes:
         argument = detector.ARGUMENT
-        # dont show the backdoor example
-        if argument == "backdoor":
-            continue
         help_info = detector.HELP
         impact = detector.IMPACT
         confidence = classification_txt[detector.CONFIDENCE]
@@ -300,9 +290,6 @@ def output_detectors_json(
     detectors_list = []
     for detector in detector_classes:
         argument = detector.ARGUMENT
-        # dont show the backdoor example
-        if argument == "backdoor":
-            continue
         help_info = detector.HELP
         impact = detector.IMPACT
         confidence = classification_txt[detector.CONFIDENCE]

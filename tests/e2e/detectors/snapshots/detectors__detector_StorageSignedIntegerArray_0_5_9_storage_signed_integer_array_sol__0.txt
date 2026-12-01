@@ -1,0 +1,8 @@
+Contract A (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#3-45) 
+	- Function A.bad0() (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#10-12)
+		- intArray = (- 1,- 2,- 3) (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#11) has a storage signed integer array assignment
+
+Contract A (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#3-45) 
+	- Function A.bad1(int128[3]) (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#15-17)
+		- intArray = userArray (tests/e2e/detectors/test_data/storage-array/0.5.9/storage_signed_integer_array.sol#16) has a storage signed integer array assignment
+

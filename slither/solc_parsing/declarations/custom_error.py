@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.analyses.storage_pointer.propagation import is_reference_type
 from slither.core.variables.data_location import DataLocation
 from slither.core.declarations.custom_error import CustomError
@@ -29,6 +30,7 @@ class CustomErrorSolc(CallerContextExpression):
         self._slither_parser: SolidityCompilationUnit = slither_parser
         self._custom_error = custom_error
         custom_error.name = custom_error_data.name
+        custom_error.natspec = parse_natspec(custom_error_data.documentation)
         self._contract_parser = contract_parser
         self._params_was_analyzed = False
 

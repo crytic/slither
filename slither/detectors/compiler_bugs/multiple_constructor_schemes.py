@@ -19,6 +19,8 @@ class MultipleConstructorSchemes(AbstractDetector):
     HELP = "Multiple constructor schemes"
     IMPACT = DetectorClassification.HIGH
     CONFIDENCE = DetectorClassification.HIGH
+    # Only 0.4.22 accepts both schemes in one contract (bugs.json: OneOfTwoConstructorsSkipped)
+    VULNERABLE_SOLC_VERSIONS = ["0.4.22"]
 
     WIKI = (
         "https://github.com/crytic/slither/wiki/Detector-Documentation#multiple-constructor-schemes"
@@ -61,7 +63,7 @@ In Solidity [0.4.22](https://github.com/ethereum/solidity/releases/tag/v0.4.23),
         constructors = [f for f in contract.constructors if f.contract_declarer == contract]
 
         # If there is more than one, we encountered the described issue occurring.
-        if constructors and len(constructors) > 1:
+        if len(constructors) > 1:
             info: DETECTOR_INFO = [
                 contract,
                 " contains multiple constructors in the same contract:\n",

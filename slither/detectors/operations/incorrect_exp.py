@@ -30,7 +30,7 @@ def _is_constant_candidate(var: RVALUE | Function) -> bool:
 def _is_bitwise_xor_on_constant(ir: Operation) -> bool:
     return (
         isinstance(ir, Binary)
-        and ir.type == BinaryType.CARET
+        and ir.type is BinaryType.CARET
         and (_is_constant_candidate(ir.variable_left) or _is_constant_candidate(ir.variable_right))
     )
 

@@ -173,5 +173,24 @@ contract CacheArrayLength
         {
             this.x();
         }
+
+        // array.length changes: push in a variable declaration
+        for (uint i = 0; i < array.length; i++)
+        {
+            S storage pushed = array.push();
+        }
+
+        // array.length doesn't change: it is only read in the body
+        for (uint i = 0; i < array.length; i++) // warning should appear
+        {
+            uint256 half = array.length / 2;
+        }
+
+        // array.length doesn't change: it is only read in an expression of the body
+        uint256 total;
+        for (uint i = 0; i < array.length; i++) // warning should appear
+        {
+            total += array.length;
+        }
     }   
 }

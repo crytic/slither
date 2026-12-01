@@ -338,6 +338,8 @@ class CompilationUnitBuilder:
             variable.name = name
             variable.set_type(self.symbols.solidity_type(constant.type))
             variable.is_constant = True
+            if constant.value is not None:
+                variable.expression = Literal(str(constant.value), ElementaryType("uint256"))
             self._locate(variable, constant.line)
             self.symbols.declare(
                 self.symbols.top_level_variables, constant.name, variable, constant.line

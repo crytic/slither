@@ -1,9 +1,6 @@
 Malleable.bad_usedRS(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#38-42) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
 	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#41)
 
-Malleable.fp_fileLevelConstant(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#64-68) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
-	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#67)
-
 Malleable.bad_storedSignature(bytes32,uint8,bytes32,bytes32) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#44-48) accepts malleable signatures (s is not checked to be at most secp256k1n / 2) and keys or stores them:
 	- require(bool)(ecrecover(bytes32,uint8,bytes32,bytes32)(h,v,r,s) == signer) (tests/e2e/detectors/test_data/ecrecover-malleable/0.8.20/malleable.sol#47)
 

@@ -37,7 +37,7 @@ arithmetic on `x.slot`) and becomes `ANY`.
 from collections import deque
 from collections.abc import Iterable, Mapping
 
-from slither.analyses.constant_value import folded_constant
+from slither.analyses.constant_value import folded_variable
 from slither.analyses.access_path import (
     ANY_ROOT,
     AllocRoot,
@@ -265,10 +265,9 @@ class PointsToSolver:
         known = self._keys.get(variable)
         if known is not None:
             return known
-        if isinstance(variable, StateIRVariable):
-            value = folded_constant(variable.non_ssa_version)
-            if value is not None:
-                return Const(value)
+        value = folded_variable(variable)
+        if value is not None:
+            return Const(value)
         if isinstance(variable, LocalIRVariable) and variable.index == 0:
             index = self._parameters.get(variable.non_ssa_version)
             if index is not None:
@@ -585,11 +584,9 @@ class PointsToSolver:
         if is_reference_type(getattr(rvalue, "type", None)):
             return self.paths(rvalue)
         # A value type: inline assembly assigned the pointer's slot
-        if isinstance(rvalue, StateVariable):
-            base = rvalue.non_ssa_version
-            value = folded_constant(base)
-            if value is not None:
-                return self.slot_paths(value)
+        value = folded_variable(rvalue)
+        if value is not None:
+            return self.slot_paths(value)
         return ANY
 
     def _dynamic_call_returns(self, ir: InternalDynamicCall) -> PathSet | None:

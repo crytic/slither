@@ -1,0 +1,2 @@
+UnreadSuccess.bad(address) (tests/e2e/detectors/test_data/unchecked-lowlevel/0.8.28/unread_success.sol#7-9) ignores return value by (ok,None) = dst.call{value: msg.value}("") (tests/e2e/detectors/test_data/unchecked-lowlevel/0.8.28/unread_success.sol#8)
+

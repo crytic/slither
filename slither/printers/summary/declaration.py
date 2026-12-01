@@ -58,7 +58,7 @@ class Declaration(AbstractPrinter):
         """
 
         txt = ""
-        for compilation_unit in self.slither.compilation_units:
+        for compilation_unit in [self.compilation_unit]:
             crytic_compile = compilation_unit.core.crytic_compile
             if not compilation_unit.has_crytic_compile or crytic_compile is None:
                 # get_definition reads the source text through crytic-compile

@@ -63,7 +63,7 @@ class PrinterC3Linearization(AbstractPrinter):
                     source_loc = f" ({c.source_mapping.filename.short}:{c.source_mapping.lines[0]})"
 
                 # Check for constructor
-                has_constructor = "✓" if c.constructor else "✗"
+                has_constructor = "✓" if c.constructors_declared else "✗"
 
                 info += f" {i:2}. {color_fn(f'{label:12} {c.name}')}{source_loc}"
                 info += f"  [constructor: {has_constructor}]\n"
@@ -73,7 +73,7 @@ class PrinterC3Linearization(AbstractPrinter):
                         "index": i,
                         "contract": c.name,
                         "type": label.strip("[]"),
-                        "has_constructor": c.constructor is not None,
+                        "has_constructor": c.constructors_declared is not None,
                         "source": c.source_mapping.filename.short
                         if c.source_mapping and c.source_mapping.filename
                         else None,
@@ -82,7 +82,9 @@ class PrinterC3Linearization(AbstractPrinter):
 
             # Show constructor execution order (reverse of linearization)
             constructors = [
-                (c.name, c.constructor) for c in reversed(linearization) if c.constructor
+                (c.name, c.constructors_declared)
+                for c in reversed(linearization)
+                if c.constructors_declared
             ]
             if constructors:
                 info += "\n  Constructor Execution Order:\n"
