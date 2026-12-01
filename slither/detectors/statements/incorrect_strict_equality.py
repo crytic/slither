@@ -24,8 +24,12 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     HighLevelCall,
+    InternalCall,
+    Return,
     SolidityCall,
+    TypeConversion,
 )
+from slither.slithir.variables import Constant, ReferenceVariable, StateIRVariable
 
 from slither.core.solidity_types import MappingType, ElementaryType
 from slither.core.solidity_types.type import Type
@@ -70,6 +74,44 @@ def _reads_balance(ir: Operation) -> bool:
 # A tainted comparison and the call sites passing its tainted arguments (none when the
 # function reads the taint itself)
 Comparison = tuple[Node, tuple[Node, ...]]
+
+
+def _is_zero(value: object) -> bool:
+    return isinstance(value, Constant) and value.value == 0
+
+
+def _is_storage_value(function: Function, value: object, depth: int = 3) -> bool:
+    """Whether the SSA value is read from storage: a state variable or an element of one, a
+    copy or conversion of such a read, or what an internal call returning only such reads
+    returns (up to depth calls deep)."""
+    if isinstance(value, StateIRVariable):
+        return True
+    if isinstance(value, ReferenceVariable) and isinstance(value.points_to_origin, StateVariable):
+        return True
+    if not isinstance(value, Variable):
+        return False
+    step = function.ssa_definition(value)
+    if isinstance(step, Assignment):
+        return _is_storage_value(function, step.rvalue, depth)
+    if isinstance(step, TypeConversion):
+        return _is_storage_value(function, step.variable, depth)
+    if isinstance(step, InternalCall) and isinstance(step.function, Function) and depth > 0:
+        callee = step.function
+        returned = [v for node in callee.nodes for ir in node.irs_ssa_of(Return) for v in ir.values]
+        return bool(returned) and all(_is_storage_value(callee, v, depth - 1) for v in returned)
+    return False
+
+
+def _is_unset_check(function: Function, ir: Binary) -> bool:
+    """`x == 0` where x is read from storage: 0 is the default of storage, the marker of a
+    value never set (a deadline, an id), not a value an attacker steers the comparison
+    away from"""
+    left, right = ir.variable_left, ir.variable_right
+    if _is_zero(right):
+        return _is_storage_value(function, left)
+    if _is_zero(left):
+        return _is_storage_value(function, right)
+    return False
 
 
 def _reached_by_state_changes(functions: list[Function]) -> set[Function]:
@@ -205,6 +247,7 @@ contract Crowdsale{
                         self.is_direct_comparison(ir)
                         # Filter out address comparisons which may occur due to lack of field sensitivity in data dependency
                         and self.is_not_comparing_addresses(ir)
+                        and not _is_unset_check(func, ir)
                     ):
                         continue
                     tainted = self.tainted_operands(ir.used, taints, func)
