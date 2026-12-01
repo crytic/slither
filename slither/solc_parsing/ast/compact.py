@@ -6,6 +6,7 @@ slither.solc_parsing.ast.nodes.
 from collections.abc import Callable
 
 from slither.solc_parsing.ast import nodes as n
+from slither.solc_parsing.ast import yul_nodes as y
 from slither.solc_parsing.ast.fields import (
     as_dict,
     describe,
@@ -515,11 +516,158 @@ def _try_statement(raw: JsonDict) -> n.TryStatement:
     )
 
 
+# region Yul
+
+
+def _yul_identifier(raw: JsonDict) -> y.YulIdentifier:
+    return y.YulIdentifier(src=get_str(raw, "src"), name=get_str(raw, "name"))
+
+
+def _yul_literal(raw: JsonDict) -> y.YulLiteral:
+    return y.YulLiteral(
+        src=get_str(raw, "src"),
+        kind=opt_str(raw, "kind") or "",
+        value=opt_str(raw, "value"),
+        hex_value=opt_str(raw, "hexValue"),
+    )
+
+
+def _yul_function_call(raw: JsonDict) -> y.YulFunctionCall:
+    return y.YulFunctionCall(
+        src=get_str(raw, "src"),
+        function_name=_yul_identifier(get_dict(raw, "functionName")),
+        arguments=[convert_yul_expression(a) for a in get_dicts(raw, "arguments")],
+    )
+
+
+_YUL_EXPRESSIONS: dict[str, Callable[[JsonDict], y.YulExpression]] = {
+    "YulIdentifier": _yul_identifier,
+    "YulLiteral": _yul_literal,
+    "YulFunctionCall": _yul_function_call,
+}
+
+
+def convert_yul_expression(raw: JsonDict) -> y.YulExpression:
+    converter = _YUL_EXPRESSIONS.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} is not a Yul expression")
+    return converter(raw)
+
+
+def _yul_typed_names(raw: JsonDict, key: str) -> list[y.YulTypedName]:
+    return [
+        y.YulTypedName(src=get_str(t, "src"), name=get_str(t, "name"))
+        for t in (get_dicts(raw, key) if key in raw and raw[key] is not None else [])
+    ]
+
+
+def convert_yul_block(raw: JsonDict) -> y.YulBlock:
+    return y.YulBlock(
+        src=get_str(raw, "src"),
+        statements=[_yul_statement(s) for s in get_dicts(raw, "statements")],
+    )
+
+
+def _yul_variable_declaration(raw: JsonDict) -> y.YulVariableDeclaration:
+    value = opt_dict(raw, "value")
+    return y.YulVariableDeclaration(
+        src=get_str(raw, "src"),
+        variables=_yul_typed_names(raw, "variables"),
+        value=None if value is None else convert_yul_expression(value),
+    )
+
+
+def _yul_assignment(raw: JsonDict) -> y.YulAssignment:
+    return y.YulAssignment(
+        src=get_str(raw, "src"),
+        variable_names=[_yul_identifier(v) for v in get_dicts(raw, "variableNames")],
+        value=convert_yul_expression(get_dict(raw, "value")),
+    )
+
+
+def _yul_expression_statement(raw: JsonDict) -> y.YulExpressionStatement:
+    return y.YulExpressionStatement(
+        src=get_str(raw, "src"), expression=convert_yul_expression(get_dict(raw, "expression"))
+    )
+
+
+def _yul_if(raw: JsonDict) -> y.YulIf:
+    return y.YulIf(
+        src=get_str(raw, "src"),
+        condition=convert_yul_expression(get_dict(raw, "condition")),
+        body=convert_yul_block(get_dict(raw, "body")),
+    )
+
+
+def _yul_case(raw: JsonDict) -> y.YulCase:
+    value = raw.get("value")
+    # solc gives the default case the value "default"
+    return y.YulCase(
+        src=get_str(raw, "src"),
+        value=_yul_literal(as_dict(value, describe(raw))) if value != "default" else None,
+        body=convert_yul_block(get_dict(raw, "body")),
+    )
+
+
+def _yul_switch(raw: JsonDict) -> y.YulSwitch:
+    return y.YulSwitch(
+        src=get_str(raw, "src"),
+        expression=convert_yul_expression(get_dict(raw, "expression")),
+        cases=[_yul_case(c) for c in get_dicts(raw, "cases")],
+    )
+
+
+def _yul_for_loop(raw: JsonDict) -> y.YulForLoop:
+    return y.YulForLoop(
+        src=get_str(raw, "src"),
+        pre=convert_yul_block(get_dict(raw, "pre")),
+        condition=convert_yul_expression(get_dict(raw, "condition")),
+        post=convert_yul_block(get_dict(raw, "post")),
+        body=convert_yul_block(get_dict(raw, "body")),
+    )
+
+
+def _yul_function_definition(raw: JsonDict) -> y.YulFunctionDefinition:
+    return y.YulFunctionDefinition(
+        src=get_str(raw, "src"),
+        name=get_str(raw, "name"),
+        parameters=_yul_typed_names(raw, "parameters"),
+        return_variables=_yul_typed_names(raw, "returnVariables"),
+        body=convert_yul_block(get_dict(raw, "body")),
+    )
+
+
+_YUL_STATEMENTS: dict[str, Callable[[JsonDict], y.YulStatement]] = {
+    "YulBlock": convert_yul_block,
+    "YulVariableDeclaration": _yul_variable_declaration,
+    "YulAssignment": _yul_assignment,
+    "YulExpressionStatement": _yul_expression_statement,
+    "YulIf": _yul_if,
+    "YulSwitch": _yul_switch,
+    "YulForLoop": _yul_for_loop,
+    "YulFunctionDefinition": _yul_function_definition,
+    "YulBreak": lambda raw: y.YulBreak(src=get_str(raw, "src")),
+    "YulContinue": lambda raw: y.YulContinue(src=get_str(raw, "src")),
+    "YulLeave": lambda raw: y.YulLeave(src=get_str(raw, "src")),
+}
+
+
+def _yul_statement(raw: JsonDict) -> y.YulStatement:
+    converter = _YUL_STATEMENTS.get(_kind(raw))
+    if converter is None:
+        raise ParsingError(f"Unexpected solc AST: {describe(raw)} is not a Yul statement")
+    return converter(raw)
+
+
+# endregion
+
+
 def _inline_assembly(raw: JsonDict) -> n.InlineAssembly:
+    yul = opt_dict(raw, "AST")
     return n.InlineAssembly(
         src=get_str(raw, "src"),
         id=opt_int(raw, "id"),
-        yul=opt_dict(raw, "AST"),
+        yul=None if yul is None else convert_yul_block(yul),
         operations=opt_str(raw, "operations"),
         external_references=get_external_references(raw),
     )

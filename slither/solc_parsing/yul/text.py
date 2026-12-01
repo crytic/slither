@@ -4,8 +4,8 @@ The Yul AST of inline assembly from its source text, for solc < 0.6.
 From solc 0.6 the AST gives inline assembly as a Yul AST; before, it gives only the text
 (`operations`, reformatted) and the Solidity declarations its identifiers refer to, keyed by
 the identifier's location. This parser reads the exact source of the assembly statement and
-builds the dictionaries of solc's compact Yul AST (YulBlock, YulAssignment, ...), each with
-the `src` of its text, so that the references bind as they do for solc >= 0.6.
+builds the typed Yul AST (slither.solc_parsing.ast.yul_nodes) that solc's compact AST converts
+to, each node with the `src` of its text, so that the references bind as for solc >= 0.6.
 
 It covers the functional style of Solidity 0.4 and 0.5 assembly, where a builtin without
 arguments may be written without parentheses (`calldatasize`), and the aliases `sha3` and
@@ -16,11 +16,8 @@ stays an assembly node without IR.
 
 import re
 from dataclasses import dataclass
-from typing import Any
-
+from slither.solc_parsing.ast import yul_nodes as y
 from slither.solc_parsing.yul.evm_functions import builtins, function_args
-
-JsonDict = dict[str, Any]
 
 _TOKEN = re.compile(
     rb"""
@@ -37,6 +34,11 @@ _TOKEN = re.compile(
 _ALIASES = {"sha3": "keccak256", "suicide": "selfdestruct"}
 _STACK_STYLE = re.compile(r"^(jump|jumpi|jumpdest|dup[0-9]+|swap[0-9]+|push[0-9]+)$")
 _BUILTINS = frozenset(builtins)
+_JUMPS: dict[str, type[y.YulBreak | y.YulContinue | y.YulLeave]] = {
+    "break": y.YulBreak,
+    "continue": y.YulContinue,
+    "leave": y.YulLeave,
+}
 
 
 class Unsupported(Exception):
@@ -115,7 +117,7 @@ class _Parser:
     # endregion
     # region statements
 
-    def block(self) -> JsonDict:
+    def block(self) -> y.YulBlock:
         start = self._expect("{").start
         self._declared.append(set())
         statements = []
@@ -123,13 +125,9 @@ class _Parser:
             statements.append(self._statement())
         self._declared.pop()
         self._expect("}")
-        return {
-            "nodeType": "YulBlock",
-            "src": self._src(start, self._end()),
-            "statements": statements,
-        }
+        return y.YulBlock(src=self._src(start, self._end()), statements=statements)
 
-    def _statement(self) -> JsonDict:
+    def _statement(self) -> y.YulStatement:
         token = self._peek()
         assert token is not None
         if token.text == "{":
@@ -143,10 +141,9 @@ class _Parser:
         }.get(token.text)
         if keyword is not None and token.kind == "name":
             return keyword()
-        if token.text in ("break", "continue", "leave") and token.kind == "name":
+        if token.kind == "name" and token.text in _JUMPS:
             self._next()
-            node = {"break": "YulBreak", "continue": "YulContinue", "leave": "YulLeave"}
-            return {"nodeType": node[token.text], "src": self._src(token.start, token.end)}
+            return _JUMPS[token.text](src=self._src(token.start, token.end))
         if token.kind == "name":
             following = self._peek(1)
             if following is not None and following.text in (":=", ","):
@@ -156,22 +153,18 @@ class _Parser:
         if token.text == "=:":
             raise Unsupported(f"stack assignment at byte {token.start}")
         expression = self._expression()
-        if expression["nodeType"] != "YulFunctionCall":
+        if not isinstance(expression, y.YulFunctionCall):
             raise Unsupported(f"an expression as a statement at byte {token.start}")
-        return {
-            "nodeType": "YulExpressionStatement",
-            "src": expression["src"],
-            "expression": expression,
-        }
+        return y.YulExpressionStatement(src=expression.src, expression=expression)
 
-    def _typed_names(self) -> list[JsonDict]:
+    def _typed_names(self) -> list[y.YulTypedName]:
         names = [self._typed_name()]
         while self._at(","):
             self._next()
             names.append(self._typed_name())
         return names
 
-    def _typed_name(self) -> JsonDict:
+    def _typed_name(self) -> y.YulTypedName:
         token = self._next()
         if token.kind != "name":
             raise Unsupported(f"expected a name at byte {token.start}")
@@ -179,14 +172,9 @@ class _Parser:
         if self._at(":"):
             self._next()
             end = self._next().end
-        return {
-            "nodeType": "YulTypedName",
-            "src": self._src(token.start, end),
-            "name": token.text,
-            "type": "",
-        }
+        return y.YulTypedName(src=self._src(token.start, end), name=token.text)
 
-    def _let(self) -> JsonDict:
+    def _let(self) -> y.YulVariableDeclaration:
         start = self._next().start
         variables = self._typed_names()
         value = None
@@ -194,17 +182,12 @@ class _Parser:
             self._next()
             value = self._expression()
         for variable in variables:
-            self._declare(variable["name"])
-        node: JsonDict = {
-            "nodeType": "YulVariableDeclaration",
-            "src": self._src(start, self._end()),
-            "variables": variables,
-        }
-        if value is not None:
-            node["value"] = value
-        return node
+            self._declare(variable.name)
+        return y.YulVariableDeclaration(
+            src=self._src(start, self._end()), variables=variables, value=value
+        )
 
-    def _function(self) -> JsonDict:
+    def _function(self) -> y.YulFunctionDefinition:
         start = self._next().start
         name = self._next()
         if name.kind != "name":
@@ -213,65 +196,42 @@ class _Parser:
         self._expect("(")
         parameters = [] if self._at(")") else self._typed_names()
         self._expect(")")
-        returns: list[JsonDict] = []
+        returns: list[y.YulTypedName] = []
         if self._at("->"):
             self._next()
             returns = self._typed_names()
         # The parameters and returns are declared in the body
-        self._declared.append({p["name"] for p in [*parameters, *returns]})
+        self._declared.append({p.name for p in [*parameters, *returns]})
         body = self.block()
         self._declared.pop()
-        node: JsonDict = {
-            "nodeType": "YulFunctionDefinition",
-            "src": self._src(start, self._end()),
-            "name": name.text,
-            "body": body,
-        }
-        if parameters:
-            node["parameters"] = parameters
-        if returns:
-            node["returnVariables"] = returns
-        return node
+        return y.YulFunctionDefinition(
+            src=self._src(start, self._end()),
+            name=name.text,
+            parameters=parameters,
+            return_variables=returns,
+            body=body,
+        )
 
-    def _if(self) -> JsonDict:
+    def _if(self) -> y.YulIf:
         start = self._next().start
         condition = self._expression()
         body = self.block()
-        return {
-            "nodeType": "YulIf",
-            "src": self._src(start, self._end()),
-            "condition": condition,
-            "body": body,
-        }
+        return y.YulIf(src=self._src(start, self._end()), condition=condition, body=body)
 
-    def _switch(self) -> JsonDict:
+    def _switch(self) -> y.YulSwitch:
         start = self._next().start
         expression = self._expression()
         cases = []
         while self._at("case") or self._at("default"):
             token = self._next()
-            value: JsonDict | str = "default"
-            if token.text == "case":
-                value = self._literal()
+            value = self._literal() if token.text == "case" else None
             body = self.block()
-            cases.append(
-                {
-                    "nodeType": "YulCase",
-                    "src": self._src(token.start, self._end()),
-                    "value": value,
-                    "body": body,
-                }
-            )
+            cases.append(y.YulCase(src=self._src(token.start, self._end()), value=value, body=body))
         if not cases:
             raise Unsupported(f"switch without cases at byte {start}")
-        return {
-            "nodeType": "YulSwitch",
-            "src": self._src(start, self._end()),
-            "expression": expression,
-            "cases": cases,
-        }
+        return y.YulSwitch(src=self._src(start, self._end()), expression=expression, cases=cases)
 
-    def _for(self) -> JsonDict:
+    def _for(self) -> y.YulForLoop:
         start = self._next().start
         # The initializer's declarations are visible in the condition, post and body
         self._declared.append(set())
@@ -280,29 +240,20 @@ class _Parser:
         post = self.block()
         body = self.block()
         self._declared.pop()
-        return {
-            "nodeType": "YulForLoop",
-            "src": self._src(start, self._end()),
-            "pre": pre,
-            "condition": condition,
-            "post": post,
-            "body": body,
-        }
+        return y.YulForLoop(
+            src=self._src(start, self._end()), pre=pre, condition=condition, post=post, body=body
+        )
 
-    def _block_in_scope(self) -> JsonDict:
+    def _block_in_scope(self) -> y.YulBlock:
         """A block whose declarations stay visible after it (a for loop's initializer)."""
         start = self._expect("{").start
         statements = []
         while not self._at("}"):
             statements.append(self._statement())
         self._expect("}")
-        return {
-            "nodeType": "YulBlock",
-            "src": self._src(start, self._end()),
-            "statements": statements,
-        }
+        return y.YulBlock(src=self._src(start, self._end()), statements=statements)
 
-    def _assignment(self) -> JsonDict:
+    def _assignment(self) -> y.YulAssignment:
         first = self._peek()
         assert first is not None
         names = [self._identifier(self._next())]
@@ -311,17 +262,14 @@ class _Parser:
             names.append(self._identifier(self._next()))
         self._expect(":=")
         value = self._expression()
-        return {
-            "nodeType": "YulAssignment",
-            "src": self._src(first.start, self._end()),
-            "variableNames": names,
-            "value": value,
-        }
+        return y.YulAssignment(
+            src=self._src(first.start, self._end()), variable_names=names, value=value
+        )
 
     # endregion
     # region expressions
 
-    def _expression(self) -> JsonDict:
+    def _expression(self) -> y.YulExpression:
         token = self._peek()
         if token is None:
             raise Unsupported("unexpected end of the assembly")
@@ -349,70 +297,36 @@ class _Parser:
             return self._call(token, name, [])
         return self._identifier(token)
 
-    def _call(self, token: _Token, name: str, arguments: list[JsonDict]) -> JsonDict:
-        callee = {
-            "nodeType": "YulIdentifier",
-            "src": self._src(token.start, token.end),
-            "name": name,
-        }
-        return {
-            "nodeType": "YulFunctionCall",
-            "src": self._src(token.start, self._end()),
-            "functionName": callee,
-            "arguments": arguments,
-        }
+    def _call(
+        self, token: _Token, name: str, arguments: list[y.YulExpression]
+    ) -> y.YulFunctionCall:
+        callee = y.YulIdentifier(src=self._src(token.start, token.end), name=name)
+        return y.YulFunctionCall(
+            src=self._src(token.start, self._end()), function_name=callee, arguments=arguments
+        )
 
-    def _identifier(self, token: _Token) -> JsonDict:
+    def _identifier(self, token: _Token) -> y.YulIdentifier:
         if token.kind != "name":
             raise Unsupported(f"expected a name at byte {token.start}")
-        return {
-            "nodeType": "YulIdentifier",
-            "src": self._src(token.start, token.end),
-            "name": token.text,
-        }
+        return y.YulIdentifier(src=self._src(token.start, token.end), name=token.text)
 
-    def _literal(self) -> JsonDict:
+    def _literal(self) -> y.YulLiteral:
         token = self._next()
         src = self._src(token.start, token.end)
         if token.kind == "number":
-            return {
-                "nodeType": "YulLiteral",
-                "src": src,
-                "kind": "number",
-                "value": token.text,
-                "type": "",
-            }
+            return y.YulLiteral(src=src, kind="number", value=token.text)
         if token.text in ("true", "false"):
-            return {
-                "nodeType": "YulLiteral",
-                "src": src,
-                "kind": "bool",
-                "value": token.text,
-                "type": "",
-            }
+            return y.YulLiteral(src=src, kind="bool", value=token.text)
         if token.kind == "string":
-            value = token.text[1:-1]
-            return {
-                "nodeType": "YulLiteral",
-                "src": src,
-                "kind": "string",
-                "value": value,
-                "type": "",
-            }
+            return y.YulLiteral(src=src, kind="string", value=token.text[1:-1])
         if token.kind == "hex":
-            return {
-                "nodeType": "YulLiteral",
-                "src": src,
-                "kind": "string",
-                "hexValue": token.text[4:-1],
-                "type": "",
-            }
+            return y.YulLiteral(src=src, kind="string", value=None, hex_value=token.text[4:-1])
         raise Unsupported(f"expected a literal at byte {token.start}")
 
     # endregion
 
 
-def parse_assembly(source: bytes, src: str) -> JsonDict | None:
+def parse_assembly(source: bytes, src: str) -> y.YulBlock | None:
     """The Yul block of the inline assembly statement at src (start:length:file, in bytes) of
     source, the file's bytes; None if it is not in functional style."""
     start, length, file_index = src.split(":")
