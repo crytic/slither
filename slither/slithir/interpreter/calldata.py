@@ -73,9 +73,9 @@ def _head_size(t: Type) -> int:
 def _parameter(data: bytes, t: Type, head: int) -> Value:
     if not is_dynamic(t):
         return abi_decode(data[head : head + static_size(t)], [t])[0]
-    # The encoding of the value alone: its offset, then its data
+    # The encoding of the value alone: its offset, then its data, decoded into memory
     offset = _load(data, head)
-    return abi_decode(_WORD.to_bytes(_WORD, "big") + data[offset:], [t])[0]
+    return abi_decode(_WORD.to_bytes(_WORD, "big") + data[offset:], [t], allocates=True)[0]
 
 
 def _lazy_parameter(data: bytes, t: Type, head: int) -> Value:

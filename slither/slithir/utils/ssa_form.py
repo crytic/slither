@@ -8,8 +8,9 @@ with the arguments it receives.
 
 What the SSA of a function receives from other functions depends on the contract it is
 reached in (its binding): the values of the entry parameters and the sources of the STATE
-results of calls and placeholders. They are the binding's `SSALinks`, not part of the IR,
-and every reader of those values takes them explicitly.
+results of calls and placeholders, and what its storage pointers refer to through the
+storage its callers pass. They are the binding's `SSALinks`, not part of the IR, and every
+reader of those values takes them explicitly.
 """
 
 from collections.abc import Iterator
@@ -26,6 +27,7 @@ from slither.slithir.operations.ssa_result import (
 
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
+    from slither.slithir.variables.local_variable import LocalIRVariable, RefersTo
 
 
 @dataclass(eq=False, slots=True)
@@ -38,12 +40,24 @@ class SSALinks:
       every function of the contract and its initial version. A function callable from
       outside also receives arguments it cannot see: the values listed are those the IR
       knows;
-    - state_sources: the sources of each STATE result (see `SSAResult`).
+    - state_sources: the sources of each STATE result (see `SSAResult`);
+    - pointers: what each storage pointer version refers to, for the versions whose targets
+      come from the callers (a storage parameter, and the pointers merged with it). The
+      targets the function's own code gives are its `LocalIRVariable.refers_to`.
     """
 
     entry: "Node | None" = None
     entry_args: list[list[IncomingValue]] = field(default_factory=list)
     state_sources: dict[SSAResult, list[IncomingValue]] = field(default_factory=dict)
+    pointers: "dict[LocalIRVariable, RefersTo]" = field(default_factory=dict)
+
+    def refers_to(self, version: "LocalIRVariable") -> "RefersTo":
+        """What the storage pointer version refers to in this binding (nothing for a version
+        that is not a storage pointer)."""
+        if not version.is_storage:
+            return set()
+        bound = self.pointers.get(version)
+        return version.refers_to if bound is None else bound
 
     def sources(self, result: SSAResult) -> list[IncomingValue]:
         """The values besides the previous version that result may take."""
@@ -57,6 +71,11 @@ class SSALinks:
         if isinstance(step, SSAResult):
             return [step.previous, *self.sources(step)]
         return list(step.read)
+
+
+def pointer_targets(version: "LocalIRVariable") -> "RefersTo":
+    """`SSALinks.refers_to` of version in the binding of the function it belongs to."""
+    return version.function.ssa_links.refers_to(version)
 
 
 @dataclass(frozen=True, eq=False, slots=True)

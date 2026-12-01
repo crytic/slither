@@ -11,6 +11,7 @@ from slither.core.solidity_types.function_type import FunctionType
 from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.slithir.interpreter.errors import Panic, PanicCodes, Revert, Unsupported
+from slither.slithir.interpreter.memory import FREE_MEMORY_START, MEMORY_POINTER_LIMIT
 from slither.slithir.interpreter.types import (
     bytes_n,
     enum_of,
@@ -160,16 +161,22 @@ def abi_encode(values: Sequence[Value], types: Sequence[Type]) -> bytes:
 
 
 def abi_decode(
-    data: bytes, types: Sequence[Type], coder_v1: bool = False, check_enums: bool = True
+    data: bytes,
+    types: Sequence[Type],
+    coder_v1: bool = False,
+    check_enums: bool = True,
+    *,
+    allocates: bool = False,
 ) -> list[Value]:
     """Decode `data`; malformed data reverts without data, as the decoder of solc does.
 
     solc's ABI coder v1 (`pragma abicoder v1`, the default before 0.8.0) does not validate
     value types: it cleans them (see _cleaned_v1). `check_enums` False is v1's getters, which
-    take an enum key as it is.
+    take an enum key as it is. `allocates` is a decode into memory by solc's ABI coder v2,
+    which allocates each dynamic array before it checks that the data holds it.
     """
     abi_types = [_raw_abi_type(t) if coder_v1 else abi_type(t) for t in types]
-    _check_tuple(data, list(types), 0)
+    _check_tuple(data, list(types), 0, allocates and not coder_v1)
     try:
         decoded = decode(abi_types, data, strict=False)
     except MALFORMED_DATA as error:
@@ -209,28 +216,38 @@ def _word(data: bytes, at: int) -> int:
     return int.from_bytes(data[at : at + 32], "big")
 
 
-def _check_tuple(data: bytes, types: list[Type], start: int) -> None:
+def _check_tuple(data: bytes, types: list[Type], start: int, allocates: bool) -> None:
     """The heads of `types` start at `start`; each dynamic one points into the data."""
+    if start + sum(32 if is_dynamic(t) else static_size(t) for t in types) > len(data):
+        raise Revert(b"", "ABI data too short for its static part")
     offset = start
     for t in types:
         if is_dynamic(t):
-            _check_value(data, t, start + _word(data, offset))
+            _check_value(data, t, start + _word(data, offset), allocates)
             offset += 32
         else:
             offset += static_size(t)
-    if offset > len(data):
-        raise Revert(b"", "ABI data too short for its static part")
 
 
-def _check_value(data: bytes, t: Type, at: int) -> None:
+def _check_allocation(length: int, size: int) -> None:
+    """solc allocates a decoded dynamic array (its length word, then `size` bytes) before it
+    checks that the data holds it; the free memory pointer is taken to be at its start."""
+    if length > MEMORY_POINTER_LIMIT or FREE_MEMORY_START + 32 + size > MEMORY_POINTER_LIMIT:
+        raise Panic(PanicCodes.ALLOCATION)
+
+
+def _check_value(data: bytes, t: Type, at: int, allocates: bool) -> None:
     t = unalias(t)
     if is_dynamic_bytes(t):
-        if at + 32 + _word(data, at) > len(data):
+        length = _word(data, at)
+        if allocates:
+            _check_allocation(length, (length + 31) // 32 * 32)
+        if at + 32 + length > len(data):
             raise Revert(b"", "ABI bytes run past the end of the data")
         return
     struct = struct_of(t)
     if struct is not None:
-        _check_tuple(data, [m for _, m in struct_members(struct)], at)
+        _check_tuple(data, [m for _, m in struct_members(struct)], at, allocates)
         return
     if not isinstance(t, ArrayType):
         return
@@ -238,10 +255,13 @@ def _check_value(data: bytes, t: Type, at: int) -> None:
     base = at
     if length is None:
         length, base = _word(data, at), at + 32
+        if allocates:
+            # A memory array holds a word per element: the value or a pointer
+            _check_allocation(length, length * 32)
     element = 32 if is_dynamic(t.type) else static_size(t.type)
     if base + length * element > len(data):
         raise Revert(b"", "ABI array runs past the end of the data")
-    _check_tuple(data, [t.type] * length, base)
+    _check_tuple(data, [t.type] * length, base, allocates)
 
 
 def is_word(t: Type) -> bool:

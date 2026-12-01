@@ -124,3 +124,41 @@ def test_reported_timestamp_flows(slither_from_solidity_source) -> None:
         assert [(s["name"], s["additional_fields"]["flow_kind"]) for s in via["steps"]] == [
             ("_check(block.timestamp)", "call")
         ]
+
+
+def test_walk_visits_each_value_of_a_cycle_once(slither_from_solidity_source, monkeypatch) -> None:
+    """A layered graph whose values all lead back to the root, still being walked, and to both
+    values of the next layer: without the failures that reached the root kept until the root
+    fails, each layer doubles the walks of the next (2^LAYERS)."""
+    from collections import Counter
+
+    from slither.analyses.dataflow import explain as module
+
+    layers = 12
+    graph: dict[str, list[str]] = {"root": ["a0", "b0"]}
+    for i in range(layers):
+        following = [f"a{i + 1}", f"b{i + 1}"] if i + 1 < layers else []
+        graph[f"a{i}"] = ["root", *following]
+        graph[f"b{i}"] = ["root", *following]
+    visits: Counter = Counter()
+
+    def walk_definition(self, function, value, depth):
+        visits[value] += 1
+        for successor in graph[value]:
+            found = self.walk(function, successor, depth + 1)
+            if found is not None:
+                return found
+        return None
+
+    monkeypatch.setattr(module, "_MAX_DEPTH", 10 * layers)
+    monkeypatch.setattr(module._Witness, "_walk_definition", walk_definition)
+    monkeypatch.setattr(module._Witness, "contains", lambda self, function, value: True)
+    witness = module._Witness(frozenset(), FlowRules(), frozenset())
+    with slither_from_solidity_source("contract C { function f() public {} }") as slither:
+        # The graph stands for the values of f
+        function = slither.get_contract_from_name("C")[0].functions[0]
+        assert witness.walk(function, "root", 0) is None
+        assert max(visits.values()) == 1, visits.most_common(3)
+        # The component failed as a whole: every value is cached, none is walked again
+        assert witness.walk(function, "b5", 0) is None
+        assert visits["b5"] == 1

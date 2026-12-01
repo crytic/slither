@@ -31,8 +31,9 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
         self._index = 0
 
         # Additional field
-        # points to state variables (or local/temporary variables, see add_refers_to)
-        # A set during the SSA generation, can be replaced by a list (see Function.link_ssa)
+        # What the function's own code makes the storage pointer refer to: state variables
+        # (or local/temporary variables, see add_refers_to). What it refers to through the
+        # storage its callers pass is the binding's (SSALinks.refers_to)
         self._refers_to: RefersTo = set()
 
         # keep un-ssa version
@@ -49,7 +50,8 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
     @property
     def refers_to(self) -> RefersTo:
         """
-        Return the alias for local variable that are storage pointers
+        What a storage pointer refers to by its function's own code; the binding's
+        `SSALinks.refers_to` adds what the callers pass.
         """
         if self.is_storage:
             return self._refers_to
@@ -75,5 +77,8 @@ class LocalIRVariable(LocalVariable, SlithIRVariable):
     @property
     def ssa_name(self) -> str:
         if self.is_storage:
-            return f"{self._name}_{self.index} (-> {sorted(str(v.name) for v in self.refers_to)})"
+            from slither.slithir.utils.ssa_form import pointer_targets
+
+            targets = sorted(str(v.name) for v in pointer_targets(self))
+            return f"{self._name}_{self.index} (-> {targets})"
         return f"{self._name}_{self.index}"
