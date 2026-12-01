@@ -305,3 +305,18 @@ def test_pdg_printer(solc_binary_path, tmp_path, monkeypatch) -> None:
     control = {(label[e["from"]], label[e["to"]]) for e in graph["control"]}
     assert control == {("up", "y = x + 1")}
     assert f"{by_label['up']}->{by_label['y = x + 1']}[style=dashed];" in dot
+
+
+def test_echidna_printer_internal_library_calls(solc_binary_path) -> None:
+    """An internal library function runs in the caller: calling it is not an external call,
+    but the external calls it makes are."""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "library_calls.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    external = json.loads(output.data["description"])["have_external_calls"]
+    assert sorted(external["LibraryCalls"]) == ["delegated()", "inlinedCall()"]

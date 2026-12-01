@@ -21,6 +21,7 @@ from slither.slithir.operations import (
     SolidityCall,
     LowLevelCall,
     HighLevelCall,
+    LibraryCall,
     EventCall,
     Send,
     Transfer,
@@ -376,6 +377,13 @@ def _extract_function_relations(
     return ret
 
 
+def _is_external_call(ir: HighLevelCall) -> bool:
+    """False for a call to an internal library function, whose code runs in the caller"""
+    if not isinstance(ir, LibraryCall) or ir.called_function is None:
+        return True
+    return ir.called_function.visibility not in ("internal", "private")
+
+
 def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     """
     Detect the functions with external calls
@@ -385,7 +393,9 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     ret: dict[str, list[str]] = defaultdict(list)
     for contract in contracts:
         for function in contract.functions_entry_points:
-            if function.all_high_level_calls() or function.all_low_level_calls():
+            if function.all_low_level_calls() or any(
+                _is_external_call(ir) for _, ir in function.all_high_level_calls()
+            ):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:
             ret[contract.name] = list(set(ret[contract.name]))
