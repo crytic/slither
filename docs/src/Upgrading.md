@@ -344,14 +344,7 @@ node when first read:
 - solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
   (see [Usage](./Usage.md#solc-json)).
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`,
-  `ecrecover-malleable`, `memory-safe-comment`; opt-in (`DEFAULT = False`, run when named with
-  `--detect` or `Slither.register_detector`): `arithmetic-before-widening`,
-  `loop-index-overflow` and `unused-declaration`. On the gate projects (solady, v4-core, OpenZeppelin, Aave) neither
-  finds an actionable issue: arithmetic-before-widening reports sums of values bounded by design
-  that the value-set analysis cannot bound (timestamps plus delays, basis points), and
-  loop-index-overflow loops over arrays short by design, and unused-declaration (249 findings on
-  solady, 34 on v4-core, 10 on OpenZeppelin, 77 on Aave) mostly reports Yul function returns,
-  errors whose selectors assembly writes as constants, and the logging events of test libraries.
+  `ecrecover-malleable`, `memory-safe-comment`.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,

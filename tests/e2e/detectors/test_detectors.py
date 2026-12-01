@@ -2620,9 +2620,6 @@ ALL_TESTS = [
     Test(all_detectors.TransactionOrderDependence, "tod_owner_index.sol", "0.8.28"),
     Test(all_detectors.TransactionOrderDependence, "tod_zero_initialized_add.sol", "0.8.28"),
     Test(all_detectors.MemorySafeComment, "memory_safe_comment.sol", "0.8.28"),
-    Test(all_detectors.UnusedDeclaration, "unused_declaration.sol", "0.8.28"),
-    Test(all_detectors.ArithmeticBeforeWidening, "arithmetic_before_widening.sol", "0.8.28"),
-    Test(all_detectors.LoopIndexOverflow, "loop_index_overflow.sol", "0.8.28"),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"

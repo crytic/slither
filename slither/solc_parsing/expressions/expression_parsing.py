@@ -689,7 +689,7 @@ def _parse_super_member(
 ) -> SuperIdentifier:
     # solc binds the member in the linearization of the contract declaring the body, which is
     # not the one the body is analyzed in for an inherited function
-    static = caller_context.slither_parser.declarations.use(expression.referenced_declaration)
+    static = caller_context.slither_parser.declarations.get(expression.referenced_declaration)
     super_name = static.full_name if isinstance(static, Function) else parse_super_name(expression)
     var = bind_super(super_name, caller_context)
     if var is None:
@@ -737,7 +737,7 @@ def _parse_member_access(
         member_expression,
     )
     member_access.set_offset(expression.src, caller_context.compilation_unit)
-    member_access.declaration = caller_context.slither_parser.declarations.use(
+    member_access.declaration = caller_context.slither_parser.declarations.get(
         expression.referenced_declaration
     )
     # Only convert to SolidityVariableComposed if the base expression is NOT

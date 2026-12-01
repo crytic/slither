@@ -34,7 +34,7 @@ Operands are evaluated in the order of the pipeline when one of them has side ef
 oracle (solc 0.4.24 to 0.8.39, `tests/unit/slithir/interpreter/test_data/evaluation_order`):
 
 | Construct | legacy | via-IR |
-|---|---|---|
+| --- | --- | --- |
 | binary operators (arithmetic, bitwise, comparisons, shifts, `**`, checked or not) | right to left | left to right |
 | `addmod`, `mulmod` arguments | right to left | left to right |
 | event arguments | indexed ones right to left, then the others left to right | left to right |
