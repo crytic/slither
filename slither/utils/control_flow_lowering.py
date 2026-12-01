@@ -20,6 +20,7 @@ of other declarations (mutability, visibility, types) is known.
 """
 
 from collections.abc import Callable
+from typing import assert_never
 
 from slither.core.variables.data_location import DataLocation
 from slither.core.cfg.node import ExpressionControlFlow, Node, NodeType, link_nodes
@@ -30,15 +31,21 @@ from slither.core.expressions.assignment_operation import (
     AssignmentOperationType,
 )
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
+from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.conditional_expression import ConditionalExpression
+from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.expressions.index_access import IndexAccess
+from slither.core.expressions.index_range_access import IndexRangeAccess
+from slither.core.expressions.kinds import as_any_expression
+from slither.core.expressions.literal import Literal
 from slither.core.expressions.member_access import MemberAccess
 from slither.core.expressions.new_array import NewArray
 from slither.core.expressions.new_contract import NewContract
 from slither.core.expressions.new_elementary_type import NewElementaryType
 from slither.core.expressions.tuple_expression import TupleExpression
+from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
 from slither.core.solidity_types.elementary_type import ElementaryType, ElementaryTypeName
 from slither.core.variables.local_variable import LocalVariable
@@ -492,22 +499,37 @@ def _values_in(
         return []
     if not location:
         return [(parent, operand)]
-    if isinstance(operand, Identifier | NewArray | NewContract | NewElementaryType):
-        # A name, or the creation that a call makes
-        return []
-    if isinstance(operand, IndexAccess):
-        base, index = operand.expressions
-        return _values_in(operand, base, True) + _values_in(operand, index, False)
-    if isinstance(operand, MemberAccess):
-        return _values_in(operand, operand.expression, True)
-    if isinstance(operand, TupleExpression):
-        return [
-            pair
-            for component in operand.expressions
-            if component is not None
-            for pair in _values_in(operand, component, True)
-        ]
-    return [(parent, operand)]
+    node = as_any_expression(operand)
+    match node:
+        case Identifier() | NewArray() | NewContract() | NewElementaryType():
+            # A name, or the creation that a call makes
+            return []
+        case IndexAccess():
+            base, index = node.expressions
+            return _values_in(node, base, True) + _values_in(node, index, False)
+        case MemberAccess():
+            return _values_in(node, node.expression, True)
+        case TupleExpression():
+            return [
+                pair
+                for component in node.expressions
+                if component is not None
+                for pair in _values_in(node, component, True)
+            ]
+        case (
+            AssignmentOperation()
+            | BinaryOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | ElementaryTypeNameExpression()
+            | IndexRangeAccess()
+            | Literal()
+            | TypeConversion()
+            | UnaryOperation()
+        ):
+            return [(parent, node)]
+        case _:
+            assert_never(node)
 
 
 def _keeps_value(operand: Expression, assignments: bool) -> bool:
