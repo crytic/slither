@@ -6,11 +6,8 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
-from slither.slithir.operations import Binary, Assignment, Unpack, SolidityCall, HighLevelCall
-from slither.slithir.operations.operation import Operation
-from slither.core.variables import Variable
-from slither.core.declarations.solidity_variables import SolidityFunction
-from slither.core.cfg.node import Node
+from slither.slithir.operations import HighLevelCall, Unpack
+from slither.utils.value_checks import copies, is_checked, ssa_call
 
 
 _ORACLE_READ_FUNCTIONS = (
@@ -60,67 +57,24 @@ The `bad` function gets the price from Chronicle by calling the read function ho
     WIKI_RECOMMENDATION = "Validate that the price returned by the oracle is valid."
 
     @staticmethod
-    def _is_check_of(node_ir: Operation, var_to_check: Variable) -> bool:
-        if isinstance(node_ir, Binary):
-            return var_to_check in node_ir.read
-        # This case is for tryRead and tryReadWithAge
-        # if the isValid boolean is checked inside a require(isValid)
-        return (
-            isinstance(node_ir, SolidityCall)
-            and node_ir.function
-            in (
-                SolidityFunction("require(bool)"),
-                SolidityFunction("require(bool,string)"),
-                SolidityFunction("require(bool,error)"),
-            )
-            and var_to_check in node_ir.read
-        )
-
-    def _var_is_checked(self, nodes: list[Node], var_to_check: Variable) -> bool:
-        visited = set()
-
-        while nodes:
-            next_node = nodes[0]
-            nodes = nodes[1:]
-
-            if any(
-                self._is_check_of(ir, var_to_check) for ir in next_node.all_slithir_operations()
-            ):
-                return True
-
-            if next_node not in visited:
-                visited.add(next_node)
-                for son in next_node.sons:
-                    if son not in visited:
-                        nodes.append(son)
-        return False
-
-    @staticmethod
-    def _find_returned_variable(ir: HighLevelCall) -> Variable | None:
-        """Returns the variable holding the value (or validity flag) returned by the oracle call."""
-        function_name = ir.function_name
-        if function_name in ("read", "latestAnswer"):
-            # We need to iterate the IRs as we are not always sure that the following IR is the assignment
-            # for example in case of type conversion it isn't
-            for node_ir in ir.node.irs_of(Assignment):
-                return node_ir.lvalue
-            return None
-        # We are interested in the first item of the tuple
+    def _is_price_checked(ir: HighLevelCall) -> bool:
+        """Whether the value the call returns (or its validity flag) is checked"""
+        ssa = ssa_call(ir)
+        function = ir.node.function
+        if ssa.lvalue is None:
+            return False
+        if ir.function_name in ("read", "latestAnswer"):
+            return is_checked(function, ssa.lvalue)
+        # The item of the tuple to check
         # readWithAge : value
         # tryRead/tryReadWithAge : isValid
         # latestRoundData : the second item
-        unpack_index = 1 if function_name == "latestRoundData" else 0
-        for node_ir in ir.node.irs_of(Unpack):
-            if node_ir.index == unpack_index:
-                return node_ir.lvalue
-        return None
-
-    def _is_price_checked(self, ir: HighLevelCall) -> bool:
-        # If we did not find the variable assignment we know it's not checked
-        variable = self._find_returned_variable(ir)
-        if variable is None:
-            return False
-        return self._var_is_checked(ir.node.sons, variable)
+        index = 1 if ir.function_name == "latestRoundData" else 0
+        return any(
+            isinstance(step, Unpack) and step.index == index and is_checked(owner, step.lvalue)
+            for owner, returned in copies(function, ssa.lvalue)
+            for step in owner.ssa_uses(returned)
+        )
 
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
