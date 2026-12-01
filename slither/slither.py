@@ -125,6 +125,9 @@ class Slither(SlitherCore):
         self.context_insensitive_data_dependency = kwargs.get(
             "context_insensitive_data_dependency", False
         )
+        self.reentrancy_untrusted_fixed_callees = kwargs.get(
+            "reentrancy_untrusted_fixed_callees", False
+        )
 
         # Used in inheritance-graph printer
         self.include_interfaces = kwargs.get("include_interfaces", False)

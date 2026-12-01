@@ -12,4 +12,5 @@ contract A {
     B b;
     uint256 x;
     function f() external { x = 1; b.g(); x = 2; } //~ benign: A.x
+    function setB(B nb) external { b = nb; }
 }

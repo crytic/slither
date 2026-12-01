@@ -138,6 +138,10 @@ class SlitherCore(Context):
         # Use the faster context- and field-insensitive data dependency
         self.context_insensitive_data_dependency = False
 
+        # Reentrancy: state-changing calls to addresses fixed at deployment, or set only by
+        # privileged setters, can call back (only their views are trusted)
+        self.reentrancy_untrusted_fixed_callees = False
+
     @property
     def compilation_units(self) -> list[SlitherCompilationUnit]:
         return list(self._compilation_units)

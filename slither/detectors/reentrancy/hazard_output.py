@@ -20,6 +20,18 @@ from slither.utils.output import Output
 CallGroups = list[tuple[Node, list[Node]]]
 
 
+# The trust of fixed callees, shared by the WIKI_DESCRIPTION of the reentrancy detectors
+TRUSTED_CALLEES = """
+
+A call to an address no attacker can set is no reentrancy point: an immutable or constant
+address, or a variable set only in the constructor, or only by entry points that a privileged
+account completes (`msg.sender == owner`). A contract the codebase creates there is analyzed
+from its code instead. The trade-off: such a callee that calls back anyway is not reported,
+for example a token whose transfer hooks call the receiver (ERC777, the CREAM/AMP exploit).
+`--reentrancy-untrusted-fixed-callees` (`Slither(..., reentrancy_untrusted_fixed_callees=True)`)
+trusts only the view calls of those addresses."""
+
+
 def hazards_by_function(
     compilation_unit: SlitherCompilationUnit,
 ) -> list[tuple[FunctionContract, list[CallSiteHazards]]]:

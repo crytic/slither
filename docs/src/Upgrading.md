@@ -141,6 +141,13 @@ derive from `StaleStateReentrancy` and `AfterCallReentrancy`. Locks are proven b
 recognized by modifier name. Expect different findings, including findings through internal
 calls and libraries.
 
+The reentrancy detectors trust addresses no attacker can set: a call to an immutable or
+constant address, or to a variable set only in the constructor or only by owner-guarded
+setters, is no reentrancy point, whether it changes state or not (a contract the codebase
+creates there is analyzed from its code). Such a callee that calls back anyway, like a token
+with transfer hooks, is then not reported. `--reentrancy-untrusted-fixed-callees`, or
+`Slither(..., reentrancy_untrusted_fixed_callees=True)`, trusts only their view calls.
+
 ### Other detector changes
 
 `missing-zero-check` uses the value-set analysis: a check counts only when every path to the use

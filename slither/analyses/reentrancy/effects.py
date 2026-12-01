@@ -780,6 +780,25 @@ class NodeTransfer:
             return frozenset({AccessPath(SlotRoot(slot))})
         return frozenset({ANY_PATH})
 
+    def _trusted_callee(self, ir: Operation) -> bool:
+        """A call to an address no attacker sets (immutable, set in the constructor, or only
+        by privileged accounts) does not call back: its views always, its state-changing
+        functions unless the reentrancy_untrusted_fixed_callees option is set. Code the
+        codebase created is analyzed instead (see _known_code_reenters), and a delegatecall
+        runs its target's code here."""
+        if self._trusted_view(ir):
+            return True
+        if not isinstance(ir, (HighLevelCall, LowLevelCall)) or isinstance(ir, LibraryCall):
+            return False
+        if self.node.function.compilation_unit.core.reentrancy_untrusted_fixed_callees:
+            return False
+        if isinstance(ir, LowLevelCall) and ir.function_name != "call":
+            return False
+        if self.summaries.created_instance(self.node.function, ir.destination) is not None:
+            return False
+        variable = _destination_variable(self.node, ir.destination)
+        return variable is not None and self.summaries.is_trusted(variable)
+
     def _trusted_view(self, ir: Operation) -> bool:
         """A view function (constant before solc 0.5, compiled as a CALL) of an address no
         attacker sets: it does not call back (SAILFISH's owner-set targets)."""
@@ -1032,8 +1051,8 @@ class NodeTransfer:
             during, result = self.remote_accesses(ir)
         elif isinstance(ir, LowLevelCall):
             during = self._encoded_move(ir)
-        if flags is not None and self._trusted_view(ir):
-            flags = None
+        if flags is not None and self._trusted_callee(ir):
+            flags = replace(flags, callback=False) if flags.sends_eth else None
         if (
             flags is not None
             and isinstance(ir, HighLevelCall)
