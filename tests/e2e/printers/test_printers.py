@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from crytic_compile import CryticCompile
+from eth_utils.crypto import keccak
 from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
@@ -420,3 +421,26 @@ def test_inheritance_graph_single_shown_base(solc_binary_path, tmp_path, monkeyp
     edges = re.findall(r"c\d+_(\w+) -> c\d+_(\w+)", content)
     assert ("Derived", "Base") in edges
     assert ("Derived", "IThing") not in edges
+
+
+def test_echidna_printer_constants(solc_binary_path) -> None:
+    """State variable initializers (crytic/slither#465), keccak256 of constants (#1512) and the
+    values the value-set analysis proves are constants for echidna"""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "constants.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    constants = json.loads(output.data["description"])["constants_used"]["C"]
+
+    def values(function: str) -> set[str]:
+        return {c["value"] for group in constants[function] for c in group}
+
+    assert "1" in values("slitherConstructorVariables()")
+    slot = "0x" + keccak(b"my.slot").hex()
+    assert slot in values("slitherConstructorConstantVariables()")
+    assert "0x" + keccak(b"something").hex() in values("f()")
+    assert "21" in values("g()")
