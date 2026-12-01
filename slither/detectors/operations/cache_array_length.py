@@ -2,7 +2,7 @@ from slither.analyses.storage_pointer import points_to
 from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
-from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
+from slither.core.expressions import BinaryOperation, Identifier, MemberAccess
 from slither.core.solidity_types import ArrayType
 from slither.core.variables import StateVariable
 from slither.detectors.abstract_detector import (
@@ -11,6 +11,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations import Length, Delete, HighLevelCall, Operation
+from slither.slithir.variables import ReferenceVariable
 from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
 
@@ -24,23 +25,34 @@ def _may_refer_to(op: Operation, value: object, array: StateVariable) -> bool:
     return isinstance(function, Function) and array in points_to(function, value)
 
 
-def _may_reference_length(op: Operation, array: StateVariable) -> bool:
-    if isinstance(op, Length) and _may_refer_to(op, op.value, array):
-        # op accesses array.length, not necessarily modifying it
-        return True
-    if isinstance(op, Delete):
-        # take into account only delete entire array, since delete array[i] doesn't change `array.length`
-        return (
-            isinstance(op.expression, UnaryOperation)
-            and isinstance(op.expression.expression, Identifier)
-            and _may_refer_to(op, op.expression.expression.value, array)
-        )
-    return (
-        isinstance(op, HighLevelCall)
-        and op.called_function is not None
-        and not op.called_function.view
-        and not op.called_function.pure
-    )
+def _may_modify_length(node: Node, array: StateVariable) -> bool:
+    """Whether node (or a function it calls internally) may change the length of array: a
+    write to its length (push and pop), a delete of the whole array, or an external call to a
+    function that is not view or pure."""
+    operations = node.all_slithir_operations()
+    lengths = {
+        op.lvalue
+        for op in operations
+        if isinstance(op, Length) and _may_refer_to(op, op.value, array)
+    }
+    for op in operations:
+        if not isinstance(op, Length) and op.lvalue is not None and op.lvalue in lengths:
+            return True
+        # Deleting an element (delete array[i], or in a pop) keeps the length
+        if (
+            isinstance(op, Delete)
+            and not isinstance(op.variable, ReferenceVariable)
+            and _may_refer_to(op, op.variable, array)
+        ):
+            return True
+        if (
+            isinstance(op, HighLevelCall)
+            and op.called_function is not None
+            and not op.called_function.view
+            and not op.called_function.pure
+        ):
+            return True
+    return False
 
 
 class CacheArrayLength(AbstractDetector):
@@ -136,26 +148,15 @@ contract C
         node: Node, visited: set[Node], array: StateVariable, depth: int
     ) -> bool:
         """
-        For a given loop, checks if it references `array.length` at some point.
-        Will also return True if `array.length` is referenced but not changed.
-        This may potentially generate false negatives in the detector, but it was done this way because:
-        - situations when array `length` is referenced but not modified in loop are rare
-        - checking if `array.length` is indeed modified would require much more work
+        For a given loop, checks if it may change `array.length` at some point.
         """
         visited.add(node)
         depth += loop_depth_change(node)
         if depth == 0:
             return False
 
-        # Array length may change in the following situations:
-        # - when `push` is called
-        # - when `pop` is called
-        # - when `delete` is called on the entire array
-        # - when external function call is made (instructions from internal function calls are already in
-        #   `node.all_slithir_operations()`, so we don't need to handle internal calls separately)
-        if node.type == NodeType.EXPRESSION:
-            if any(_may_reference_length(op, array) for op in node.all_slithir_operations()):
-                return True
+        if _may_modify_length(node, array):
+            return True
 
         for son in node.sons:
             if son not in visited:
@@ -168,7 +169,7 @@ contract C
         """
         Returns the state array whose `length` is compared in the loop condition `if_node`, if any.
         """
-        if if_node.type != NodeType.IFLOOP:
+        if if_node.type is not NodeType.IFLOOP:
             return None
         exp = if_node.expression
         if not isinstance(exp, BinaryOperation):
@@ -190,7 +191,7 @@ contract C
         There may be some false negatives here - see docs for `_is_loop_referencing_array_length` for more information.
         """
         for node in nodes:
-            if node.type != NodeType.STARTLOOP:
+            if node.type is not NodeType.STARTLOOP:
                 continue
             if_node = node.sons[0]
             array = CacheArrayLength._array_in_loop_condition(if_node)
