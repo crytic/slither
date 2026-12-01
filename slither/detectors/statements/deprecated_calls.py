@@ -18,7 +18,6 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations import LowLevelCall, Operation, SolidityCall
 from slither.utils.output import Output
-from slither.utils import shadow
 
 
 # Reference: https://smartcontractsecurity.github.io/SWC-registry/docs/SWC-111
@@ -105,16 +104,6 @@ contract ContractWithDeprecatedReferences {
 
         return results
 
-    def _shadow_deprecation(
-        self, irs: list[Operation], expression: object, context: object
-    ) -> list[tuple[str, str, str]]:
-        new = self.detect_deprecation_in_irs(irs)
-        if shadow.ENABLED:
-            shadow.check(
-                "deprecated", str(new), str(shadow.old_deprecations(self, expression)), context
-            )
-        return new
-
     def detect_deprecated_references_in_node(
         self, node: Node
     ) -> list[tuple[str | NodeType, str, str]]:
@@ -125,7 +114,7 @@ contract ContractWithDeprecatedReferences {
         # Define our results list
         results: list[tuple[str | NodeType, str, str]] = []
 
-        results += self._shadow_deprecation(node.irs, node.expression, node)
+        results += self.detect_deprecation_in_irs(node.irs)
 
         # Check if there is usage of any deprecated solidity variables or functions
         for dep_node in self.DEPRECATED_NODE_TYPES:
@@ -150,9 +139,7 @@ contract ContractWithDeprecatedReferences {
         ] = []
 
         for state_variable in contract.state_variables_declared:
-            deprecated_results = self._shadow_deprecation(
-                state_variable.initializer_irs, state_variable.expression, state_variable
-            )
+            deprecated_results = self.detect_deprecation_in_irs(state_variable.initializer_irs)
             if deprecated_results:
                 results.append((state_variable, deprecated_results))
 

@@ -19,7 +19,6 @@ from slither.slithir.operations import (
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
 from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
-from slither.utils import shadow
 from slither.utils.source_mapping import source_of
 from slither.slithir.variables import Constant, TemporaryVariable
 from slither.analyses.constant_value import constant_state_variable, fold_initializer
@@ -448,9 +447,6 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
             delegate = extract_delegate_from_asm(proxy, node)
         elif node.type == NodeType.EXPRESSION:
             found, dest = _yul_delegatecall_destination(node)
-            if shadow.ENABLED:
-                old = shadow.old_delegatecall_destination(node.expression)
-                shadow.report("delegatecall-destination", (found, dest), old, node)
             if not found:
                 continue
             if isinstance(dest, str):
@@ -535,8 +531,6 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
             if v.name == dest:
                 if isinstance(v, LocalVariable):
                     initial = _state_variable_initializer(node.function, v)
-                    if shadow.ENABLED:
-                        shadow.report("local-from-state", initial, shadow.old_state_init(v), v)
                     if initial is not None:
                         v = initial
                         # Fall through, return constant storage slot

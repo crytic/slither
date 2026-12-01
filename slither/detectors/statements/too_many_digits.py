@@ -13,7 +13,6 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils import shadow
 from slither.slithir.operations import Operation, Origin
 from slither.slithir.variables import Constant
 from slither.utils.output import Output
@@ -72,10 +71,7 @@ Use:
     @staticmethod
     def _is_contract_code(ir: Operation) -> bool:
         """type(C).creationCode/runtimeCode, which Slither replaces by the compiler's bytecode"""
-        new = ir.origin is Origin.CONTRACT_CODE
-        if shadow.ENABLED:
-            shadow.check("contract_code", new, shadow.old_is_contract_code(ir), ir)
-        return new
+        return ir.origin is Origin.CONTRACT_CODE
 
     @staticmethod
     def _detect_too_many_digits(f: FunctionContract) -> list[Node]:

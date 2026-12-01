@@ -2,7 +2,6 @@ from slither.slithir.operations import Binary, BinaryType, Origin
 from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
 from slither.utils.source_mapping import source_of
-from slither.utils import shadow
 
 arithmetic_operators = [
     BinaryType.ADDITION,
@@ -36,8 +35,6 @@ class AOR(AbstractMutator):
                 and ir.type in arithmetic_operators
                 and ir.origin not in _LOWERINGS
             ]
-            if shadow.ENABLED:
-                shadow.report("aor", irs, shadow.old_aor_binaries(node, arithmetic_operators), node)
             for ir in irs:
                 halves = source_of(node).content.split(ir.type.value)
                 if len(halves) != 2:

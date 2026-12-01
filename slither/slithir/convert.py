@@ -47,7 +47,6 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.exceptions import SlithIRError
-from slither.utils import shadow
 from slither.slithir.operations import (
     Origin,
     Assignment,
@@ -2528,8 +2527,6 @@ def convert_delete(irs: list[Operation]) -> None:
 
 def _find_source_mapping_references(irs: list[Operation]) -> None:
     for ir in irs:
-        if shadow.ENABLED:
-            shadow.check_operation(ir)
         source = ir.source
         if source is None:
             continue

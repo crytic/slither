@@ -1,4 +1,3 @@
-from slither.utils import shadow
 from slither.core.cfg.node import Node
 from slither.core.solidity_types import ElementaryType
 from slither.slithir.operations import Binary, BinaryType
@@ -72,8 +71,6 @@ class ROR(AbstractMutator):
 
     def _mutate_comparison(self, result: MutationResult, node: Node, ir: Binary) -> None:
         """Replace the operator of a non-address comparison with every other relational one"""
-        if shadow.ENABLED and ir.expression is not None:
-            shadow.check("source", ir.source, ir.expression.source_mapping, ir)
         source = ir.source
         if source is None:
             return

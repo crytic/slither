@@ -12,7 +12,6 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations import Binary, Condition, Delete, HighLevelCall, Length, Operation
 from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
-from slither.utils import shadow
 from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
 
@@ -33,14 +32,11 @@ def _may_reference_length(op: Operation, array: StateVariable) -> bool:
     if isinstance(op, Delete):
         # take into account only delete entire array, since delete array[i] doesn't change `array.length`
         deleted = op.variable
-        new = (
+        return (
             op.origin is None
             and not isinstance(deleted, (ReferenceVariable, TemporaryVariable))
             and _may_refer_to(op, deleted, array)
         )
-        if shadow.ENABLED:
-            shadow.report("delete-array", new, shadow.old_deletes_array(op, array), op)
-        return new
     return (
         isinstance(op, HighLevelCall)
         and op.called_function is not None
@@ -177,10 +173,7 @@ contract C
         """
         if if_node.type != NodeType.IFLOOP:
             return None
-        new = _compared_array_length(if_node)
-        if shadow.ENABLED:
-            shadow.report("loop-length", new, shadow.old_array_in_loop_condition(if_node), if_node)
-        return new
+        return _compared_array_length(if_node)
 
     @staticmethod
     def _handle_loops(nodes: list[Node], non_optimal_array_len_usages: list[Node]) -> None:

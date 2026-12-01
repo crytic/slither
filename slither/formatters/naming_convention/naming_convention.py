@@ -4,7 +4,6 @@ from typing import Any
 
 from collections.abc import Callable, Sequence
 
-from slither.utils import shadow
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.utils.source_mapping import source_of
@@ -617,8 +616,6 @@ def _patch_ir_expression(
     ir: Operation,
 ) -> None:
     """Patch every occurrence of the target's name in the source of ir"""
-    if shadow.ENABLED and ir.expression is not None:
-        shadow.check("source", ir.source, ir.expression.source_mapping, ir)
     source_mapping = ir.source
     if source_mapping is None:
         raise FormatError(f"No source for {ir}")

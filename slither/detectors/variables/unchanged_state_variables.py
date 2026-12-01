@@ -19,7 +19,6 @@ from slither.slithir.variables import (
     TemporaryVariable,
     TupleVariable,
 )
-from slither.utils import shadow
 
 
 def _is_valid_type(v: StateVariable) -> bool:
@@ -71,10 +70,7 @@ def _constant_operation(ir: Operation) -> bool:
 
 def _constant_initial_expression(v: StateVariable) -> bool:
     """Whether the initial value of v is computed from constants only"""
-    new = all(_constant_operation(ir) for ir in v.initializer_irs)
-    if shadow.ENABLED:
-        shadow.report("unchanged-constant", new, shadow.old_constant_initial_expression(v), v)
-    return new
+    return all(_constant_operation(ir) for ir in v.initializer_irs)
 
 
 def _state_variables_written(

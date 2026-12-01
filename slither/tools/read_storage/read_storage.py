@@ -42,7 +42,6 @@ from slither.analyses.constant_value import (
     initializer_constant,
     initializer_text,
 )
-from slither.utils import shadow
 from slither.utils.myprettytable import MyPrettyTable
 
 from .utils import coerce_int, coerce_type, get_offset_value, get_storage_data
@@ -580,12 +579,6 @@ class SlitherReadStorage:
                 for f in c.functions
                 if slot is not None and any(_slot_value(v) == slot for v in f.variables)
             )
-            if shadow.ENABLED:
-                old = {f for f in c.functions if shadow.old_same_initializer(f, var)}
-                new = {f for f in c.functions if any(_slot_value(v) == slot for v in f.variables)}
-                shadow.report(
-                    "read-storage-slot-functions", sorted(map(str, new)), sorted(map(str, old)), var
-                )
             c_funcs = list(set(c_funcs))
             funcs.extend(c_funcs)
         fallback = [f for f in var.contract.functions if f.is_fallback]
@@ -598,9 +591,6 @@ class SlitherReadStorage:
                     return str(ret), size * 8
             for node in func.all_nodes():
                 found = _slot_storage_type_in_node(node, var, func.is_fallback)
-                if shadow.ENABLED:
-                    old = shadow.old_slot_storage_type(node.expression, var, func.is_fallback)
-                    shadow.report("read-storage-slot-type", found, old, node)
                 if found is not None:
                     return found
         return None, None
@@ -692,11 +682,6 @@ class SlitherReadStorage:
                 return SlitherReadStorage.find_hardcoded_slot_in_asm_str(node.inline_asm, contract)
             if node.type == NodeType.EXPRESSION:
                 sv = self.find_hardcoded_slot_in_node(node, contract)
-                if shadow.ENABLED:
-                    old = shadow.old_hardcoded_slot(self, node.expression, contract)
-                    shadow.report(
-                        "read-storage-hardcoded", shadow.slot_of(sv), shadow.slot_of(old), node
-                    )
                 if sv is not None:
                     return sv
         return None

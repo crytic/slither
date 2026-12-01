@@ -22,7 +22,6 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.utils.type import convert_type_for_solidity_signature_to_string
 from slither.utils.utils import unroll
-from slither.utils import shadow
 from slither.utils.deprecation import warn_deprecated
 from slither.exceptions import SlitherException
 
@@ -1705,8 +1704,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
             self._expression_vars_read = _distinct_by_text([e for u in uses for e in u[0]])
             self._expression_calls = list({e for u in uses for e in u[2]})
             self._external_calls_as_expressions = list({e for u in uses for e in u[4]})
-            if shadow.ENABLED:
-                shadow.check_function_expression_uses(self)
         return (
             self._expression_vars_read,
             self._expression_vars_written,
@@ -1717,8 +1714,6 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def _analyze_read_write(self) -> None:
         """Compute variables read/written/..."""
         self._expression_vars_read = None
-        if shadow.ENABLED:
-            shadow.record_function_expression_uses(self)
 
         # Distinct variables can share a name (a storage parameter "arr" and the state
         # variable "arr" it refers to), so deduplicate by identity rather than by name

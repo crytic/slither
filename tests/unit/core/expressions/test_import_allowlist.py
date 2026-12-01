@@ -31,7 +31,6 @@ ALLOWED = frozenset(
         "slither.solc_parsing.expressions.expression_parsing",
         "slither.solc_parsing.yul.evm_functions",
         "slither.solc_parsing.yul.parse_yul",
-        "slither.utils.shadow",
         "slither.utils.control_flow_lowering",
         "slither.utils.expression_effects",
         "slither.visitors.slithir.evaluation_order",

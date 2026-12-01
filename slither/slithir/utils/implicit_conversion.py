@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, TypeVar
 
 from slither.core.cfg.scope import Scope
 from slither.core.declarations import Function
-from slither.utils import shadow
 from slither.core.solidity_types import (
     ArrayType,
     ElementaryType,
@@ -170,8 +169,6 @@ class _Converter:
 
 def _common_type(ir: Binary) -> tuple[Type | None, bool]:
     """The type both operands of ir are converted to, and whether solc reported it"""
-    if shadow.ENABLED:
-        shadow.check("common_type", ir.common_type, shadow.old_common_type(ir), ir)
     if ir.common_type is not None:
         return ir.common_type, True
     left, right = ir.variable_left, ir.variable_right

@@ -62,7 +62,6 @@ from slither.slithir.interpreter.values import (
     Value,
     default_value,
 )
-from slither.utils import shadow
 from slither.slithir.operations import (
     Origin,
     Assignment,
@@ -352,8 +351,6 @@ def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _is_pop_lowering(ir: Binary) -> bool:
     """`arr.pop()` is lowered to `length - 1`; on an empty array solc panics with 0x31."""
-    if shadow.ENABLED:
-        shadow.check("pop", ir.origin is Origin.POP, shadow.old_is_pop_lowering(ir), ir)
     return ir.origin is Origin.POP
 
 

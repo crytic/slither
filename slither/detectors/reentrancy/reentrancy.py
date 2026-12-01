@@ -13,7 +13,6 @@ from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
 from slither.slithir.utils.conditions import is_negated_condition
-from slither.utils import shadow
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
 from slither.slithir.operations import (
@@ -277,10 +276,7 @@ def _filter_if(node: Node) -> bool:
 
     This will work only on naive implementation
     """
-    new = is_negated_condition(node)
-    if shadow.ENABLED:
-        shadow.report("negated-condition", new, shadow.old_is_bang(node.expression), node)
-    return new
+    return is_negated_condition(node)
 
 
 class Reentrancy(AbstractDetector):

@@ -23,7 +23,6 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.convert import convert_expression
-from slither.utils import shadow
 from slither.utils.deprecation import warn_deprecated
 from slither.slithir.operations import (
     Delete,
@@ -600,8 +599,6 @@ class Node(SourceMapping):
         """Give the node the deprecated *_as_expression(s) views of its expression, computed
         when first read"""
         self._expression_vars_read = None
-        if shadow.ENABLED:
-            shadow.record_expression_uses(self)
 
     def _expression_uses(
         self,
@@ -619,8 +616,6 @@ class Node(SourceMapping):
 
             self._expression_vars_read = []
             compute_expression_uses(self)
-            if shadow.ENABLED:
-                shadow.check_expression_uses(self)
         return (
             self._expression_vars_read,
             self._expression_vars_written,

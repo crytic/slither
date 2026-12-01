@@ -2,7 +2,6 @@ from slither.core.cfg.node import Node
 from slither.slithir.operations import Binary, BinaryType, Origin
 from slither.tools.mutator.utils.patch import MutationResult
 from slither.tools.mutator.mutators.abstract_mutator import AbstractMutator
-from slither.utils import shadow
 from slither.utils.source_mapping import source_of
 
 # (operator, is_prefix)
@@ -35,8 +34,6 @@ class UOR(AbstractMutator):
         result: MutationResult = {}
         for node in self._mutable_nodes():
             unary = _statement_unary(node)
-            if shadow.ENABLED:
-                shadow.report("uor", unary, shadow.old_uor(node), node)
             if unary is None:
                 continue
             old_str = source_of(node).content

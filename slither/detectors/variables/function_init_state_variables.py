@@ -13,7 +13,6 @@ from slither.detectors.abstract_detector import (
 )
 from slither.utils.output import Output
 from slither.slithir.operations import HighLevelCall, InternalCall, Operation
-from slither.utils import shadow
 
 
 def _reads_state_or_calls(ir: Operation) -> bool:
@@ -42,11 +41,7 @@ def detect_function_init_state_vars(contract: Contract) -> list[StateVariable]:
         if state_variable.contract != contract:
             continue
 
-        found = any(_reads_state_or_calls(ir) for ir in state_variable.initializer_irs)
-        if shadow.ENABLED:
-            old = shadow.old_function_init(state_variable)
-            shadow.report("function-init-state", found, old, state_variable)
-        if found:
+        if any(_reads_state_or_calls(ir) for ir in state_variable.initializer_irs):
             results.append(state_variable)
 
     return results
