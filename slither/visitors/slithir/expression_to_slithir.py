@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
 
 from slither.core import expressions
 from slither.core.declarations import (
@@ -26,7 +26,9 @@ from slither.core.expressions import (
     MemberAccess,
     ConditionalExpression,
     NewElementaryType,
+    as_any_expression,
 )
+from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
 from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.index_access import IndexAccess
@@ -196,15 +198,34 @@ _FOLDED_LITERAL_OPERATIONS = (
 
 def _foldable_operands(expression: Expression) -> list[Expression | None] | None:
     """The operands of an operation folded on literals, None for any other expression."""
-    if isinstance(expression, UnaryOperation):
-        is_folded = expression.type is UnaryOperationType.MINUS_PRE
-        return [expression.expression] if is_folded else None
-    if isinstance(expression, BinaryOperation):
-        is_folded = expression.type in _FOLDED_LITERAL_OPERATIONS
-        return list(expression.expressions) if is_folded else None
-    if isinstance(expression, TupleExpression):
-        return list(expression.expressions) if len(expression.expressions) == 1 else None
-    return None
+    node = as_any_expression(expression)
+    match node:
+        case UnaryOperation():
+            is_folded = node.type is UnaryOperationType.MINUS_PRE
+            return [node.expression] if is_folded else None
+        case BinaryOperation():
+            is_folded = node.type in _FOLDED_LITERAL_OPERATIONS
+            return list(node.expressions) if is_folded else None
+        case TupleExpression():
+            return list(node.expressions) if len(node.expressions) == 1 else None
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexAccess()
+            | IndexRangeAccess()
+            | Literal()
+            | MemberAccess()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            | TypeConversionExpression()
+        ):
+            return None
+        case _:
+            assert_never(node)
 
 
 def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> None:
@@ -244,22 +265,40 @@ def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Co
 
 def _literal_text(expression: Expression) -> str:
     """The literals of a literal-only expression as written (`1 ether + 10`)."""
-    if isinstance(expression, Literal):
-        subdenomination = expression.subdenomination
-        if subdenomination is not None and subdenomination != "":
-            return f"{expression.value} {subdenomination}"
-        return str(expression.value)
-    if isinstance(expression, UnaryOperation):
-        return f"{expression.type}{_literal_text(expression.expression)}"
-    if isinstance(expression, BinaryOperation):
-        left, right = expression.expressions
-        return f"{_literal_text(left)} {expression.type} {_literal_text(right)}"
-    if isinstance(expression, TupleExpression):
-        # A literal-only tuple has a single component
-        [inner] = expression.expressions
-        assert inner is not None
-        return f"({_literal_text(inner)})"
-    return str(expression)
+    node = as_any_expression(expression)
+    match node:
+        case Literal():
+            subdenomination = node.subdenomination
+            if subdenomination is not None and subdenomination != "":
+                return f"{node.value} {subdenomination}"
+            return str(node.value)
+        case UnaryOperation():
+            return f"{node.type}{_literal_text(node.expression)}"
+        case BinaryOperation():
+            left, right = node.expressions
+            return f"{_literal_text(left)} {node.type} {_literal_text(right)}"
+        case TupleExpression():
+            # A literal-only tuple has a single component
+            [inner] = node.expressions
+            assert inner is not None
+            return f"({_literal_text(inner)})"
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexAccess()
+            | IndexRangeAccess()
+            | MemberAccess()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            | TypeConversionExpression()
+        ):
+            return str(node)
+        case _:
+            assert_never(node)
 
 
 def _is_value_type(t: Any) -> bool:
@@ -344,19 +383,31 @@ _WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_"
 
 
 def _children(expression: Expression) -> list[Expression | None]:
-    if isinstance(expression, TupleExpression):
-        return list(expression.expressions)
-    if isinstance(expression, BinaryOperation):
-        return list(expression.expressions)
-    if isinstance(expression, UnaryOperation | TypeConversion):
-        return [expression.expression]
-    if isinstance(expression, MemberAccess):
-        return [expression.expression]
-    if isinstance(expression, IndexAccess):
-        return [expression.expression_left, expression.expression_right]
-    if isinstance(expression, ConditionalExpression):
-        return list(expression.expressions)
-    return []
+    """The operands may_change_state looks into (a call's arguments are handled by it)"""
+    node = as_any_expression(expression)
+    match node:
+        case TupleExpression() | BinaryOperation() | ConditionalExpression():
+            return list(node.expressions)
+        case UnaryOperation() | MemberAccess():
+            return [node.expression]
+        case IndexAccess():
+            return [node.expression_left, node.expression_right]
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexRangeAccess()
+            | Literal()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            # The operand of a conversion is not looked into (as before)
+            | TypeConversionExpression()
+        ):
+            return []
+        case _:
+            assert_never(node)
 
 
 @dataclass(frozen=True)
