@@ -150,6 +150,15 @@ def with_call_stack[T](run: Callable[[], T]) -> T:
 _STACK_THREAD = "slithir-interpreter"
 
 
+def _called_library_directly(world: World, instance: ContractInstance, entry: Function) -> bool:
+    """solc's call protection: a library function that may change the state reverts unless it
+    runs in a DELEGATECALL (on the storage of another account)."""
+    if not instance.contract.is_library or entry.view or entry.pure:
+        return False
+    own = world.instances.get(instance.address)
+    return own is not None and own.contract is instance.contract
+
+
 class Interpreter:
     """A SlithIR interpreter for one compilation unit.
 
@@ -508,12 +517,10 @@ class Interpreter:
             raise Revert(b"", "non-payable function received value")
         if isinstance(entry, StateVariable):
             return self.run_getter(instance, entry, message)
+        if _called_library_directly(self.world, instance, entry):
+            raise Revert(b"", "call to a library function that changes the state")
         types = [type_of(p) for p in entry.parameters]
-        if self.coder_v1(instance.contract):
-            args = abi_decode(message.data[4:], types, True)
-        else:
-            locations = [p.location for p in entry.parameters]
-            args = decode_arguments(message.data[4:], locations, types)
+        args = self._entry_arguments(instance, entry, types, message.data)
         calldata = calldata_offsets(entry.parameters, types, message.data)
         results = self.call(entry, args, instance, message, calldata=calldata)
         results = [self.materialize(instance.storage, value) for value in results]
@@ -606,6 +613,25 @@ class Interpreter:
         if words[2]:
             raise _stack_unknown(function)
         return self.results(frame)
+
+    def _entry_arguments(
+        self, instance: ContractInstance, entry: Function, types: list[Type], data: bytes
+    ) -> list[Value]:
+        """The arguments of an external call of `entry`; a library function takes a storage
+        pointer as its slot."""
+        storage = [p.is_storage for p in entry.parameters]
+        abi_types = [
+            ElementaryType("uint256") if s else t for s, t in zip(storage, types, strict=True)
+        ]
+        if self.coder_v1(instance.contract):
+            args = abi_decode(data[4:], abi_types, True)
+        else:
+            locations = [p.location for p in entry.parameters]
+            args = decode_arguments(data[4:], locations, abi_types)
+        return [
+            StorageRef(t, a) if s and isinstance(a, int) else a
+            for s, t, a in zip(storage, types, args, strict=True)
+        ]
 
     def stack_frame(self, function: Function, modifier: bool) -> tuple[int, int, bool]:
         """Account for the stack words of a call of `function`: low and high bounds, and

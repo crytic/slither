@@ -166,7 +166,17 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
 
             return ArrayValue(ElementaryType("bytes32"), [])
         return ArrayValue(static_type(var[0], items[0]), items)
+    if isinstance(var, Contract) and var.is_library:
+        return _library_address(interp, var)
     return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
+
+
+def _library_address(interp: "Interpreter", library: Contract) -> int:
+    """`address(L)`: where the library is deployed (and linked)."""
+    addresses = [a for a, i in interp.world.instances.items() if i.contract is library]
+    if len(addresses) != 1:
+        raise Unsupported(f"address of library {library.name} deployed {len(addresses)} times")
+    return addresses[0]
 
 
 def _read_global(
