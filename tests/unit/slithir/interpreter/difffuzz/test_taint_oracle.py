@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from slither.analyses.access_path import PathMap
 from slither.analyses.data_dependency import context_sensitive
 from slither.analyses.dataflow.dependency_transfer import FunctionDependency
 from slither.slithir.interpreter.difffuzz.fuzz import generated_program
@@ -88,6 +89,6 @@ def test_oracle_reports_dropped_operands(solc_binary_path, monkeypatch) -> None:
 def test_oracle_reports_lost_storage_flows(solc_binary_path, monkeypatch) -> None:
     """An analysis forgetting what other transactions wrote misses inter-transaction flows."""
     solc_binary_path("0.8.28")
-    monkeypatch.setattr(context_sensitive._StorageResolver, "_storage_writes", lambda _: {})
+    monkeypatch.setattr(context_sensitive._StorageResolver, "_storage_writes", lambda _: PathMap())
     reports = check_file(TaintOracle, FLOWS, "0.8.28", seed=3, transactions=40)
     assert "contract context" in _violations(reports)
