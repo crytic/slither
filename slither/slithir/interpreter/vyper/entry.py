@@ -178,6 +178,8 @@ def default_argument(interp: "Interpreter", frame: Frame, node: Node, t: Type) -
         if not isinstance(ir, Return):
             interp.execute(frame, ir)
             continue
+        # The operation reading a constant (FOO in `b: Foo = FOO`) decides its evaluation
+        frame.operation = ir
         values = [interp.read(frame, v) for v in ir.values]
         if len(values) == 1:
             return coerce(values[0], t)
