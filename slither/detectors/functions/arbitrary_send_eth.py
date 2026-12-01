@@ -50,7 +50,6 @@ def arbitrary_send(func: Function) -> bool | list[Node]:
 
     ret: list[Node] = []
     for node in func.nodes:
-        func = node.function
         deps_target: Contract | Function = (
             func.contract if isinstance(func, FunctionContract) else func
         )

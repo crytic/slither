@@ -42,8 +42,7 @@ Use `msg.sender` as `from` in transferFrom.
 
         arbitrary_sends = ArbitrarySendErc20(self.compilation_unit)
         arbitrary_sends.detect()
-        for node in arbitrary_sends.no_permit_results:
-            func = node.function
+        for func, node in arbitrary_sends.no_permit_results:
             info: DETECTOR_INFO = [func, " uses arbitrary from in transferFrom: ", node, "\n"]
             origin = origin_of_from(node)
             additional_fields = None

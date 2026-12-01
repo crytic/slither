@@ -2029,15 +2029,17 @@ class Function(SourceMapping, metaclass=ABCMeta):
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         callee_ends: "dict[Function, dict[str, set[StateIRVariable]]]",
     ) -> None:
-        from slither.slithir.operations import InternalCall, ResultKind
+        from slither.core.declarations.binding import CallKind, call_of
+        from slither.slithir.operations import ResultKind
 
+        call = call_of(self, ir)
         for result in ir.ssa_results:
             if result.kind is not ResultKind.STATE:
                 continue
             name = result.lvalue.canonical_name
-            if isinstance(ir, InternalCall):
+            if call is not None and call.kind is CallKind.INTERNAL:
                 # The callee may leave the variable unchanged on some paths
-                callee = ir.function
+                callee = call.inline_callee
                 assert callee is not None, f"Unresolved internal call {ir}"
                 if callee not in callee_ends:
                     callee_ends[callee] = callee.get_last_ssa_state_variables_instances()

@@ -73,7 +73,7 @@ class PythUnchecked(AbstractDetector):
                 continue
             info: DETECTOR_INFO = [
                 f"Pyth price {self.PYTH_FIELD} field is not checked in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",

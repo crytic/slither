@@ -10,10 +10,10 @@ slithir.contract @InternalCallReorderTest {
   slithir.func external @caller() {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"]}
+  ^bb1 expression {dispatch = [@InternalCallReorderTest.internal_func(uint256, bool, uint256) -> virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest]}:
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"], dispatch = virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest}
   ssa:
-    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"]}
+    slithir.call @InternalCallReorderTest.internal_func(uint256, bool, uint256)(3:uint256, true:bool, 5:uint256) {names = ["a", "c", "b"], dispatch = virtual @InternalCallReorderTest.internal_func(uint256, bool, uint256) from @InternalCallReorderTest}
     slithir.exit
   }
 }
@@ -28,10 +28,10 @@ slithir.contract @A {
   slithir.func public @b() {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+  ^bb1 expression {dispatch = [@A.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
   ssa:
-    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+    slithir.call @A.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
     slithir.exit
   }
 }
@@ -46,10 +46,10 @@ slithir.contract @B {bases = [@A]} {
   slithir.func public @b() attributes {from = @A} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+  ^bb1 expression {dispatch = [@B.a(uint256, uint256, uint256) -> virtual @A.a(uint256, uint256, uint256) from @A]}:
+    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
   ssa:
-    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"]}
+    slithir.call @B.a(uint256, uint256, uint256)(23:uint256, 36:uint256, 34:uint256) {names = ["e", "w", "q"], dispatch = virtual @A.a(uint256, uint256, uint256) from @A}
     slithir.exit
   }
   slithir.func internal @a(%q: uint256, %ww: uint256, %e: uint256) attributes {shadows, overrides = [func @A.a(uint256, uint256, uint256), func @B::A.a(uint256, uint256, uint256)]} {

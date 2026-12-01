@@ -40,6 +40,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
+from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.operations import Operation, SSAResult
 from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
@@ -57,16 +58,12 @@ Description = None | bool | int | str | Sequence["Description"] | Mapping[str, "
 
 # Operation attributes that are not part of the IR's structure
 # type_call is the compiler's type string of a call, which the text format does not keep
-# dispatch is how the solc frontend bound the call target in an inherited body
-# (slither.core.declarations.dispatch); the text format keeps the target only
 _SKIPPED_ATTRIBUTES = {
     "_node",
     "_expression",
     "_context",
     "_type_call",
     "_ssa_results",
-    "_dispatch",
-    "dispatch",
 }
 
 
@@ -192,7 +189,13 @@ def _describe_ir_value(value: object) -> Description:
     return None
 
 
+def _describe_dispatch(site: DispatchSite) -> Description:
+    return [site.kind.value, _function_key(site.target), site.declarer.name]
+
+
 def _describe_value(value: object) -> Description:
+    if isinstance(value, DispatchSite):
+        return _describe_dispatch(value)
     if value is None or isinstance(value, (bool, int, str, list, tuple, set, PyEnum)):
         return _describe_container(value)
     described = _describe_ir_value(value)
@@ -245,6 +248,10 @@ def _describe_node(node: Node, ssa: bool, links: SSALinks) -> Description:
         "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
         "jump_args": _describe_jump_args(node) if ssa else None,
         "entry_args": _describe_entry_args(node, links) if ssa else None,
+        "dispatch": sorted(
+            [_function_key(value), None if site is None else _describe_dispatch(site)]
+            for value, site in node.dispatch_sites.items()
+        ),
     }
 
 

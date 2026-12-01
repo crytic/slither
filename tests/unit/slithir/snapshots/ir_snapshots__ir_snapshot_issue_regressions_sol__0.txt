@@ -36,15 +36,15 @@ slithir.contract @ConditionalArguments {
   ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb2
-  ^bb1 return:
+  ^bb1 return {dispatch = [@ConditionalArguments.g(uint256, uint256) -> static @ConditionalArguments.g(uint256, uint256) from @ConditionalArguments]}:
     %3 = slithir.convert %ternary_0 to uint256 : uint256
     %4 = slithir.convert %ternary_1 to uint256 : uint256
-    %2 = slithir.call @ConditionalArguments.g(uint256, uint256)(%3, %4) : uint256
+    %2 = slithir.call @ConditionalArguments.g(uint256, uint256)(%3, %4) {dispatch = static @ConditionalArguments.g(uint256, uint256) from @ConditionalArguments} : uint256
     slithir.return %2
   ssa:
     %3 = slithir.convert %ternary_0#1 to uint256 : uint256
     %4 = slithir.convert %ternary_1#1 to uint256 : uint256
-    %2 = slithir.call @ConditionalArguments.g(uint256, uint256)(%3, %4) : uint256
+    %2 = slithir.call @ConditionalArguments.g(uint256, uint256)(%3, %4) {dispatch = static @ConditionalArguments.g(uint256, uint256) from @ConditionalArguments} : uint256
     slithir.return %2
   ^bb2 if:
     %0 = slithir.gt %x, 0:uint256 : bool
@@ -129,13 +129,13 @@ slithir.contract @ArrayCopies {
   ssa:
     %6 = slithir.gt %n#0, 0:uint256 : bool
     slithir.cond_br %6, ^bb2, ^bb3(%x#0)
-  ^bb2 expression:
+  ^bb2 expression {dispatch = [@ArrayCopies.fromCall(uint256) -> virtual @ArrayCopies.fromCall(uint256) from @ArrayCopies]}:
     %7 = slithir.sub %n, 1:uint256 : uint256
-    %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) : uint256[]
+    %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) {dispatch = virtual @ArrayCopies.fromCall(uint256) from @ArrayCopies} : uint256[]
     %x = slithir.assign %8 {rtype = "uint256[] memory"}
   ssa:
     %7 = slithir.sub %n#0, 1:uint256 : uint256
-    %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) : uint256[]
+    %8 = slithir.call @ArrayCopies.fromCall(uint256)(%7) {dispatch = virtual @ArrayCopies.fromCall(uint256) from @ArrayCopies} : uint256[]
     %x#1 = slithir.assign %8 {rtype = "uint256[] memory"}
     slithir.br ^bb3(%x#1)
   ^bb3(%x#2: uint256[]) end_if:
@@ -426,11 +426,11 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb7
   ^bb7 end_assembly:
     slithir.br ^bb8
-  ^bb8 return:
-    %32 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v, %w) : uint256
+  ^bb8 return {dispatch = [@AssemblyBranchLocals.use(uint256, uint256) -> virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals]}:
+    %32 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v, %w) {dispatch = virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals} : uint256
     slithir.return %32
   ssa:
-    %32 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v#1, %w#1) : uint256
+    %32 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v#1, %w#1) {dispatch = virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals} : uint256
     slithir.return %32
   ^bb9 variable {decl = %v_scope_0}:
     slithir.br ^bb10
@@ -454,11 +454,11 @@ slithir.contract @AssemblyBranchLocals {
     slithir.br ^bb14
   ^bb14 end_assembly:
     slithir.br ^bb15
-  ^bb15 return:
-    %35 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v_scope_0, %w_scope_1) : uint256
+  ^bb15 return {dispatch = [@AssemblyBranchLocals.use(uint256, uint256) -> virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals]}:
+    %35 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v_scope_0, %w_scope_1) {dispatch = virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals} : uint256
     slithir.return %35
   ssa:
-    %35 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v_scope_0#1, %w_scope_1#1) : uint256
+    %35 = slithir.call @AssemblyBranchLocals.use(uint256, uint256)(%v_scope_0#1, %w_scope_1#1) {dispatch = virtual @AssemblyBranchLocals.use(uint256, uint256) from @AssemblyBranchLocals} : uint256
     slithir.return %35
   }
 }
@@ -789,12 +789,12 @@ slithir.contract @ConditionalFunction {
   ^bb4(%ternary_0#1: function()) end_if:
   ssa:
     slithir.br ^bb1
-  ^bb5 expression:
+  ^bb5 expression {dispatch = [@ConditionalFunction.g() -> virtual @ConditionalFunction.g() from @ConditionalFunction]}:
     %ternary_0 = slithir.assign func @ConditionalFunction.g() {rtype = "function ()"}
   ssa:
     %ternary_0#2 = slithir.assign func @ConditionalFunction.g() {rtype = "function ()"}
     slithir.br ^bb4(%ternary_0#2)
-  ^bb6 expression:
+  ^bb6 expression {dispatch = [@ConditionalFunction.f() -> virtual @ConditionalFunction.f() from @ConditionalFunction]}:
     %ternary_0 = slithir.assign func @ConditionalFunction.f() {rtype = "function ()"}
   ssa:
     %ternary_0#3 = slithir.assign func @ConditionalFunction.f() {rtype = "function ()"}
@@ -814,12 +814,12 @@ slithir.contract @ConditionalFunction {
   ^bb2(%ternary_0#1: function()) end_if {dead}:
   ssa:
     slithir.br ^bb0
-  ^bb3 expression {dead}:
+  ^bb3 expression {dead, dispatch = [@ConditionalFunction.g() -> virtual @ConditionalFunction.g() from @ConditionalFunction]}:
     %ternary_0 = slithir.assign func @ConditionalFunction.g() {rtype = "function ()"}
   ssa:
     %ternary_0#2 = slithir.assign func @ConditionalFunction.g() {rtype = "function ()"}
     slithir.br ^bb2(%ternary_0#2)
-  ^bb4 expression {dead}:
+  ^bb4 expression {dead, dispatch = [@ConditionalFunction.f() -> virtual @ConditionalFunction.f() from @ConditionalFunction]}:
     %ternary_0 = slithir.assign func @ConditionalFunction.f() {rtype = "function ()"}
   ssa:
     %ternary_0#3 = slithir.assign func @ConditionalFunction.f() {rtype = "function ()"}
@@ -863,11 +863,11 @@ slithir.contract @EmptyNestedTuple {
   slithir.func external @f() -> (int256) attributes {view, pure} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 return:
-    %55 = slithir.call @EmptyNestedTuple.g()() : int256
+  ^bb1 return {dispatch = [@EmptyNestedTuple.g() -> static @EmptyNestedTuple.g() from @EmptyNestedTuple]}:
+    %55 = slithir.call @EmptyNestedTuple.g()() {dispatch = static @EmptyNestedTuple.g() from @EmptyNestedTuple} : int256
     slithir.return %55
   ssa:
-    %55 = slithir.call @EmptyNestedTuple.g()() : int256
+    %55 = slithir.call @EmptyNestedTuple.g()() {dispatch = static @EmptyNestedTuple.g() from @EmptyNestedTuple} : int256
     slithir.return %55
   }
 }
@@ -1155,14 +1155,14 @@ slithir.contract @YulFunctionsOfOverloads {
   slithir.func external @run() -> (uint256) attributes {view, pure} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 return:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+  ^bb1 return {dispatch = [@YulFunctionsOfOverloads.f(bytes32) -> virtual @YulFunctionsOfOverloads.f(bytes32) from @YulFunctionsOfOverloads, @YulFunctionsOfOverloads.f(bytes32, bytes32) -> virtual @YulFunctionsOfOverloads.f(bytes32, bytes32) from @YulFunctionsOfOverloads]}:
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) {dispatch = virtual @YulFunctionsOfOverloads.f(bytes32, bytes32) from @YulFunctionsOfOverloads} : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) {dispatch = virtual @YulFunctionsOfOverloads.f(bytes32) from @YulFunctionsOfOverloads} : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   ssa:
-    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
-    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) : uint256
+    %95 = slithir.call @YulFunctionsOfOverloads.f(bytes32, bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0"), "0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) {dispatch = virtual @YulFunctionsOfOverloads.f(bytes32, bytes32) from @YulFunctionsOfOverloads} : uint256
+    %96 = slithir.call @YulFunctionsOfOverloads.f(bytes32)("0x0000000000000000000000000000000000000000000000000000000000000000":bytes32 orig("0")) {dispatch = virtual @YulFunctionsOfOverloads.f(bytes32) from @YulFunctionsOfOverloads} : uint256
     %97 = slithir.add %96, %95 : uint256
     slithir.return %97
   }

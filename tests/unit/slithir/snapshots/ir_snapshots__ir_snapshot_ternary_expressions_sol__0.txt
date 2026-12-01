@@ -397,13 +397,13 @@ slithir.contract @D {
     slithir.br ^bb1
   ^bb1 variable {decl = %a}:
     slithir.br ^bb3
-  ^bb2 expression:
+  ^bb2 expression {dispatch = [@D.values(uint256) -> virtual @D.values(uint256) from @D]}:
     %21 = slithir.convert %ternary_0 to uint256 : uint256
-    %tuple.1 = slithir.call @D.values(uint256)(%21) : (uint256, uint256)
+    %tuple.1 = slithir.call @D.values(uint256)(%21) {dispatch = virtual @D.values(uint256) from @D} : (uint256, uint256)
     %a = slithir.unpack %tuple.1[0]
   ssa:
     %21 = slithir.convert %ternary_0#1 to uint256 : uint256
-    %tuple.1 = slithir.call @D.values(uint256)(%21) : (uint256, uint256)
+    %tuple.1 = slithir.call @D.values(uint256)(%21) {dispatch = virtual @D.values(uint256) from @D} : (uint256, uint256)
     %a#1 = slithir.unpack %tuple.1[0]
     slithir.exit
   ^bb3 if:
