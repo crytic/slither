@@ -1,16 +1,16 @@
 """Classes of the bindings that behave alike (BINDING_CLASSES).
 
-A binding is a function body (its declaration) running in a contract. Slither represents the
-bindings of an inherited function by copies, one per inheriting contract; the IR of every copy
-is its declaration's except for what its dispatch sites reach in that contract
-(slither.core.declarations.dispatch, checked by slither.slithir.utils.dispatch_check).
+A binding is a function body (its declaration) running in a contract
+(slither.core.declarations.bound). Every binding of a declaration shares its IR and SSA; what
+differs between them is what its dispatch sites reach in the binding's contract
+(slither.core.declarations.dispatch).
 
 So a binding is determined by its declaration and by what every dispatch site it can reach
 resolves to: its own sites, and those of the bindings its calls and modifiers reach, which run
 in the same contract. Two bindings with the same resolutions run the same code on the same
 targets.
 
-Bindings with the same key (BindingKey) behave alike, but for what their code accesses
+Bindings with the same key (BindingKey) behave alike and share one effect summary, but for what their code accesses
 through storage pointers: a storage parameter refers to what the contract's callers pass, and
 an assembly pointer to an unknown slot may alias any state variable of the contract. The
 first is not part of the code: a summary takes it from its entry
@@ -21,9 +21,8 @@ body receives at entry (its entry parameters) are, likewise, pruned from the sta
 contract by what the body and its callees read and write. The bindings of a class whose SSA
 differs in any of these do not share a body (BindingClasses.body).
 
-The key does not name the copies: it stays the same when a binding is a pair (contract,
-declaration) instead of a copy. Recursion is handled by computing the keys of a recursive
-cycle of the call graph together: its members reach the same sites and nodes.
+Recursion is handled by computing the keys of a recursive cycle of the call graph together:
+its members reach the same sites and nodes.
 """
 
 from collections.abc import Callable, Iterable
