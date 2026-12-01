@@ -23,6 +23,17 @@ result for the first of these reasons that applies, in this order:
    databases written before result ids existed).
 
 `PathFilter.excludes_file` tells whether every result with an element in a file is dropped.
+
+Filtered code is still analyzed (crytic/slither#2421). Skipping it would change results that
+are kept, not only drop results that are filtered anyway:
+
+- Results on kept code depend on the code that uses it: dead-code, constable-states or
+  unused-state count the calls and writes of a test contract that inherits or calls the code.
+- Detectors pair declarations of the whole compilation unit without any import between them:
+  unimplemented-interface leaves out an interface once it finds a superset of it, so a
+  filtered superset hides a kept finding.
+- A result without elements is never path-filtered: solc-version reports an outdated
+  compiler of a compilation unit, even one whose files are all filtered.
 """
 
 import posixpath
