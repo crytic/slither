@@ -10,6 +10,7 @@ from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
 from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.summary.constructor_calls import ConstructorPrinter
 from slither.printers.summary.variable_order import VariableOrder
 from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
 from slither.printers.summary.modifier_calls import Modifiers
@@ -344,7 +345,7 @@ def test_echidna_printer_storage_parameters(solc_binary_path) -> None:
 
 
 # Printers whose output covers their compilation unit only: Slither runs one instance per unit
-PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [FunctionIds, Modifiers, PrinterWhenNotPaused, VariableOrder]
+PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [FunctionIds, Modifiers, PrinterWhenNotPaused, VariableOrder, ConstructorPrinter]
 
 
 def _descriptions(slither: Slither, printer: type[AbstractPrinter]) -> str:
