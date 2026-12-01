@@ -100,3 +100,29 @@ def test_unsupported_json_reports_why(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "Traceback" not in output
     assert "Compilation failed: ast.json is not the expected format" in output
+
+
+def _choose(detectors_to_run: str) -> list:
+    from slither.__main__ import choose_detectors, get_detectors_and_printers
+
+    detectors, _ = get_detectors_and_printers()
+    args = argparse.Namespace(
+        detectors_to_run=detectors_to_run,
+        exclude_high=False,
+        exclude_medium=False,
+        exclude_low=False,
+        exclude_informational=False,
+        exclude_optimization=False,
+        detectors_to_exclude=None,
+        detectors_to_include=None,
+    )
+    return choose_detectors(args, detectors)
+
+
+@pytest.mark.parametrize("detectors_to_run", ["all", "naming-convention,reentrancy-eth,timestamp"])
+def test_detectors_run_by_impact(detectors_to_run: str) -> None:
+    """Results are listed from high to low impact, whether all detectors run or a list of them
+    (crytic/slither#2497; 900fda77c fixed the first and broke the second)"""
+    impacts = [d.IMPACT for d in _choose(detectors_to_run)]
+    assert impacts == sorted(impacts)
+    assert len(impacts) > 1

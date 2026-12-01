@@ -2492,7 +2492,17 @@ def test_detector(test_item: Test, snapshot):
         for result in detector_result:
             actual_output += result["description"]
             actual_output += "\n"
+            assert _filterable(result), result["description"]
     assert snapshot() == actual_output
+
+
+def _filterable(result: dict) -> bool:
+    """Path filters and slither-disable comments need a source-mapped element
+    (crytic/slither#2497). solc-version's outdated compiler is about the compilation, which has
+    no source location."""
+    if result["check"] == "solc-version" and "solc-" in result["description"].split(" ")[0]:
+        return True
+    return any(e.get("source_mapping", {}).get("filename_absolute") for e in result["elements"])
 
 
 def _generate_compile(test_item: Test, skip_existing=False):

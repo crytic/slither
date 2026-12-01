@@ -118,6 +118,11 @@ a matching file. When both are given, `--include-paths` wins and `--filter-paths
 `--exclude-dependencies` drops the results all of whose elements are in dependencies (as
 crytic-compile classifies files, e.g. `lib/` with Foundry or `node_modules/`).
 
+`--diff REF` keeps only the results with an element on a line changed since the git revision
+`REF` (`git diff REF` in the current directory, uncommitted changes included; untracked files are
+not part of it), e.g. `slither . --diff origin/main` in a pull request. In Python, `diff="REF"`, or
+`slither.result_filter.diff_lines`, a set of line numbers per absolute path.
+
 Examples:
 
 ```sh
@@ -146,6 +151,11 @@ Slither offers several ways to suppress results:
 
 - By adding `//slither-disable-next-line DETECTOR_NAME` before the issue
 - By adding `// slither-disable-start [detector] ... // slither-disable-end [detector]` around the code to disable the detector on a large section
+- Both also work as block comments: `/* slither-disable-next-line DETECTOR_NAME */`
+
+`--warn-unused-ignores` lists the comments that suppressed nothing, in the files whose results can
+be kept: a comment in a file `--filter-paths` drops is not listed, and a comment that suppressed a
+result a path filter dropped counts as used.
 - By adding `@custom:security non-reentrant` before the variable declaration will indicate to Slither that the external calls from this variable are non-reentrant
 - By running the triage mode (see below)
 
@@ -166,6 +176,10 @@ Results to hide during next runs: "0,1,..." or "All" (enter to not hide results)
 ```
 
 The second run of Slither will hide the above result.
+
+`slither.db.json` holds no absolute paths, and identifies a result by its detector and the type,
+name, parent and relative file of its elements (`triage_key`), so a hidden result stays hidden
+when edits move its lines or the project moves. Databases written by earlier versions still work.
 
 To show the hidden results again, delete `slither.db.json`.
 

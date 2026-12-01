@@ -5,6 +5,7 @@ from crytic_compile import CryticCompile, InvalidCompilation
 from crytic_compile.compilation_unit import CompilationUnit
 
 
+from slither.core.filtering import changed_lines
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.slither_core import SlitherCore
 from slither.slithir.text.builder import SLITHIR_EXTENSION, load_slithir_file
@@ -66,6 +67,8 @@ class Slither(SlitherCore):
                 dropped (default []; see slither.core.filtering)
             include_paths (list(str)): regular expressions of the files whose results are
                 kept, all others dropped; overrides filter_paths (default [])
+            diff (str): a git revision; keep only the results with an element on a line changed
+                since it (default None; set result_filter.diff_lines for other line ranges)
             show_ignored_findings (bool): keep the results that slither-disable comments, the
                 triage database or exclude_dependencies drop (default false)
             triage_mode (bool): if true, switch to triage mode (default false)
@@ -117,6 +120,8 @@ class Slither(SlitherCore):
         for path in kwargs.get("include_paths") or []:
             self.add_path_to_include(path)
         self.result_filter.exclude_dependencies = kwargs.get("exclude_dependencies", False)
+        if kwargs.get("diff"):
+            self.result_filter.diff_lines = changed_lines(kwargs["diff"])
 
         triage_mode: bool = bool(kwargs.get("triage_mode", False))
         triage_database = kwargs.get("triage_database", "slither.db.json")

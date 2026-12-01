@@ -140,6 +140,15 @@ dropped. `valid_result`, `has_ignore_comment`, `add_path_to_filter`, `add_path_t
   `./`, `../` and `/` are stripped.
 - An incorrect regular expression raises a `SlitherError` naming it when Slither starts,
   instead of logging an error for every result and being ignored.
+- `slither.db.json` entries are `{id, check, description, triage_key}`: no elements, no
+  absolute paths. A result is hidden when its id or its `triage_key` (detector, and the type,
+  name, parent and relative file of its elements) matches one; older databases are read as
+  before and rewritten in the new form.
+- `--warn-unused-ignores` no longer lists comments in files the path filters drop, and a comment
+  that suppressed a path-filtered result counts as used.
+- `slither-disable` comments can be block comments (`/* ... */`).
+- `--detect a,b` runs the detectors by impact, like the default (crytic/slither#2497).
+- `--diff REF` (`diff=` in Python) keeps only the results on lines changed since `REF`.
 - `unused-import` results have the unused directives as elements (type `import`), so path
   filters and `slither-disable` comments apply to them; they had no elements before, and no
   filter dropped them. Their descriptions and ids are unchanged.

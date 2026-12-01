@@ -2,13 +2,22 @@
 dropped, their order, and the CLI options and Python API that set them."""
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from slither import Slither
-from slither.core.filtering import Drop, PathFilter, ResultFilter
+from slither.core.filtering import (
+    Drop,
+    IgnoreComments,
+    PathFilter,
+    ResultFilter,
+    changed_lines,
+    parse_diff,
+    triage_key,
+)
 from slither.detectors.statements.unused_import import UnusedImport
 from slither.detectors.variables.unused_state_variables import UnusedStateVars
 from slither.exceptions import SlitherError
@@ -252,3 +261,157 @@ def test_unused_imports_honor_ignore_comments(project: Path, solc_binary_path) -
         )
     )
     assert _unused_imports(project, solc_binary_path("0.8.20")) == []
+
+
+# crytic/slither#3137: unused ignore comments of filtered files, and of comments whose result
+# a path filter dropped
+
+
+def test_unused_comments_only_in_kept_files(project: Path, solc_binary_path) -> None:
+    lib = project / "lib" / "Lib.sol"
+    lib.write_text(
+        lib.read_text().replace(
+            "    uint used;", "    // slither-disable-next-line reentrancy-eth\n    uint used;"
+        )
+    )
+    slither = Slither(
+        (project / "test" / "VaultTest.sol").as_posix(),
+        solc=solc_binary_path("0.8.20"),
+        filter_paths=["lib/"],
+    )
+    slither.register_detector(UnusedStateVars)
+    slither.run_detectors()
+    assert not [u for u in slither.get_unused_ignore_comments() if "Lib.sol" in u["file"]]
+
+
+def test_a_comment_dropping_a_path_filtered_result_is_used(project: Path, solc_binary_path) -> None:
+    """unusedLib is reported in Vault: --filter-paths src/ drops the result, but the comment
+    before it in lib/, a kept file, did its job"""
+    lib = project / "lib" / "Lib.sol"
+    lib.write_text(
+        lib.read_text().replace(
+            "    uint unusedLib;",
+            "    // slither-disable-next-line unused-state\n    uint unusedLib;",
+        )
+    )
+    slither = Slither(
+        (project / "test" / "VaultTest.sol").as_posix(),
+        solc=solc_binary_path("0.8.20"),
+        filter_paths=["src/"],
+    )
+    slither.register_detector(UnusedStateVars)
+    slither.run_detectors()
+    assert [u for u in slither.get_unused_ignore_comments() if "Lib.sol" in u["file"]] == []
+
+
+# crytic/slither#834: block comments
+
+
+def test_block_comments_ignore(project: Path, solc_binary_path) -> None:
+    vault = project / "src" / "Vault.sol"
+    vault.write_text(
+        vault.read_text().replace(
+            "    uint unusedVault;",
+            "    /* slither-disable-next-line unused-state */\n    uint unusedVault;",
+        )
+    )
+    assert _unused(project, solc_binary_path("0.8.20")) == ["unusedLib", "unusedTest"]
+
+
+def test_block_comment_ranges(tmp_path: Path) -> None:
+    class Source:
+        lines = [
+            b"/* slither-disable-start all */",
+            b"uint a;",
+            b"/* slither-disable-end all */",
+        ]
+
+        def get_code_from_line(self, _file: str, line: int) -> bytes | None:
+            return self.lines[line - 1] if line <= len(self.lines) else None
+
+    comments = IgnoreComments()
+    comments.parse(Source(), "f.sol")  # type: ignore[arg-type]
+    assert comments.ranges["f.sol"]["all"] == [(1, 3)]
+
+
+# crytic/slither#1954: results on the lines a diff changes
+
+
+DIFF = """diff --git a/src/A.sol b/src/A.sol
+--- a/src/A.sol
++++ b/src/A.sol
+@@ -3 +3,2 @@ contract A {
+-    uint a;
++    uint b;
++    uint c;
+@@ -10,2 +11,0 @@
+-    x;
+-    y;
+diff --git a/old.sol b/old.sol
+--- a/old.sol
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+"""
+
+
+def test_parse_diff(tmp_path: Path) -> None:
+    lines = parse_diff(DIFF, tmp_path)
+    assert lines == {(tmp_path / "src/A.sol").resolve().as_posix(): {3, 4, 11, 12}}
+
+
+def test_diff_drops_results_on_unchanged_lines() -> None:
+    result_filter = ResultFilter()
+    result_filter.diff_lines = {Path("/p/a.sol").resolve().as_posix(): {5}}
+    assert result_filter.drop_reason(_result(_element("/p/a.sol", [5, 6]), rid="1")) is None
+    assert result_filter.drop_reason(_result(_element("/p/a.sol", [7]), rid="2")) is (
+        Drop.OUTSIDE_DIFF
+    )
+    assert result_filter.drop_reason(_result(_element("/p/b.sol", [5]), rid="3")) is (
+        Drop.OUTSIDE_DIFF
+    )
+
+
+def test_slither_diff_option(project: Path, solc_binary_path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=project, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base")
+    test_file = project / "test" / "VaultTest.sol"
+    test_file.write_text(test_file.read_text().replace("uint unusedTest;", "uint unusedTest2;"))
+    assert _unused(project, solc_binary_path("0.8.20"), diff="HEAD") == ["unusedTest2"]
+    with pytest.raises(SlitherError, match="--diff nope"):
+        changed_lines("nope", project)
+
+
+# crytic/slither#2300, #1138: triage keys
+
+
+def test_triage_key_ignores_lines_and_absolute_paths() -> None:
+    def located(line: int, absolute: str) -> dict[str, Any]:
+        element = _element(absolute, [line])
+        element["source_mapping"]["filename_relative"] = "src/a.sol"
+        element.update({"type": "variable", "name": "x"})
+        return {"check": "c", "elements": [element]}
+
+    assert triage_key(located(3, "/home/a/p/src/a.sol")) == triage_key(
+        located(9, "/home/b/q/src/a.sol")
+    )
+    assert triage_key(located(3, "/p/src/a.sol")) != triage_key(
+        {**located(3, "/p/src/a.sol"), "check": "other"}
+    )
+
+
+def test_triage_survives_edits_above(project: Path, solc_binary_path) -> None:
+    solc = solc_binary_path("0.8.20")
+    slither = Slither((project / "test" / "VaultTest.sol").as_posix(), solc=solc)
+    slither.register_detector(UnusedStateVars)
+    hidden = next(r for r in slither.run_detectors()[0] if "unusedLib" in r["description"])
+    slither.save_results_to_hide([hidden])
+    database = (project / "slither.db.json").read_text()
+    assert project.as_posix() not in database
+    lib = project / "lib" / "Lib.sol"
+    lib.write_text(lib.read_text().replace("contract Lib {", "\n\ncontract Lib {"))
+    assert "unusedLib" not in _unused(project, solc)

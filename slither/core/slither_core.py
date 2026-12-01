@@ -18,7 +18,7 @@ from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.context.context import Context
 from slither.core.declarations import Contract, FunctionContract
 from slither.core.declarations.top_level import TopLevel
-from slither.core.filtering import ResultFilter
+from slither.core.filtering import ResultFilter, triage_entry, triage_key
 from slither.core.source_mapping.source_mapping import SourceMapping, Source
 from slither.slithir.variables import Constant
 from slither.utils.colors import red
@@ -396,6 +396,7 @@ class SlitherCore(Context):
         result_filter = self._result_filter
         previous = self._previous_results or []
         result_filter.triaged_ids.update(r["id"] for r in previous if "id" in r)
+        result_filter.triaged_keys.update(r.get("triage_key") or triage_key(r) for r in previous)
         result_filter.previous_descriptions.update(
             r["description"] for r in previous if "description" in r
         )
@@ -419,7 +420,8 @@ class SlitherCore(Context):
         filename = self._previous_results_filename
         with open(filename, "w", encoding="utf8") as f:
             results = self._results_to_hide + self._previous_results
-            json.dump(results, f)
+            # Written without absolute paths, keyed by triage_key (crytic/slither#1138, #2300)
+            json.dump([r if "triage_key" in r else triage_entry(r) for r in results], f)
 
     def save_results_to_hide(self, results: list[dict[str, Any]]) -> None:
         self._results_to_hide += results
@@ -450,7 +452,7 @@ class SlitherCore(Context):
         Returns:
             List of dicts with keys: file, line, comment_type, detectors, unused_detectors
         """
-        return self._result_filter.ignore_comments.unused()
+        return self._result_filter.unused_ignore_comments()
 
     # endregion
     ###################################################################################
