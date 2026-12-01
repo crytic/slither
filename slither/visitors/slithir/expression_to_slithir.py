@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
 
 from slither.core import expressions
 from slither.core.declarations import (
@@ -26,7 +26,9 @@ from slither.core.expressions import (
     MemberAccess,
     ConditionalExpression,
     NewElementaryType,
+    as_any_expression,
 )
+from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
 from slither.core.expressions.binary_operation import BinaryOperation
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.index_access import IndexAccess
@@ -183,28 +185,49 @@ def convert_assignment(
     return operation
 
 
-# Literal-only arithmetic is evaluated by solc on rationals; modulo is left to the IR because
-# the constant folder uses Python's floored modulo while Solidity truncates.
+# Literal-only arithmetic is evaluated by solc on rationals, as a whole (`-5.2 % 3` is -2.2)
 _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.ADDITION,
     BinaryOperationType.SUBTRACTION,
     BinaryOperationType.MULTIPLICATION,
     BinaryOperationType.DIVISION,
+    BinaryOperationType.MODULO,
     BinaryOperationType.POWER,
 )
+
+_FOLDED_LITERAL_UNARY = (UnaryOperationType.MINUS_PRE, UnaryOperationType.TILD)
 
 
 def _foldable_operands(expression: Expression) -> list[Expression | None] | None:
     """The operands of an operation folded on literals, None for any other expression."""
-    if isinstance(expression, UnaryOperation):
-        is_folded = expression.type is UnaryOperationType.MINUS_PRE
-        return [expression.expression] if is_folded else None
-    if isinstance(expression, BinaryOperation):
-        is_folded = expression.type in _FOLDED_LITERAL_OPERATIONS
-        return list(expression.expressions) if is_folded else None
-    if isinstance(expression, TupleExpression):
-        return list(expression.expressions) if len(expression.expressions) == 1 else None
-    return None
+    node = as_any_expression(expression)
+    match node:
+        case UnaryOperation():
+            is_folded = node.type in _FOLDED_LITERAL_UNARY
+            return [node.expression] if is_folded else None
+        case BinaryOperation():
+            is_folded = node.type in _FOLDED_LITERAL_OPERATIONS
+            return list(node.expressions) if is_folded else None
+        case TupleExpression():
+            return list(node.expressions) if len(node.expressions) == 1 else None
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexAccess()
+            | IndexRangeAccess()
+            | Literal()
+            | MemberAccess()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            | TypeConversionExpression()
+        ):
+            return None
+        case _:
+            assert_never(node)
 
 
 def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> None:
@@ -224,13 +247,30 @@ def _type_from_common_type(operation: Binary, expression: BinaryOperation) -> No
 
 def _is_literal_expression(expression: Expression) -> bool:
     """True for a Solidity rational constant: number literals combined only by the folded
-    operations (an operand such as `-5 % 3` or `~5` is computed by the IR instead)."""
+    operations (arithmetic, `%`, unary `-` and `~`), as solc evaluates them on rationals."""
     if isinstance(expression, Literal):
         return str(expression.type) not in ("bool", "string")
     operands = _foldable_operands(expression)
     return operands is not None and all(
         operand is not None and _is_literal_expression(operand) for operand in operands
     )
+
+
+def _is_negated_constant(expression: Expression) -> bool:
+    """`-5`, `-(1 + 2)`: a negated literal-only expression without `~` (a bitwise negation is on
+    words outside Solidity)"""
+    if not (
+        isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.MINUS_PRE
+    ):
+        return False
+    return not _has_bitwise_negation(expression)
+
+
+def _has_bitwise_negation(expression: Expression) -> bool:
+    if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.TILD:
+        return True
+    operands = _foldable_operands(expression) or []
+    return any(o is not None and _has_bitwise_negation(o) for o in operands)
 
 
 def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Constant:
@@ -244,22 +284,40 @@ def _fold_literal_expression(expression: UnaryOperation | BinaryOperation) -> Co
 
 def _literal_text(expression: Expression) -> str:
     """The literals of a literal-only expression as written (`1 ether + 10`)."""
-    if isinstance(expression, Literal):
-        subdenomination = expression.subdenomination
-        if subdenomination is not None and subdenomination != "":
-            return f"{expression.value} {subdenomination}"
-        return str(expression.value)
-    if isinstance(expression, UnaryOperation):
-        return f"{expression.type}{_literal_text(expression.expression)}"
-    if isinstance(expression, BinaryOperation):
-        left, right = expression.expressions
-        return f"{_literal_text(left)} {expression.type} {_literal_text(right)}"
-    if isinstance(expression, TupleExpression):
-        # A literal-only tuple has a single component
-        [inner] = expression.expressions
-        assert inner is not None
-        return f"({_literal_text(inner)})"
-    return str(expression)
+    node = as_any_expression(expression)
+    match node:
+        case Literal():
+            subdenomination = node.subdenomination
+            if subdenomination is not None and subdenomination != "":
+                return f"{node.value} {subdenomination}"
+            return str(node.value)
+        case UnaryOperation():
+            return f"{node.type}{_literal_text(node.expression)}"
+        case BinaryOperation():
+            left, right = node.expressions
+            return f"{_literal_text(left)} {node.type} {_literal_text(right)}"
+        case TupleExpression():
+            # A literal-only tuple has a single component
+            [inner] = node.expressions
+            assert inner is not None
+            return f"({_literal_text(inner)})"
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexAccess()
+            | IndexRangeAccess()
+            | MemberAccess()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            | TypeConversionExpression()
+        ):
+            return str(node)
+        case _:
+            assert_never(node)
 
 
 def _is_value_type(t: Any) -> bool:
@@ -344,19 +402,29 @@ _WRITING_BUILTINS = ("raw_call", "send", "selfdestruct", "raw_create", "create_"
 
 
 def _children(expression: Expression) -> list[Expression | None]:
-    if isinstance(expression, TupleExpression):
-        return list(expression.expressions)
-    if isinstance(expression, BinaryOperation):
-        return list(expression.expressions)
-    if isinstance(expression, UnaryOperation | TypeConversion):
-        return [expression.expression]
-    if isinstance(expression, MemberAccess):
-        return [expression.expression]
-    if isinstance(expression, IndexAccess):
-        return [expression.expression_left, expression.expression_right]
-    if isinstance(expression, ConditionalExpression):
-        return list(expression.expressions)
-    return []
+    """The operands may_change_state looks into (a call's arguments are handled by it)"""
+    node = as_any_expression(expression)
+    match node:
+        case TupleExpression() | BinaryOperation() | ConditionalExpression():
+            return list(node.expressions)
+        case UnaryOperation() | MemberAccess() | TypeConversionExpression():
+            return [node.expression]
+        case IndexAccess():
+            return [node.expression_left, node.expression_right]
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | IndexRangeAccess()
+            | Literal()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+        ):
+            return []
+        case _:
+            assert_never(node)
 
 
 @dataclass(frozen=True)
@@ -563,7 +631,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         language, arithmetic on literals only in Solidity outside assembly."""
         if not _is_literal_expression(expression):
             return False
-        return isinstance(expression, UnaryOperation) or self._folds_literal_arithmetic
+        return self._folds_literal_arithmetic or _is_negated_constant(expression)
 
     def _visit_unary_operation(self, expression: UnaryOperation) -> None:
         if not self._folds(expression):

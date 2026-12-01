@@ -17,3 +17,4 @@ from .self_identifier import SelfIdentifier
 from .tuple_expression import TupleExpression
 from .type_conversion import TypeConversion
 from .unary_operation import UnaryOperation, UnaryOperationType
+from .kinds import AnyExpression, as_any_expression

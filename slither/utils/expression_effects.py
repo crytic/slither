@@ -5,6 +5,8 @@ unconditionally (kept as an operator) or only when needed (lowered to branches, 
 slither/utils/control_flow_lowering.py).
 """
 
+from typing import assert_never
+
 from slither.core.expressions.assignment_operation import AssignmentOperation
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
 from slither.core.expressions.call_expression import CallExpression
@@ -14,8 +16,12 @@ from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.expressions.index_access import IndexAccess
 from slither.core.expressions.index_range_access import IndexRangeAccess
+from slither.core.expressions.kinds import as_any_expression
 from slither.core.expressions.literal import Literal
 from slither.core.expressions.member_access import MemberAccess
+from slither.core.expressions.new_array import NewArray
+from slither.core.expressions.new_contract import NewContract
+from slither.core.expressions.new_elementary_type import NewElementaryType
 from slither.core.expressions.tuple_expression import TupleExpression
 from slither.core.expressions.type_conversion import TypeConversion
 from slither.core.expressions.unary_operation import UnaryOperation, UnaryOperationType
@@ -76,25 +82,36 @@ def may_revert_or_have_effects(expression: Expression, checked: bool) -> bool:
 def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]:
     """Whether the expression itself (not its operands) may revert or have effects, and its
     operands."""
-    if isinstance(expression, Literal | Identifier | ElementaryTypeNameExpression):
-        return False, []
-    if isinstance(expression, BinaryOperation):
-        return _binary_may_revert(expression, checked), list(expression.expressions)
-    if isinstance(expression, UnaryOperation):
-        if expression.type is UnaryOperationType.MINUS_PRE:
-            return checked, [expression.expression]
-        return expression.type not in _SAFE_UNARY, [expression.expression]
-    if isinstance(expression, MemberAccess):
-        return False, [expression.expression]
-    if isinstance(expression, TupleExpression):
-        return False, [e for e in expression.expressions if e is not None]
-    if isinstance(expression, IndexAccess):
-        return not _index_cannot_revert(expression), list(expression.expressions)
-    if isinstance(expression, TypeConversion):
-        target = expression.type
-        enum = isinstance(target, EnumType)
-        return enum, [expression.expression]
-    return True, []
+    node = as_any_expression(expression)
+    match node:
+        case Literal() | Identifier() | ElementaryTypeNameExpression():
+            return False, []
+        case BinaryOperation():
+            return _binary_may_revert(node, checked), list(node.expressions)
+        case UnaryOperation():
+            if node.type is UnaryOperationType.MINUS_PRE:
+                return checked, [node.expression]
+            return node.type not in _SAFE_UNARY, [node.expression]
+        case MemberAccess():
+            return False, [node.expression]
+        case TupleExpression():
+            return False, [e for e in node.expressions if e is not None]
+        case IndexAccess():
+            return not _index_cannot_revert(node), list(node.expressions)
+        case TypeConversion():
+            return isinstance(node.type, EnumType), [node.expression]
+        case (
+            AssignmentOperation()
+            | CallExpression()
+            | ConditionalExpression()
+            | IndexRangeAccess()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+        ):
+            return True, []
+        case _:
+            assert_never(node)
 
 
 def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
@@ -145,25 +162,38 @@ def ordered_operands(
     """The operands of `expression` in evaluation order (of the legacy pipeline or via-IR), each
     with whether it is a location (a target, the base of an index access, a callee) rather than
     a value. A conditional evaluates its condition only, before its branch."""
-    if isinstance(expression, AssignmentOperation):
-        left, right = expression.expressions
-        return [(right, False), (left, True)]
-    if isinstance(expression, BinaryOperation):
-        return [(operand, False) for operand in binary_operands(expression, legacy)]
-    if isinstance(expression, CallExpression):
-        called = expression.called
-        return [(op, op is called) for op in call_operands(expression, legacy)]
-    if isinstance(expression, IndexAccess):
-        base, index = expression.expressions
-        return [(base, True), (index, False)]
-    if isinstance(expression, MemberAccess):
-        return [(expression.expression, True)]
-    if isinstance(expression, TupleExpression):
-        return [(e, location) for e in expression.expressions if e is not None]
-    if isinstance(expression, UnaryOperation):
-        return [(expression.expression, expression.type in WRITING_UNARY)]
-    if isinstance(expression, ConditionalExpression):
-        return [(expression.if_expression, False)]
-    if isinstance(expression, IndexRangeAccess):
-        return [(e, False) for e in expression.expressions]
-    return [(child, False) for child in children(expression)]
+    node = as_any_expression(expression)
+    match node:
+        case AssignmentOperation():
+            left, right = node.expressions
+            return [(right, False), (left, True)]
+        case BinaryOperation():
+            return [(operand, False) for operand in binary_operands(node, legacy)]
+        case CallExpression():
+            called = node.called
+            return [(op, op is called) for op in call_operands(node, legacy)]
+        case IndexAccess():
+            base, index = node.expressions
+            return [(base, True), (index, False)]
+        case MemberAccess():
+            return [(node.expression, True)]
+        case TupleExpression():
+            return [(e, location) for e in node.expressions if e is not None]
+        case UnaryOperation():
+            return [(node.expression, node.type in WRITING_UNARY)]
+        case ConditionalExpression():
+            return [(node.if_expression, False)]
+        case IndexRangeAccess():
+            return [(e, False) for e in node.expressions]
+        case (
+            Literal()
+            | Identifier()
+            | ElementaryTypeNameExpression()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+            | TypeConversion()
+        ):
+            return [(child, False) for child in children(node)]
+        case _:
+            assert_never(node)
