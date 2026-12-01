@@ -31,7 +31,7 @@ def check_path_config(name: str) -> tuple[bool, Path | None, list[Path]]:
             binary_path.is_relative_to(script) for script, _ in this_binary
         )
 
-    return binary_here, binary_path, list(set(script for script, _ in possible_paths))
+    return binary_here, binary_path, list(dict.fromkeys(script for script, _ in possible_paths))
 
 
 def check_slither_path(**_kwargs) -> None:

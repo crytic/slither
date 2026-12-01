@@ -527,7 +527,7 @@ class Contract(SourceMapping):
         """
         slithir_variabless = [f.slithir_variables for f in self.functions + self.modifiers]
         slithir_variables = [item for sublist in slithir_variabless for item in sublist]
-        return list(set(slithir_variables))
+        return list(dict.fromkeys(slithir_variables))
 
     @property
     def state_variables_used_in_reentrant_targets(
@@ -636,7 +636,7 @@ class Contract(SourceMapping):
             ]
 
             sigs += {f.full_name for f in self.functions if f.visibility in ["public", "external"]}
-            self._signatures = list(set(sigs))
+            self._signatures = list(dict.fromkeys(sigs))
         return self._signatures
 
     @property
@@ -657,7 +657,7 @@ class Contract(SourceMapping):
                 for f in self.functions_declared
                 if f.visibility in ["public", "external"]
             }
-            self._signatures_declared = list(set(sigs))
+            self._signatures_declared = list(dict.fromkeys(sigs))
         return self._signatures_declared
 
     @property
@@ -1058,10 +1058,10 @@ class Contract(SourceMapping):
                 ir.function for f in all_functions for ir in f.all_internal_calls()
             ]
             all_calls += all_functions
-            all_calls = list(set(all_calls))
+            all_calls = list(dict.fromkeys(all_calls))
 
             all_constructors = [c.constructor for c in self.inheritance if c.constructor]
-            all_constructors = list(set(all_constructors))
+            all_constructors = list(dict.fromkeys(all_constructors))
 
             set_all_calls = set(all_calls + list(all_constructors))
 
@@ -1079,7 +1079,7 @@ class Contract(SourceMapping):
         all_state_variables_written = [
             item for sublist in all_state_variables_writtens for item in sublist
         ]
-        return list(set(all_state_variables_written))
+        return list(dict.fromkeys(all_state_variables_written))
 
     @property
     def all_state_variables_read(self) -> list["StateVariable"]:
@@ -1092,7 +1092,7 @@ class Contract(SourceMapping):
         all_state_variables_read = [
             item for sublist in all_state_variables_reads for item in sublist
         ]
-        return list(set(all_state_variables_read))
+        return list(dict.fromkeys(all_state_variables_read))
 
     @property
     def all_library_calls(self) -> list["LibraryCall"]:
@@ -1101,7 +1101,7 @@ class Contract(SourceMapping):
         """
         all_high_level_callss = [f.all_library_calls() for f in self.functions + self.modifiers]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
-        return list(set(all_high_level_calls))
+        return list(dict.fromkeys(all_high_level_calls))
 
     @property
     def all_high_level_calls(self) -> list[tuple["Contract", "HighLevelCall"]]:
@@ -1110,7 +1110,7 @@ class Contract(SourceMapping):
         """
         all_high_level_callss = [f.all_high_level_calls() for f in self.functions + self.modifiers]
         all_high_level_calls = [item for sublist in all_high_level_callss for item in sublist]
-        return list(set(all_high_level_calls))
+        return list(dict.fromkeys(all_high_level_calls))
 
     # endregion
     ###################################################################################

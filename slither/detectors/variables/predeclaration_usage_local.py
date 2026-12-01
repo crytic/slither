@@ -96,7 +96,7 @@ Additionally, the for-loop uses the variable `max`, which is declared in a previ
         if already_declared:
             self.fix_point_information[node] += [already_declared]
 
-        for variable in set(node.local_variables_read + node.local_variables_written):
+        for variable in dict.fromkeys(node.local_variables_read + node.local_variables_written):
             if variable not in already_declared:
                 result = (node, variable)
                 if result not in results:

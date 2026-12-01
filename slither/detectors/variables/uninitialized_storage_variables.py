@@ -68,7 +68,9 @@ Bob calls `func`. As a result, `owner` is overridden to `0`.
         else:
             self.visited_all_paths[node] = []
 
-        self.visited_all_paths[node] = list(set(self.visited_all_paths[node] + fathers_context))
+        self.visited_all_paths[node] = list(
+            dict.fromkeys(self.visited_all_paths[node] + fathers_context)
+        )
 
         if self.key in node.context:
             fathers_context += node.context[self.key]
@@ -79,7 +81,10 @@ Bob calls `func`. As a result, `owner` is overridden to `0`.
                 self.results.append((function, uninitialized_storage_variable))
 
         # Only save the storage variables that are not yet written
-        uninitialized_storage_variables = list(set(fathers_context) - set(node.variables_written))
+        written = set(node.variables_written)
+        uninitialized_storage_variables = [
+            v for v in dict.fromkeys(fathers_context) if v not in written
+        ]
         node.context[self.key] = uninitialized_storage_variables
 
         for son in node.sons:
