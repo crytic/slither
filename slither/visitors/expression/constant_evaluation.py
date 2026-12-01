@@ -726,10 +726,10 @@ def _index(base: Value, index: Value) -> FixedBytes:
 
 def _operation(node: UnaryOperation | BinaryOperation, checked: bool) -> Value:
     if isinstance(node, UnaryOperation):
-        return _unary(node.type, evaluate(node.expression, checked), checked)
+        return _unary(node.operator, evaluate(node.expression, checked), checked)
     left = evaluate(node.expression_left, checked)
     right = evaluate(node.expression_right, checked)
-    return _binary(node.type, left, right, checked)
+    return _binary(node.operator, left, right, checked)
 
 
 def _wrapped(node: TupleExpression | TypeConversion, checked: bool) -> Value:

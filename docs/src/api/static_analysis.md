@@ -49,7 +49,7 @@ class HasAddition(ExpressionVisitor):
         return self._result
 
     def _post_binary_operation(self, expression):
-        if expression.type == BinaryOperationType.ADDITION:
+        if expression.operator is BinaryOperationType.ADDITION:
             self._result = True
 
 visitor = HasAddition(expression) # expression is the expression to be tested

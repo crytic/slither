@@ -121,7 +121,7 @@ def has_side_effects(expression: Expression | None, cache: dict[int, bool] | Non
         return cache[id(expression)]
     if isinstance(expression, AssignmentOperation | NewContract):
         result = True
-    elif isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
+    elif isinstance(expression, UnaryOperation) and expression.operator in WRITING_UNARY:
         result = True
     elif isinstance(expression, CallExpression) and _callee_has_effects(expression.called):
         result = True
@@ -137,7 +137,7 @@ def assigns_variables(expression: Expression) -> bool:
     (the only way to change a local variable of the caller)."""
     if isinstance(expression, AssignmentOperation):
         return True
-    if isinstance(expression, UnaryOperation) and expression.type in WRITING_UNARY:
+    if isinstance(expression, UnaryOperation) and expression.operator in WRITING_UNARY:
         return True
     return any(assigns_variables(child) for child in children(expression))
 
@@ -145,7 +145,7 @@ def assigns_variables(expression: Expression) -> bool:
 def binary_operands(expression: BinaryOperation, legacy: bool) -> list[Expression]:
     """The operands of a binary operation in evaluation order."""
     operands = [expression.expression_left, expression.expression_right]
-    short_circuit = expression.type in (BinaryOperationType.ANDAND, BinaryOperationType.OROR)
+    short_circuit = expression.operator in (BinaryOperationType.ANDAND, BinaryOperationType.OROR)
     if legacy and not short_circuit:
         operands.reverse()
     return operands

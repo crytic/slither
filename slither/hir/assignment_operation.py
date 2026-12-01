@@ -75,14 +75,21 @@ class AssignmentOperationType(Enum):
 
 
 class AssignmentOperation(Expression):
-    __slots__ = ("expression_left", "expression_return_type", "expression_right", "type")
+    __slots__ = (
+        "expression_left",
+        "expression_return_type",
+        "expression_right",
+        "operator",
+        "type",
+    )
 
     def __init__(
         self,
         left_expression: Expression,
         right_expression: Expression,
-        expression_type: AssignmentOperationType,
+        operator: AssignmentOperationType,
         expression_return_type: "Type | str | None",
+        result_type: str | None = None,
     ) -> None:
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
@@ -90,9 +97,13 @@ class AssignmentOperation(Expression):
         left_expression.is_lvalue = True
         self.expression_left = left_expression
         self.expression_right = right_expression
-        self.type = expression_type
+        self.operator = operator
+        # The type of the result: solc's typeString, Vyper's annotation; None when unknown
+        self.type = result_type
         # Type from the node parsers, typeString (str) from the solc/yul AST parsers
         self.expression_return_type: Type | str | None = expression_return_type
 
     def __str__(self) -> str:
-        return str(self.expression_left) + " " + str(self.type) + " " + str(self.expression_right)
+        return (
+            str(self.expression_left) + " " + str(self.operator) + " " + str(self.expression_right)
+        )

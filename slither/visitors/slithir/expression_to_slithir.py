@@ -216,10 +216,10 @@ def _foldable_operands(expression: Expression) -> list[Expression | None] | None
     node = as_any_expression(expression)
     match node:
         case UnaryOperation():
-            is_folded = node.type in _FOLDED_LITERAL_UNARY
+            is_folded = node.operator in _FOLDED_LITERAL_UNARY
             return [node.expression] if is_folded else None
         case BinaryOperation():
-            is_folded = node.type in _FOLDED_LITERAL_OPERATIONS
+            is_folded = node.operator in _FOLDED_LITERAL_OPERATIONS
             return [node.expression_left, node.expression_right] if is_folded else None
         case TupleExpression():
             return list(node.expressions) if len(node.expressions) == 1 else None
@@ -273,14 +273,15 @@ def _is_negated_constant(expression: Expression) -> bool:
     """`-5`, `-(1 + 2)`: a negated literal-only expression without `~` (a bitwise negation is on
     words outside Solidity)"""
     if not (
-        isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.MINUS_PRE
+        isinstance(expression, UnaryOperation)
+        and expression.operator is UnaryOperationType.MINUS_PRE
     ):
         return False
     return not _has_bitwise_negation(expression)
 
 
 def _has_bitwise_negation(expression: Expression) -> bool:
-    if isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.TILD:
+    if isinstance(expression, UnaryOperation) and expression.operator is UnaryOperationType.TILD:
         return True
     operands = _foldable_operands(expression) or []
     return any(o is not None and _has_bitwise_negation(o) for o in operands)
@@ -340,10 +341,10 @@ def _literal_text(expression: Expression) -> str:
                 return f"{node.value} {subdenomination}"
             return str(node.value)
         case UnaryOperation():
-            return f"{node.type}{_literal_text(node.expression)}"
+            return f"{node.operator}{_literal_text(node.expression)}"
         case BinaryOperation():
             left, right = node.expression_left, node.expression_right
-            return f"{_literal_text(left)} {node.type} {_literal_text(right)}"
+            return f"{_literal_text(left)} {node.operator} {_literal_text(right)}"
         case TupleExpression():
             # A literal-only tuple has a single component
             [inner] = node.expressions
@@ -859,7 +860,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 # The type of the tuple, as `tuple()` for `(a, b) = (b, a)`, is not the type of
                 # a component. A reference target is only typed later, as its value
                 component_type = target.type if target.type is not None else value.type
-                operation = convert_assignment(target, value, expression.type, component_type)
+                operation = convert_assignment(target, value, expression.operator, component_type)
                 operation.set_expression(expression)
                 self._result.append(operation)
 
@@ -902,7 +903,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             self._structure_from_tuple(left, left.type.type, right, expression)
         else:
             operation = convert_assignment(
-                left, right, expression.type, expression.expression_return_type
+                left, right, expression.operator, expression.expression_return_type
             )
             operation.set_expression(expression)
             self._result.append(operation)
@@ -959,14 +960,14 @@ class ExpressionToSlithIR(ExpressionVisitor):
         right = get(expression.expression_right)
         val = TemporaryVariable(self._node)
 
-        if expression.type in _signed_to_unsigned:
+        if expression.operator in _signed_to_unsigned:
             new_left = TemporaryVariable(self._node)
             conv_left = TypeConversion(new_left, left, ElementaryType("int256"))
             new_left.set_type(ElementaryType("int256"))
             conv_left.set_expression(expression)
             self._result.append(conv_left)
 
-            if expression.type != BinaryOperationType.RIGHT_SHIFT_ARITHMETIC:
+            if expression.operator != BinaryOperationType.RIGHT_SHIFT_ARITHMETIC:
                 new_right = TemporaryVariable(self._node)
                 conv_right = TypeConversion(new_right, right, ElementaryType("int256"))
                 new_right.set_type(ElementaryType("int256"))
@@ -976,7 +977,9 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 new_right = right
 
             new_final = TemporaryVariable(self._node)
-            operation = Binary(new_final, new_left, new_right, _signed_to_unsigned[expression.type])
+            operation = Binary(
+                new_final, new_left, new_right, _signed_to_unsigned[expression.operator]
+            )
             operation.common_type = expression.common_type
             operation.set_expression(expression)
             self._result.append(operation)
@@ -986,7 +989,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             conv_final.set_expression(expression)
             self._result.append(conv_final)
         else:
-            operation = Binary(val, left, right, _binary_to_binary[expression.type])
+            operation = Binary(val, left, right, _binary_to_binary[expression.operator])
             operation.common_type = expression.common_type
             _type_from_common_type(operation, expression)
             if self._in_yul and not BinaryType.return_bool(operation.type):
@@ -1407,32 +1410,32 @@ class ExpressionToSlithIR(ExpressionVisitor):
             return
         value = get(expression.expression)
         operation: Operation
-        if expression.type in [UnaryOperationType.BANG, UnaryOperationType.TILD]:
+        if expression.operator in [UnaryOperationType.BANG, UnaryOperationType.TILD]:
             lvalue = TemporaryVariable(self._node)
-            if self._in_yul and expression.type is UnaryOperationType.TILD:
+            if self._in_yul and expression.operator is UnaryOperationType.TILD:
                 lvalue.set_type(ElementaryType("uint256"))
-            operation = Unary(lvalue, value, _unary_to_unary[expression.type])
+            operation = Unary(lvalue, value, _unary_to_unary[expression.operator])
             operation.set_expression(expression)
             self._result.append(operation)
             set_val(expression, lvalue)
-        elif expression.type in [UnaryOperationType.DELETE]:
+        elif expression.operator in [UnaryOperationType.DELETE]:
             operation = Delete(value, value)
             operation.set_expression(expression)
             self._result.append(operation)
             set_val(expression, value)
-        elif expression.type in [UnaryOperationType.PLUSPLUS_PRE]:
+        elif expression.operator in [UnaryOperationType.PLUSPLUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.ADDITION)
             operation.set_expression(expression)
             operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
-        elif expression.type in [UnaryOperationType.MINUSMINUS_PRE]:
+        elif expression.operator in [UnaryOperationType.MINUSMINUS_PRE]:
             operation = Binary(value, value, Constant("1", value.type), BinaryType.SUBTRACTION)
             operation.set_expression(expression)
             operation.set_origin(Origin.INCDEC_PRE)
             self._result.append(operation)
             set_val(expression, value)
-        elif expression.type in [UnaryOperationType.PLUSPLUS_POST]:
+        elif expression.operator in [UnaryOperationType.PLUSPLUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
@@ -1443,7 +1446,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
-        elif expression.type in [UnaryOperationType.MINUSMINUS_POST]:
+        elif expression.operator in [UnaryOperationType.MINUSMINUS_POST]:
             lvalue = TemporaryVariable(self._node)
             operation = Assignment(lvalue, value, value.type)
             operation.set_expression(expression)
@@ -1454,7 +1457,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
             operation.set_origin(Origin.INCDEC_POST)
             self._result.append(operation)
             set_val(expression, lvalue)
-        elif expression.type in [UnaryOperationType.PLUS_PRE]:
+        elif expression.operator in [UnaryOperationType.PLUS_PRE]:
             set_val(expression, value)
         # Only MINUS_PRE is left: the branches above handle every other unary operation
         else:

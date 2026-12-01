@@ -146,22 +146,27 @@ class BinaryOperationType(Enum):
 
 
 class BinaryOperation(Expression):
-    __slots__ = ("common_type", "expression_left", "expression_right", "type")
+    __slots__ = ("common_type", "expression_left", "expression_right", "operator", "type")
 
     def __init__(
         self,
         left_expression: Expression,
         right_expression: Expression,
-        expression_type: BinaryOperationType,
+        operator: BinaryOperationType,
+        result_type: str | None = None,
     ) -> None:
         assert isinstance(left_expression, Expression)
         assert isinstance(right_expression, Expression)
         super().__init__()
         self.expression_left = left_expression
         self.expression_right = right_expression
-        self.type = expression_type
+        self.operator = operator
+        # The type of the result: solc's typeString, Vyper's annotation; None when unknown
+        self.type = result_type
         # The type the compiler converts both operands to, when it is an elementary type
         self.common_type: ElementaryType | None = None
 
     def __str__(self) -> str:
-        return str(self.expression_left) + " " + str(self.type) + " " + str(self.expression_right)
+        return (
+            str(self.expression_left) + " " + str(self.operator) + " " + str(self.expression_right)
+        )

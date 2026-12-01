@@ -59,6 +59,7 @@ from slither.vyper_parsing.ast.types import (
 )
 from slither.vyper_parsing.expressions.calls import lower_raw_call, raw_call_reverts_on_failure
 from slither.vyper_parsing.expressions.expression_parsing import (
+    annotated_type,
     cannot_revert,
     parse_expression,
     uint_literal,
@@ -160,9 +161,15 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
         return DeclRef(source_id=self._module.source_id, node_id=node.node_id)
 
     def _assignment(
-        self, left: Expression, right: Expression, src: str, var_type: Type | None = None
+        self,
+        left: Expression,
+        right: Expression,
+        src: str,
+        var_type: Type | None = None,
+        result_type: str | None = None,
     ) -> Expression:
-        expression = AssignmentOperation(left, right, AssignmentOperationType.ASSIGN, var_type)
+        operator = AssignmentOperationType.ASSIGN
+        expression = AssignmentOperation(left, right, operator, var_type, result_type)
         expression.set_offset(src, self._compilation_unit)
         return expression
 
@@ -292,7 +299,10 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
                 if isinstance(target.value, Variable):
                     parsed = self._tuple_literal(statement.value, target.value.type)
             expression = self._assignment(
-                target, parsed or self._parse(statement.value), statement.src
+                target,
+                parsed or self._parse(statement.value),
+                statement.src,
+                result_type=annotated_type(statement.target, self._ctx),
             )
         else:
             target = statement.target
@@ -385,18 +395,22 @@ class CFGBuilder:  # pylint: disable=too-many-public-methods
             Identifier(old), value, BinaryOperationType.get_type(statement.op)
         )
         operation.set_offset(statement.src, self._compilation_unit)
-        return self._assignment(self._parse(target), operation, statement.src), node
+        assignment = self._assignment(
+            self._parse(target), operation, statement.src, result_type=str(target_type)
+        )
+        return assignment, node
 
     def _aug_assignment(self, statement: AugAssign, target: ASTNode) -> Expression:
         operator = f"{statement.op}="
         left = self._parse(target)
         right = self._parse(statement.value)
+        result_type = annotated_type(target, self._ctx)
         if operator == "**=":
             power = BinaryOperation(self._parse(target), right, BinaryOperationType.POWER)
             power.set_offset(statement.src, self._compilation_unit)
-            return self._assignment(left, power, statement.src)
+            return self._assignment(left, power, statement.src, result_type=result_type)
         expression = AssignmentOperation(
-            left, right, AssignmentOperationType.get_type(operator), None
+            left, right, AssignmentOperationType.get_type(operator), None, result_type
         )
         expression.set_offset(statement.src, self._compilation_unit)
         return expression

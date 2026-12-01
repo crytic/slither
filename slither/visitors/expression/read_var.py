@@ -54,12 +54,12 @@ class ReadVar(ExpressionVisitor):
     # override assignment
     # dont explore if its direct assignment (we explore if its +=, -=, ...)
     def _visit_assignement_operation(self, expression: AssignmentOperation) -> None:
-        if expression.type != AssignmentOperationType.ASSIGN:
+        if expression.operator != AssignmentOperationType.ASSIGN:
             self._visit_expression(expression.expression_left)
         self._visit_expression(expression.expression_right)
 
     def _post_assignement_operation(self, expression: AssignmentOperation) -> None:
-        if expression.type != AssignmentOperationType.ASSIGN:
+        if expression.operator != AssignmentOperationType.ASSIGN:
             left = get(expression.expression_left)
         else:
             left = []

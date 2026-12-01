@@ -89,9 +89,9 @@ def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]
         case BinaryOperation():
             return _binary_may_revert(node, checked), [node.expression_left, node.expression_right]
         case UnaryOperation():
-            if node.type is UnaryOperationType.MINUS_PRE:
+            if node.operator is UnaryOperationType.MINUS_PRE:
                 return checked, [node.expression]
-            return node.type not in _SAFE_UNARY, [node.expression]
+            return node.operator not in _SAFE_UNARY, [node.expression]
         case MemberAccess():
             return False, [node.expression]
         case TupleExpression():
@@ -115,9 +115,9 @@ def _own(expression: Expression, checked: bool) -> tuple[bool, list[Expression]]
 
 
 def _binary_may_revert(expression: BinaryOperation, checked: bool) -> bool:
-    if expression.type in _SAFE_BINARY:
+    if expression.operator in _SAFE_BINARY:
         return False
-    if expression.type in _CHECKED_BINARY:
+    if expression.operator in _CHECKED_BINARY:
         return checked
     # Division and modulo revert on a zero divisor
     divisor = expression.expression_right
@@ -180,7 +180,7 @@ def ordered_operands(
         case TupleExpression():
             return [(e, location) for e in node.expressions if e is not None]
         case UnaryOperation():
-            return [(node.expression, node.type in WRITING_UNARY)]
+            return [(node.expression, node.operator in WRITING_UNARY)]
         case ConditionalExpression():
             return [(node.if_expression, False)]
         case IndexRangeAccess():
