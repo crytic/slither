@@ -3,8 +3,7 @@ Module detecting usage of `tx.origin` in a conditional node
 """
 
 from slither.core.cfg.node import Node
-from slither.core.declarations.contract import Contract
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -19,7 +18,7 @@ class TxOrigin(AbstractDetector):
     Detect usage of tx.origin in a conditional node
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "tx-origin"
     HELP = "Dangerous usage of `tx.origin`"
     IMPACT = DetectorClassification.MEDIUM
@@ -62,27 +61,17 @@ Bob is the owner of `TxOrigin`. Bob calls Eve's contract. Eve's contract calls `
             )
         return False
 
-    def detect_tx_origin(self, contract: Contract) -> list[tuple[FunctionContract, list[Node]]]:
-        ret = []
-        for f in contract.functions:
-            nodes = f.nodes
-            condtional_nodes = [
-                n for n in nodes if n.contains_if() or n.contains_require_or_assert()
-            ]
-            bad_tx_nodes = [
-                n for n in condtional_nodes if self._contains_incorrect_tx_origin_use(n)
-            ]
-            if bad_tx_nodes:
-                ret.append((f, bad_tx_nodes))
-        return ret
+    def detect_tx_origin(self, function: Function) -> list[Node]:
+        conditional_nodes = [
+            n for n in function.nodes if n.contains_if() or n.contains_require_or_assert()
+        ]
+        return [n for n in conditional_nodes if self._contains_incorrect_tx_origin_use(n)]
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """Detect the functions that use tx.origin in a conditional node"""
         results: list[Output] = []
-        values = self.detect_tx_origin(contract)
-        for func, nodes in values:
-            for node in nodes:
-                info: DETECTOR_INFO = [func, " uses tx.origin for authorization: ", node, "\n"]
-                res = self.generate_result(info)
-                results.append(res)
+        for node in self.detect_tx_origin(function):
+            info: DETECTOR_INFO = [function, " uses tx.origin for authorization: ", node, "\n"]
+            res = self.generate_result(info)
+            results.append(res)
         return results
