@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 
 from slither.analyses.storage_pointer import node_state_variables_written_through_parameters
 from slither.core.cfg.node import Node
-from slither.core.declarations.dispatch import declaration_of
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
@@ -73,7 +72,7 @@ NO_POINTER_ACCESSES = PointerAccesses()
 
 def node_key(node: Node) -> NodeKey:
     function = node.function
-    declaration = declaration_of(function) if isinstance(function, FunctionContract) else function
+    declaration = function.function if isinstance(function, FunctionContract) else function
     return declaration, node.node_id
 
 
