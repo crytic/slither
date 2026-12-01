@@ -1,0 +1,10 @@
+Contract locking ether found:
+	Contract CreateBad (tests/e2e/detectors/test_data/locked-ether/0.8.28/locked_ether_assembly.sol#45-53) has payable functions:
+	 - CreateBad.receive() (tests/e2e/detectors/test_data/locked-ether/0.8.28/locked_ether_assembly.sol#46)
+	But does not have a function to withdraw the ether
+
+Contract locking ether found:
+	Contract StaticCallBad (tests/e2e/detectors/test_data/locked-ether/0.8.28/locked_ether_assembly.sol#56-64) has payable functions:
+	 - StaticCallBad.receive() (tests/e2e/detectors/test_data/locked-ether/0.8.28/locked_ether_assembly.sol#57)
+	But does not have a function to withdraw the ether
+

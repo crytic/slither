@@ -25,11 +25,17 @@ from slither.core.variables.variable import Variable
 from slither.utils.output import Output
 
 
-_ETHER_SENDING_SOLIDITY_FUNCTIONS = [
-    SolidityFunction("delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)"),
-    SolidityFunction("callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"),
-    SolidityFunction("call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"),
-]
+# The Yul builtins that may send ether, with the index of their value argument
+_YUL_VALUE_ARGUMENT = {
+    SolidityFunction("callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"): 2,
+    SolidityFunction("call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)"): 2,
+    SolidityFunction("create(uint256,uint256,uint256)"): 0,
+    SolidityFunction("create2(uint256,uint256,uint256,uint256)"): 0,
+}
+# Code run by delegatecall can send the ether of the calling contract
+_YUL_DELEGATECALL = SolidityFunction(
+    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)"
+)
 
 
 def _calls_selfdestruct(function: Function) -> bool:
@@ -46,8 +52,11 @@ def _can_send_ether(ir: Operation) -> bool:
     if isinstance(ir, SolidityCall) and ir.call_value is not None:
         # The value of a contract Vyper creates (raw_create(..., value=v))
         return not isinstance(ir.call_value, Constant) or ir.call_value.value != 0
-    if isinstance(ir, SolidityCall) and ir.function in _ETHER_SENDING_SOLIDITY_FUNCTIONS:
-        return not isinstance(ir.arguments[2], Constant) or ir.arguments[2].value != 0
+    if isinstance(ir, SolidityCall) and ir.function == _YUL_DELEGATECALL:
+        return True
+    if isinstance(ir, SolidityCall) and ir.function in _YUL_VALUE_ARGUMENT:
+        value = ir.arguments[_YUL_VALUE_ARGUMENT[ir.function]]
+        return not isinstance(value, Constant) or value.value != 0
     return False
 
 

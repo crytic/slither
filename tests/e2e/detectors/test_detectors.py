@@ -445,6 +445,7 @@ ALL_TESTS = [
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.5.16"),
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.6.11"),
     Test(all_detectors.LockedEther, "locked_ether.sol", "0.7.6"),
+    Test(all_detectors.LockedEther, "locked_ether_assembly.sol", "0.8.28"),
     Test(
         all_detectors.ArbitrarySendEth,
         "arbitrary_send_eth.sol",
