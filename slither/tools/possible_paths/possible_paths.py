@@ -98,14 +98,7 @@ def all_function_definitions(function: Function) -> list[Function]:
 
 def _called_functions(function: Function) -> set[Function]:
     """Functions called by function, except through low level calls"""
-    called_functions = [
-        ir.called_function for _, ir in function.high_level_calls if ir.called_function is not None
-    ]
-    called_functions += [ir.function for ir in function.library_calls if ir.function is not None]
-    called_functions += [
-        ir.function for ir in function.internal_calls if isinstance(ir.function, Function)
-    ]
-    return set(called_functions)
+    return {call.target for call in function.calls if isinstance(call.target, Function)}
 
 
 def __find_target_paths(

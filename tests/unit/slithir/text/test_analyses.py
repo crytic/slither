@@ -37,7 +37,9 @@ def _analyses(unit: SlitherCompilationUnit) -> dict[str, list[str]]:
         summary[key + ":read"] = sorted(str(v) for v in function.variables_read)
         summary[key + ":written"] = sorted(str(v) for v in function.variables_written)
         summary[key + ":calls"] = sorted(str(ir.function) for ir in function.internal_calls)
-        summary[key + ":external"] = sorted(str(ir) for _, ir in function.high_level_calls)
+        summary[key + ":external"] = sorted(
+            str(call.operation) for call in function.calls if call.is_high_level
+        )
         if isinstance(function, FunctionContract):
             # Data dependency is only computed for the functions of contracts
             summary[key + ":dependencies"] = _dependencies(function)

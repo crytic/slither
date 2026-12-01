@@ -8,7 +8,7 @@ its edge (`Node.ssa_jump_args`). Analyses bind them while following an edge, wit
 reaches the join refined).
 
 The parameters of the entry node are the function's parameters and the state variables
-it reads; what the callers bind to them is `Node.ssa_entry_args`. An operation defines
+it reads; what the callers bind to them is in the binding's links (`SSALinks`). An operation defines
 versions besides its lvalue as `SSAResult`s (`Operation.ssa_results`): the variable written
 through a reference, what a storage pointer written through may alias, and the state
 variables a call may change. `slither.slithir.utils.ssa_form.ssa_sequence` lists them
@@ -20,6 +20,7 @@ from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import SolidityVariableComposed
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import SSAResult
+from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import Constant
 
 
@@ -31,11 +32,13 @@ def edge_bindings(source: Node, target: Node) -> list[tuple[Variable, Variable]]
     return list(zip(target.ssa_block_params, args, strict=True))
 
 
-def result_incoming(result: SSAResult) -> list[Variable | SolidityVariableComposed]:
+def result_incoming(
+    result: SSAResult, links: SSALinks
+) -> list[Variable | SolidityVariableComposed]:
     """The variables a result may take its value from: the previous version and the sources."""
     return [
         v
-        for v in result.read
+        for v in links.read(result)
         if isinstance(v, (Variable, SolidityVariableComposed)) and not isinstance(v, Constant)
     ]
 

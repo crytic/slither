@@ -66,11 +66,11 @@ def test_indirect_call_defines_what_the_callee_writes(slither_from_solidity_sour
         f, e, g = (find_function(slither, name) for name in ("f", "e", "g"))
         [call_e] = _calls(g, "e")
         in_g = _state_result(call_e, "a")
-        assert _end_versions(e, "a") <= set(in_g.sources)
+        assert _end_versions(e, "a") <= set(g.ssa_links.sources(in_g))
         assert _end_versions(g, "a") == {in_g.lvalue}
         [call_g] = _calls(f, "g")
         in_f = _state_result(call_g, "a")
-        assert in_g.lvalue in in_f.sources
+        assert in_g.lvalue in f.ssa_links.sources(in_f)
         # a after the call in f reads the result, not the version before the call
         [add] = [ir for n in f.nodes for ir in n.irs_ssa if isinstance(ir, Binary)]
         assert in_f.lvalue in add.read
@@ -99,13 +99,14 @@ def test_state_across_transactions(slither_from_solidity_source) -> None:
         assert any(v in ends for v in _end_versions(find_function(slither, "set"), "a"))
         entry = call.entry_point
         assert entry is not None
-        [state_param] = [p for p in block_parameters(entry) if p.lvalue.name == "a"]
+        links = call.ssa_links
+        [state_param] = [p for p in block_parameters(entry, links) if p.lvalue.name == "a"]
         initial = [v for v in state_param.read if isinstance(v, StateIRVariable) and v.index == 0]
         assert len(initial) == 1
         assert ends <= set(state_param.read)
         [low_level] = [ir for n in call.nodes for ir in n.irs_ssa if isinstance(ir, LowLevelCall)]
         result = _state_result(low_level, "a")
-        assert ends <= {result.previous, *result.sources}
+        assert ends <= set(links.read(result))
 
 
 def test_parameters_are_version_zero_entry_parameters(slither_from_solidity_source) -> None:

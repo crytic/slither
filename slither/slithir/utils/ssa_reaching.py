@@ -220,7 +220,7 @@ class _ReachingDefinitions:
                 lvalue = None if owner is None else owner.lvalue
                 if lvalue is not None:
                     self._stands_for[id(lvalue)] = frozenset({definition})
-            for step in ssa_sequence(node):
+            for step in ssa_sequence(node, self._function.ssa_links):
                 if not isinstance(step, BlockParameter):
                     continue
                 if step.is_entry:
@@ -269,7 +269,7 @@ class _ReachingDefinitions:
                 state[family] = frozenset({definition})
             else:
                 owned.setdefault(id(owner), []).append((family, definition))
-        for step in ssa_sequence(node):
+        for step in ssa_sequence(node, self._function.ssa_links):
             for used in _uses(step):
                 self._check_use(node, used, state)
             for family, definition in owned.get(id(step), []):
@@ -372,7 +372,7 @@ def _uses(step: SSAStep) -> list[object]:
         return []
     if isinstance(step, SSAResult):
         # The sources of a state result are versions of other functions
-        return [step.previous] if step.kind is ResultKind.STATE else list(step.read)
+        return [step.previous, *([] if step.kind is ResultKind.STATE else step.sources)]
     return list(unroll(step.read))
 
 

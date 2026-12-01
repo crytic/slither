@@ -29,6 +29,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import Operation, SSAResult
+from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
     Constant,
     LocalIRVariable,
@@ -185,7 +186,7 @@ def _describe_value(value: object) -> Description:
     return f"unknown:{type(value).__name__}"
 
 
-def describe_operation(op: Operation) -> Description:
+def describe_operation(op: Operation, links: SSALinks) -> Description:
     description: dict[str, Description] = {"class": type(op).__name__}
     for name, value in sorted(op.attributes()):
         if name in _SKIPPED_ATTRIBUTES:
@@ -193,21 +194,21 @@ def describe_operation(op: Operation) -> Description:
         described = _describe_value(value)
         description[name] = described
     if op.ssa_results:
-        description["ssa_results"] = [_describe_result(r) for r in op.ssa_results]
+        description["ssa_results"] = [_describe_result(r, links) for r in op.ssa_results]
     return description
 
 
-def _describe_result(result: SSAResult) -> Description:
+def _describe_result(result: SSAResult, links: SSALinks) -> Description:
     """The sources come from sets: their order is not meaningful"""
     return [
         result.kind.value,
         _describe_value(result.lvalue),
         _describe_value(result.previous),
-        sorted(str(_describe_value(v)) for v in result.sources),
+        sorted(str(_describe_value(v)) for v in links.sources(result)),
     ]
 
 
-def _describe_node(node: Node, ssa: bool) -> Description:
+def _describe_node(node: Node, ssa: bool, links: SSALinks) -> Description:
     scope = node.scope
     return {
         "id": node.node_id,
@@ -219,21 +220,20 @@ def _describe_node(node: Node, ssa: bool) -> Description:
         "reachable": node.is_reachable,
         "declaration": _shallow_key(node.variable_declaration),
         "asm": str(node.inline_asm) if node.inline_asm is not None else None,
-        "irs": [describe_operation(op) for op in node.irs],
-        "irs_ssa": [describe_operation(op) for op in node.irs_ssa] if ssa else None,
+        "irs": [describe_operation(op, links) for op in node.irs],
+        "irs_ssa": [describe_operation(op, links) for op in node.irs_ssa] if ssa else None,
         "clause": _describe_clause(node),
         "block_params": [_shallow_key(p) for p in node.ssa_block_params] if ssa else None,
         "jump_args": _describe_jump_args(node) if ssa else None,
-        "entry_args": _describe_entry_args(node) if ssa else None,
+        "entry_args": _describe_entry_args(node, links) if ssa else None,
     }
 
 
-def _describe_entry_args(node: Node) -> Description:
+def _describe_entry_args(node: Node, links: SSALinks) -> Description:
     """The values of each entry parameter come from sets: their order is not meaningful"""
-    entry_args = node.ssa_entry_args
-    if entry_args is None:
+    if node is not links.entry:
         return None
-    return [sorted(str(_describe_value(v)) for v in values) for values in entry_args]
+    return [sorted(str(_describe_value(v)) for v in values) for values in links.entry_args]
 
 
 def _describe_clause(node: Node) -> Description:
@@ -304,7 +304,7 @@ def describe_function(function: Function, ssa: bool = True) -> Description:
             for m in function.explicit_base_constructor_calls_statements
         ],
         "entry": entry,
-        "nodes": [_describe_node(node, ssa) for node in function.nodes],
+        "nodes": [_describe_node(node, ssa, function.ssa_links) for node in function.nodes],
     }
 
 

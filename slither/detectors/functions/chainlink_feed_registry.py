@@ -4,6 +4,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.slithir.operations import HighLevelCall
 
 
 class ChainlinkFeedRegistry(AbstractDetector):
@@ -21,6 +22,7 @@ class ChainlinkFeedRegistry(AbstractDetector):
     WIKI_EXPLOIT_SCENARIO = """
 ```solidity
 import "chainlink/contracts/src/v0.8/interfaces/FeedRegistryInteface.sol"
+from slither.slithir.operations import HighLevelCall
 
 contract A {
     FeedRegistryInterface public immutable registry;
@@ -74,9 +76,13 @@ If the contract is deployed on a different chain than Ethereum Mainnet the `getP
 
         for contract in self.compilation_unit.contracts_derived:
             nodes = []
-            for target, ir in contract.all_high_level_calls:
+            for call in contract.all_calls():
+                ir = call.operation
+                target = call.target_contract
                 if (
-                    target.name == "FeedRegistryInterface"
+                    isinstance(ir, HighLevelCall)
+                    and target is not None
+                    and target.name == "FeedRegistryInterface"
                     and ir.function_name in registry_functions
                 ):
                     nodes.append(ir.node)

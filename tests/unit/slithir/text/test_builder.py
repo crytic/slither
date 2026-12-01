@@ -78,7 +78,7 @@ def test_given_ssa_is_kept() -> None:
         ["count_1"],
         ["count_2"],
     ]
-    [param] = block_parameters(join)
+    [param] = block_parameters(join, bump.ssa_links)
     assert param.lvalue is merged
     assert sorted(str(v) for v in param.read) == ["count_1", "count_2"]
     assert verify_function_ssa(bump) == []

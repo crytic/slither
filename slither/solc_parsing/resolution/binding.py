@@ -28,7 +28,7 @@ from slither.core.declarations.contract_level import ContractLevel
 from slither.core.declarations.dispatch import (
     Dispatch,
     DispatchSite,
-    resolve,
+    _resolve as resolve_site,
     super_target,
 )
 from slither.core.declarations.function_contract import FunctionContract
@@ -183,7 +183,7 @@ def dispatch(declaration: object, caller_context: CallerContextExpression) -> Bo
     site = dispatch_site(declaration, caller_context)
     if site is None:
         return declaration
-    return resolve(site, analyzed_contract(caller_context))
+    return resolve_site(site, analyzed_contract(caller_context))
 
 
 def static_site(
@@ -203,7 +203,7 @@ def bind_static(reference: int | None, caller_context: CallerContextExpression) 
     if site is None:
         declaration = caller_context.slither_parser.declarations.get(reference)
         return declaration if isinstance(declaration, FunctionContract) else None
-    return resolve(site, analyzed_contract(caller_context))
+    return resolve_site(site, analyzed_contract(caller_context))
 
 
 def super_site(full_name: str, caller_context: CallerContextExpression) -> DispatchSite | None:

@@ -5,10 +5,15 @@ A node is a basic block. Where several definitions of a variable meet, the node 
 a block parameter (`Node.ssa_block_params`) and each predecessor passes one argument per
 parameter on its edge (`Node.ssa_jump_args`). `block_parameters` pairs each parameter
 with the arguments it receives.
+
+What the SSA of a function receives from other functions depends on the contract it is
+reached in (its binding): the values of the entry parameters and the sources of the STATE
+results of calls and placeholders. They are the binding's `SSALinks`, not part of the IR,
+and every reader of those values takes them explicitly.
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from slither.slithir.operations.operation import Operation
@@ -23,42 +28,70 @@ if TYPE_CHECKING:
     from slither.core.cfg.node import Node
 
 
+@dataclass(eq=False, slots=True)
+class SSALinks:
+    """What the SSA of one binding receives from other functions (Function.link_ssa).
+
+    - entry_args: the values each block parameter of `entry` may receive from outside the
+      function, in the order of the parameters. A parameter of the function receives the
+      arguments of its internal call sites, and a state variable its versions at the end of
+      every function of the contract and its initial version. A function callable from
+      outside also receives arguments it cannot see: the values listed are those the IR
+      knows;
+    - state_sources: the sources of each STATE result (see `SSAResult`).
+    """
+
+    entry: "Node | None" = None
+    entry_args: list[list[IncomingValue]] = field(default_factory=list)
+    state_sources: dict[SSAResult, list[IncomingValue]] = field(default_factory=dict)
+
+    def sources(self, result: SSAResult) -> list[IncomingValue]:
+        """The values besides the previous version that result may take."""
+        if result.kind is ResultKind.STATE:
+            return list(self.state_sources.get(result, ()))
+        return list(result.sources)
+
+    def read(self, step: "SSAStep") -> list[object]:
+        """The values step reads: an operation's operands, a block parameter's arguments, or
+        the previous version and the sources of a result."""
+        if isinstance(step, SSAResult):
+            return [step.previous, *self.sources(step)]
+        return list(step.read)
+
+
 @dataclass(frozen=True, eq=False, slots=True)
 class BlockParameter:
     """A block parameter of `node` and the (predecessor, argument) pairs passed to it.
 
-    The predecessor is None for a value received from outside the function (entry node).
+    The predecessor is None for a value received from outside the function (entry node,
+    `is_entry`: bound by the callers).
     """
 
     node: "Node"
     lvalue: SSAVersion
     incoming: tuple[tuple["Node | None", IncomingValue], ...]
+    is_entry: bool = False
 
     @property
     def read(self) -> list[IncomingValue]:
         """The arguments the parameter receives, in the order of the predecessors."""
         return [argument for _, argument in self.incoming]
 
-    @property
-    def is_entry(self) -> bool:
-        """A parameter of the entry node, bound by the callers."""
-        return self.node.ssa_entry_args is not None
-
     def __str__(self) -> str:
         arguments = ", ".join(str(argument) for argument in self.read)
         return f"{self.lvalue} = block_parameter({arguments})"
 
 
-def block_parameters(node: "Node") -> list[BlockParameter]:
-    """The block parameters of node, with the arguments of each predecessor."""
+def block_parameters(node: "Node", links: SSALinks) -> list[BlockParameter]:
+    """The block parameters of node, with the arguments of each predecessor (of the callers
+    for the entry node, from the binding's links)."""
     params = node.ssa_block_params
     if not params:
         return []
-    entry_args = node.ssa_entry_args
-    if entry_args is not None:
+    if node is links.entry:
         return [
-            BlockParameter(node, param, tuple((None, value) for value in values))
-            for param, values in zip(params, entry_args, strict=True)
+            BlockParameter(node, param, tuple((None, value) for value in values), True)
+            for param, values in zip(params, links.entry_args, strict=True)
         ]
     incoming: list[list[tuple[Node | None, IncomingValue]]] = [[] for _ in params]
     for father in dict.fromkeys(node.fathers):
@@ -76,10 +109,10 @@ def block_parameters(node: "Node") -> list[BlockParameter]:
 SSAStep = Operation | BlockParameter | SSAResult
 
 
-def ssa_sequence(node: "Node") -> Iterator[SSAStep]:
+def ssa_sequence(node: "Node", links: SSALinks) -> Iterator[SSAStep]:
     """The definitions and operations of node in execution order: the block parameters, then
     each SSA operation, preceded by its WEAK results and followed by its other results."""
-    yield from block_parameters(node)
+    yield from block_parameters(node, links)
     for ir in node.irs_ssa:
         results = ir.ssa_results
         yield from (r for r in results if r.kind is ResultKind.WEAK)

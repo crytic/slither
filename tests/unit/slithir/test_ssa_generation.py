@@ -150,7 +150,7 @@ def ssa_basic_properties(function: Function) -> None:
 def ssa_phi_node_properties(f: Function) -> None:
     """Every block parameter receives one argument per predecessor"""
     for node in f.nodes:
-        for param in block_parameters(node):
+        for param in block_parameters(node, f.ssa_links):
             if not param.is_entry:
                 assert len(set(node.fathers)) == len(param.read)
 

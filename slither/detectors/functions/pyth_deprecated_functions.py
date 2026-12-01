@@ -4,6 +4,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+from slither.slithir.operations import HighLevelCall
 
 
 class PythDeprecatedFunctions(AbstractDetector):
@@ -27,6 +28,7 @@ class PythDeprecatedFunctions(AbstractDetector):
 ```solidity
 import "@pythnetwork/pyth-sdk-solidity/IPyth.sol";
 import "@pythnetwork/pyth-sdk-solidity/PythStructs.sol";
+from slither.slithir.operations import HighLevelCall
 
 contract C {
 
@@ -54,9 +56,13 @@ The function `A` uses the deprecated `getPrice` Pyth function.
         results: list[Output] = []
 
         for contract in self.compilation_unit.contracts_derived:
-            for target_contract, ir in contract.all_high_level_calls:
+            for call in contract.all_calls():
+                ir = call.operation
+                target_contract = call.target_contract
                 if (
-                    target_contract.name == "IPyth"
+                    isinstance(ir, HighLevelCall)
+                    and target_contract is not None
+                    and target_contract.name == "IPyth"
                     and ir.function_name in DEPRECATED_PYTH_FUNCTIONS
                 ):
                     info: DETECTOR_INFO = [
