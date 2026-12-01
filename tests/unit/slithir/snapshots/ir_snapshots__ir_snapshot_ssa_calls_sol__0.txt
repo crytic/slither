@@ -110,11 +110,11 @@ slithir.contract @InitialVersionExistsForStateVariablesFunctionAssign {
     slithir.return @InitialVersionExistsForStateVariablesFunctionAssign.a#1
   }
   slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
-  ^bb0 other_entry_point {dead}:
-    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() : uint256
+  ^bb0 other_entry_point {dead, dispatch = [@InitialVersionExistsForStateVariablesFunctionAssign.f() -> virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign]}:
+    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() {dispatch = virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign} : uint256
     @InitialVersionExistsForStateVariablesFunctionAssign.a = slithir.assign %4
   ssa:
-    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() : uint256
+    %4 = slithir.call @InitialVersionExistsForStateVariablesFunctionAssign.f()() {dispatch = virtual @InitialVersionExistsForStateVariablesFunctionAssign.f() from @InitialVersionExistsForStateVariablesFunctionAssign} : uint256
     @InitialVersionExistsForStateVariablesFunctionAssign.a#2 = slithir.assign %4
     slithir.exit
   }
@@ -262,11 +262,11 @@ slithir.contract @PublicParameterMergesExternalAndInternalCallers {
   ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
-    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x) : uint256
+  ^bb1 return {dispatch = [@PublicParameterMergesExternalAndInternalCallers.f(uint256) -> virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers]}:
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x) {dispatch = virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers} : uint256
     slithir.return %13
   ssa:
-    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x#0) : uint256
+    %13 = slithir.call @PublicParameterMergesExternalAndInternalCallers.f(uint256)(%x#0) {dispatch = virtual @PublicParameterMergesExternalAndInternalCallers.f(uint256) from @PublicParameterMergesExternalAndInternalCallers} : uint256
     slithir.return %13
   }
 }
@@ -277,10 +277,10 @@ slithir.contract @StateReadAfterInternalCallIsDefined {
   ^bb0(@StateReadAfterInternalCallIsDefined.x#1: uint256[1]) entry_point {entry_args = [[@StateReadAfterInternalCallIsDefined.x#0, @StateReadAfterInternalCallIsDefined.x#1]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x)
+  ^bb1 expression {dispatch = [@StateReadAfterInternalCallIsDefined.g(uint256[1]) -> virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined]}:
+    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x) {dispatch = virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined}
   ssa:
-    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x#1)
+    slithir.call @StateReadAfterInternalCallIsDefined.g(uint256[1])(@StateReadAfterInternalCallIsDefined.x#1) {dispatch = virtual @StateReadAfterInternalCallIsDefined.g(uint256[1]) from @StateReadAfterInternalCallIsDefined}
     slithir.br ^bb2
   ^bb2 return:
     %ref.1 = slithir.index @StateReadAfterInternalCallIsDefined.x[0:uint256] {points_to = @StateReadAfterInternalCallIsDefined.x} : uint256
@@ -316,11 +316,11 @@ slithir.contract @ConstructorVariablesHaveSsa {
     slithir.return @ConstructorVariablesHaveSsa.a#1
   }
   slithir.func internal @slitherConstructorVariables() attributes {unimplemented, kind = constructor_variables} {
-  ^bb0 other_entry_point {dead}:
-    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
+  ^bb0 other_entry_point {dead, dispatch = [@ConstructorVariablesHaveSsa.f() -> virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa]}:
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() {dispatch = virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa} : uint256
     @ConstructorVariablesHaveSsa.a = slithir.assign %15
   ssa:
-    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() : uint256
+    %15 = slithir.call @ConstructorVariablesHaveSsa.f()() {dispatch = virtual @ConstructorVariablesHaveSsa.f() from @ConstructorVariablesHaveSsa} : uint256
     @ConstructorVariablesHaveSsa.a#2 = slithir.assign %15
     slithir.exit
   }
@@ -338,10 +338,10 @@ slithir.contract @ModifierPlaceholderMayModifyState {
   ssa:
     @ModifierPlaceholderMayModifyState.counter#3 = slithir.add @ModifierPlaceholderMayModifyState.counter#2, 1:uint256
     slithir.exit
-  ^bb2 expression:
-    slithir.call @ModifierPlaceholderMayModifyState.track()()
+  ^bb2 expression {dispatch = [@ModifierPlaceholderMayModifyState.track() -> virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState]}:
+    slithir.call @ModifierPlaceholderMayModifyState.track()() {dispatch = virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState}
   ssa:
-    @ModifierPlaceholderMayModifyState.counter#2 = slithir.call @ModifierPlaceholderMayModifyState.track()() {results = [state(@ModifierPlaceholderMayModifyState.counter#1, @ModifierPlaceholderMayModifyState.counter#5)]}
+    @ModifierPlaceholderMayModifyState.counter#2 = slithir.call @ModifierPlaceholderMayModifyState.track()() {dispatch = virtual @ModifierPlaceholderMayModifyState.track() from @ModifierPlaceholderMayModifyState, results = [state(@ModifierPlaceholderMayModifyState.counter#1, @ModifierPlaceholderMayModifyState.counter#5)]}
     slithir.br ^bb1
   }
   slithir.modifier internal @track() {
@@ -445,10 +445,10 @@ slithir.contract @CallsKeepConstants {bases = [@ImmutableBase]} {
   ^bb0(@ImmutableBase.i#4: uint256, @CallsKeepConstants.K#1: uint256, @CallsKeepConstants.j#2: uint256, @CallsKeepConstants.s#3: uint256) entry_point {entry_args = [[@ImmutableBase.i#0, @ImmutableBase.i#1, @ImmutableBase.i#3], [@CallsKeepConstants.K#0, @CallsKeepConstants.K#2], [@CallsKeepConstants.j#0, @CallsKeepConstants.j#1], [@CallsKeepConstants.s#0, @CallsKeepConstants.s#2, @CallsKeepConstants.s#4]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @CallsKeepConstants.g()()
+  ^bb1 expression {dispatch = [@CallsKeepConstants.g() -> virtual @CallsKeepConstants.g() from @CallsKeepConstants]}:
+    slithir.call @CallsKeepConstants.g()() {dispatch = virtual @CallsKeepConstants.g() from @CallsKeepConstants}
   ssa:
-    @CallsKeepConstants.s#4 = slithir.call @CallsKeepConstants.g()() {results = [state(@CallsKeepConstants.s#3, @CallsKeepConstants.s#2)]}
+    @CallsKeepConstants.s#4 = slithir.call @CallsKeepConstants.g()() {dispatch = virtual @CallsKeepConstants.g() from @CallsKeepConstants, results = [state(@CallsKeepConstants.s#3, @CallsKeepConstants.s#2)]}
     slithir.br ^bb2
   ^bb2 return:
     %23 = slithir.add @CallsKeepConstants.K, @ImmutableBase.i : uint256

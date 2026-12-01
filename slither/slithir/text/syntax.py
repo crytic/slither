@@ -99,6 +99,16 @@ class FunctionRef:
 
 
 @dataclass(frozen=True)
+class DispatchSyntax:
+    """kind @Target.f(types) from @Declarer: a dispatch site (DispatchSite)"""
+
+    kind: str
+    target: FunctionRef
+    declarer: str
+    line: int
+
+
+@dataclass(frozen=True)
 class SignatureRef:
     """An event or custom error: [Contract.]name(param types)."""
 
@@ -211,6 +221,8 @@ class OperationSyntax:
     number: int | None = None
     call_id: str | None = None
     flags: set[str] = field(default_factory=set)
+    # The dispatch site of a call's target (slither.core.declarations.dispatch)
+    dispatch: "DispatchSyntax | None" = None
     # SSA results (Operation.ssa_results): the versions after the lvalue, and for each its
     # kind and values (the previous version, then the sources)
     result_refs: list[VariableRef] = field(default_factory=list)
@@ -266,6 +278,10 @@ class NodeSyntax:
     block_param_types: list["TypeSyntax"] = field(default_factory=list)
     entry_args: list["ValueListSyntax"] | None = None
     jump_args: dict[int, list["VariableRef"]] = field(default_factory=dict)
+    # The dispatch site of each function value the IR refers to (None: several sites)
+    dispatch_values: list[tuple["FunctionRef", "DispatchSyntax | None"]] = field(
+        default_factory=list
+    )
     sons: list[int] = field(default_factory=list)
     irs: list[OperationSyntax] = field(default_factory=list)
     irs_ssa: list[OperationSyntax] | None = None

@@ -191,16 +191,16 @@ slithir.contract @InternalCallFunctionPreserved {
   ^bb0(%x#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
+  ^bb1 return {dispatch = [@InternalCallFunctionPreserved.helper(uint256) -> virtual @InternalCallFunctionPreserved.helper(uint256) from @InternalCallFunctionPreserved]}:
     %17 = slithir.add %x, 1:uint256 : uint256
-    %18 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%17) : uint256
-    %19 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%x) : uint256
+    %18 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%17) {dispatch = virtual @InternalCallFunctionPreserved.helper(uint256) from @InternalCallFunctionPreserved} : uint256
+    %19 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%x) {dispatch = virtual @InternalCallFunctionPreserved.helper(uint256) from @InternalCallFunctionPreserved} : uint256
     %20 = slithir.add %19, %18 : uint256
     slithir.return %20
   ssa:
     %17 = slithir.add %x#0, 1:uint256 : uint256
-    %18 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%17) : uint256
-    %19 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%x#0) : uint256
+    %18 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%17) {dispatch = virtual @InternalCallFunctionPreserved.helper(uint256) from @InternalCallFunctionPreserved} : uint256
+    %19 = slithir.call @InternalCallFunctionPreserved.helper(uint256)(%x#0) {dispatch = virtual @InternalCallFunctionPreserved.helper(uint256) from @InternalCallFunctionPreserved} : uint256
     %20 = slithir.add %19, %18 : uint256
     slithir.return %20
   }
@@ -555,11 +555,11 @@ slithir.contract @IRCoverage {
   ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
-    %44 = slithir.call @IRCoverage._helper(uint256)(%a) : uint256
+  ^bb1 return {dispatch = [@IRCoverage._helper(uint256) -> virtual @IRCoverage._helper(uint256) from @IRCoverage]}:
+    %44 = slithir.call @IRCoverage._helper(uint256)(%a) {dispatch = virtual @IRCoverage._helper(uint256) from @IRCoverage} : uint256
     slithir.return %44
   ssa:
-    %44 = slithir.call @IRCoverage._helper(uint256)(%a#0) : uint256
+    %44 = slithir.call @IRCoverage._helper(uint256)(%a#0) {dispatch = virtual @IRCoverage._helper(uint256) from @IRCoverage} : uint256
     slithir.return %44
   }
   slithir.func internal @_helper(%x: uint256) -> (uint256) attributes {view, pure} {
@@ -696,12 +696,12 @@ slithir.contract @IRCoverage {
     slithir.br ^bb2
   ^bb2 variable {decl = %b}:
     slithir.br ^bb3
-  ^bb3 expression:
-    %tuple.1 = slithir.call @IRCoverage._returnTuple()() : (uint256, uint256)
+  ^bb3 expression {dispatch = [@IRCoverage._returnTuple() -> virtual @IRCoverage._returnTuple() from @IRCoverage]}:
+    %tuple.1 = slithir.call @IRCoverage._returnTuple()() {dispatch = virtual @IRCoverage._returnTuple() from @IRCoverage} : (uint256, uint256)
     %a = slithir.unpack %tuple.1[0]
     %b = slithir.unpack %tuple.1[1]
   ssa:
-    %tuple.1 = slithir.call @IRCoverage._returnTuple()() : (uint256, uint256)
+    %tuple.1 = slithir.call @IRCoverage._returnTuple()() {dispatch = virtual @IRCoverage._returnTuple() from @IRCoverage} : (uint256, uint256)
     %a#1 = slithir.unpack %tuple.1[0]
     %b#1 = slithir.unpack %tuple.1[1]
     slithir.br ^bb4
@@ -724,7 +724,7 @@ slithir.contract @IRCoverage {
   ^bb0(%a#0: uint256) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 variable {decl = %f}:
+  ^bb1 variable {dispatch = [@IRCoverage._helper(uint256) -> virtual @IRCoverage._helper(uint256) from @IRCoverage], decl = %f}:
     %f = slithir.assign func @IRCoverage._helper(uint256)
   ssa:
     %f#1 = slithir.assign func @IRCoverage._helper(uint256)

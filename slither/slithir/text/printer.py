@@ -89,6 +89,7 @@ from slither.slithir.operations import (
     Unpack,
 )
 from slither.slithir.operations.codesize import CodeSize
+from slither.core.declarations.dispatch import DispatchSite
 from slither.slithir.text.lexer import is_plain_identifier, quote_name
 from slither.slithir.utils.ssa_form import SSALinks
 from slither.slithir.variables import (
@@ -519,11 +520,22 @@ def _format_binary(op: Binary) -> Formatted:
     return f"{BINARY_MNEMONICS[op.type.value]} {left}, {right}", []
 
 
+def format_dispatch(site: DispatchSite) -> str:
+    """kind @Target.f(types) from @Declarer"""
+    declarer = contract_text_name(site.declarer)
+    return f"{site.kind.value} {function_ref(site.target)} from @{declarer}"
+
+
+def _dispatch_attribute(site: DispatchSite | None) -> list[str]:
+    return [] if site is None else [f"dispatch = {format_dispatch(site)}"]
+
+
 def _format_internal_call(op: InternalCall) -> Formatted:
     if op.function is None:
         raise IRTextPrintError(f"Unresolved internal call {op.function_name}")
     text = f"call {function_ref(op.function)}{_format_arguments(op.arguments)}"
-    return text, _nargs(op.nbr_arguments, op.arguments) + _attributes(op, ["names"])
+    attributes = _nargs(op.nbr_arguments, op.arguments) + _attributes(op, ["names"])
+    return text, attributes + _dispatch_attribute(op.dispatch)
 
 
 def _format_high_level_call(op: HighLevelCall) -> Formatted:
@@ -536,6 +548,7 @@ def _format_high_level_call(op: HighLevelCall) -> Formatted:
     attributes += _attributes(op, ["call_value", "call_gas", "call_default", "call_id", "names"])
     if op.skip_contract_check:
         attributes.append("skip_contract_check")
+    attributes += _dispatch_attribute(op.dispatch)
     return text + _format_arguments(op.arguments), attributes
 
 
@@ -797,6 +810,9 @@ def _block_label(node: Node, ssa: bool, links: SSALinks) -> str:
     if ssa and node is links.entry and len(links.entry_args) > 0:
         values = ", ".join(_value_list(values) for values in links.entry_args)
         attributes.append(f"entry_args = [{values}]")
+    values = _dispatch_values(node)
+    if values:
+        attributes.append(f"dispatch = [{', '.join(values)}]")
     if node.variable_declaration is not None:
         attributes.append(f"decl = {format_operand(node.variable_declaration)}")
     if node.inline_asm is not None:
@@ -805,6 +821,15 @@ def _block_label(node: Node, ssa: bool, links: SSALinks) -> str:
         attributes.append(f"asm = {json.dumps(node.inline_asm)}")
     attributes += _clause(node)
     return f"{text} {NODE_KINDS[node.type]}{attribute_dict(attributes)}:"
+
+
+def _dispatch_values(node: Node) -> list[str]:
+    """@F.f(types) -> site of each function value the IR refers to, sorted"""
+    values = [
+        f"{function_ref(value)} -> {'several' if site is None else format_dispatch(site)}"
+        for value, site in node.dispatch_sites.items()
+    ]
+    return sorted(values)
 
 
 def _modifier_statement(

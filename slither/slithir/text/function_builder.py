@@ -17,6 +17,8 @@ from slither.core.declarations import (
     Structure,
 )
 from slither.core.declarations.custom_error import CustomError
+from slither.core.declarations.dispatch import Dispatch, DispatchSite
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.function import ModifierStatements
 from slither.core.declarations.solidity_variables import (
     SOLIDITY_VARIABLES,
@@ -84,6 +86,7 @@ from slither.slithir.text.syntax import (
     BuiltinVariable,
     ConstantSyntax,
     DeclarationRef,
+    DispatchSyntax,
     FunctionOperand,
     FunctionSyntax,
     ListOperand,
@@ -486,6 +489,23 @@ class FunctionBodyBuilder:
             node.add_inline_asm(syntax.inline_asm)
         if syntax.clause_kind is not None:
             node.set_try_catch_clause(self._clause(syntax))
+        for value_ref, site_syntax in syntax.dispatch_values:
+            value = self.symbols.function(value_ref)
+            site = None if site_syntax is None else self.dispatch_site(site_syntax)
+            node.set_dispatch_site(value, site)
+
+    def dispatch_site(self, syntax: DispatchSyntax) -> DispatchSite:
+        target = self.symbols.function(syntax.target)
+        if not isinstance(target, FunctionContract):
+            raise IRTextBuildError(f"the dispatch target {target} is not a contract's", syntax.line)
+        declarer = self.symbols.contract(syntax.declarer, syntax.line)
+        return DispatchSite(target, Dispatch(syntax.kind), declarer)
+
+    def _set_dispatch(self, ir: Operation, op: OperationSyntax) -> None:
+        assert op.dispatch is not None
+        if not isinstance(ir, (InternalCall, HighLevelCall)):
+            raise IRTextBuildError(f"{op.opcode} has no dispatch site", op.line)
+        ir.dispatch = self.dispatch_site(op.dispatch)
 
     def _clause(self, syntax: NodeSyntax) -> TryCatchClause:
         kind_name = (syntax.clause_kind or "").upper()
@@ -593,6 +613,8 @@ class FunctionBodyBuilder:
             for op in operations:
                 ir = self.build_operation(op)
                 ir.set_node(node)
+                if op.dispatch is not None:
+                    self._set_dispatch(ir, op)
                 irs.append(ir)
         if ssa:
             self._jump_args()

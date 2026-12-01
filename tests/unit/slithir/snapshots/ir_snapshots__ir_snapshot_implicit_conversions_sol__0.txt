@@ -179,23 +179,23 @@ slithir.contract @C {
   ^bb0(%x#0: uint8, %y#0: int8) entry_point {entry_args = [[], []]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 expression:
+  ^bb1 expression {dispatch = [@C.g(uint256, int256) -> virtual @C.g(uint256, int256) from @C]}:
     %21 = slithir.convert %x to uint256 : uint256
     %22 = slithir.convert %y to int256 : int256
-    %20 = slithir.call @C.g(uint256, int256)(%21, %22) : uint256
+    %20 = slithir.call @C.g(uint256, int256)(%21, %22) {dispatch = virtual @C.g(uint256, int256) from @C} : uint256
   ssa:
     %21 = slithir.convert %x#0 to uint256 : uint256
     %22 = slithir.convert %y#0 to int256 : int256
-    %20 = slithir.call @C.g(uint256, int256)(%21, %22) : uint256
+    %20 = slithir.call @C.g(uint256, int256)(%21, %22) {dispatch = virtual @C.g(uint256, int256) from @C} : uint256
     slithir.br ^bb2
   ^bb2 expression:
     %24 = slithir.convert %x to uint256 : uint256
     %25 = slithir.convert %y to int256 : int256
-    %23 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256)} : uint256
+    %23 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256), dispatch = virtual @C.g(uint256, int256) from @C} : uint256
   ssa:
     %24 = slithir.convert %x#0 to uint256 : uint256
     %25 = slithir.convert %y#0 to int256 : int256
-    %23 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256)} : uint256
+    %23 = slithir.call.external this, "g"(%24, %25) {target = func @C.g(uint256, int256), dispatch = virtual @C.g(uint256, int256) from @C} : uint256
     slithir.br ^bb3
   ^bb3 variable {decl = %st}:
     %27 = slithir.convert %x to uint256 : uint256
