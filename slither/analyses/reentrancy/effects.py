@@ -95,7 +95,7 @@ from slither.analyses.reentrancy.values import (
 from slither.analyses.storage_pointer.propagation import is_storage_pointer
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
-from slither.core.declarations.binding import call_of
+from slither.core.declarations.binding import Call as BoundCall, call_of
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.modifier import Modifier
@@ -636,29 +636,32 @@ def compiler_locks(function: Function) -> list[AccessPath]:
     ]
 
 
-def _self_call_target(ir: Operation) -> Function | None:
+def _self_call_target(call: BoundCall) -> Function | None:
     """The function of a call to this contract's own code (`this.f()`), which runs no other
-    contract's code; None for other operations."""
+    contract's code; None for other calls."""
+    ir = call.operation
     if not isinstance(ir, HighLevelCall):
         return None
-    destination, target = ir.destination, ir.called_function
+    destination, target = ir.destination, call.target
     if not (isinstance(destination, SolidityVariable) and destination.name == "this"):
         return None
-    if target is not None and target.entry_point is not None:
+    if isinstance(target, Function) and target.entry_point is not None:
         return target
     return None
 
 
-def _is_self_call(ir: Operation) -> bool:
-    return _self_call_target(ir) is not None
+def _is_self_call(binding: Function, ir: Operation) -> bool:
+    """Whether ir, run in binding, calls this contract's own code (`this.f()`)."""
+    call = call_of(binding, ir)
+    return call is not None and _self_call_target(call) is not None
 
 
 def _self_call_closure(function: Function) -> list[Function]:
     """function and the functions it runs through calls to this, transitively."""
     functions: list[Function] = [function]
     for current in functions:
-        for ir in current.all_slithir_operations():
-            target = _self_call_target(ir)
+        for call in current.all_calls():
+            target = _self_call_target(call)
             if target is not None and target not in functions:
                 functions.append(target)
     return functions
@@ -696,6 +699,12 @@ def conservative_summary(
     functions = _self_call_closure(function)
     nodes = [n for f in functions for n in f.all_nodes()]
     operations = [ir for f in functions for ir in f.all_slithir_operations()]
+    self_calls = {
+        id(call.operation)
+        for f in functions
+        for call in f.all_calls()
+        if _self_call_target(call) is not None
+    }
     reads = frozenset(
         Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in pointers.read(n)
     )
@@ -710,7 +719,7 @@ def conservative_summary(
     )
     state.add_accesses(reads, frozenset())
     for ir in operations:
-        if _is_self_call(ir):
+        if id(ir) in self_calls:
             continue
         flags = classify_call(ir)
         if flags is not None:
@@ -1156,7 +1165,7 @@ class NodeTransfer:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
             self.internal_call(ir, self._callee(ir), self.frame)
-        elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
+        elif isinstance(ir, HighLevelCall) and _is_self_call(self.binding, ir):
             self.internal_call(ir, self._callee(ir), replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall) and not is_yul_call(ir):
             self.solidity_call(ir)

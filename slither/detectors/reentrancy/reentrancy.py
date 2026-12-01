@@ -12,7 +12,7 @@ from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.analyses.storage_pointer import call_state_variable_nodes
 from slither.core.cfg.node import NodeType, Node
 from slither.core.declarations import Function, Contract
-from slither.core.declarations.binding import CallKind
+from slither.core.declarations.binding import CallKind, inline_callee
 from slither.slithir.utils.conditions import is_negated_condition
 from slither.core.variables.variable import Variable
 from slither.detectors.abstract_detector import AbstractDetector
@@ -210,7 +210,9 @@ class AbstractState:
         for ir in node.irs:
             if isinstance(ir, HighLevelCall) and detector.custom_read_high_level_call(ir):
                 self._high_level_custom_calls[ir].add(node)
-            if isinstance(ir, InternalCall) and _makes_custom_call(ir.function, detector):
+            if isinstance(ir, InternalCall) and _makes_custom_call(
+                inline_callee(binding, ir), detector
+            ):
                 self._high_level_custom_calls[ir].add(node)
 
         self._reads = union_dict(self._reads, state_vars_read)

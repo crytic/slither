@@ -1273,7 +1273,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         if not isinstance(function, FunctionContract):
             return None
         variable = contract.get_state_variable_from_name(name)
-        if variable is None or variable not in function.contract.state_variables:
+        if variable is None or variable not in function.contract_declarer.state_variables:
             return None
         return variable
 
