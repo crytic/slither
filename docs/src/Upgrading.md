@@ -170,9 +170,9 @@ from its expression:
 `slither.visitors.expression.expression_printer.ExpressionPrinter`, which nothing used, is
 removed.
 
-`slither-read-storage` still matches the expression shapes of storage-slot constants and of
-`sload`/`sstore` in assembly; it reads them through `Variable.expression` and `Node.expression`,
-which stay available.
+`slither-read-storage` finds the type stored in an unstructured storage slot from the IR: the
+`sload`/`sstore` builtins and the StorageSlot getters called with the slot, and locals whose
+initial value folds to the slot (before, only locals initialized with the same text counted).
 
 ### Typing
 

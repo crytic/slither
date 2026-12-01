@@ -5,7 +5,6 @@ from slither.core.declarations import (
     Function,
     SolidityVariable,
 )
-from slither.core.expressions import Literal
 from slither.core.solidity_types import (
     ElementaryType,
 )
@@ -23,7 +22,7 @@ from slither.utils.encoding import encode_ir_for_upgradeability_compare
 from slither.utils import shadow
 from slither.utils.source_mapping import source_of
 from slither.slithir.variables import Constant, TemporaryVariable
-from slither.analyses.constant_value import fold_initializer
+from slither.analyses.constant_value import constant_state_variable, fold_initializer
 
 
 class TaintedExternalContract:
@@ -628,14 +627,7 @@ def create_state_variable_from_slot(slot: str, name: str | None = None) -> State
     if len(slot) == 66 and slot.startswith("0x"):  # 32 bytes = 64 chars + "0x" = 66 chars
         # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
         # so create a new StateVariable to represent it.
-        v = StateVariable()
-        v.is_constant = True
-        v.expression = Literal(slot, ElementaryType("bytes32"))
-        if name is not None:
-            v.name = name
-        else:
-            v.name = slot
-        v.type = ElementaryType("bytes32")
-        return v
+        variable_name = slot if name is None else name
+        return constant_state_variable(variable_name, slot, ElementaryType("bytes32"))
     # This should probably also handle hashed strings, but for now return None
     return None

@@ -7,7 +7,16 @@ expressions.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from slither.core.expressions import Literal, TypeConversion
+from slither.core.expressions import (
+    BinaryOperation,
+    CallExpression,
+    Identifier,
+    Literal,
+    TupleExpression,
+    TypeConversion,
+    UnaryOperation,
+)
+from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types import ArrayType
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
@@ -111,3 +120,47 @@ def length_state_variables(array_type: Type) -> list[StateVariable]:
     if not length:
         return []
     return [v for v in ExportValues(length).result() if isinstance(v, StateVariable)]
+
+
+_FOLDED_SHAPES = (
+    BinaryOperation,
+    UnaryOperation,
+    Identifier,
+    TupleExpression,
+    TypeConversion,
+    CallExpression,
+)
+
+
+def initializer_constant(variable: Variable, to_type: str | Type) -> FoldedConstant | None:
+    """The initial value of variable: a literal as written, an operation, conversion, call or
+    name folded to to_type; None when it does not fold. The folding errors other than not
+    being constant (ValueError, TypeError, AttributeError) propagate."""
+    expression = variable.expression
+    if isinstance(expression, _FOLDED_SHAPES):
+        try:
+            expression = ConstantFolding(expression, to_type).result()
+        except NotConstant:
+            return None
+    return _constant(expression) if isinstance(expression, Literal) else None
+
+
+def has_initializer(variable: Variable) -> bool:
+    """Whether variable is declared with an initial value"""
+    return variable.expression is not None
+
+
+def initializer_text(variable: Variable) -> str:
+    """The initial value of variable as Slither prints it ("None" without one)"""
+    return str(variable.expression)
+
+
+def constant_state_variable(name: str, value: str, value_type: ElementaryType) -> StateVariable:
+    """A constant state variable initialized with the literal value, standing for a storage slot
+    written as a literal in assembly"""
+    variable = StateVariable()
+    variable.name = name
+    variable.expression = Literal(value, value_type)
+    variable.is_constant = True
+    variable.type = value_type
+    return variable

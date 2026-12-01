@@ -27,22 +27,23 @@ from slither.core.solidity_types import (
 )
 from slither.core.solidity_types.type import Type
 from slither.core.cfg.node import NodeType
-from slither.core.expressions.expression import Expression
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.core.variables.structure_variable import StructureVariable
-from slither.core.expressions import (
-    AssignmentOperation,
-    Literal,
-    Identifier,
-    BinaryOperation,
-    UnaryOperation,
-    TupleExpression,
-    TypeConversion,
-    CallExpression,
+from slither.core.cfg.node import Node
+from slither.core.declarations import Function
+from slither.core.variables.local_variable import LocalVariable
+from slither.slithir.operations import Assignment, InternalCall, LibraryCall, SolidityCall
+from slither.slithir.variables import Constant, TemporaryVariable
+from slither.analyses.constant_value import (
+    constant_state_variable,
+    fold_initializer,
+    has_initializer,
+    initializer_constant,
+    initializer_text,
 )
+from slither.utils import shadow
 from slither.utils.myprettytable import MyPrettyTable
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 from .utils import coerce_int, coerce_type, get_offset_value, get_storage_data
 
@@ -93,51 +94,68 @@ def _elementary_storage_type(value: object) -> tuple[str, int] | None:
     return None
 
 
-def _slot_storage_type_in_expression(
-    exp: Expression | None, var: StateVariable, in_fallback: bool
-) -> tuple[str, int] | None:
-    """Type stored in the constant slot var, as exp reads or writes it, if it does"""
-    # Look for use of the common OpenZeppelin StorageSlot library
-    for getter, found in _STORAGE_SLOT_GETTERS.items():
-        if f"{getter}({var.name})" in str(exp):
-            return found
-    if isinstance(exp, AssignmentOperation):
-        return _sload_storage_type(exp, var, in_fallback)
-    if isinstance(exp, CallExpression):
-        return _sstore_storage_type(exp, var)
+def _slot_value(variable: Variable) -> int | None:
+    """The bytes32 value variable is initialized with, if it folds"""
+    try:
+        folded = fold_initializer(variable, "bytes32")
+        return None if folded is None else coerce_int(folded.value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _constant_slot(value: object) -> int | None:
+    """The slot an sload/sstore operand names: a literal, or a constant state variable"""
+    if isinstance(value, Constant):
+        return coerce_int(value.value)
+    if isinstance(value, StateVariable) and value.is_constant:
+        return _slot_value(value)
     return None
 
 
-def _sload_storage_type(
-    exp: AssignmentOperation, var: StateVariable, in_fallback: bool
+def _assigned_from(node: Node, value: object) -> object:
+    """The variable node assigns value to (`x := sload(slot)`), or value if it is one"""
+    for ir in node.irs_of(Assignment):
+        if ir.rvalue is value:
+            return ir.lvalue
+    return value
+
+
+def _storage_slot_getter(node: Node, var: StateVariable) -> tuple[str, int] | None:
+    """The type of OpenZeppelin's StorageSlot getter the node calls with var"""
+    for ir in node.irs:
+        if not isinstance(ir, (InternalCall, LibraryCall)):
+            continue
+        called = ir.function
+        if not isinstance(called, Function) or called.name not in _STORAGE_SLOT_GETTERS:
+            continue
+        if ir.arguments and ir.arguments[0] is var:
+            return _STORAGE_SLOT_GETTERS[called.name]
+    return None
+
+
+def _slot_storage_type_in_node(
+    node: Node, var: StateVariable, in_fallback: bool
 ) -> tuple[str, int] | None:
-    """Type of a variable assigned in assembly from the constant slot var"""
-    right = exp.expression_right
-    if not (
-        isinstance(exp.expression_left, Identifier)
-        and isinstance(right, CallExpression)
-        and "sload" in str(right.called)
-        and str(right.arguments[0]) == str(var.expression)
-    ):
+    """Type stored in the constant slot var, as the node reads (sload) or writes (sstore) it"""
+    found = _storage_slot_getter(node, var)
+    if found is not None:
+        return found
+    slot = _slot_value(var)
+    if slot is None:
         return None
-    if in_fallback:
-        return "address", 160
-    return _elementary_storage_type(exp.expression_left.value)
-
-
-def _sstore_storage_type(exp: CallExpression, var: StateVariable) -> tuple[str, int] | None:
-    """Type of a variable stored in assembly to the constant slot var"""
-    if "sstore" not in str(exp.called) or len(exp.arguments) < 2:
-        return None
-    slot, stored = exp.arguments[0], exp.arguments[1]
-    if not (
-        isinstance(slot, Identifier)
-        and isinstance(stored, Identifier)
-        and isinstance(slot.value, Variable)
-        and str(slot.value.expression) == str(var.expression)
-    ):
-        return None
-    return _elementary_storage_type(stored.value)
+    for ir in node.irs_of(SolidityCall):
+        name = ir.function.name
+        if name.startswith("sload(") and _constant_slot(ir.arguments[0]) == slot:
+            if in_fallback:
+                return "address", 160
+            return _elementary_storage_type(_assigned_from(node, ir.lvalue))
+        if name.startswith("sstore(") and len(ir.arguments) >= 2:
+            location, stored = ir.arguments[0], ir.arguments[1]
+            if not isinstance(location, LocalVariable) or _slot_value(location) != slot:
+                continue
+            if isinstance(stored, Variable) and not isinstance(stored, TemporaryVariable):
+                return _elementary_storage_type(stored)
+    return None
 
 
 _STORAGE_SLOT_GETTERS: dict[str, tuple[str, int]] = {
@@ -301,43 +319,27 @@ class SlitherReadStorage:
         tmp: dict[str, SlotInfo] = {}
         for _, var in self.constant_slots:
             var_name = _variable_name(var)
-            try:
-                exp = var.expression
-                if isinstance(
-                    exp,
-                    (
-                        BinaryOperation,
-                        UnaryOperation,
-                        Identifier,
-                        TupleExpression,
-                        TypeConversion,
-                        CallExpression,
-                    ),
-                ):
-                    exp = ConstantFolding(exp, "bytes32").result()
-                if isinstance(exp, Literal):
-                    slot = coerce_int(exp.value)
-                else:
-                    continue
-                offset = 0
-                type_string, size = self.find_constant_slot_storage_type(var)
-                # size is always known when the type is
-                if type_string is not None and type_string != "" and size is not None:
-                    tmp[var_name] = SlotInfo(
-                        name=var_name,
-                        type_string=type_string,
-                        slot=slot,
-                        size=size,
-                        offset=offset,
-                    )
-                    self.log += (
-                        f"\nSlot Name: {var_name}\nType: bytes32"
-                        f"\nStorage Type: {type_string}\nSlot: {exp!s}\n"
-                    )
-                    logger.info(self.log)
-                    self.log = ""
-            except NotConstant:
+            folded = initializer_constant(var, "bytes32")
+            if folded is None:
                 continue
+            slot = coerce_int(folded.value)
+            offset = 0
+            type_string, size = self.find_constant_slot_storage_type(var)
+            # size is always known when the type is
+            if type_string is not None and type_string != "" and size is not None:
+                tmp[var_name] = SlotInfo(
+                    name=var_name,
+                    type_string=type_string,
+                    slot=slot,
+                    size=size,
+                    offset=offset,
+                )
+                self.log += (
+                    f"\nSlot Name: {var_name}\nType: bytes32"
+                    f"\nStorage Type: {type_string}\nSlot: {folded.text}\n"
+                )
+                logger.info(self.log)
+                self.log = ""
         return tmp
 
     def get_immutable_constant_layout(self) -> dict[str, SlotInfo]:
@@ -437,39 +439,23 @@ class SlitherReadStorage:
         """
         Retrieves the value of a constant variable from its expression.
         """
-        if var.expression is None:
+        if not has_initializer(var):
             return None
 
+        type_ = var.type
         try:
-            exp = var.expression
-            type_ = var.type
-
-            # Try constant folding for complex expressions
-            if isinstance(
-                exp,
-                (
-                    BinaryOperation,
-                    UnaryOperation,
-                    Identifier,
-                    TupleExpression,
-                    TypeConversion,
-                    CallExpression,
-                ),
-            ):
-                type_str = str(type_) if isinstance(type_, Type) else "uint256"
-                exp = ConstantFolding(exp, type_str).result()
-
-            if isinstance(exp, Literal):
+            type_str = str(type_) if isinstance(type_, Type) else "uint256"
+            folded = initializer_constant(var, type_str)
+            if folded is not None:
                 if isinstance(type_, ElementaryType):
-                    return _literal_value_as(exp.value, type_.name)
-                return str(exp.value)
-        except NotConstant:
+                    return _literal_value_as(folded.value, type_.name)
+                return str(folded.value)
             logger.debug(f"Could not fold constant {var.name}: expression is not constant")
         except (ValueError, TypeError, AttributeError) as e:
             logger.debug(f"Could not fold constant {var.name}: {e}")
 
-        # Return raw expression as string if we can't fold it
-        return str(var.expression)
+        # Return the initial value as written if it does not fold
+        return initializer_text(var)
 
     def get_storage_slot(
         self,
@@ -588,11 +574,18 @@ class SlitherReadStorage:
         funcs = []
         for c in self.contracts:
             c_funcs = c.get_functions_reading_from_variable(var)
+            slot = _slot_value(var)
             c_funcs.extend(
                 f
                 for f in c.functions
-                if any(str(v.expression) == str(var.expression) for v in f.variables)
+                if slot is not None and any(_slot_value(v) == slot for v in f.variables)
             )
+            if shadow.ENABLED:
+                old = {f for f in c.functions if shadow.old_same_initializer(f, var)}
+                new = {f for f in c.functions if any(_slot_value(v) == slot for v in f.variables)}
+                shadow.report(
+                    "read-storage-slot-functions", sorted(map(str, new)), sorted(map(str, old)), var
+                )
             c_funcs = list(set(c_funcs))
             funcs.extend(c_funcs)
         fallback = [f for f in var.contract.functions if f.is_fallback]
@@ -604,7 +597,10 @@ class SlitherReadStorage:
                 if size <= 32:
                     return str(ret), size * 8
             for node in func.all_nodes():
-                found = _slot_storage_type_in_expression(node.expression, var, func.is_fallback)
+                found = _slot_storage_type_in_node(node, var, func.is_fallback)
+                if shadow.ENABLED:
+                    old = shadow.old_slot_storage_type(node.expression, var, func.is_fallback)
+                    shadow.report("read-storage-slot-type", found, old, node)
                 if found is not None:
                     return found
         return None, None
@@ -695,7 +691,12 @@ class SlitherReadStorage:
             if node.type == NodeType.ASSEMBLY and isinstance(node.inline_asm, str):
                 return SlitherReadStorage.find_hardcoded_slot_in_asm_str(node.inline_asm, contract)
             if node.type == NodeType.EXPRESSION:
-                sv = self.find_hardcoded_slot_in_exp(node.expression, contract)
+                sv = self.find_hardcoded_slot_in_node(node, contract)
+                if shadow.ENABLED:
+                    old = shadow.old_hardcoded_slot(self, node.expression, contract)
+                    shadow.report(
+                        "read-storage-hardcoded", shadow.slot_of(sv), shadow.slot_of(old), node
+                    )
                 if sv is not None:
                     return sv
         return None
@@ -718,85 +719,47 @@ class SlitherReadStorage:
             if "sload(" in asm:  # Only handle literals
                 arg = asm.split("sload(")[1].split(")")[0]
                 if arg.startswith("0x"):
-                    slot_type = ElementaryType("bytes32")
-                    exp = Literal(arg, slot_type)
-                    sv = StateVariable()
-                    sv.name = "fallback_sload_hardcoded"
-                    sv.expression = exp
-                    sv.is_constant = True
-                    sv.type = slot_type
+                    sv = constant_state_variable(
+                        "fallback_sload_hardcoded", arg, ElementaryType("bytes32")
+                    )
                     sv.set_contract(contract)
                     return sv
         return None
 
-    def find_hardcoded_slot_in_exp(
-        self, exp: Expression | None, contract: Contract
-    ) -> StateVariable | None:
+    def find_hardcoded_slot_in_node(self, node: Node, contract: Contract) -> StateVariable | None:
         """
-        Parses an expression to see if it contains a sload from a literal storage slot,
-        unrolling nested expressions if necessary to determine which slot it loads from.
+        Searches a node for a sload from a literal storage slot (or a constant naming one).
         Args:
-            exp: an Expression object to search.
-            contract: the Contract containing exp.
+            node: an assembly node to search.
+            contract: the Contract containing node.
 
         Returns:
             A newly created StateVariable representing the Literal bytes32 slot, if one is found, otherwise None.
         """
-        if isinstance(exp, AssignmentOperation):
-            exp = exp.expression_right
-        while isinstance(exp, BinaryOperation):
-            exp = next(
-                (e for e in exp.expressions if isinstance(e, (CallExpression, BinaryOperation))),
-                exp.expression_left,
-            )
-        while isinstance(exp, CallExpression) and len(exp.arguments) > 0:
-            called = exp.called
-            exp = exp.arguments[0]
-            if "sload" in str(called):
-                break
-        if isinstance(
-            exp,
-            (
-                BinaryOperation,
-                UnaryOperation,
-                Identifier,
-                TupleExpression,
-                TypeConversion,
-                CallExpression,
-            ),
-        ):
-            try:
-                exp = ConstantFolding(exp, "bytes32").result()
-            except NotConstant:
+        sload = next(
+            (ir for ir in node.irs_of(SolidityCall) if ir.function.name.startswith("sload(")),
+            None,
+        )
+        if sload is None:
+            return None
+        operand = sload.arguments[0]
+        if isinstance(operand, Constant):
+            text = str(operand.original_value)
+            slot = coerce_int(operand.value)
+        else:
+            slot = _constant_slot(operand)
+            if slot is None:
                 return None
-        if (
-            isinstance(exp, Literal)
-            and isinstance(exp.type, ElementaryType)
-            and exp.type.name in ["bytes32", "uint256"]
-        ):
-            sv = StateVariable()
-            sv.name = "fallback_sload_hardcoded"
-            value = exp.value
-            str_value = str(value)
-            if str_value.isdecimal():
-                value = int(value)
-            if isinstance(value, (int, bytes)):
-                if isinstance(value, bytes):
-                    str_value = "0x" + value.hex()
-                    value = int(str_value, 16)
-                exp = Literal(str_value, ElementaryType("bytes32"))
-                state_var_slots = [
-                    self.get_variable_info(contract, var)[0]
-                    for contract, var in self.target_variables
-                ]
-                if value in state_var_slots:
-                    return None
-            sv.expression = exp
-            sv.is_constant = True
-            sv.type = ElementaryType("bytes32")
-            sv.set_contract(contract)
-            return sv
-        return None
+            text = str(slot)
+        if not text.startswith("0x"):
+            state_var_slots = [
+                self.get_variable_info(contract, var)[0] for contract, var in self.target_variables
+            ]
+            if slot in state_var_slots:
+                return None
+        sv = constant_state_variable("fallback_sload_hardcoded", text, ElementaryType("bytes32"))
+        sv.set_contract(contract)
+        return sv
 
     def convert_slot_info_to_rows(self, slot_info: SlotInfo) -> None:
         """

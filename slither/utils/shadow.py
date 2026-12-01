@@ -389,3 +389,181 @@ def check_function_expression_uses(function: Any) -> None:
         sorted(str(e) for e in function._external_calls_as_expressions),
     )
     report("function-expression-uses", lazy, recorded[1], function)
+
+
+# read-storage, as it matched expressions
+
+
+def _rs_imports() -> dict[str, Any]:
+    from slither.core.expressions import (
+        AssignmentOperation,
+        BinaryOperation,
+        CallExpression,
+        Identifier,
+        Literal,
+        TupleExpression,
+        TypeConversion,
+        UnaryOperation,
+    )
+    from slither.core.solidity_types import ElementaryType
+    from slither.core.variables.state_variable import StateVariable
+    from slither.core.variables.variable import Variable
+    from slither.tools.read_storage.read_storage import (
+        _STORAGE_SLOT_GETTERS,
+        _elementary_storage_type,
+    )
+    from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+
+    return dict(locals())
+
+
+def old_same_initializer(function: Any, var: Any) -> bool:
+    return any(str(v.expression) == str(var.expression) for v in function.variables)
+
+
+def slot_of(variable: Any) -> Any:
+    """The slot a synthesized slot variable stands for"""
+    if variable is None:
+        return None
+    from slither.tools.read_storage.utils import coerce_int
+
+    return variable.name, coerce_int(variable.expression.value)
+
+
+def old_slot_storage_type(exp: Any, var: Any, in_fallback: bool) -> Any:
+    namespace = _rs_imports()
+    exec(compile(_OLD_HELPERS, "old_read_storage", "exec"), namespace)
+    return namespace["_slot_storage_type_in_expression"](exp, var, in_fallback)
+
+
+def old_hardcoded_slot(srs: Any, exp: Any, contract: Any) -> Any:
+    namespace = _rs_imports()
+    namespace["Expression"] = Any
+    namespace["Contract"] = Any
+    exec(compile(_OLD_METHOD, "old_read_storage", "exec"), namespace)
+    return namespace["_old_hardcoded_slot_body"](srs, exp, contract)
+
+
+_OLD_HELPERS = """
+from typing import Any
+Expression = Any
+def _slot_storage_type_in_expression(
+    exp: Expression | None, var: StateVariable, in_fallback: bool
+) -> tuple[str, int] | None:
+    '''Type stored in the constant slot var, as exp reads or writes it, if it does'''
+    # Look for use of the common OpenZeppelin StorageSlot library
+    for getter, found in _STORAGE_SLOT_GETTERS.items():
+        if f"{getter}({var.name})" in str(exp):
+            return found
+    if isinstance(exp, AssignmentOperation):
+        return _sload_storage_type(exp, var, in_fallback)
+    if isinstance(exp, CallExpression):
+        return _sstore_storage_type(exp, var)
+    return None
+
+
+def _sload_storage_type(
+    exp: AssignmentOperation, var: StateVariable, in_fallback: bool
+) -> tuple[str, int] | None:
+    '''Type of a variable assigned in assembly from the constant slot var'''
+    right = exp.expression_right
+    if not (
+        isinstance(exp.expression_left, Identifier)
+        and isinstance(right, CallExpression)
+        and "sload" in str(right.called)
+        and str(right.arguments[0]) == str(var.expression)
+    ):
+        return None
+    if in_fallback:
+        return "address", 160
+    return _elementary_storage_type(exp.expression_left.value)
+
+
+def _sstore_storage_type(exp: CallExpression, var: StateVariable) -> tuple[str, int] | None:
+    '''Type of a variable stored in assembly to the constant slot var'''
+    if "sstore" not in str(exp.called) or len(exp.arguments) < 2:
+        return None
+    slot, stored = exp.arguments[0], exp.arguments[1]
+    if not (
+        isinstance(slot, Identifier)
+        and isinstance(stored, Identifier)
+        and isinstance(slot.value, Variable)
+        and str(slot.value.expression) == str(var.expression)
+    ):
+        return None
+    return _elementary_storage_type(stored.value)
+
+
+
+"""
+
+_OLD_METHOD = """
+from typing import Any
+def _old_hardcoded_slot_body(self: Any, exp: Any, contract: Any) -> Any:
+    '''
+    Parses an expression to see if it contains a sload from a literal storage slot,
+    unrolling nested expressions if necessary to determine which slot it loads from.
+    Args:
+        exp: an Expression object to search.
+        contract: the Contract containing exp.
+
+    Returns:
+        A newly created StateVariable representing the Literal bytes32 slot, if one is found, otherwise None.
+    '''
+    if isinstance(exp, AssignmentOperation):
+        exp = exp.expression_right
+    while isinstance(exp, BinaryOperation):
+        exp = next(
+            (e for e in exp.expressions if isinstance(e, (CallExpression, BinaryOperation))),
+            exp.expression_left,
+        )
+    while isinstance(exp, CallExpression) and len(exp.arguments) > 0:
+        called = exp.called
+        exp = exp.arguments[0]
+        if "sload" in str(called):
+            break
+    if isinstance(
+        exp,
+        (
+            BinaryOperation,
+            UnaryOperation,
+            Identifier,
+            TupleExpression,
+            TypeConversion,
+            CallExpression,
+        ),
+    ):
+        try:
+            exp = ConstantFolding(exp, "bytes32").result()
+        except NotConstant:
+            return None
+    if (
+        isinstance(exp, Literal)
+        and isinstance(exp.type, ElementaryType)
+        and exp.type.name in ["bytes32", "uint256"]
+    ):
+        sv = StateVariable()
+        sv.name = "fallback_sload_hardcoded"
+        value = exp.value
+        str_value = str(value)
+        if str_value.isdecimal():
+            value = int(value)
+        if isinstance(value, (int, bytes)):
+            if isinstance(value, bytes):
+                str_value = "0x" + value.hex()
+                value = int(str_value, 16)
+            exp = Literal(str_value, ElementaryType("bytes32"))
+            state_var_slots = [
+                self.get_variable_info(contract, var)[0]
+                for contract, var in self.target_variables
+            ]
+            if value in state_var_slots:
+                return None
+        sv.expression = exp
+        sv.is_constant = True
+        sv.type = ElementaryType("bytes32")
+        sv.set_contract(contract)
+        return sv
+    return None
+
+"""
