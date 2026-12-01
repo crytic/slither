@@ -318,6 +318,8 @@ class Storage:
     def clear(self, ref: StorageRef) -> None:
         """`delete ref`: reset to the zero value (mappings are left untouched)."""
         t = unalias(ref.type)
+        if isinstance(t, MappingType):
+            return
         if is_value_type(t):
             self.write_value(ref, 0 if bytes_n(t) is None else bytes(bytes_n(t) or 0))
         elif is_dynamic_bytes(t):
