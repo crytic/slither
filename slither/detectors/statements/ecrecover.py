@@ -506,7 +506,8 @@ def _keys_or_stores(
         _base(ir.lvalue)
         for node in function.all_nodes()
         for ir in node.irs_ssa
-        if ir.lvalue is not None and (_is_ecrecover(ir) or recovered._wrapper_call(ir))
+        if ir.lvalue is not None
+        and (_is_ecrecover(ir) or recovered._wrapper_call(node.function, ir))
     }
 
     def from_values(value: object) -> bool:
