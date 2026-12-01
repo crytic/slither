@@ -38,6 +38,7 @@ from slither.core.source_mapping.source_mapping import Source
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
     HighLevelCall,
@@ -171,6 +172,15 @@ def explain_tainted(
         function.compilation_unit, ignore_generic_taint, ignore_constructor_parameters
     )
     rules = FlowRules(expand_parameters=True, only_unprotected=only_unprotected)
+    return explain(variable, sources, function, rules, at=node)
+
+
+def explain_written(variable: StateVariable, node: Node) -> Flow | None:
+    """explain for is_tainted(variable, function): how the value node writes to variable
+    depends on user input within the function."""
+    function = node.function
+    sources = taint_sources(function.compilation_unit)
+    rules = FlowRules(expand_parameters=True, resolve_storage=False)
     return explain(variable, sources, function, rules, at=node)
 
 

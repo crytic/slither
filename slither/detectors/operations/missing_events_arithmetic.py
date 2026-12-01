@@ -6,9 +6,8 @@ Module detecting missing events for critical contract parameters set by owners a
 from slither.analyses.data_dependency.data_dependency import (
     DATA_DEPENDENCY,
     is_tainted,
-    taint_sources,
 )
-from slither.analyses.dataflow.explain import Flow, FlowRules, explain
+from slither.analyses.dataflow.explain import explain_written
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
@@ -22,15 +21,6 @@ from slither.detectors.abstract_detector import (
 )
 from slither.slithir.operations.event_call import EventCall
 from slither.utils.output import Output, add_flow
-
-
-def _written_flow(sv: StateVariable, node: Node) -> Flow | None:
-    """explain for is_tainted(sv, function): how the value node writes to sv depends on
-    user input within the function."""
-    function = node.function
-    sources = taint_sources(function.compilation_unit)
-    rules = FlowRules(expand_parameters=True, resolve_storage=False)
-    return explain(sv, sources, function, rules, at=node)
 
 
 class MissingEventsArithmetic(AbstractDetector):
@@ -148,7 +138,7 @@ contract C {
             flows = []
             for node, sv, _ in nodes:
                 info += ["\t- ", node, " \n"]
-                add_flow(info, flows, _written_flow(sv, node), node)
+                add_flow(info, flows, explain_written(sv, node), node)
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)
         return results
