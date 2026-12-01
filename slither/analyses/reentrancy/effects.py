@@ -72,6 +72,7 @@ from slither.analyses.reentrancy.values import (
     fixed_address,
     fold_binary,
     inverse_dependencies,
+    is_fixed,
     key_of,
     literal_value,
     loads,
@@ -815,16 +816,33 @@ class NodeTransfer:
         runs its target's code here."""
         if self._trusted_view(ir):
             return True
-        if not isinstance(ir, (HighLevelCall, LowLevelCall)) or isinstance(ir, LibraryCall):
-            return False
         if self.node.function.compilation_unit.core.reentrancy_untrusted_fixed_callees:
             return False
-        if isinstance(ir, LowLevelCall) and ir.function_name != "call":
+        if isinstance(ir, SolidityCall):
+            if not is_yul_call(ir) or yul_call_value(ir) is None:
+                return False
+        elif not isinstance(ir, (HighLevelCall, LowLevelCall)) or isinstance(ir, LibraryCall):
             return False
-        if self.summaries.created_instance(self.node.function, ir.destination) is not None:
+        elif isinstance(ir, LowLevelCall) and ir.function_name != "call":
             return False
-        variable = _destination_variable(self.node, ir.destination)
-        return variable is not None and self.summaries.is_trusted(variable)
+        destination = _call_destination(ir)
+        if self.summaries.created_instance(self.node.function, destination) is not None:
+            return False
+        variable = _destination_variable(self.node, destination)
+        if variable is not None:
+            return self.summaries.is_trusted(variable)
+        return self._fixed_destination(self.value(destination))
+
+    def _fixed_destination(self, address: SymValue) -> bool:
+        """An address passed down from a fixed one (a library's `token` parameter holding an
+        immutable, or a load of a variable no attacker sets). A literal address is not, as a
+        call to one is not trusted either."""
+        if isinstance(address, Sym) and is_fixed(address):
+            return True
+        if not isinstance(address, Stored) or address.path.steps:
+            return False
+        root = address.path.root
+        return isinstance(root, StateRoot) and self.summaries.is_trusted(root.variable)
 
     def _trusted_view(self, ir: Operation) -> bool:
         """A view function (constant before solc 0.5, compiled as a CALL) of an address no
