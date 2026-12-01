@@ -16,9 +16,8 @@ from slither.analyses.data_dependency.data_dependency import (
     DATA_DEPENDENCY,
     is_dependent,
     is_tainted,
-    taint_sources,
 )
-from slither.analyses.dataflow.explain import Flow, FlowRules, explain
+from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, Contract
 from slither.core.declarations.function_contract import FunctionContract
@@ -96,14 +95,11 @@ def arbitrary_send(func: Function) -> bool | list[Node]:
 def _destination_flow(node: Node) -> Flow | None:
     """How the destination of node's ether transfer came to depend on user input, under the
     rules of is_tainted with the node as context."""
-    function = node.function
-    sources = taint_sources(function.compilation_unit)
-    rules = FlowRules(expand_parameters=True)
     for ir in node.irs:
         if isinstance(ir, (HighLevelCall, LowLevelCall, Transfer, Send)) and ir.call_value:
             destination = ir.destination
             if isinstance(destination, Variable):
-                flow = explain(destination, sources, function, rules, at=node)
+                flow = explain_tainted(destination, node)
                 if flow is not None:
                     return flow
     return None
