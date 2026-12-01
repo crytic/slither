@@ -8,6 +8,7 @@ from slither.core.variables.variable import Variable
 if TYPE_CHECKING:
     from slither.core.cfg.node import Node
     from slither.core.declarations import Contract
+    from slither.slithir.operations import Operation
 
 
 class StateVariable(ContractLevel, Variable):
@@ -98,6 +99,12 @@ class StateVariable(ContractLevel, Variable):
         :return:
         """
         return self._node_initialization
+
+    @property
+    def initializer_irs(self) -> list["Operation"]:
+        """The IR of the initial value, in the initializer function (empty without one)"""
+        node = self._node_initialization
+        return node.irs if node is not None else []
 
     @node_initialization.setter
     def node_initialization(self, node_initialization):

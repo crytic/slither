@@ -45,15 +45,14 @@ Ensure that the underlying ERC20 token correctly implements a permit function.
 
         arbitrary_sends = ArbitrarySendErc20(self.compilation_unit)
         arbitrary_sends.detect()
-        for node in arbitrary_sends.permit_results:
-            func = node.function
+        for func, node in arbitrary_sends.permit_results:
             info: DETECTOR_INFO = [
                 func,
                 " uses arbitrary from in transferFrom in combination with permit: ",
                 node,
                 "\n",
             ]
-            origin = origin_of_from(node)
+            origin = origin_of_from(func, node)
             additional_fields = None
             if origin is not None:
                 info += [flow_description(origin, "\t", "origin of `from`: ")]

@@ -4,8 +4,9 @@ from collections.abc import Sequence
 from typing import Any, TYPE_CHECKING, TypeVar
 from slither.core.context.context import Context
 from slither.core.expressions.expression import Expression
-from slither.core.source_mapping.source_mapping import SourceMapping
+from slither.core.source_mapping.source_mapping import Source, SourceMapping
 from slither.core.variables.variable import Variable
+from slither.slithir.operations.origin import Origin
 from slither.slithir.variables.constant import Constant
 
 if TYPE_CHECKING:
@@ -50,12 +51,24 @@ class AbstractOperation(abc.ABC):
 class Operation(Context, AbstractOperation):
     # _lvalue belongs to OperationWithLValue, which declares no slots: a call is both a Call and
     # an OperationWithLValue, and only one base of a class can add slots
-    __slots__ = ("_expression", "_lvalue", "_node", "_ssa_results")
+    __slots__ = (
+        "_expression",
+        "_lvalue",
+        "_node",
+        "_origin",
+        "_source",
+        "_source_text",
+        "_ssa_results",
+    )
 
     def __init__(self) -> None:
         super().__init__()
         self._node: Node | None = None
         self._expression: Expression | None = None
+        self._source: Source | None = None
+        # str() of the expression, computed on first use: most operations are never printed
+        self._source_text: str | None = None
+        self._origin: Origin | None = None
         # SSA: the versions the operation defines besides its lvalue (see
         # slither.slithir.operations.ssa_result)
         self._ssa_results: tuple[SSAResult, ...] = ()
@@ -139,6 +152,38 @@ class Operation(Context, AbstractOperation):
 
     def set_expression(self, expression: Expression | None) -> None:
         self._expression = expression
+        self._source = None if expression is None else expression.source_mapping
+        self._source_text = None
+
+    def inherit_source(self, other: "Operation") -> None:
+        """Take the source facts (expression, span, text, origin) of the operation this one
+        replaces or copies"""
+        self._expression = other._expression
+        self._source = other._source
+        self._source_text = other._source_text
+        self._origin = other._origin
+
+    @property
+    def source(self) -> Source | None:
+        """The source span of the construct the operation was lowered from"""
+        return self._source
+
+    @property
+    def source_text(self) -> str | None:
+        """The normalized text of the construct the operation was lowered from (the text of
+        detector results, e.g. `require(bool,string)(x,msg)`), None for a synthesized one"""
+        if self._source_text is None and self._expression is not None:
+            self._source_text = str(self._expression)
+        return self._source_text
+
+    @property
+    def origin(self) -> Origin | None:
+        """The lowering the operation comes from when it is not the construct's own operation
+        (see Origin); None otherwise"""
+        return self._origin
+
+    def set_origin(self, origin: Origin | None) -> None:
+        self._origin = origin
 
     @property
     def expression(self) -> Expression | None:

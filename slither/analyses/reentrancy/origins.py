@@ -17,6 +17,7 @@ parameter, a load the codebase does not write, or a cycle is no known instance.
 from typing import Any, TypeGuard
 
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.binding import inline_callee
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -149,8 +150,9 @@ class Origins:
             return self.of_value(function, ir.variable_left, (_ELEMENT,) + fields, depth)
         if isinstance(ir, Unpack):
             return self._of_tuple(function, ir.tuple, ir.index, fields, depth)
-        if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-            return self.of_return(ir.function, 0, fields, depth)
+        callee = inline_callee(function, ir) if isinstance(ir, InternalCall) else None
+        if callee is not None:
+            return self.of_return(callee, 0, fields, depth)
         if isinstance(ir, HighLevelCall):
             return self._of_getter(function, ir, fields, depth)
         return None

@@ -4,7 +4,6 @@ Module detecting misuse of Boolean constants
 
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
-from slither.core.declarations.contract import Contract
 from slither.core.solidity_types import ElementaryType
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
@@ -30,7 +29,7 @@ class BooleanConstantMisuse(AbstractDetector):
     Boolean constant misuse
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "boolean-cst"
     HELP = "Misuse of Boolean constant"
     IMPACT = DetectorClassification.MEDIUM
@@ -70,66 +69,57 @@ Other uses (in complex expressions, as conditionals) indicate either an error or
 
     @staticmethod
     def _detect_boolean_constant_misuses(
-        contract: Contract,
-    ) -> list[tuple[Function, set[Node]]]:
+        function: Function,
+    ) -> set[Node]:
         """
         Detects and returns all nodes which misuse a Boolean constant.
-        :param contract: Contract to detect assignment within.
-        :return: A list of misusing nodes.
+        :param function: Function or modifier to detect assignment within.
+        :return: The set of misusing nodes.
         """
+        f_results: set[Node] = set()
 
-        # Create our result set.
-        results: list[tuple[Function, set[Node]]] = []
+        # Loop for every node in this function, looking for boolean constants
+        for node in function.nodes:
+            # Do not report "while(true)"
+            if node.type == NodeType.IFLOOP and node.irs and len(node.irs) == 1:
+                ir = node.irs[0]
+                if isinstance(ir, Condition) and ir.value == Constant(
+                    "True", ElementaryType("bool")
+                ):
+                    continue
 
-        # Loop for each function and modifier.
-        for function in contract.functions_declared:
-            f_results = set()
-
-            # Loop for every node in this function, looking for boolean constants
-            for node in function.nodes:
-                # Do not report "while(true)"
-                if node.type == NodeType.IFLOOP and node.irs and len(node.irs) == 1:
-                    ir = node.irs[0]
-                    if isinstance(ir, Condition) and ir.value == Constant(
-                        "True", ElementaryType("bool")
-                    ):
-                        continue
-
-                for ir in node.irs:
-                    if isinstance(ir, (Assignment, Call, Return, InitArray)):
-                        # It's ok to use a bare boolean constant in these contexts
-                        continue
-                    if isinstance(ir, Binary) and ir.type in [
-                        BinaryType.ADDITION,
-                        BinaryType.EQUAL,
-                        BinaryType.NOT_EQUAL,
-                    ]:
-                        # Comparing to a Boolean constant is dubious style, but harmless
-                        # Equal is catch by another detector (informational severity)
-                        continue
-                    for r in ir.read:
-                        if isinstance(r, Constant) and isinstance(r.value, bool):
-                            f_results.add(node)
-                results.append((function, f_results))
+            for ir in node.irs:
+                if isinstance(ir, (Assignment, Call, Return, InitArray)):
+                    # It's ok to use a bare boolean constant in these contexts
+                    continue
+                if isinstance(ir, Binary) and ir.type in [
+                    BinaryType.ADDITION,
+                    BinaryType.EQUAL,
+                    BinaryType.NOT_EQUAL,
+                ]:
+                    # Comparing to a Boolean constant is dubious style, but harmless
+                    # Equal is catch by another detector (informational severity)
+                    continue
+                for r in ir.read:
+                    if isinstance(r, Constant) and isinstance(r.value, bool):
+                        f_results.add(node)
 
         # Return the resulting set of nodes with improper uses of Boolean constants
-        return results
+        return f_results
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect Boolean constant misuses
         """
         results: list[Output] = []
-        boolean_constant_misuses = self._detect_boolean_constant_misuses(contract)
-        for func, nodes in boolean_constant_misuses:
-            for node in nodes:
-                info: DETECTOR_INFO = [
-                    func,
-                    " uses a Boolean constant improperly:\n\t-",
-                    node,
-                    "\n",
-                ]
+        for node in self._detect_boolean_constant_misuses(function):
+            info: DETECTOR_INFO = [
+                function,
+                " uses a Boolean constant improperly:\n\t-",
+                node,
+                "\n",
+            ]
 
-                res = self.generate_result(info)
-                results.append(res)
+            res = self.generate_result(info)
+            results.append(res)
         return results

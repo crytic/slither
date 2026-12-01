@@ -5,7 +5,7 @@ Check if an incorrect version of solc is used
 import re
 from typing import Any, cast
 
-from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.compilation_unit import SlitherCompilationUnit, parse_version
 
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -133,9 +133,7 @@ Consider using the latest version of Solidity for testing."""
 
                 results.append(json)
 
-        if list(map(int, self.compilation_unit.solc_version.split("."))) < list(
-            map(int, self.ALLOWED_VERSIONS[-1].split("."))
-        ):
+        if self.compilation_unit.solc_version_tuple < parse_version(self.ALLOWED_VERSIONS[-1]):
             info = [
                 "solc-",
                 self.compilation_unit.solc_version,

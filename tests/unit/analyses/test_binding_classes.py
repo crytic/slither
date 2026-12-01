@@ -1,7 +1,11 @@
 """Bindings (a declaration run in a contract) share a class exactly when they reach the same
-declarations through every dispatch site they may reach (slither.analyses.binding_classes)."""
+declarations through every dispatch site they may reach (slither.analyses.binding_classes),
+and the members of a class share a body unless their SSA differs."""
 
+from slither.analyses.access_path import StateRoot
 from slither.analyses.binding_classes import BINDING_CLASSES
+from slither.analyses.reentrancy.effects import OUTER, EffectSummaries
+from slither.analyses.reentrancy.state import Access, AccessKind
 
 SOURCE = """
 pragma solidity 0.8.19;
@@ -81,59 +85,73 @@ contract Large is Small { uint internal b; }
 """
 
 # GovernorVotesQuorumFraction: what a storage parameter refers to comes from the callers in
-# the contract, here the history a derived contract passes too
+# the contract, here the history a derived contract passes too. The recursive call gets the
+# conservative summary, which takes what the parameter refers to from the summary's entry
 STORAGE_PARAMETER = """
 pragma solidity 0.8.19;
 
-library History {
-    struct Trace { uint[] values; }
-    function latest(Trace storage self) internal view returns (uint) {
-        return self.values.length == 0 ? 0 : self.values[self.values.length - 1];
-    }
-}
-
 contract Quorum {
-    using History for History.Trace;
-    History.Trace internal quorumHistory;
-    function _lookup(History.Trace storage history) internal view returns (uint) {
-        return history.latest();
+    struct Trace { uint[] values; }
+    Trace internal quorumHistory;
+    function _lookup(Trace storage history, uint n) internal view returns (uint) {
+        if (n == 0) return history.values.length;
+        return _lookup(history, n - 1);
     }
-    function quorum() public view returns (uint) { return _lookup(quorumHistory); }
+    function quorum() public view returns (uint) { return _lookup(quorumHistory, 3); }
 }
 
 contract Plain is Quorum {}
 
 contract Super is Quorum {
-    History.Trace internal superHistory;
-    function superQuorum() public view returns (uint) { return _lookup(superHistory); }
+    Trace internal superHistory;
+    function superQuorum() public view returns (uint) { return _lookup(superHistory, 3); }
 }
 """
 
 
-def test_unknown_slot_pointers_split_classes(slither_from_solidity_source):
+def _accessed(summaries, function, kind):
+    state = summaries.entry_summary(function, {}, OUTER)
+    return {
+        a.path.root.variable.name
+        for a in state.occurrences()
+        if isinstance(a, Access) and isinstance(a.path.root, StateRoot) and a.kind is kind
+    }
+
+
+def test_unknown_slot_pointers_keep_their_own_body(slither_from_solidity_source):
     with slither_from_solidity_source(UNKNOWN_SLOT, "0.8.19") as slither:
         unit = slither.compilation_units[0]
         classes = unit.analyses.get(BINDING_CLASSES)
         small, large = (unit.get_contract_from_name(n)[0] for n in ("Small", "Large"))
-        small_key = classes.key(_function(small, "_storage"))
-        large_key = classes.key(_function(large, "_storage"))
-        assert small_key.resolutions == large_key.resolutions
-        assert small_key != large_key
-        # The modified function reaches the pointer through the modifier: it splits too
-        assert classes.key(_function(small, "initialize")) != classes.key(
-            _function(large, "initialize")
-        )
+        for name in ("_storage", "initialize"):
+            assert classes.key(_function(small, name)) == classes.key(_function(large, name))
+        # The SSA of the modifier gives the write through $ an ALIAS result for each state
+        # variable of the contract: Large's initializer does not run Small's body
+        small_init, large_init = _function(small, "initialize"), _function(large, "initialize")
+        assert not classes.shares_body(small_init, large_init)
+        assert classes.body(large_init) is large_init
+        summaries = EffectSummaries()
+        assert _accessed(summaries, large_init, AccessKind.WRITE) == {"a", "b"}
+        assert _accessed(summaries, small_init, AccessKind.WRITE) == {"a"}
 
 
-def test_storage_parameter_pointers_split_classes(slither_from_solidity_source):
+def test_storage_parameter_bindings_share_a_body(slither_from_solidity_source):
     with slither_from_solidity_source(STORAGE_PARAMETER, "0.8.19") as slither:
         unit = slither.compilation_units[0]
         classes = unit.analyses.get(BINDING_CLASSES)
-        quorum, plain, super_ = (
-            unit.get_contract_from_name(n)[0] for n in ("Quorum", "Plain", "Super")
-        )
-        assert classes.key(_function(plain, "_lookup")) == classes.key(_function(quorum, "_lookup"))
-        plain_key = classes.key(_function(plain, "_lookup"))
-        super_key = classes.key(_function(super_, "_lookup"))
-        assert plain_key.resolutions == super_key.resolutions
-        assert plain_key != super_key
+        contracts = [unit.get_contract_from_name(n)[0] for n in ("Quorum", "Plain", "Super")]
+        lookups = [_function(c, "_lookup") for c in contracts]
+        assert len({classes.key(f) for f in lookups}) == 1
+        body = classes.body(lookups[0])
+        assert all(classes.body(f) is body for f in lookups)
+        # What history refers to comes from the callers in each contract: the summaries take
+        # it from their entry, not from the body they share
+        summaries = EffectSummaries()
+        read = {
+            c.name: _accessed(summaries, _function(c, "quorum"), AccessKind.READ) for c in contracts
+        }
+        assert read == {
+            "Quorum": {"quorumHistory"},
+            "Plain": {"quorumHistory"},
+            "Super": {"quorumHistory", "superHistory"},
+        }

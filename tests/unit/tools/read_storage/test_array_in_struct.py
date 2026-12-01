@@ -6,17 +6,11 @@ Note: Tests are placed in tests/unit/tools/read_storage/ as they are unit tests
 for specific functionality, unlike the integration tests in tests/tools/read-storage/.
 """
 
-import os
-import tempfile
-
-from slither import Slither
 from slither.tools.read_storage.read_storage import SlitherReadStorage
 
 
-def test_array_in_struct_detection(solc_binary_path) -> None:
+def test_array_in_struct_detection(slither_from_solidity_source) -> None:
     """Test that arrays inside structs are properly detected and don't cause errors."""
-    solc_path = solc_binary_path("0.8.10")
-
     # Test contract with array inside struct (from issue #1615)
     test_content = """
 // SPDX-License-Identifier: MIT
@@ -36,12 +30,7 @@ contract TestArrayType {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_array_type.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)
@@ -61,10 +50,8 @@ contract TestArrayType {
         assert "_checkpoints" in info.elems, "Expected _checkpoints in struct elems"
 
 
-def test_fixed_array_in_struct(solc_binary_path) -> None:
+def test_fixed_array_in_struct(slither_from_solidity_source) -> None:
     """Test that fixed arrays inside structs are handled correctly."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
@@ -80,12 +67,7 @@ contract TestFixedArray {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_fixed_array.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)
@@ -111,10 +93,8 @@ contract TestFixedArray {
         )
 
 
-def test_nested_struct_with_array(solc_binary_path) -> None:
+def test_nested_struct_with_array(slither_from_solidity_source) -> None:
     """Test nested structs containing arrays."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
@@ -134,12 +114,7 @@ contract TestNestedStruct {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_nested.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)
@@ -164,10 +139,8 @@ contract TestNestedStruct {
         assert info.elems["id"].slot == 2, f"Expected id at slot 2, got {info.elems['id'].slot}"
 
 
-def test_mapping_in_struct(solc_binary_path) -> None:
+def test_mapping_in_struct(slither_from_solidity_source) -> None:
     """Test that mappings inside structs are handled correctly."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
@@ -183,12 +156,7 @@ contract TestMapping {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_mapping.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)
@@ -212,10 +180,8 @@ contract TestMapping {
         )
 
 
-def test_enum_in_struct(solc_binary_path) -> None:
+def test_enum_in_struct(slither_from_solidity_source) -> None:
     """Test that enums inside structs are handled correctly (should pack like elementary types)."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
@@ -234,12 +200,7 @@ contract TestEnum {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_enum.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)
@@ -273,10 +234,8 @@ contract TestEnum {
         )
 
 
-def test_contract_type_in_struct(solc_binary_path) -> None:
+def test_contract_type_in_struct(slither_from_solidity_source) -> None:
     """Test that contract types inside structs are handled correctly (stored as address)."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
@@ -295,12 +254,7 @@ contract TestContractType {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_contract_type.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = slither.contracts
 
         srs = SlitherReadStorage(contracts, 20)

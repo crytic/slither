@@ -11,12 +11,14 @@ Field names follow solc's compact AST, in snake_case. Differences between solc v
 attributes, attributes added later) are resolved during the conversion: a field is None only when
 the information is absent from the source AST.
 
-Inline assembly keeps solc's Yul JSON (InlineAssembly.yul), which slither.solc_parsing.yul parses.
+Inline assembly holds its Yul AST (InlineAssembly.yul), typed in slither.solc_parsing.ast.yul_nodes.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+from slither.solc_parsing.ast.yul_nodes import YulBlock
 
 # A JSON object as produced by json.loads
 type JsonDict = dict[str, object]
@@ -307,8 +309,8 @@ class ExternalReference:
 
 @dataclass(slots=True, kw_only=True)
 class InlineAssembly(ASTNode):
-    # Yul AST in solc's JSON format (solc >= 0.6.0)
-    yul: JsonDict | None
+    # Yul AST (solc >= 0.6.0)
+    yul: YulBlock | None
     # Assembly source text (solc < 0.6.0)
     operations: str | None
     # The Solidity declarations the Yul identifiers refer to, by location of the identifier

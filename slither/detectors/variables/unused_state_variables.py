@@ -6,10 +6,9 @@ from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function
-from slither.core.expressions.expression import Expression
 from slither.core.declarations.contract import Contract
-from slither.core.solidity_types import ArrayType
-from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.analyses.constant_value import length_state_variables
+from slither.core.solidity_types.type import Type
 from slither.core.variables import Variable
 from slither.core.variables.state_variable import StateVariable
 from slither.detectors.scope import Scope
@@ -20,7 +19,6 @@ from slither.detectors.abstract_detector import (
 )
 from slither.formatters.variables.unused_state_variables import custom_format
 from slither.utils.output import Output
-from slither.visitors.expression.export_values import ExportValues
 
 
 def detect_unused(contract: Contract) -> list[StateVariable]:
@@ -35,20 +33,17 @@ def detect_unused(contract: Contract) -> list[StateVariable]:
     array_candidates_ = [x.variables for x in all_functions]
     array_candidates: list[Variable] = [i for sl in array_candidates_ for i in sl]
     array_candidates += contract.state_variables
-    array_lengths: list[Expression] = []
-    for x in array_candidates:
-        if isinstance(x.type, BoundedArrayType):
-            # Vyper's DynArray[T, N]: N can be a constant
-            if x.type.max_length_expression:
-                array_lengths.append(x.type.max_length_expression)
-        elif isinstance(x.type, ArrayType) and x.type.length:
-            array_lengths.append(x.type.length)
-    exported = [value for length in array_lengths for value in ExportValues(length).result()]
-    array_state_variables = [v for v in exported if isinstance(v, StateVariable)]
+    # Constants used in array lengths (Vyper's DynArray[T, N] too)
+    array_state_variables = [
+        v
+        for x in array_candidates
+        if isinstance(x.type, Type)
+        for v in length_state_variables(x.type)
+    ]
 
     # Flat list
     variables_used: list[StateVariable] = [item for sublist in variables_used_ for item in sublist]
-    variables_used = list(set(variables_used + array_state_variables))
+    variables_used = list(dict.fromkeys(variables_used + array_state_variables))
 
     # If the contract is abstract, only consider private variables as other visibilities may be used in dependencies
     if contract.is_abstract:

@@ -644,8 +644,7 @@ class ContractSolc(CallerContextExpression):
         version = self.compilation_unit.solc_version
         if not version:
             return False
-        major, minor = (int(part) for part in version.split(".")[:2])
-        return (major, minor) < (0, 7)
+        return not self.compilation_unit.solc_at_least(0, 7)
 
     def _inherit_using_for(self) -> None:
         using_for = self._contract.using_for

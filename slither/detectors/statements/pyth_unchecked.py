@@ -1,4 +1,4 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -22,7 +22,9 @@ class PythUnchecked(AbstractDetector):
     PYTH_FUNCTIONS = []
     PYTH_FIELD = ""
 
-    def _is_checked(self, call_node: Node, return_variable: Variable | None) -> bool:
+    def _is_checked(
+        self, caller: Function, call_node: Node, return_variable: Variable | None
+    ) -> bool:
         possible_unchecked_variable_ir = None
         nodes = call_node.sons
         visited = set()
@@ -30,7 +32,7 @@ class PythUnchecked(AbstractDetector):
             next_node = nodes[0]
             nodes = nodes[1:]
 
-            for node_ir in next_node.all_slithir_operations():
+            for node_ir in caller.operations_at(next_node):
                 # We are accessing the unchecked_var field of the returned Price struct
                 if (
                     isinstance(node_ir, Member)
@@ -69,11 +71,11 @@ class PythUnchecked(AbstractDetector):
             #      price(PythStructs.Price) := TMP_0(PythStructs.Price)
             last_ir = ir.node.irs[len(ir.node.irs) - 1]
             assert isinstance(last_ir, Assignment)
-            if self._is_checked(ir.node, last_ir.lvalue):
+            if self._is_checked(call.caller, ir.node, last_ir.lvalue):
                 continue
             info: DETECTOR_INFO = [
                 f"Pyth price {self.PYTH_FIELD} field is not checked in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",

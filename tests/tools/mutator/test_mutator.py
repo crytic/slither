@@ -13,7 +13,9 @@ from slither.tools.mutator.__main__ import _get_mutators, main, parse_target_sel
 from slither.tools.mutator.utils.testing_generated_mutant import run_test_cmd
 from slither.tools.mutator.utils.file_handling import get_sol_file_list, backup_source_file
 from slither.utils.function import get_function_id
+from slither.tools.mutator.mutators.AOR import AOR
 from slither.tools.mutator.mutators.ROR import ROR
+from slither.tools.mutator.mutators.UOR import UOR
 from slither.tools.mutator.mutators.RR import RR
 
 
@@ -21,6 +23,12 @@ TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 
 foundry_available = shutil.which("forge") is not None
 project_ready = Path(TEST_DATA_DIR, "test_source_unit/lib/forge-std").exists()
+COUNTER = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
+
+
+@pytest.fixture(name="counter", scope="module")
+def fixture_counter(solc_binary_path) -> Slither:
+    return Slither(COUNTER, solc=solc_binary_path("0.8.15"), compile_force_framework="solc")
 
 
 @contextmanager
@@ -68,17 +76,14 @@ def test_mutator(mock_args, solc_binary_path):
         main()
 
 
-def test_backup_source_file(solc_binary_path):
-    solc_path = solc_binary_path("0.8.15")
-
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+def test_backup_source_file(counter):
+    sl = counter
 
     with tempfile.TemporaryDirectory() as directory:
         files_dict = backup_source_file(sl.source_code, Path(directory))
 
         assert len(files_dict) == 1
-        assert Path(files_dict[file_path]).exists()
+        assert Path(files_dict[COUNTER]).exists()
 
 
 @pytest.mark.skipif(
@@ -169,11 +174,9 @@ def test_parse_target_selectors_whitespace():
     assert len(selectors) == 2
 
 
-def test_should_mutate_function_no_filter(solc_binary_path):
+def test_should_mutate_function_no_filter(counter):
     """When target_selectors is None, all functions should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
 
@@ -197,11 +200,9 @@ def test_should_mutate_function_no_filter(solc_binary_path):
             assert mutator.should_mutate_function(func) is True
 
 
-def test_should_mutate_function_matching_selector(solc_binary_path):
+def test_should_mutate_function_matching_selector(counter):
     """Function matching target selector should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
     increment_selector = get_function_id("increment()")
@@ -228,11 +229,9 @@ def test_should_mutate_function_matching_selector(solc_binary_path):
                 assert mutator.should_mutate_function(func) is False
 
 
-def test_should_mutate_function_no_match(solc_binary_path):
+def test_should_mutate_function_no_match(counter):
     """Function not matching any selector should not be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
 
@@ -256,11 +255,9 @@ def test_should_mutate_function_no_match(solc_binary_path):
             assert mutator.should_mutate_function(func) is False
 
 
-def test_should_mutate_function_includes_modifier(solc_binary_path):
+def test_should_mutate_function_includes_modifier(counter):
     """Modifier used by target function should be mutated"""
-    solc_path = solc_binary_path("0.8.15")
-    file_path = (TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol").as_posix()
-    sl = Slither(file_path, solc=solc_path, compile_force_framework="solc")
+    sl = counter
 
     contract = next(c for c in sl.contracts if c.name == "Counter")
     restricted_selector = get_function_id("restrictedIncrement()")
@@ -332,3 +329,65 @@ def test_ror_skips_equivalent_unsigned_mutants(slither_from_solidity_source, tmp
         "return 0 >= amount",
     ]
     assert len(mutants["return v == 0"]) == 5
+
+
+UNARIES = """
+pragma solidity ^0.8.0;
+contract Unary {
+    mapping(address => uint256) nonces;
+    uint256 total;
+    function next(address user) external returns (uint256) {
+        return nonces[user]++;
+    }
+    function bump() external {
+        total++;
+    }
+    function pay(address payable to, uint256 amount) external {
+        if (!(to.send(amount / 2))) {
+            revert();
+        }
+    }
+}
+"""
+
+
+def _mutants(mutator_class, sl, tmp_path) -> dict[str, list[str]]:
+    contract = sl.get_contract_from_name("Unary")[0]
+    mutator = mutator_class(
+        sl.compilation_units[0],
+        timeout=30,
+        testing_command="true",
+        testing_directory=None,
+        contract_instance=contract,
+        solc_remappings=None,
+        verbose=False,
+        output_folder=tmp_path,
+        dont_mutate_line=[],
+    )
+    patches = [p for ps in mutator._mutate().get("patches", {}).values() for p in ps]
+    mutants: dict[str, list[str]] = {}
+    for patch in patches:
+        mutants.setdefault(patch["old_string"], []).append(patch["new_string"])
+    return {old: sorted(new) for old, new in mutants.items()}
+
+
+def test_uor_mutates_the_unary_inside_a_statement(slither_from_solidity_source, tmp_path):
+    """The unary of `return nonces[user]++` is mutated in place: the mutant keeps the return
+    and the indexed operand (it replaced the whole statement with `++user`)"""
+    with slither_from_solidity_source(UNARIES) as sl:
+        mutants = _mutants(UOR, sl, tmp_path)
+    assert mutants["nonces[user]++"] == [
+        "++nonces[user]",
+        "--nonces[user]",
+        "-nonces[user]",
+        "nonces[user]--",
+    ]
+    assert mutants["total++"] == ["++total", "--total", "-total", "total--"]
+
+
+def test_aor_mutates_arithmetic_under_a_negation(slither_from_solidity_source, tmp_path):
+    """`if (!(to.send(amount / 2)))`: the division is mutated, the `!` does not hide it"""
+    with slither_from_solidity_source(UNARIES) as sl:
+        mutants = _mutants(AOR, sl, tmp_path)
+    (negated,) = [old for old in mutants if "amount / 2" in old]
+    assert len(mutants[negated]) == 4

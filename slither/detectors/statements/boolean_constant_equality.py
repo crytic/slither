@@ -4,7 +4,6 @@ Module detecting misuse of Boolean constants
 
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function
-from slither.core.declarations.contract import Contract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -24,7 +23,7 @@ class BooleanEquality(AbstractDetector):
     Boolean constant equality
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "boolean-equal"
     HELP = "Comparison to boolean constant"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -55,35 +54,32 @@ Boolean constants can be used directly and do not need to be compare to `true` o
 
     @staticmethod
     def _detect_boolean_equality(
-        contract: Contract,
+        function: Function,
     ) -> list[tuple[Function, set[Node]]]:
         # Create our result set.
         results: list[tuple[Function, set[Node]]] = []
 
-        # Loop for each function and modifier.
+        f_results = set()
 
-        for function in contract.functions_and_modifiers_declared:
-            f_results = set()
-
-            # Loop for every node in this function, looking for boolean constants
-            for node in function.nodes:
-                for ir in node.irs_of(Binary):
-                    if ir.type in [BinaryType.EQUAL, BinaryType.NOT_EQUAL]:
-                        for r in ir.read:
-                            if isinstance(r, Constant):
-                                if isinstance(r.value, bool):
-                                    f_results.add(node)
-                results.append((function, f_results))
+        # Loop for every node in this function, looking for boolean constants
+        for node in function.nodes:
+            for ir in node.irs_of(Binary):
+                if ir.type in [BinaryType.EQUAL, BinaryType.NOT_EQUAL]:
+                    for r in ir.read:
+                        if isinstance(r, Constant):
+                            if isinstance(r.value, bool):
+                                f_results.add(node)
+            results.append((function, f_results))
 
         # Return the resulting set of nodes with improper uses of Boolean constants
         return results
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """
         Detect Boolean constant misuses
         """
         results: list[Output] = []
-        boolean_constant_misuses = self._detect_boolean_equality(contract)
+        boolean_constant_misuses = self._detect_boolean_equality(function)
         for func, nodes in boolean_constant_misuses:
             for node in nodes:
                 info: DETECTOR_INFO = [

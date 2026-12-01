@@ -5,7 +5,7 @@ from slither.detectors.abstract_detector import (
 )
 from slither.core.cfg.node import Node
 from slither.core.variables.variable import Variable
-from slither.core.expressions import TypeConversion, Literal
+from slither.analyses.constant_value import converted_literal_initializer
 from slither.utils.output import Output
 from slither.slithir.operations import HighLevelCall
 
@@ -61,17 +61,15 @@ The call to the `scalar` function of the Optimism GasPriceOracle predeploy alway
                     continue
                 # To avoid FPs we assume predeploy contracts are always assigned to a constant and typecasted to an interface
                 # and we check the target address of a high level call.
-                if (
-                    isinstance(ir.destination, Variable)
-                    and isinstance(ir.destination.expression, TypeConversion)
-                    and isinstance(ir.destination.expression.expression, Literal)
-                ):
-                    if ir.destination.expression.expression.value in deprecated_predeploys:
+                if not isinstance(ir.destination, Variable):
+                    continue
+                address = converted_literal_initializer(ir.destination)
+                if address is not None:
+                    if address.value in deprecated_predeploys:
                         use_deprecated.append(ir.node)
 
                     if (
-                        ir.destination.expression.expression.value
-                        == "0x420000000000000000000000000000000000000F"
+                        address.value == "0x420000000000000000000000000000000000000F"
                         and ir.function_name in ("overhead", "scalar", "getL1GasUsed")
                     ):
                         use_deprecated.append(ir.node)

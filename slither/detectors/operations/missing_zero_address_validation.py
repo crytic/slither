@@ -25,7 +25,7 @@ from slither.core.cfg.node import Node
 from slither.core.declarations import Function
 from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.local_variable import LocalVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
@@ -42,7 +42,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, StateIRVariable
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def _address_like(type_: object) -> bool:
@@ -78,7 +78,7 @@ class _Sinks:
         found: list[Sink] = []
         for node in function.nodes:
             for ir in node.irs_ssa:
-                for value, proof, inner in self._values(node, ir):
+                for value, proof, inner in self._values(function, node, ir):
                     if isinstance(value, Constant) or not isinstance(value, Variable):
                         continue
                     if _proven_nonzero(proof):
@@ -90,21 +90,22 @@ class _Sinks:
         return found
 
     def _values(
-        self, node: Node, ir: Operation
+        self, function: Function, node: Node, ir: Operation
     ) -> list[tuple[object, AbstractValue | None, tuple[Node, ...]]]:
         driver = self._driver
         if isinstance(ir, Assignment) and isinstance(ir.lvalue, StateIRVariable):
             if not _address_like(ir.lvalue.type):
                 return []
-            return [(ir.lvalue, driver.value_after(node, ir, ir.lvalue), ())]
+            return [(ir.lvalue, driver.value_after(function, node, ir, ir.lvalue), ())]
         if isinstance(ir, (Send, Transfer, LowLevelCall)):
-            return [(ir.destination, driver.value_before(node, ir, ir.destination), ())]
+            value = driver.value_before(function, node, ir, ir.destination)
+            return [(ir.destination, value, ())]
         if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
             if _reported_on_its_own(ir.function):
                 return []
             arguments = ir.arguments
             return [
-                (arguments[index], driver.value_before(node, ir, arguments[index]), inner)
+                (arguments[index], driver.value_before(function, node, ir, arguments[index]), inner)
                 for index, inner in sorted(self.parameters(ir.function).items())
                 if index < len(arguments)
             ]
@@ -142,12 +143,8 @@ def _bases(function: Function, value: Variable) -> set[object]:
     keys: `owner = registry[addr]` does not depend on `addr`.
     """
     sources: set[object] = {value, *get_dependencies_ssa(value, function)}
-    bases = {_base(source) for source in sources}
-    return bases - _only_called(function, sources, _base(value))
-
-
-def _base(variable: object) -> object:
-    return getattr(variable, "non_ssa_version", None) or variable
+    bases = {non_ssa(source) for source in sources}
+    return bases - _only_called(function, sources, non_ssa(value))
 
 
 def _only_called(function: Function, sources: set[object], sink: object) -> set[object]:
@@ -163,7 +160,7 @@ def _only_called(function: Function, sources: set[object], sink: object) -> set[
             if isinstance(ir, LibraryCall):
                 target = None
             for read in ir.read:
-                reads.setdefault(_base(read), []).append((_base(ir.lvalue), read is target))
+                reads.setdefault(non_ssa(read), []).append((non_ssa(ir.lvalue), read is target))
     # the greatest set closed under: every read is a call target or a copy into the set
     called = set(reads) - {sink}
     changed = True
@@ -276,9 +273,7 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
                     for sink in inner:
                         info += ["\t\t\t- ", sink, "\n"]
                     flow = _attribution_flow(function, var, sink_values[(var, node)], node)
-                    if flow is not None:
-                        info += [flow_description(flow, "\t\t\t")]
-                        flows.append(flow_element(flow, node))
+                    add_flow(info, flows, flow, node, "\t\t\t")
                 results.append(self.generate_result(info, {"flow": flows} if flows else None))
         return results
 

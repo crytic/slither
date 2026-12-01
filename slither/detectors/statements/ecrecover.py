@@ -33,7 +33,7 @@ from slither.core.declarations import (
 )
 from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
@@ -142,31 +142,35 @@ def _nonzero(value: object) -> bool:
     return value is None or getattr(value, "nullness", None) is Nullness.NONZERO
 
 
-def _unchecked_use(driver: ValueDriver, node: Node, ir: Operation, var: Variable) -> bool:
-    """True if `ir` uses the recovered `var` in a way that needs it to be non-zero."""
+def _unchecked_use(
+    driver: ValueDriver, function: Function, node: Node, ir: Operation, var: Variable
+) -> bool:
+    """True if `ir` of function uses the recovered `var` in a way that needs it to be
+    non-zero."""
     if isinstance(ir, Binary) and ir.type in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
         other = ir.variable_right if ir.variable_left is var else ir.variable_left
-        other_value = driver.value_before(node, ir, other)
+        other_value = driver.value_before(function, node, ir, other)
         if other_value is not None and other_value.singleton == 0:
             # a comparison with zero (a literal or a constant) is the zero check
             return False
         # a state variable proven non-zero in storage (set once in the constructor) is not
         # a zero the signer can match; one that is always zero is the bug itself
-        stored = value_with_storage(driver, node, ir, other)
-        if _nonzero(driver.value_before(node, ir, var)) or _nonzero(stored):
+        stored = value_with_storage(driver, function, node, ir, other)
+        if _nonzero(driver.value_before(function, node, ir, var)) or _nonzero(stored):
             return False
         # `require(owner == signer && owner != address(0))` checks the other side
         return not (
-            _checked_by_condition(driver, node, var) or _checked_by_condition(driver, node, other)
+            _checked_by_condition(driver, function, node, var)
+            or _checked_by_condition(driver, function, node, other)
         )
     if isinstance(ir, Call) and not isinstance(ir, (SolidityCall, EventCall)):
-        return not _nonzero(driver.value_after(node, ir, var))
+        return not _nonzero(driver.value_after(function, node, ir, var))
     if isinstance(ir, Assignment) and isinstance(ir.lvalue, (ReferenceVariable, StateIRVariable)):
-        return not _nonzero(driver.value_before(node, ir, var))
+        return not _nonzero(driver.value_before(function, node, ir, var))
     return False
 
 
-def _checked_by_condition(driver: ValueDriver, node: Node, var: object) -> bool:
+def _checked_by_condition(driver: ValueDriver, function: Function, node: Node, var: object) -> bool:
     """True if the condition this comparison belongs to also proves `var` non-zero.
 
     The comparison may be evaluated before the zero check in the same condition, as in
@@ -174,9 +178,9 @@ def _checked_by_condition(driver: ValueDriver, node: Node, var: object) -> bool:
     """
     if node.contains_require_or_assert():
         last = node.irs_ssa[-1] if node.irs_ssa else None
-        return last is not None and _nonzero(driver.value_after(node, last, var))
+        return last is not None and _nonzero(driver.value_after(function, node, last, var))
     if node.type in (NodeType.IF, NodeType.IFLOOP) and node.son_true is not None:
-        return _nonzero(driver.value_in(node.son_true, var))
+        return _nonzero(driver.value_in(function, node.son_true, var))
     return False
 
 
@@ -186,7 +190,7 @@ def unchecked_uses(driver: ValueDriver, recovered: _Recovered, function: Functio
     for node in function.nodes:
         for ir in node.irs_ssa:
             used = [v for v in ir.read_variables if v in sources]
-            if any(_unchecked_use(driver, node, ir, var) for var in used):
+            if any(_unchecked_use(driver, function, node, ir, var) for var in used):
                 nodes.append(node)
                 break
     return nodes
@@ -205,7 +209,7 @@ def _depends_on_written_state(function: Function, digest: object) -> bool:
     if not isinstance(digest, Variable) or isinstance(digest, Constant):
         return False
     for dependency in get_dependencies_ssa(digest, function):
-        base = getattr(dependency, "non_ssa_version", None)
+        base = non_ssa(dependency)
         if isinstance(base, StateVariable) and base in written:
             return True
     return False
@@ -255,9 +259,9 @@ def _arguments_of_parameters(function: Function) -> dict[object, list[object]]:
     """For each parameter of a function `function` calls (transitively), the arguments
     passed to it."""
     arguments: dict[object, list[object]] = {}
-    for node in function.all_nodes():
+    for binding, node in function.all_bound_nodes():
         for ir in node.irs_ssa:
-            callee = inline_callee(node.function, ir)
+            callee = inline_callee(binding, ir)
             if callee is None or not isinstance(ir, (InternalCall, LibraryCall)):
                 continue
             for parameter, argument in zip(callee.parameters, ir.arguments, strict=False):
@@ -277,7 +281,7 @@ def _flow_sources(
             if source in found:
                 continue
             found.add(source)
-            work += arguments.get(getattr(source, "non_ssa_version", None), [])
+            work += arguments.get(non_ssa(source), [])
     return found
 
 
@@ -315,7 +319,7 @@ def _compared_with_signed(
 
 
 def _is_version_of(value: object, state: object) -> bool:
-    return getattr(value, "non_ssa_version", None) is state
+    return non_ssa(value) is state
 
 
 def _sources(value: object, contract: Contract) -> set[object]:
@@ -434,15 +438,15 @@ def _restricts_caller(function: Function) -> bool:
     it): a digest it receives from such a caller (an ERC-4337 EntryPoint, which checks the
     nonce in the user operation hash) is that caller's to protect from replay."""
     sender = SolidityVariableComposed("msg.sender")
-    # all_nodes reaches the modifiers and the callees, each node once
-    for node in function.all_nodes():
+    # all_bound_nodes reaches the modifiers and the callees, each node once, with the
+    # binding it runs in
+    for context, node in function.all_bound_nodes():
         for ir in node.irs:
             if not isinstance(ir, Binary) or ir.type not in (
                 BinaryType.EQUAL,
                 BinaryType.NOT_EQUAL,
             ):
                 continue
-            context = node.function
             if any(
                 read == sender
                 or (isinstance(read, Variable) and is_dependent(read, sender, context))
@@ -475,7 +479,7 @@ def _parameter_indices(function: Function, values: list[object]) -> set[int]:
         if not isinstance(value, Variable) or isinstance(value, Constant):
             continue
         for source in {value, *get_dependencies_ssa(value, function)}:
-            bases.add(getattr(source, "non_ssa_version", None) or source)
+            bases.add(non_ssa(source))
     return {i for i, parameter in enumerate(function.parameters) if parameter in bases}
 
 
@@ -488,10 +492,6 @@ def _at_most_half_order(value: AbstractValue | None) -> bool:
     return value is not None and value.high is not None and value.high <= HALF_ORDER
 
 
-def _base(value: object) -> object:
-    return getattr(value, "non_ssa_version", None) or value
-
-
 def _keys_or_stores(
     function: Function, contract: Contract, values: list[object], recovered: _Recovered
 ) -> bool:
@@ -501,9 +501,9 @@ def _keys_or_stores(
     second signature of the same digest hits the same entry."""
     arguments = _arguments_of_parameters(function)
     # s, and what it is computed from (the packed signature, vs)
-    bases = {_base(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
+    bases = {non_ssa(src) for v in values for src in {v, *_flow_sources(v, contract, arguments)}}
     signers = {
-        _base(ir.lvalue)
+        non_ssa(ir.lvalue)
         for node in function.all_nodes()
         for ir in node.irs_ssa
         if ir.lvalue is not None
@@ -511,7 +511,7 @@ def _keys_or_stores(
     }
 
     def from_values(value: object) -> bool:
-        sources = {_base(src) for src in _flow_sources(value, contract, arguments)}
+        sources = {non_ssa(src) for src in _flow_sources(value, contract, arguments)}
         # The signer (nonces[signer]++) depends on s through ecrecover, but a second
         # signature recovers the same signer
         return bool(sources & bases) and not sources & signers
@@ -592,10 +592,10 @@ class _Malleability:
         return checks
 
     def _low(self, function: Function, node: Node, ir: Operation, s: object) -> bool:
-        if _at_most_half_order(self._driver.value_before(node, ir, s)):
+        if _at_most_half_order(self._driver.value_before(function, node, ir, s)):
             return True
         return any(
-            _at_most_half_order(self._driver.value_before(node, ir, conversion.lvalue))
+            _at_most_half_order(self._driver.value_before(function, node, ir, conversion.lvalue))
             for conversion in self._integer_conversions(function)
             if conversion.variable is s
         )

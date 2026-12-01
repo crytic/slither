@@ -16,7 +16,7 @@ from slither.core.declarations.function import (
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.declarations.modifier import Modifier
 from slither.core.expressions import Identifier
-from slither.core.source_mapping.source_mapping import Source
+from slither.core.source_mapping.source_mapping import Source, _convert_source_mapping
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.local_variable_init_from_tuple import LocalVariableInitFromTuple
 from slither.solc_parsing.ast import nodes as n
@@ -30,7 +30,8 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.visitors.expression.export_values import ExportValues
+from slither.solc_parsing.ast.yul_nodes import YulBlock as YulAst
+from slither.solc_parsing.yul.text import parse_assembly
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -727,17 +728,21 @@ class FunctionSolc(CallerContextExpression):
     def _parse_inline_assembly(
         self, statement: n.InlineAssembly, node: NodeSolc, scope: Scope | Function
     ) -> NodeSolc:
-        # Added with solc 0.6 - the yul code is an AST
-        if statement.yul is not None and not self.compilation_unit.core.skip_assembly:
+        # Added with solc 0.6 - the yul code is an AST; before, parsed from the source text
+        yul = statement.yul
+        if yul is None and statement.operations is not None:
+            yul = self._legacy_yul(statement.src)
+        if yul is not None and not self.compilation_unit.core.skip_assembly:
             yul_object = self._new_yul_block(statement.src, scope, statement.external_references)
             entrypoint = yul_object.entrypoint
-            exitpoint = yul_object.convert(statement.yul)
+            exitpoint = yul_object.convert(yul)
 
             # technically, entrypoint and exitpoint are YulNodes and we should be returning a NodeSolc here
             # but they both expose an underlying_node so oh well
             link_underlying_nodes(node, entrypoint)
             end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement.src, scope)
             link_underlying_nodes(exitpoint, end_assembly)
+            yul_object.end_halting_paths()
             return end_assembly
 
         asm_node = self._new_node(NodeType.ASSEMBLY, statement.src, scope)
@@ -748,6 +753,15 @@ class FunctionSolc(CallerContextExpression):
         end_assembly = self._new_node(NodeType.ENDASSEMBLY, statement.src, scope)
         link_underlying_nodes(asm_node, end_assembly)
         return end_assembly
+
+    def _legacy_yul(self, src: str) -> YulAst | None:
+        """The Yul AST of the inline assembly at src, from its source text (solc < 0.6); None
+        if it is in instructional style or its source is not available."""
+        source = _convert_source_mapping(src, self.compilation_unit)
+        code = self.compilation_unit.core.source_code.get(source.filename.absolute)
+        if code is None:
+            return None
+        return parse_assembly(code.encode("utf-8"), src)
 
     def _parse_simple_statement(
         self, statement: n.Statement, node: NodeSolc, scope: Scope | Function
@@ -942,7 +956,9 @@ class FunctionSolc(CallerContextExpression):
 
         # What the invocation names: a modifier or a base contract. Its arguments can name
         # other contracts (`m(Lib.f())`), which are not base constructor calls
-        for value in ExportValues(m.called).result():
+        called = m.called
+        values = [called.value] if isinstance(called, Identifier) else []
+        for value in values:
             if isinstance(value, Modifier):
                 self._function.add_modifier(
                     self._modifier_statements(modifier, value, self._function.modifiers_statements)
@@ -973,10 +989,12 @@ class FunctionSolc(CallerContextExpression):
                 link_underlying_nodes(node_solc, return_node)
 
         for _, yul_block in self._node_to_yulobject.items():
+            halts = {halt.underlying_node for halt in yul_block.halts}
             for yul_node in yul_block.nodes:
                 node = yul_node.underlying_node
                 if len(node.sons) == 0 and node.type not in [NodeType.RETURN, NodeType.THROW]:
-                    link_underlying_nodes(yul_node, return_node)
+                    if node not in halts:
+                        link_underlying_nodes(yul_node, return_node)
 
         return_node.add_unparsed_expression(self._implicit_return_value(return_params))
         return_node.analyze_expressions(self)

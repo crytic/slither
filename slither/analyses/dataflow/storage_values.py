@@ -12,6 +12,7 @@ depend on the order in which invariants are asked for. Storage written another w
 inline assembly `sstore`, a `delegatecall`) defeats the invariant.
 """
 
+from slither.core.variables.variable import non_ssa
 from slither.analyses.dataflow.value_analysis import ValueDriver
 from slither.analyses.dataflow.values import TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
@@ -34,13 +35,12 @@ def storage_value(
 
 
 def value_with_storage(
-    driver: ValueDriver, node: Node, ir: Operation, var: object
+    driver: ValueDriver, function: Function, node: Node, ir: Operation, var: object
 ) -> AbstractValue | None:
     """`driver.value_before`, met with the storage invariant if `var` is a state variable
     read where the constructors have run; None if the point is unreachable."""
-    value = driver.value_before(node, ir, var)
-    function = node.function
-    base = getattr(var, "non_ssa_version", None)
+    value = driver.value_before(function, node, ir, var)
+    base = non_ssa(var)
     if value is None or not isinstance(base, StateVariable):
         return value
     if not isinstance(function, FunctionContract) or _may_run_in_constructor(function):
@@ -74,14 +74,14 @@ def _storage_value(
         for node in function.nodes:
             if variable not in node.state_variables_written:
                 continue
-            written = _written_value(driver, node, variable)
+            written = _written_value(driver, function, node, variable)
             if written is not None:
                 result = written if result is None else result.join(written)
     return TOP if result is None else result
 
 
 def _written_value(
-    driver: ValueDriver, node: Node, variable: StateVariable
+    driver: ValueDriver, function: Function, node: Node, variable: StateVariable
 ) -> AbstractValue | None:
     """What `node` stores in `variable`: TOP for a write other than an assignment (delete,
     tuple), None if every assignment is unreachable."""
@@ -94,7 +94,7 @@ def _written_value(
         return TOP
     result: AbstractValue | None = None
     for ir in assignments:
-        value = driver.value_after(node, ir, ir.lvalue)
+        value = driver.value_after(function, node, ir, ir.lvalue)
         if value is not None:
             result = value if result is None else result.join(value)
     return result

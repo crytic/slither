@@ -92,7 +92,7 @@ contract Bug{
         for f in contract.functions_and_modifiers_declared:
             for node in f.nodes:
                 if node.expression and InvalidUnaryExpressionDetector(node.expression).result:
-                    info = [node.function, " uses an dangerous unary operator: ", node, "\n"]
+                    info = [f, " uses an dangerous unary operator: ", node, "\n"]
                     res = self.generate_result(info)
                     results.append(res)
         return results

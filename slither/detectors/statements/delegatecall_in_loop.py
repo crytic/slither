@@ -60,9 +60,11 @@ Carefully check that the function called by `delegatecall` is not payable/doesn'
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for node, path in operations_in_loops(contract, _is_delegatecall, payable_only=True):
+        for binding, node, path in operations_in_loops(
+            contract, _is_delegatecall, payable_only=True
+        ):
             info: DETECTOR_INFO = [
-                node.function,
+                binding,
                 " has delegatecall inside a loop in a payable function: ",
                 node,
                 "\n",

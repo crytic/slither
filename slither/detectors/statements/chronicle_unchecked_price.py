@@ -1,4 +1,4 @@
-from slither.core.declarations import Contract
+from slither.core.declarations import Contract, Function
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -76,16 +76,14 @@ The `bad` function gets the price from Chronicle by calling the read function ho
             and var_to_check in node_ir.read
         )
 
-    def _var_is_checked(self, nodes: list[Node], var_to_check: Variable) -> bool:
+    def _var_is_checked(self, caller: Function, nodes: list[Node], var_to_check: Variable) -> bool:
         visited = set()
 
         while nodes:
             next_node = nodes[0]
             nodes = nodes[1:]
 
-            if any(
-                self._is_check_of(ir, var_to_check) for ir in next_node.all_slithir_operations()
-            ):
+            if any(self._is_check_of(ir, var_to_check) for ir in caller.operations_at(next_node)):
                 return True
 
             if next_node not in visited:
@@ -115,17 +113,17 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 return node_ir.lvalue
         return None
 
-    def _is_price_checked(self, ir: HighLevelCall) -> bool:
+    def _is_price_checked(self, caller: Function, ir: HighLevelCall) -> bool:
         # If we did not find the variable assignment we know it's not checked
         variable = self._find_returned_variable(ir)
         if variable is None:
             return False
-        return self._var_is_checked(ir.node.sons, variable)
+        return self._var_is_checked(caller, ir.node.sons, variable)
 
     def visit_contract(self, contract: Contract) -> list[Output]:
         results: list[Output] = []
         calls = [call for call in contract.all_calls() if call.is_high_level]
-        for call in sorted(calls, key=lambda c: (c.node.node_id, c.node.function.full_name)):
+        for call in sorted(calls, key=lambda c: (c.node.node_id, c.caller.full_name)):
             ir = call.operation
             target_contract = call.target_contract
             if not isinstance(ir, HighLevelCall) or target_contract is None:
@@ -134,11 +132,11 @@ The `bad` function gets the price from Chronicle by calling the read function ho
                 continue
             if ir.function_name not in _ORACLE_READ_FUNCTIONS:
                 continue
-            if self._is_price_checked(ir):
+            if self._is_price_checked(call.caller, ir):
                 continue
             info: DETECTOR_INFO = [
                 "Chronicle price is not checked to be valid in ",
-                ir.node.function,
+                call.caller,
                 "\n\t- ",
                 ir.node,
                 "\n",

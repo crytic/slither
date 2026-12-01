@@ -24,16 +24,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
+from slither.analyses.constant_value import folded_constant
 from slither.analyses.storage_pointer.propagation import (
-    folded_constant,
     holds_pointer,
     is_reference_type,
     is_storage_pointer,
     variables_at_slot,
 )
 from slither.analyses.storage_pointer.results import StorageCall
+from slither.analyses.storage_pointer.solver import callees_among, strongly_connected_components
 from slither.core.declarations.binding import inline_callee
-from slither.analyses.storage_pointer.solver import strongly_connected_components
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.core.variables.local_variable import LocalVariable
@@ -226,15 +226,6 @@ class FunctionTargets:
     # endregion
 
 
-def _callees(functions: list[Function]) -> dict[Function, list[Function]]:
-    known = set(functions)
-    callees: dict[Function, list[Function]] = {}
-    for function in functions:
-        found = {inline_callee(function, ir) for ir in _ir(function)}
-        callees[function] = [f for f in found if f is not None and f in known]
-    return callees
-
-
 @dataclass
 class PreSSATargets:
     """The return summaries of a compilation unit's functions, and the targets of each
@@ -246,7 +237,7 @@ class PreSSATargets:
 
 def compute_pre_ssa_targets(functions: list[Function]) -> PreSSATargets:
     """Solve the return summaries bottom-up, and the targets of each function."""
-    callees = _callees(functions)
+    callees = callees_among(functions, ssa=False)
     returns: dict[Function, tuple[Targets, ...]] = {}
     targets: dict[Function, FunctionTargets] = {}
     for component in strongly_connected_components(functions, callees):

@@ -25,6 +25,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.utils.type import convert_type_for_solidity_signature_to_string
 from slither.utils.utils import unroll
+from slither.utils.deprecation import warn_deprecated
 from slither.exceptions import SlitherException
 
 
@@ -75,6 +76,11 @@ ReacheableNode = namedtuple("ReacheableNode", ["node", "ir"])
 _ModifierT = TypeVar("_ModifierT", "Contract", "Function")
 _T = TypeVar("_T")
 _IRVarT = TypeVar("_IRVarT", "StateIRVariable", "LocalIRVariable")
+
+
+def _distinct_by_text(expressions: list["Expression"]) -> list["Expression"]:
+    """One expression per text, the first of each in sorted order"""
+    return [next(group) for _, group in groupby(sorted(expressions, key=str), str)]
 
 
 class _ExpressionVisitorWithResult(Protocol):
@@ -158,6 +164,7 @@ def _storage_targets(
     """What a storage pointer of function merging rvalues refers to: the state variables, and
     the targets of the storage pointers (ssa_builder.own_targets)"""
     from slither.slithir.utils.ssa_builder import own_targets
+    from slither.slithir.utils.ssa_form import pointer_targets
     from slither.slithir.variables import LocalIRVariable, StateIRVariable
 
     targets: set[SlithIRVariable | TemporaryVariable] = set()
@@ -165,7 +172,7 @@ def _storage_targets(
         if isinstance(rvalue, StateIRVariable):
             targets.add(rvalue)
         elif isinstance(rvalue, LocalIRVariable) and rvalue.is_storage:
-            targets |= own_targets(rvalue.refers_to, function)
+            targets |= own_targets(pointer_targets(rvalue), function)
     return targets
 
 
@@ -225,7 +232,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._low_level_calls: list[LowLevelCall] = []
         self._high_level_calls: list[tuple[Contract, HighLevelCall]] = []
         self._external_calls_as_expressions: list[CallExpression] = []
-        self._expression_vars_read: list[Expression] = []
+        # None: computed from the nodes when first read (see _expression_aggregates)
+        self._expression_vars_read: list[Expression] | None = None
         self._expression_vars_written: list[Expression] = []
         self._expression_calls: list[CallExpression] = []
         self._modifiers: list[ModifierStatements[Function]] = []
@@ -251,6 +259,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._all_state_variables_written: list[StateVariable] | None = None
         self._all_slithir_variables: list[NonSSAIRVariable] | None = None
         self._all_nodes: list[Node] | None = None
+        self._all_bound_nodes: list[tuple[Function, Node]] | None = None
         self._all_conditional_state_variables_read: list[StateVariable] | None = None
         self._all_conditional_state_variables_read_with_loop: list[StateVariable] | None = None
         self._all_conditional_solidity_variables_read: list[SolidityVariable] | None = None
@@ -417,7 +426,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         if not self.compilation_unit.is_solidity:
             return True
-        return self.compilation_unit.solc_version >= "0.8.0"
+        return self.compilation_unit.solc_at_least(0, 8)
 
     @property
     def id(self) -> int | None:
@@ -897,7 +906,8 @@ class Function(SourceMapping, metaclass=ABCMeta):
         """
         Return all local variables (dont include parameters and return values)
         """
-        return list(set(self.variables) - set(self.returns) - set(self.parameters))
+        excluded = {*self.returns, *self.parameters}
+        return [v for v in dict.fromkeys(self.variables) if v not in excluded]
 
     @property
     def variables_as_dict(self) -> dict[str, LocalVariable]:
@@ -957,11 +967,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def variables_read_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_read
+        """Deprecated: the expressions of the variables read (read variables_read)"""
+        warn_deprecated("Function.variables_read_as_expression", "variables_read")
+        return self._expression_aggregates()[0]
 
     @property
     def variables_written_as_expression(self) -> list["Expression"]:
-        return self._expression_vars_written
+        """Deprecated: the expressions of the variables written (read variables_written)"""
+        warn_deprecated("Function.variables_written_as_expression", "variables_written")
+        return self._expression_aggregates()[1]
 
     @property
     def slithir_variables(self) -> list["NonSSAIRVariable"]:
@@ -1003,6 +1017,18 @@ class Function(SourceMapping, metaclass=ABCMeta):
     def calls_at(self, node: "Node") -> list["Call"]:
         """The calls of this binding at node, in IR order."""
         return list(self._calls_by_node().get(node, ()))
+
+    def operations_at(self, node: "Node") -> list["Operation"]:
+        """The operations of node (of this binding's body) and of the functions its internal
+        calls reach in this binding, recursively (all_slithir_operations)."""
+        from slither.core.declarations.binding import CallKind
+
+        operations = list(node.irs)
+        for call in self.calls_at(node):
+            callee = call.inline_callee
+            if call.kind is CallKind.INTERNAL and callee is not None:
+                operations += callee.all_slithir_operations()
+        return operations
 
     def all_calls(self) -> list["Call"]:
         """The calls of this binding and of the functions it reaches through internal and
@@ -1057,9 +1083,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
     @property
     def external_calls_as_expressions(self) -> list["CallExpression"]:
         """
-        list(ExpressionCall): List of message calls (that creates a transaction)
+        Deprecated: list(ExpressionCall): List of message calls (that creates a transaction)
         """
-        return list(self._external_calls_as_expressions)
+        warn_deprecated("Function.external_calls_as_expressions", "high_level_calls")
+        return list(self._expression_aggregates()[3])
 
     # endregion
     ###################################################################################
@@ -1070,7 +1097,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
 
     @property
     def calls_as_expressions(self) -> list["CallExpression"]:
-        return self._expression_calls
+        """Deprecated: the call expressions (read the call operations)"""
+        warn_deprecated("Function.calls_as_expressions", "slithir_operations")
+        return self._expression_aggregates()[2]
 
     @property
     def expressions(self) -> list["Expression"]:
@@ -1096,7 +1125,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
             return_values = []
             returns = [n for n in self.nodes if n.type == NodeType.RETURN]
             [return_values.extend(ir.values) for node in returns for ir in node.irs_of(Return)]
-            self._return_values = list({x for x in return_values if not isinstance(x, Constant)})
+            self._return_values = list(
+                dict.fromkeys(x for x in return_values if not isinstance(x, Constant))
+            )
         return self._return_values
 
     @property
@@ -1321,7 +1352,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             read = self._explore_functions(context_free_state_variables_read)
             read += self.state_variables_read
             read += transitive_state_variables_read(self)
-            self._all_state_variables_read = list(set(read))
+            self._all_state_variables_read = list(dict.fromkeys(read))
         return self._all_state_variables_read
 
     def all_solidity_variables_read(self) -> list[SolidityVariable]:
@@ -1343,6 +1374,16 @@ class Function(SourceMapping, metaclass=ABCMeta):
         if self._all_nodes is None:
             self._all_nodes = self._explore_functions(lambda x: x.nodes)
         return self._all_nodes
+
+    def all_bound_nodes(self) -> list[tuple["Function", "Node"]]:
+        """all_nodes with the binding each node runs in: this binding, then the bindings its
+        internal and library calls and modifiers reach (a node of a shared body runs in each
+        binding of it)"""
+        if self._all_bound_nodes is None:
+            self._all_bound_nodes = self._explore_functions(
+                lambda x: [(x, node) for node in x.nodes]
+            )
+        return self._all_bound_nodes
 
     def all_expressions(self) -> list["Expression"]:
         """recursive version of variables_read"""
@@ -1370,7 +1411,7 @@ class Function(SourceMapping, metaclass=ABCMeta):
             written = self._explore_functions(context_free_state_variables_written)
             written += self.state_variables_written
             written += transitive_state_variables_written(self)
-            self._all_state_variables_written = list(set(written))
+            self._all_state_variables_written = list(dict.fromkeys(written))
         return self._all_state_variables_written
 
     def all_internal_calls(self) -> list["InternalCall"]:
@@ -1754,33 +1795,36 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
     ###################################################################################
 
+    def _expression_aggregates(
+        self,
+    ) -> tuple[
+        list["Expression"], list["Expression"], list["CallExpression"], list["CallExpression"]
+    ]:
+        """The deprecated *_as_expression(s) views of the nodes: the variables read and
+        written, the calls and the external calls, computed when first read"""
+        if self._expression_vars_read is None:
+            uses = [node._expression_uses() for node in self.nodes]
+            self._expression_vars_written = _distinct_by_text(
+                list(dict.fromkeys(e for node_uses in uses for e in node_uses[1]))
+            )
+            self._expression_vars_read = _distinct_by_text([e for u in uses for e in u[0]])
+            self._expression_calls = list(dict.fromkeys(e for u in uses for e in u[2]))
+            self._external_calls_as_expressions = list(dict.fromkeys(e for u in uses for e in u[4]))
+        return (
+            self._expression_vars_read,
+            self._expression_vars_written,
+            self._expression_calls,
+            self._external_calls_as_expressions,
+        )
+
     def _analyze_read_write(self) -> None:
         """Compute variables read/written/..."""
-        write_var = [x.variables_written_as_expression for x in self.nodes]
-        write_var = [x for x in write_var if x]
-        write_var = [item for sublist in write_var for item in sublist]
-        write_var = list(set(write_var))
-        # Remove duplicate if they share the same string representation
-        write_var = [
-            next(obj)
-            for i, obj in groupby(sorted(write_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_written = write_var
+        self._expression_vars_read = None
 
         # Distinct variables can share a name (a storage parameter "arr" and the state
         # variable "arr" it refers to), so deduplicate by identity rather than by name
         written = {v for node in self.nodes for v in node.variables_written}
         self._vars_written = sorted(written, key=str)
-
-        read_var = [x.variables_read_as_expression for x in self.nodes]
-        read_var = [x for x in read_var if x]
-        read_var = [item for sublist in read_var for item in sublist]
-        # Remove duplicate if they share the same string representation
-        read_var = [
-            next(obj)
-            for i, obj in groupby(sorted(read_var, key=lambda x: str(x)), lambda x: str(x))
-        ]
-        self._expression_vars_read = read_var
 
         read = {v for node in self.nodes for v in node.variables_read}
         self._vars_read = sorted(read, key=str)
@@ -1800,30 +1844,19 @@ class Function(SourceMapping, metaclass=ABCMeta):
         self._slithir_variables = [item for sublist in slithir_variables for item in sublist]
 
     def _analyze_calls(self) -> None:
-        calls = [x.calls_as_expression for x in self.nodes]
-        calls = [x for x in calls if x]
-        calls = [item for sublist in calls for item in sublist]
-        self._expression_calls = list(set(calls))
-
+        self._expression_vars_read = None
         self._calls = None
         self._solidity_calls = list({ir: None for node in self.nodes for ir in node.solidity_calls})
 
         low_level_calls = [x.low_level_calls for x in self.nodes]
         low_level_calls = [x for x in low_level_calls if x]
         low_level_calls = [item for sublist in low_level_calls for item in sublist]
-        self._low_level_calls = list(set(low_level_calls))
+        self._low_level_calls = list(dict.fromkeys(low_level_calls))
 
         high_level_calls = [x._high_level_calls for x in self.nodes]
         high_level_calls = [x for x in high_level_calls if x]
         high_level_calls = [item for sublist in high_level_calls for item in sublist]
-        self._high_level_calls = list(set(high_level_calls))
-
-        external_calls_as_expressions = [x.external_calls_as_expressions for x in self.nodes]
-        external_calls_as_expressions = [x for x in external_calls_as_expressions if x]
-        external_calls_as_expressions = [
-            item for sublist in external_calls_as_expressions for item in sublist
-        ]
-        self._external_calls_as_expressions = list(set(external_calls_as_expressions))
+        self._high_level_calls = list(dict.fromkeys(high_level_calls))
 
     # endregion
     ###################################################################################
@@ -1981,7 +2014,10 @@ class Function(SourceMapping, metaclass=ABCMeta):
         arguments = unroll([n.ir.arguments[index] for n in self.reachable_from_nodes])
         arguments = _ordered_merge([a for a in arguments if not isinstance(a, Constant)])
         if version.is_storage:
-            version.refers_to = set(version.refers_to) | _storage_targets(arguments, self)
+            links = self.ssa_links
+            links.pointers[version] = set(links.refers_to(version)) | _storage_targets(
+                arguments, self
+            )
         return arguments
 
     def link_ssa(
@@ -1992,13 +2028,15 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ) -> None:
         """Bind what the SSA of this function receives from other functions, once every
         function has its SSA: the values of the entry parameters (callers' arguments, state
-        versions at the end of the functions), and the sources of the state results of calls
+        versions at the end of the functions), the sources of the state results of calls
         and placeholders (the versions at the end of the callee, or of every function of the
-        contract for a call that may reenter and for a placeholder)."""
+        contract for a call that may reenter and for a placeholder), and what the storage
+        pointers refer to through the storage the callers pass (SSALinks.pointers)."""
         from slither.slithir.utils.ssa_builder import propagate_storage_references
         from slither.slithir.utils.ssa_form import BlockParameter, SSAResult, ssa_sequence
         from slither.slithir.variables import LocalIRVariable
 
+        links = self.ssa_links
         # The end versions of each callee, computed once
         callee_ends: dict[Function, dict[str, set[StateIRVariable]]] = {}
         for node in self.nodes:
@@ -2011,17 +2049,17 @@ class Function(SourceMapping, metaclass=ABCMeta):
                 )
             for ir in node.irs_ssa:
                 self._link_state_results(ir, last_state_variables_instances, callee_ends)
-            for step in ssa_sequence(node, self.ssa_links):
+            for step in ssa_sequence(node, links):
                 # A storage pointer version whose targets come from the callers (a storage
                 # parameter merged with the pointers passed to it)
                 if not isinstance(step, (BlockParameter, SSAResult)):
                     continue
                 lvalue = step.lvalue
                 if isinstance(lvalue, LocalIRVariable) and lvalue.is_storage:
-                    if not lvalue.refers_to:
-                        lvalue.refers_to = _storage_targets(self.ssa_links.read(step), self)
+                    if not links.refers_to(lvalue):
+                        links.pointers[lvalue] = _storage_targets(links.read(step), self)
 
-        propagate_storage_references(self.nodes, self.ssa_links)
+        propagate_storage_references(self.nodes, links, bound=True)
 
     def _link_state_results(
         self,
@@ -2029,15 +2067,17 @@ class Function(SourceMapping, metaclass=ABCMeta):
         last_state_variables_instances: dict[str, list["StateIRVariable"]],
         callee_ends: "dict[Function, dict[str, set[StateIRVariable]]]",
     ) -> None:
-        from slither.slithir.operations import InternalCall, ResultKind
+        from slither.core.declarations.binding import CallKind, call_of
+        from slither.slithir.operations import ResultKind
 
+        call = call_of(self, ir)
         for result in ir.ssa_results:
             if result.kind is not ResultKind.STATE:
                 continue
             name = result.lvalue.canonical_name
-            if isinstance(ir, InternalCall):
+            if call is not None and call.kind is CallKind.INTERNAL:
                 # The callee may leave the variable unchanged on some paths
-                callee = ir.function
+                callee = call.inline_callee
                 assert callee is not None, f"Unresolved internal call {ir}"
                 if callee not in callee_ends:
                     callee_ends[callee] = callee.get_last_ssa_state_variables_instances()

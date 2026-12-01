@@ -34,15 +34,15 @@ Queries (paths are `slither.analyses.access_path.AccessPath`):
 - `resolved_points_to(f, v)` / `points_to(f, v)`: the same with parameter roots bound
   to every caller's arguments, as paths / as state variables;
 - `may_alias(f, a, b)`: whether two references of f may overlap;
-- `store_targets(ir)`: (paths, strong) of a write through a reference; strong when it
+- `store_targets(f, ir)`: (paths, strong) of a write through a reference; strong when it
   overwrites exactly one known location;
-- `call_info(ir)`, `call_site_state_writes(ir)`, `call_site_state_reads(ir)`: what a
-  call does through the storage it passes;
-- `call_state_variable_nodes(ir)`: per state variable, the callee nodes that access it,
+- `call_info(f, ir)`, `call_site_state_writes(f, ir)`, `call_site_state_reads(f, ir)`:
+  what a call of f does through the storage it passes;
+- `call_state_variable_nodes(f, ir)`: per state variable, the callee nodes that access it,
   each callee walked with the bindings of its call chain;
 - `function_summary(f)`, `transitive_state_variables_written/read(f)`,
   `context_free_state_variables_written/read(f)`,
-  `node_state_variables_written_through_parameters(node)`,
+  `node_state_variables_written_through_parameters(f, node)`,
   `storage_call_dependencies(f)`: the read/write sets and data dependencies built on it.
 """
 

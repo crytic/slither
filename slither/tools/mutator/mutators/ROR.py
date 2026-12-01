@@ -71,7 +71,8 @@ class ROR(AbstractMutator):
 
     def _mutate_comparison(self, result: MutationResult, node: Node, ir: Binary) -> None:
         """Replace the operator of a non-address comparison with every other relational one"""
-        if ir.expression is None:
+        source = ir.source
+        if source is None:
             return
         if str(ir.variable_left.type) == "address" or str(ir.variable_right.type) == "address":
             return
@@ -79,8 +80,8 @@ class ROR(AbstractMutator):
         for op in relational_operators:
             if op in equivalent:
                 continue
-            start = source_of(ir.expression).start
-            stop = start + source_of(ir.expression).length
+            start = source.start
+            stop = start + source.length
             old_str = source_of(node).content
             line_no = source_of(node).lines
             new_str = (

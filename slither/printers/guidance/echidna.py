@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 from typing import Any, NamedTuple
 
+from slither.analyses.constant_value import fold_initializer, fold_operation
 from slither.core.cfg.node import Node
 from slither.core.declarations import Enum, Function, Contract
 from slither.core.declarations.solidity_variables import (
@@ -9,7 +10,6 @@ from slither.core.declarations.solidity_variables import (
     SolidityFunction,
     SolidityVariable,
 )
-from slither.core.expressions import NewContract
 from slither.core.solidity_types import ElementaryType, Type, TypeAlias
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
@@ -27,12 +27,12 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     InternalCall,
     TypeConversion,
+    NewContract,
 )
 from slither.slithir.operations.binary import Binary
 from slither.slithir.variables import Constant, ReferenceVariable
 from slither.slithir.variables.constant import fixed_bytes_size
 from slither.utils.output import Output
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 from slither.core.declarations.binding import CallKind
 
 
@@ -223,12 +223,10 @@ def _extract_constant_variable(
     else:
         value_type = var_read.type
     # A constant variable always has an initial expression and a single Type
-    if var_read.expression is not None and value_type is not None:
-        try:
-            value = ConstantFolding(var_read.expression, value_type).result()
-            all_cst_used.append(ConstantValue(str(value), str(value_type)))
-        except NotConstant:
-            pass
+    if value_type is not None:
+        folded = fold_initializer(var_read, value_type)
+        if folded is not None:
+            all_cst_used.append(ConstantValue(folded.text, str(value_type)))
 
 
 def _extract_constant_from_read(
@@ -274,16 +272,12 @@ def _extract_constant_from_binary(
 
 def _extract_folded_binary(ir: Binary, all_cst_used: list[ConstantValue]) -> None:
     """Add the folded value of a binary operation with a constant operand"""
-    if ir.expression is None:
-        return
     type_ = ir.lvalue.type
     if type_ is None:
         return
-    try:
-        cst = ConstantFolding(ir.expression, type_).result()
-        all_cst_used.append(ConstantValue(str(cst.value), str(type_)))
-    except NotConstant:
-        pass
+    folded = fold_operation(ir, type_)
+    if folded is not None:
+        all_cst_used.append(ConstantValue(str(folded.value), str(type_)))
 
 
 def _extract_constants_from_irs(
@@ -340,13 +334,13 @@ def _extract_constants(
                 context_explored,
             )
 
-            # Note: use list(set()) instead of set
+            # Note: use a list instead of a set
             # As this is meant to be serialized in JSON, and JSON does not support set
             if all_cst_used:
-                ret_cst_used[contract.name][_get_name(function)] = list(set(all_cst_used))
+                ret_cst_used[contract.name][_get_name(function)] = list(dict.fromkeys(all_cst_used))
             if all_cst_used_in_binary:
                 ret_cst_used_in_binary[contract.name][_get_name(function)] = {
-                    k: list(set(v)) for k, v in all_cst_used_in_binary.items()
+                    k: list(dict.fromkeys(v)) for k, v in all_cst_used_in_binary.items()
                 }
     return ret_cst_used, ret_cst_used_in_binary
 
@@ -393,7 +387,7 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
             if any(call.is_high_level or call.kind in _LOW_LEVEL for call in calls):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:
-            ret[contract.name] = list(set(ret[contract.name]))
+            ret[contract.name] = list(dict.fromkeys(ret[contract.name]))
     return ret
 
 
@@ -412,7 +406,7 @@ def _use_balance(contracts: list[Contract]) -> dict[str, list[str]]:
                 ):
                     ret[contract.name].append(_get_name(function))
         if contract.name in ret:
-            ret[contract.name] = list(set(ret[contract.name]))
+            ret[contract.name] = list(dict.fromkeys(ret[contract.name]))
     return ret
 
 

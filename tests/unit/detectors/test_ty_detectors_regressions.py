@@ -38,7 +38,7 @@ def test_enum_conversion_of_solidity_variable(
         monkeypatch.setattr(
             enum_conversion,
             "_detect_dangerous_enum_conversions",
-            lambda _contract: [(node, SolidityVariableComposed("msg.value"))],
+            lambda _function: [(node, SolidityVariableComposed("msg.value"))],
         )
         detector = EnumConversion(compilation_unit, slither, logging.getLogger("test"))
         results = detector._detect()

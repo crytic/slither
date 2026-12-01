@@ -2,18 +2,22 @@
 Module detecting state variables that could be declared as constant
 """
 
-from packaging import version
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import ContractType
 from slither.core.variables.variable import Variable
 
-from slither.visitors.expression.export_values import ExportValues
 from slither.core.declarations import Function
 from slither.core.declarations.solidity_variables import SolidityFunction
 from slither.core.variables.state_variable import StateVariable
-from slither.core.expressions import CallExpression, NewContract
+from slither.slithir.operations import Call, NewContract, Operation, SolidityCall
+from slither.slithir.variables import (
+    Constant,
+    ReferenceVariable,
+    TemporaryVariable,
+    TupleVariable,
+)
 
 
 def _is_valid_type(v: StateVariable) -> bool:
@@ -49,23 +53,23 @@ valid_solidity_function = [
 ]
 
 
-def _constant_initial_expression(v: Variable) -> bool:
-    if not v.expression:
-        return True
-
-    # B b = new B(); b cannot be constant, so filter out and recommend it be immutable
-    if isinstance(v.expression, CallExpression) and isinstance(v.expression.called, NewContract):
+def _constant_operation(ir: Operation) -> bool:
+    """Whether ir only computes from constants and the pure built-ins"""
+    if isinstance(ir, (NewContract, Call)) and not isinstance(ir, SolidityCall):
         return False
+    if isinstance(ir, SolidityCall) and ir.function not in valid_solidity_function:
+        return False
+    for read in ir.read:
+        if isinstance(read, (Constant, TemporaryVariable, ReferenceVariable, TupleVariable)):
+            continue
+        if not (isinstance(read, Variable) and _is_constant_var(read)):
+            return False
+    return True
 
-    export = ExportValues(v.expression)
-    values = export.result()
-    if not values:
-        return True
 
-    return all(
-        val in valid_solidity_function or (isinstance(val, Variable) and _is_constant_var(val))
-        for val in values
-    )
+def _constant_initial_expression(v: StateVariable) -> bool:
+    """Whether the initial value of v is computed from constants only"""
+    return all(_constant_operation(ir) for ir in v.initializer_irs)
 
 
 def _state_variables_written(
@@ -129,8 +133,7 @@ class UnchangedStateVariables:
                     elif (
                         v.type is not None
                         and not v.type.is_dynamic
-                        and version.parse(self.compilation_unit.solc_version)
-                        >= version.parse("0.6.5")
+                        and self.compilation_unit.solc_at_least(0, 6, 5)
                         and (v in constructor_variables_written or v in variables_initialized)
                     ):
                         self.immutable_candidates.append(v)

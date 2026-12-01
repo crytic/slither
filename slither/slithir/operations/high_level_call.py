@@ -181,7 +181,7 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     ###################################################################################
     def is_static_call(self) -> bool:
         # If solidity >0.5, STATICCALL is used
-        if self.compilation_unit.solc_version and self.compilation_unit.solc_version >= "0.5.0":
+        if self.compilation_unit.solc_version and self.compilation_unit.solc_at_least(0, 5):
             function = self.called_function
             if function is not None and (function.view or function.pure):
                 return True
@@ -283,7 +283,7 @@ _cheatcode_variables: "WeakKeyDictionary[Variable, bool]" = WeakKeyDictionary()
 
 def _is_cheatcode_address(destination: Variable) -> bool:
     """A constant state variable holding the cheatcode address (forge-std's `vm`)."""
-    from slither.analyses.storage_pointer.propagation import folded_constant
+    from slither.analyses.constant_value import folded_constant
     from slither.core.variables.state_variable import StateVariable
 
     if not isinstance(destination, StateVariable) or not destination.is_constant:

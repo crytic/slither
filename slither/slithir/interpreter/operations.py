@@ -42,6 +42,7 @@ from slither.slithir.interpreter.frame import (
 )
 from slither.slithir.interpreter.machine import BlockEnv
 from slither.slithir.interpreter.integers import arithmetic, bitwise, decimal_arithmetic, wrap
+from slither.slithir.interpreter.memory import FREE_MEMORY_START, MEMORY_POINTER_LIMIT
 from slither.slithir.interpreter.types import (
     value_type,
     fixed_length,
@@ -65,6 +66,7 @@ from slither.slithir.interpreter.values import (
     default_value,
 )
 from slither.slithir.operations import (
+    Origin,
     Assignment,
     Binary,
     BinaryType,
@@ -352,14 +354,7 @@ def _binary(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 def _is_pop_lowering(ir: Binary) -> bool:
     """`arr.pop()` is lowered to `length - 1`; on an empty array solc panics with 0x31."""
-    from slither.core.expressions.call_expression import CallExpression
-    from slither.core.expressions.member_access import MemberAccess
-
-    expression = ir.expression
-    if not isinstance(expression, CallExpression):
-        return False
-    called = expression.called
-    return isinstance(called, MemberAccess) and called.member_name == "pop"
+    return ir.origin is Origin.POP
 
 
 def _integer_binary(interp: "Interpreter", frame: Frame, ir: Binary, a: int, b: int) -> int:
@@ -653,11 +648,6 @@ def _delete(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 MAX_ALLOCATION = 1 << 20
 
 
-# The free memory pointer starts at 0x80; via-IR reverts when it would exceed 2**64 - 1
-FREE_MEMORY_START = 0x80
-MEMORY_POINTER_LIMIT = (1 << 64) - 1
-
-
 def _allocation_size(interp: "Interpreter", value: Value, element_size: int) -> int:
     """The length of a new memory array (`element_size` bytes per element, 1 for bytes)."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -665,7 +655,8 @@ def _allocation_size(interp: "Interpreter", value: Value, element_size: int) -> 
     if value >= 1 << 64:
         raise Panic(PanicCodes.ALLOCATION)
     if value > MAX_ALLOCATION:
-        # The legacy code generator has no limit: it runs out of gas
+        # The legacy code generator has no limit: it runs out of gas; via-IR panics when the
+        # free memory pointer would pass the limit (the pointer is taken to be at its start)
         data = (value * element_size + 31) // 32 * 32
         via_ir = not (interp.legacy or interp.vyper)
         if via_ir and FREE_MEMORY_START + 32 + data > MEMORY_POINTER_LIMIT:

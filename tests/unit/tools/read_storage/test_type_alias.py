@@ -9,17 +9,11 @@ These tests verify that read_storage correctly handles TypeAlias in:
 - Struct members (including packing)
 """
 
-import os
-import tempfile
-
-from slither import Slither
 from slither.tools.read_storage.read_storage import SlitherReadStorage
 
 
-def test_type_alias_simple_storage(solc_binary_path) -> None:
+def test_type_alias_simple_storage(slither_from_solidity_source) -> None:
     """Test TypeAlias as direct state variables."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -35,12 +29,7 @@ contract TestSimpleTypeAlias {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_simple_type_alias.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestSimpleTypeAlias"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -69,10 +58,8 @@ contract TestSimpleTypeAlias {
         assert info.offset == 64, f"Expected offset 64, got {info.offset}"
 
 
-def test_type_alias_dynamic_array(solc_binary_path) -> None:
+def test_type_alias_dynamic_array(slither_from_solidity_source) -> None:
     """Test TypeAlias in dynamic arrays."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -84,12 +71,7 @@ contract TestDynamicArray {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_dynamic_array.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestDynamicArray"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -103,10 +85,8 @@ contract TestDynamicArray {
         assert info.size == 256, f"Expected size 256 bits for array length, got {info.size}"
 
 
-def test_type_alias_fixed_array(solc_binary_path) -> None:
+def test_type_alias_fixed_array(slither_from_solidity_source) -> None:
     """Test TypeAlias in fixed-size arrays."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -119,12 +99,7 @@ contract TestFixedArray {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_fixed_array.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestFixedArray"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -141,10 +116,8 @@ contract TestFixedArray {
         assert info.slot == 2, f"Expected slot 2, got {info.slot}"
 
 
-def test_type_alias_mapping_value(solc_binary_path) -> None:
+def test_type_alias_mapping_value(slither_from_solidity_source) -> None:
     """Test TypeAlias as mapping value type."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -157,12 +130,7 @@ contract TestMappingValue {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_mapping_value.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestMappingValue"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -181,10 +149,8 @@ contract TestMappingValue {
         assert info.slot == 1, f"Expected slot 1, got {info.slot}"
 
 
-def test_type_alias_mapping_key(solc_binary_path) -> None:
+def test_type_alias_mapping_key(slither_from_solidity_source) -> None:
     """Test TypeAlias as mapping key type."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -197,12 +163,7 @@ contract TestMappingKey {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_mapping_key.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestMappingKey"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -219,10 +180,8 @@ contract TestMappingKey {
         assert info.slot == 1, f"Expected slot 1, got {info.slot}"
 
 
-def test_type_alias_nested_mapping(solc_binary_path) -> None:
+def test_type_alias_nested_mapping(slither_from_solidity_source) -> None:
     """Test TypeAlias in nested mapping structure."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -235,12 +194,7 @@ contract TestNestedMapping {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_nested_mapping.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestNestedMapping"]
 
         srs = SlitherReadStorage(contracts, 20)
@@ -257,10 +211,8 @@ contract TestNestedMapping {
         assert info.slot == 1, f"Expected slot 1, got {info.slot}"
 
 
-def test_type_alias_in_struct(solc_binary_path) -> None:
+def test_type_alias_in_struct(slither_from_solidity_source) -> None:
     """Test TypeAlias inside structs, verifying packing behavior."""
-    solc_path = solc_binary_path("0.8.10")
-
     test_content = """
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.8;
@@ -281,12 +233,7 @@ contract TestStructTypeAlias {
 }
 """
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "test_struct_type_alias.sol")
-        with open(test_file, "w") as f:
-            f.write(test_content)
-
-        slither = Slither(test_file, solc=solc_path)
+    with slither_from_solidity_source(test_content, "0.8.10") as slither:
         contracts = [c for c in slither.contracts if c.name == "TestStructTypeAlias"]
 
         srs = SlitherReadStorage(contracts, 20)

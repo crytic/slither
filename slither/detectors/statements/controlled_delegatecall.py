@@ -12,7 +12,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import JsonDict, Output, add_flow
 
 
 def controlled_delegatecall(function: FunctionContract) -> list[Node]:
@@ -27,12 +27,14 @@ def controlled_delegatecall(function: FunctionContract) -> list[Node]:
     return ret
 
 
-def _destination_flow(node: Node) -> Flow | None:
+def _destination_flow(function: FunctionContract, node: Node) -> Flow | None:
     """How the destination of node's delegatecall came to depend on user input, under the
     rules of the decision."""
     for ir in node.irs:
         if isinstance(ir, LowLevelCall) and isinstance(ir.destination, Variable):
-            flow = explain_tainted(ir.destination, node, ignore_constructor_parameters=True)
+            flow = explain_tainted(
+                ir.destination, function, node, ignore_constructor_parameters=True
+            )
             if flow is not None:
                 return flow
     return None
@@ -81,11 +83,8 @@ Bob calls `delegate` and delegates the execution to his malicious contract. As a
 
                 for node in nodes:
                     node_info: DETECTOR_INFO = func_info + ["\t- ", node, "\n"]
-                    flow = _destination_flow(node)
-                    additional_fields = None
-                    if flow is not None:
-                        node_info += [flow_description(flow)]
-                        additional_fields = {"flow": [flow_element(flow, node)]}
-                    res = self.generate_result(node_info, additional_fields)
+                    flows: list[JsonDict] = []
+                    add_flow(node_info, flows, _destination_flow(f, node), node)
+                    res = self.generate_result(node_info, {"flow": flows} if flows else None)
                     results.append(res)
         return results

@@ -26,7 +26,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.source_mapping.source_mapping import SourceMapping
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     Index,
     InternalCall,
@@ -186,7 +186,7 @@ def _contract_table(function: Function, through_calls: bool = True) -> "Contract
 
 def _with_non_ssa(sources: AbstractSet[object]) -> AbstractSet[object]:
     """An SSA version stands for its variable too."""
-    return {*sources, *(_non_ssa(s) for s in sources)}
+    return {*sources, *(non_ssa(s) for s in sources)}
 
 
 def _function_sources(
@@ -232,13 +232,6 @@ def _coarse_key(key: Key) -> Key:
     return key if isinstance(key, Const) else TOP
 
 
-def _non_ssa(value: object) -> object:
-    """The variable an SSA version stands for; any other value itself."""
-    if isinstance(value, SSA_VARIABLES):
-        return value.non_ssa_version
-    return value
-
-
 def _versions(function: Function, variable: Variable) -> list[Variable]:
     from slither.analyses.data_dependency.context_sensitive import ssa_versions
 
@@ -248,7 +241,9 @@ def _versions(function: Function, variable: Variable) -> list[Variable]:
     return versions.get(variable, [])
 
 
-CallSites = dict[Function, list[tuple[Node, InternalCall | LibraryCall]]]
+# The calling binding, node and call of each call to a function
+CallSite = tuple[Function, Node, InternalCall | LibraryCall]
+CallSites = dict[Function, list[CallSite]]
 
 
 def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
@@ -258,7 +253,7 @@ def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
             for ir in node.irs_ssa:
                 callee = inline_callee(caller, ir)
                 if callee is not None and isinstance(ir, (InternalCall, LibraryCall)):
-                    sites.setdefault(callee, []).append((node, ir))
+                    sites.setdefault(callee, []).append((caller, node, ir))
     return sites
 
 
@@ -266,8 +261,9 @@ def _call_sites(unit: "SlitherCompilationUnit") -> CallSites:
 INTERNAL_CALL_SITES: Analysis[CallSites] = Analysis("internal-call-sites", _call_sites)
 
 
-def calls_to(function: Function) -> list[tuple[Node, InternalCall | LibraryCall]]:
-    """The internal and library calls to function in its compilation unit (SSA)."""
+def calls_to(function: Function) -> list[CallSite]:
+    """The internal and library calls to function in its compilation unit (SSA), with the
+    binding making each."""
     return function.compilation_unit.analyses.get(INTERNAL_CALL_SITES).get(function, [])
 
 
@@ -279,8 +275,7 @@ def _tainting_call_sites(
     through_calls: bool,
 ) -> list[Node]:
     sites: list[Node] = []
-    for node, ir in calls_to(function):
-        caller = node.function
+    for caller, node, ir in calls_to(function):
         found: set[object] = set()
         caller_formals: set[Formal] = set()
         for formal in formals:
@@ -713,8 +708,8 @@ def add_dependency(
     read: Sequence[SourceMapping]
     if isinstance(ir, Index):
         read = [ir.variable_left]
-    elif isinstance(ir, InternalCall) and ir.function:
-        read = ir.function.return_values_ssa
+    elif isinstance(ir, InternalCall) and (callee := inline_callee(function, ir)) is not None:
+        read = callee.return_values_ssa
     else:
         read = ir.read
     values = {v for v in read if not isinstance(v, Constant)}

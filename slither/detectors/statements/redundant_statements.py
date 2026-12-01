@@ -3,7 +3,8 @@ Module detecting redundant statements.
 """
 
 from slither.core.cfg.node import Node, NodeType
-from slither.core.declarations.contract import Contract
+from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.identifier import Identifier
 from slither.detectors.scope import Scope
@@ -20,7 +21,7 @@ class RedundantStatements(AbstractDetector):
     Use of Redundant Statements
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "redundant-statements"
     HELP = "Redundant statements"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -58,26 +59,24 @@ Each commented line references types/identifiers, but performs no action with th
     # This is a disallowed list of tuple (node.type, type(node.expression))
     REDUNDANT_TOP_LEVEL_EXPRESSIONS = (ElementaryTypeNameExpression, Identifier)
 
-    def detect_redundant_statements_contract(self, contract: Contract) -> list[Node]:
-        """Detects the usage of redundant statements in a contract.
+    def detect_redundant_statements_contract(self, function: Function) -> list[Node]:
+        """Detects the usage of redundant statements in a function or modifier.
 
         Returns:
             list: nodes"""
         results = []
 
-        # Loop through all functions + modifiers defined explicitly in this contract.
-        for function in contract.functions_and_modifiers_declared:
-            # Loop through each node in this function.
-            for node in function.nodes:
-                if node.expression:
-                    if node.type == NodeType.EXPRESSION and isinstance(
-                        node.expression, self.REDUNDANT_TOP_LEVEL_EXPRESSIONS
-                    ):
-                        results.append(node)
+        # Loop through each node in this function.
+        for node in function.nodes:
+            if node.expression:
+                if node.type == NodeType.EXPRESSION and isinstance(
+                    node.expression, self.REDUNDANT_TOP_LEVEL_EXPRESSIONS
+                ):
+                    results.append(node)
 
         return results
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """Detect redundant statements
 
         Recursively visit the calls
@@ -85,15 +84,17 @@ Each commented line references types/identifiers, but performs no action with th
             list: {'vuln', 'filename,'contract','func', 'redundant_statements'}
 
         """
+        # FUNCTION_DECLARATIONS visits the declarations of contracts
+        assert isinstance(function, FunctionContract)
         results: list[Output] = []
-        redundant_statements = self.detect_redundant_statements_contract(contract)
+        redundant_statements = self.detect_redundant_statements_contract(function)
         if redundant_statements:
             for redundant_statement in redundant_statements:
                 info: DETECTOR_INFO = [
                     'Redundant expression "',
                     redundant_statement,
                     '" in',
-                    contract,
+                    function.contract_declarer,
                     "\n",
                 ]
                 json = self.generate_result(info)

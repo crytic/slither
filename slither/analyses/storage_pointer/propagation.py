@@ -37,6 +37,7 @@ arithmetic on `x.slot`) and becomes `ANY`.
 from collections import deque
 from collections.abc import Iterable, Mapping
 
+from slither.analyses.constant_value import folded_constant
 from slither.analyses.access_path import (
     ANY_ROOT,
     AllocRoot,
@@ -107,7 +108,6 @@ from slither.slithir.variables import (
     TupleVariable,
 )
 from slither.slithir.utils.ssa_form import BlockParameter, SSAStep, ssa_sequence
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
 
 # Where a storage pointer declared without value points (solc < 0.5)
 UNINITIALIZED_SLOT = 0
@@ -158,21 +158,6 @@ def _copies_arguments(callee: Function) -> bool:
 
 def allocation(site: object, label: str) -> PathSet:
     return frozenset({AccessPath(AllocRoot(site, label))})
-
-
-def folded_constant(variable: StateVariable) -> int | None:
-    """The integer value of a constant state variable, if it folds."""
-    expression = variable.expression
-    if not variable.is_constant or expression is None:
-        return None
-    try:
-        value = ConstantFolding(expression, "uint256").result().converted_value
-    except (NotConstant, ValueError, TypeError, AttributeError):
-        return None
-    if isinstance(value, bytes) and len(value) <= 32:
-        # bytes32 slot constants (bytes32(uint256(2)), keccak256 namespaces)
-        return int.from_bytes(value, "big")
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def variables_at_slot(contract: Contract, slot: int) -> list[StateVariable]:
