@@ -1,6 +1,7 @@
 import logging
 import re
 
+from slither.core.declarations.visibility import Visibility
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
 from slither.solc_parsing.declarations.caller_context import CallerContextExpression
@@ -59,7 +60,7 @@ class VariableDeclarationSolc:
                 self._variable.write_protection = protections
 
     def _analyze_variable_attributes(self, declaration: n.VariableDeclaration) -> None:
-        self._variable.visibility = declaration.visibility
+        self._variable.visibility = Visibility(declaration.visibility)
 
     def _init_from_declaration(
         self, declaration: n.VariableDeclaration, init: n.Expression | None

@@ -72,14 +72,5 @@ class ReferenceVariable(Variable):
         # The name is derived from the index
         raise AttributeError(f"Cannot set the name of {type(self).__name__}")
 
-    # overide of core.variables.variables
-    # reference can have Function has a type
-    # to handle the function selector
-    def set_type(self, t: Type | list[Type] | Function | str | None) -> None:
-        if not isinstance(t, Function):
-            super().set_type(t)
-        else:
-            self._type = t
-
     def __str__(self) -> str:
         return self.name

@@ -111,8 +111,6 @@ class InternalCall(Call, OperationWithLValue[Variable | None]):
         args = [str(a) for a in self.arguments]
         if not self.lvalue:
             lvalue = ""
-        elif isinstance(self.lvalue.type, (list,)):
-            lvalue = f"{self.lvalue}({','.join(str(x) for x in self.lvalue.type)}) = "
         else:
             lvalue = f"{self.lvalue}({self.lvalue.type}) = "
         if self.is_modifier_call:

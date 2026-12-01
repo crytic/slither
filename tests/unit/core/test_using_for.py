@@ -47,3 +47,28 @@ def test_using_for_constant_folding(slither_from_solidity_source) -> None:
             if isinstance(ir, LibraryCall) and ir.function_name == "add":
                 found = True
         assert found
+
+
+def test_contract_using_for_directives(slither_from_solidity_source) -> None:
+    source = """
+pragma solidity 0.8.19;
+library L { function f(uint256 x) internal pure returns (uint256) { return x; } }
+function g(uint256 x) pure returns (uint256) { return x; }
+contract Base { using L for uint256; }
+contract C is Base {
+    using {g} for uint256;
+    using L for *;
+}
+"""
+    with slither_from_solidity_source(source) as sl:
+        contract = sl.get_contract_from_name("C")[0]
+        directives = contract.using_for_directives
+        assert [d.source_mapping.content for d in directives] == [
+            "using {g} for uint256;",
+            "using L for *;",
+        ]
+        assert all(d.contract is contract for d in directives)
+        assert [[f.name for f in fs] for fs in directives[0].using_for.values()] == [["g"]]
+        assert list(directives[1].using_for) == ["*"]
+        # The merged mapping still has the inherited directive
+        assert len(contract.using_for) == 2

@@ -356,8 +356,8 @@ class SlitherReadStorage:
         for _contract, var in self.immutable_variables:
             var_name = _variable_name(var)
             type_ = var.type
-            type_string = str(type_) if isinstance(type_, Type) else "unknown"
-            byte_size = type_.storage_size[0] if isinstance(type_, Type) else 32
+            type_string = str(type_) if type_ is not None else "unknown"
+            byte_size = type_.storage_size[0] if type_ is not None else 32
             size = byte_size * 8
 
             value = self._get_immutable_value(var)
@@ -378,8 +378,8 @@ class SlitherReadStorage:
         for _contract, var in self.constant_variables:
             var_name = _variable_name(var)
             type_ = var.type
-            type_string = str(type_) if isinstance(type_, Type) else "unknown"
-            byte_size = type_.storage_size[0] if isinstance(type_, Type) else 32
+            type_string = str(type_) if type_ is not None else "unknown"
+            byte_size = type_.storage_size[0] if type_ is not None else 32
             size = byte_size * 8
 
             value = self._get_constant_value(var)
@@ -456,7 +456,7 @@ class SlitherReadStorage:
                     CallExpression,
                 ),
             ):
-                type_str = str(type_) if isinstance(type_, Type) else "uint256"
+                type_str = str(type_) if type_ is not None else "uint256"
                 exp = ConstantFolding(exp, type_str).result()
 
             if isinstance(exp, Literal):
@@ -1136,7 +1136,7 @@ class SlitherReadStorage:
         contract: Contract, target_variable: StateVariable
     ) -> tuple[int, int, int, str]:
         """Return slot, size, offset, and type."""
-        assert isinstance(target_variable.type, Type)
+        assert target_variable.type is not None, f"{target_variable} is untyped"
         type_to = str(target_variable.type)
         byte_size, _ = target_variable.type.storage_size
         size = byte_size * 8  # bits

@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING, Optional
 
+from slither.analyses.storage_pointer.propagation import is_reference_type
+from slither.core.variables.data_location import DataLocation
 from slither.core.declarations.custom_error import CustomError
 from slither.core.variables.local_variable import LocalVariable
 from slither.solc_parsing.ast import nodes as n
@@ -59,9 +61,11 @@ class CustomErrorSolc(CallerContextExpression):
         local_var_parser = LocalVariableSolc(local_var, param)
         local_var_parser.analyze(self)
 
-        # see https://solidity.readthedocs.io/en/v0.4.24/types.html?highlight=storage%20location#data-location
-        if local_var.location == "default":
-            local_var.set_location("memory")
+        # Before solc 0.5, a reference type parameter without a location is in memory
+        # (https://docs.soliditylang.org/en/v0.4.24/types.html#data-location). A value type
+        # has no location.
+        if local_var.location is DataLocation.DEFAULT and is_reference_type(local_var.type):
+            local_var.set_location(DataLocation.MEMORY)
 
         return local_var_parser
 

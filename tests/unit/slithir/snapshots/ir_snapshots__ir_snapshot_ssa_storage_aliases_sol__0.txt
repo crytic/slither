@@ -40,7 +40,7 @@ slithir.contract @StorageAliases {
   }
   slithir.func internal @pick(%c: bool) -> (StorageAliases.S storage) attributes {view} {
     slithir.var %ternary_0: StorageAliases.S storage
-    slithir.local %"StorageAliases.returned(bool)::c": bool memory
+    slithir.local %"StorageAliases.returned(bool)::c": bool
     slithir.ssa_signature(%c#0) -> ()
   ^bb0(%c#0: bool, @StorageAliases.first#2: StorageAliases.S, @StorageAliases.second#2: StorageAliases.S) entry_point {entry_args = [[%"StorageAliases.returned(bool)::c"#0], [@StorageAliases.first#0, @StorageAliases.first#4], [@StorageAliases.second#0, @StorageAliases.second#4, @StorageAliases.second#6]]}:
   ssa:

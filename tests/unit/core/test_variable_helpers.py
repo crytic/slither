@@ -1,4 +1,4 @@
-"""Variable.non_ssa_version and Variable.is_storage_pointer, in the IR and in SSA"""
+"""Variable.non_ssa_version, Variable.is_storage_pointer and Variable.is_dynamic"""
 
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
@@ -53,3 +53,28 @@ def test_non_ssa_version_and_storage_pointer(slither_from_solidity_source) -> No
             assert not isinstance(base, (LocalIRVariable, StateIRVariable))
             assert version.is_storage_pointer == base.is_storage_pointer
             assert version.is_storage_pointer == (version.name == "p")
+
+
+DYNAMIC_SOURCE = """
+pragma solidity 0.8.19;
+
+contract DynamicOrStatic {
+    bytes a;
+    bytes constant b = hex"00";
+    uint256[] c;
+    uint256[3] d;
+    uint256[3][] e;
+
+    function f(bytes calldata g, uint256 h) external {}
+}
+"""
+
+
+def test_is_dynamic(slither_from_solidity_source) -> None:
+    with slither_from_solidity_source(DYNAMIC_SOURCE) as sl:
+        contract = sl.get_contract_from_name("DynamicOrStatic")[0]
+        dynamic = {v.name: v.is_dynamic for v in contract.state_variables}
+        assert dynamic == {"a": True, "b": False, "c": True, "d": False, "e": True}
+        function = contract.get_function_from_signature("f(bytes,uint256)")
+        assert function is not None
+        assert [p.is_dynamic for p in function.parameters] == [True, False]

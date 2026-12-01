@@ -4,6 +4,8 @@ Variable module
 
 from typing import Optional, TYPE_CHECKING, Union, overload
 
+from slither.core.declarations.visibility import Visibility
+from slither.core.string_enum import member_of
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.elementary_type import ElementaryType
@@ -31,13 +33,19 @@ class Variable(SourceMapping):
         super().__init__()
         self._name: str | None = None
         self._initial_expression: Expression | None = None
-        self._type: Type | list[Type] | Function | None = None
+        self._type: Type | None = None
         self._initialized: bool | None = None
-        self._visibility: str | None = None
+        self._visibility: Visibility | None = None
         self._is_constant = False
         self._is_immutable: bool = False
         self._is_reentrant: bool = True
         self._write_protection: list[str] | None = None
+
+    @property
+    def is_dynamic(self) -> bool:
+        """True if the size of the variable's value is not known before it runs, as the type
+        says (`bytes`, `uint256[]`); False for an untyped variable"""
+        return self._type is not None and self._type.is_dynamic
 
     @property
     def is_scalar(self) -> bool:
@@ -107,7 +115,7 @@ class Variable(SourceMapping):
         self._name = name
 
     @property
-    def type(self) -> Union[Type, list[Type], "Function"] | None:
+    def type(self) -> Type | None:
         return self._type
 
     @type.setter
@@ -140,26 +148,16 @@ class Variable(SourceMapping):
         self._write_protection = write_protection
 
     @property
-    def visibility(self) -> str | None:
-        """
-        str: variable visibility
-        """
+    def visibility(self) -> Visibility | None:
         return self._visibility
 
     @visibility.setter
-    def visibility(self, v: str) -> None:
-        self._visibility = v
+    def visibility(self, v: Visibility | str) -> None:
+        """A string visibility is deprecated: pass a Visibility"""
+        self._visibility = member_of(Visibility, v)
 
-    def set_type(self, t: Union[Type, list[Type], "Function", str] | None) -> None:
-        """
-        A Function type is used by slithIR to track function selectors (this.f, C.f)
-        """
-        from slither.core.declarations import Function
-
-        if isinstance(t, str):
-            self._type = ElementaryType(t)
-            return
-        assert isinstance(t, (Type, list, Function)) or t is None
+    def set_type(self, t: Type | None) -> None:
+        assert isinstance(t, Type) or t is None, f"{self} cannot have type {t!r}"
         self._type = t
 
     @property

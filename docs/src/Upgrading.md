@@ -153,6 +153,36 @@ Detectors and scripts that match IR patterns may see different operations:
 - Literals print as they are written in Solidity: strings quoted, `hex"..."`, and fixed bytes
   as 0x-hex. Function types print with their visibility and mutability.
 
+### Variable types
+
+`Variable.type` is a `Type` or `None`: it no longer holds values that are not `Type` objects,
+so `v.type is not None` replaces `isinstance(v.type, Type)`. The replacements print the same
+text in SlithIR:
+
+| Before | Now |
+| --- | --- |
+| a `list[Type]` for a tuple (the lvalue of a call returning several values, a `TupleVariable`) | `TupleType`, whose `elements` are the types: `isinstance(v.type, TupleType)` and `v.type.elements[i]` |
+| the `Function` for a reference to a declared function (`this.f`, `C.f`) | `FunctionRefType`, whose `function` is the `Function` |
+| `set_type("uint256")`, which made an `ElementaryType` | `set_type(ElementaryType("uint256"))` |
+
+### Data locations
+
+`LocalVariable.location` and `StateVariable.location` are a `DataLocation`
+(`slither.core.variables.data_location`): `DEFAULT`, `MEMORY`, `STORAGE`, `CALLDATA`,
+`TRANSIENT`, or `REFERENCE_TO_STORAGE` for the SSA placeholder of a storage pointer parameter.
+It is a `StrEnum`, so `v.location == "memory"` and `f"{v.location}"` behave as before. Prefer
+`v.location is DataLocation.MEMORY`. `set_location("memory")` still works but emits a
+`DeprecationWarning`; pass `DataLocation.MEMORY`.
+
+`Function.visibility` and `Variable.visibility` are a `Visibility` (`PUBLIC`, `EXTERNAL`,
+`INTERNAL`, `PRIVATE`, `DEFAULT`), and `Contract.contract_kind` a `ContractKind` (`CONTRACT`,
+`INTERFACE`, `LIBRARY`), both in `slither.core.declarations.visibility`. They are `StrEnum`s
+too: setting a string still works, with a `DeprecationWarning`.
+
+A parameter or return value of a value type (`uint256`, `address`, a contract, an enum, a
+function type) has the location `DEFAULT`, as a value type local does: it was `"memory"`. Only a
+reference type parameter written without a location (before solc 0.5) is placed in `MEMORY`.
+
 ### Solidity parser
 
 The parser reads the typed AST of `slither.solc_parsing.ast` instead of raw JSON. The
@@ -238,6 +268,12 @@ against Slither may need updates.
 `InternalCall`, `HighLevelCall` (and `LibraryCall`), `InternalDynamicCall` and `Catch` have an
 optional lvalue. Annotate a parameter that takes any operation as `Operation`.
 
+`SolidityType` (`slither.core.solidity_types`) is the closed union of the kinds of `Type`:
+`ElementaryType`, `ArrayType`, `MappingType`, `UserDefinedType`, `FunctionType`, `TypeAlias`,
+`TypeInformation`, `TupleType` and `FunctionRefType`. `match as_solidity_type(t)` with a final
+`case _: assert_never(t)` is checked exhaustive by a type checker. `as_solidity_type` raises for
+a `Type` subclass that is none of them, such as one a plugin defines.
+
 ## New features
 
 - solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
@@ -261,6 +297,11 @@ optional lvalue. Annotate a parameter that takes any operation as `Operation`.
   contracts, functions and types), `Variable.non_ssa_version` (the variable itself outside SSA)
   and `Variable.is_storage_pointer` (a local variable or parameter in storage, in SSA or not).
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
+- `Variable.is_dynamic`: whether the variable's type has a dynamic size. A constant state
+  variable is not dynamic: it is not stored (`bytes constant b = hex"00"`).
+- `Contract.using_for_directives`: the contract's own `using ... for ...` directives as
+  `UsingForContract` objects, each with its source mapping and what it attaches
+  (`directive.using_for`). `Contract.using_for` still merges them with the inherited ones.
 
 ## Development
 

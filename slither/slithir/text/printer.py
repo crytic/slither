@@ -7,7 +7,7 @@ original (see slither.slithir.text.compare).
 """
 
 import json
-from typing import Any
+from typing import Any, assert_never
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 
@@ -47,6 +47,9 @@ from slither.core.solidity_types import (
     UserDefinedType,
 )
 from slither.core.solidity_types.bounded_array_type import BoundedArrayType
+from slither.core.solidity_types.function_ref_type import FunctionRefType
+from slither.core.solidity_types.solidity_type import SolidityType, as_solidity_type
+from slither.core.solidity_types.tuple_type import TupleType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract
 from slither.core.variables.local_variable import LocalVariable
@@ -193,7 +196,7 @@ def _alias_name(alias: TypeAlias) -> str:
 
 
 def format_type(t: object) -> str:
-    """Format a variable type: a Type, a tuple of types (list), None or a function."""
+    """Format a type: a Type, a list of types formatted as a tuple, None or a function."""
     if t is None:
         return "none"
     if isinstance(t, str):
@@ -204,7 +207,7 @@ def format_type(t: object) -> str:
     if isinstance(t, Function):
         return "func " + function_ref(t)
     if isinstance(t, Type):
-        return _format_solidity_type(t)
+        return _format_solidity_type(as_solidity_type(t))
     raise IRTextPrintError(f"Unsupported type {t!r} ({type(t).__name__})")
 
 
@@ -219,20 +222,6 @@ def _format_function_type(t: FunctionType) -> str:
     return text
 
 
-def _format_composite_type(t: Type) -> str | None:
-    """Arrays, mappings and function types, or None for other types."""
-    if isinstance(t, BoundedArrayType):
-        return f"{format_type(t.type)}[max {t.max_length}]"
-    if isinstance(t, ArrayType):
-        length = "" if t.length_value is None else str(t.length_value)
-        return f"{format_type(t.type)}[{length}]"
-    if isinstance(t, MappingType):
-        return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
-    if isinstance(t, FunctionType):
-        return _format_function_type(t)
-    return None
-
-
 def _format_type_information(t: TypeInformation) -> str:
     inner = t.type
     if isinstance(inner, ElementaryType):
@@ -240,19 +229,31 @@ def _format_type_information(t: TypeInformation) -> str:
     return f"type<{_user_defined_name(inner)}>"
 
 
-def _format_solidity_type(t: Type) -> str:
-    if isinstance(t, ElementaryType):
-        return str(t)
-    composite = _format_composite_type(t)
-    if composite is not None:
-        return composite
-    if isinstance(t, UserDefinedType):
-        return _user_defined_name(t.type)
-    if isinstance(t, TypeAlias):
-        return _alias_name(t)
-    if isinstance(t, TypeInformation):
-        return _format_type_information(t)
-    raise IRTextPrintError(f"Unsupported type {t} ({type(t).__name__})")
+def _format_solidity_type(t: SolidityType) -> str:
+    match t:
+        case ElementaryType():
+            return str(t)
+        case BoundedArrayType():
+            return f"{format_type(t.type)}[max {t.max_length}]"
+        case ArrayType():
+            length = "" if t.length_value is None else str(t.length_value)
+            return f"{format_type(t.type)}[{length}]"
+        case MappingType():
+            return f"mapping<{format_type(t.type_from)}, {format_type(t.type_to)}>"
+        case FunctionType():
+            return _format_function_type(t)
+        case UserDefinedType():
+            return _user_defined_name(t.type)
+        case TypeAlias():
+            return _alias_name(t)
+        case TypeInformation():
+            return _format_type_information(t)
+        case TupleType():
+            return "(" + ", ".join(format_type(x) for x in t.elements) + ")"
+        case FunctionRefType():
+            return "func " + function_ref(t.function)
+        case _:
+            assert_never(t)
 
 
 def _parameter_types(parameters: Sequence[Variable]) -> str:
@@ -289,18 +290,17 @@ def _error_ref(error: CustomError) -> str:
     return "@" + prefix + error.name + _parameter_types(error.parameters)
 
 
-def implied_location(variable_type: object, role: str, language: str) -> str | None:
+def implied_location(variable_type: object, language: str) -> str | None:
     """The location a declaration has when the text does not write one.
 
-    In Solidity functions, value type parameters and return values are in memory and value
-    type locals in the default location; reference types always write their location. The
-    variables of Vyper functions are in memory.
+    In Solidity functions, value types are in the default location (they have none); reference
+    types always write their location. The variables of Vyper functions are in memory.
     """
     if language == "vyper":
         return "memory"
     if language != "solidity" or is_reference_type(variable_type):
         return None
-    return "memory" if role in ("parameter", "return") else "default"
+    return "default"
 
 
 # endregion
@@ -829,7 +829,7 @@ def _language(function: Function) -> str:
     return function.function_language.name.lower()
 
 
-def format_variable_declaration(variable: Variable, role: str = "", language: str = "") -> str:
+def format_variable_declaration(variable: Variable, language: str = "") -> str:
     """[%name: ]type [location] [{attributes}]; the location is left out when implied."""
     text = ""
     names = _LOCAL_NAMES.get()
@@ -841,7 +841,7 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
         text = "%" + quote_name(name) + ": "
     text += format_type(variable.type)
     location = getattr(variable, "location", None)
-    if location != implied_location(variable.type, role, language):
+    if location != implied_location(variable.type, language):
         text += f" {location or 'none'}"
     attributes = []
     if isinstance(variable, LocalVariableInitFromTuple):
@@ -852,8 +852,8 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
     return text + attribute_dict(attributes)
 
 
-def _format_parameters(variables: Sequence[Variable], role: str, language: str) -> str:
-    declarations = (format_variable_declaration(v, role, language) for v in variables)
+def _format_parameters(variables: Sequence[Variable], language: str) -> str:
+    declarations = (format_variable_declaration(v, language) for v in variables)
     return "(" + ", ".join(declarations) + ")"
 
 
@@ -903,9 +903,9 @@ def _function_header(function: Function, unlisted: bool) -> str:
     visibility = function._visibility
     header = DIALECT + keyword + ("" if visibility is None else " " + visibility)
     header += f" @{quote_name(function.name)}"
-    header += _format_parameters(function.parameters, "parameter", language)
+    header += _format_parameters(function.parameters, language)
     if function.returns:
-        header += " -> " + _format_parameters(function.returns, "return", language)
+        header += " -> " + _format_parameters(function.returns, language)
     attributes = _function_attributes(function) + (["unlisted"] if unlisted else [])
     if attributes:
         header += " attributes" + attribute_dict(attributes)
@@ -952,13 +952,12 @@ class IRPrinter:
         language = _language(function)
         declared = {id(v) for v in function.parameters + function.returns}
         lines = [
-            f"{DIALECT}var " + format_variable_declaration(v, "local", language)
+            f"{DIALECT}var " + format_variable_declaration(v, language)
             for v in function.variables
             if id(v) not in declared
         ]
         lines += [
-            f"{DIALECT}local " + format_variable_declaration(v, "local", language)
-            for v in self._unlisted
+            f"{DIALECT}local " + format_variable_declaration(v, language) for v in self._unlisted
         ]
         lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
@@ -1181,7 +1180,7 @@ def _event(event: Event) -> str:
 
 
 def _error(error: CustomError) -> str:
-    params = _format_parameters(error.parameters, "parameter", "solidity")
+    params = _format_parameters(error.parameters, "solidity")
     return f"{DIALECT}error @{quote_name(error.name)}{params}"
 
 

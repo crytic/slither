@@ -775,7 +775,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         for idx, elem in enumerate(structure.elems.values()):
             temp = TemporaryVariable(self._node)
             elem_type = elem.type
-            assert isinstance(elem_type, Type)
+            assert elem_type is not None, f"{elem} is untyped"
             temp.type = elem_type
             args.append(temp)
             operation = Unpack(temp, right, idx)
