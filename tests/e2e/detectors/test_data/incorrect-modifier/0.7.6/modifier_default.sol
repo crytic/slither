@@ -54,4 +54,19 @@ contract Test {
         while (b ? false : b) {}
         _;
     }
+
+    // The early return gives the default value
+    modifier earlyReturnNoResult(bool b) {
+        if (b) {
+            return;
+        }
+        _;
+    }
+
+    modifier earlyRevertGood(bool b) {
+        if (b) {
+            revert();
+        }
+        _;
+    }
 }
