@@ -339,7 +339,7 @@ node when first read:
 - solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
   (see [Usage](./Usage.md#solc-json)).
 - Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`,
-  `ecrecover-malleable`, `memory-safe-comment`; opt-in (`DEFAULT = False`, run when named with
+  `ecrecover-malleable`, `memory-safe-comment`, `unused-declaration`; opt-in (`DEFAULT = False`, run when named with
   `--detect` or `Slither.register_detector`): `arithmetic-before-widening` and
   `loop-index-overflow`. On the gate projects (solady, v4-core, OpenZeppelin, Aave) neither
   finds an actionable issue: arithmetic-before-widening reports sums of values bounded by design

@@ -79,7 +79,7 @@ class SolidityCompilationUnit(CallerContextExpression):
         # For top level functions, there should only be one `Function` since they can't be virtual and therefore can't be overridden.
         # Keyed by AST id, None for a function whose AST has no id
         self._functions_by_id: dict[int | None, list[Function]] = defaultdict(list)
-        self._declarations = DeclarationTable()
+        self._declarations = DeclarationTable(compilation_unit.declaration_uses)
         self._scope_graph = ScopeGraph()
         # Typed AST and file scope of each source unit, by absolute path
         self._source_units: dict[str, n.SourceUnit] = {}

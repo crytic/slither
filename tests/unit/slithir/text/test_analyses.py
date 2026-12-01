@@ -59,6 +59,7 @@ def test_analyses_match_on_rebuilt_ir(zip_name: str) -> None:
 _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
     all_detectors.RightToLeftOverride: "source text",
     all_detectors.MemorySafeComment: "comments",
+    all_detectors.UnusedDeclaration: "the name bindings of the resolver",
     all_detectors.ProtectedVariables: "NatSpec comments",
     all_detectors.CacheArrayLength: "AST expressions",
     all_detectors.CouldBeConstant: "AST expressions of state variable initializers",
