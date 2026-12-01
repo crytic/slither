@@ -136,11 +136,26 @@ CONTRIBUTING.md "Traversal scopes"): set `SCOPE` and implement its visit method.
   `visit_reachable_function(contract, function)`, the contract the function is reached in
 - **Per contract**: `Scope.CONTRACTS` or `Scope.DERIVED_CONTRACTS` → `visit_contract(contract)`
 - Only a detector that needs its own iteration leaves `SCOPE` unset and implements `_detect`
-- Don't rely on inherited functions being per-contract copies: resolve calls in a contract with
-  `slither.core.declarations.dispatch`, and filter by `function.contract_declarer` only where a
-  scope doesn't fit
-- `high_level_calls` returns `list[tuple[Contract, HighLevelCall]]`; `HighLevelCall.destination_contract`
-  gives the target of one call
+- `contract.functions` lists bindings: a function or modifier run in a contract.
+  `binding.function` is the declaration it runs, `binding.contract` the contract it runs in,
+  `binding.contract_declarer` the contract declaring it. Don't rely on inherited functions being
+  per-contract copies, nor on `node.function` naming the contract a node runs in
+- To follow a call, don't resolve dispatch or read `ir.function`: use the binding's `Call`s
+  (`binding.calls`, `binding.calls_at(node)`, `binding.all_calls()`,
+  `slither.core.declarations.binding`). `call.target` is what the call reaches in the binding's
+  contract (`super.f()` and virtual calls included), `call.kind` (`CallKind`) says how,
+  `call.inline_callee` is the body an internal or library call runs, `call.target_contract` the
+  contract whose code runs, `call.caller` the binding making it
+- Carry the binding through walks: `binding.all_bound_nodes()` pairs each node with the binding
+  it runs in, `binding.operations_at(node)` lists a node's operations and those of its internal
+  callees, and binding-dependent queries take it explicitly (`explain_tainted(var, binding,
+  node)`, data dependency `value_*`, storage pointer queries). What an SSA body receives from its
+  callers (entry arguments, STATE sources, storage pointer targets) is the binding's `SSALinks`
+  (`SSALinks.refers_to(version)`, not `LocalIRVariable.refers_to`)
+- Filter by `function.contract_declarer` only where a scope doesn't fit
+- Deprecated: `high_level_calls`, `all_high_level_calls`, `HighLevelCall.destination_contract`,
+  `Node.high_level_calls`, `Node.all_slithir_operations` and `Node.can_send_eth`. Use
+  `[c for c in f.calls if c.is_high_level]`, `c.target_contract` and `f.operations_at(node)`
 
 ### Type handling
 - Expand `isinstance()` checks rather than removing assertions
