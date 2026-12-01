@@ -40,6 +40,12 @@ class StateVariable(ContractLevel, Variable):
         return self._location
 
     @property
+    def is_dynamic(self) -> bool:
+        """False for a constant, whose value is inlined where it is used rather than stored:
+        `bytes constant b = hex"00"` has a fixed size"""
+        return not self._is_constant and super().is_dynamic
+
+    @property
     def is_stored(self) -> bool:
         """
         Checks if the state variable is stored, based on it not being constant or immutable or transient.

@@ -217,6 +217,8 @@ a `Type` subclass that is none of them, such as one a plugin defines.
   contracts, functions and types), `Variable.non_ssa_version` (the variable itself outside SSA)
   and `Variable.is_storage_pointer` (a local variable or parameter in storage, in SSA or not).
 - A SlithIR interpreter and its differential fuzzer (see [Interpreter](./api/Interpreter.md)).
+- `Variable.is_dynamic`: whether the variable's type has a dynamic size. A constant state
+  variable is not dynamic: it is not stored (`bytes constant b = hex"00"`).
 
 ## Development
 

@@ -42,6 +42,12 @@ class Variable(SourceMapping):
         self._write_protection: list[str] | None = None
 
     @property
+    def is_dynamic(self) -> bool:
+        """True if the size of the variable's value is not known before it runs, as the type
+        says (`bytes`, `uint256[]`); False for an untyped variable"""
+        return self._type is not None and self._type.is_dynamic
+
+    @property
     def is_scalar(self) -> bool:
         return isinstance(self.type, ElementaryType)
 
