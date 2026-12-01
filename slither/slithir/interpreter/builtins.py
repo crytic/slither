@@ -110,6 +110,13 @@ def _keccak(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Va
     return keccak(_hash_input(ir, args))
 
 
+def _erc7201(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
+    """The storage slot of the ERC-7201 namespace `id`:
+    keccak256(abi.encode(uint256(keccak256(id)) - 1)) & ~bytes32(uint256(0xff))."""
+    inner = (int.from_bytes(keccak(bytes_of(args[0])), "big") - 1) % 2**256
+    return int.from_bytes(keccak(inner.to_bytes(32, "big")), "big") & ~0xFF
+
+
 def _sha256(interp: "Interpreter", frame: Frame, ir: SolidityCall, args: list[Value]) -> Value:
     return hashlib.sha256(_hash_input(ir, args)).digest()
 
@@ -283,6 +290,7 @@ BUILTINS: dict[str, Builtin] = {
     "keccak256()": _keccak,
     "keccak256(bytes)": _keccak,
     "sha3()": _keccak,
+    "erc7201(string)": _erc7201,
     "sha256()": _sha256,
     "sha256(bytes)": _sha256,
     "ripemd160()": _ripemd160,
