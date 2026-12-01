@@ -9,7 +9,6 @@ from slither.core.declarations.solidity_variables import (
     SolidityFunction,
     SolidityVariable,
 )
-from slither.core.expressions import NewContract
 from slither.core.solidity_types import ElementaryType, Type, TypeAlias
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
@@ -27,6 +26,7 @@ from slither.slithir.operations import (
     InternalDynamicCall,
     InternalCall,
     TypeConversion,
+    NewContract,
 )
 from slither.slithir.operations.binary import Binary
 from slither.slithir.variables import Constant, ReferenceVariable
