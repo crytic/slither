@@ -134,3 +134,28 @@ contract good7 {
     return(i);
   }
 }
+
+contract bad4 {
+  struct S {
+    uint i;
+    /* Uninitialized function pointer within a struct, called after another field is read */
+    function(uint256) internal returns(uint256) a;
+  }
+  constructor() public {
+    S memory s;
+    uint j = s.i;
+    s.a(j);
+  }
+}
+
+contract good8 {
+  /* State variable function pointer initialized at its declaration */
+  function(uint256) internal returns(uint256) a = foo;
+
+  constructor() public {
+    a(10);
+  }
+  function foo(uint256 i) internal returns(uint256) {
+    return(i);
+  }
+}
