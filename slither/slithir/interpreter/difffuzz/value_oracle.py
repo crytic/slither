@@ -110,7 +110,7 @@ class ValueOracle(Interpreter):
 
     def execute(self, frame: Frame, ir: Operation) -> None:
         node = ir.node
-        checked = frame.ssa and _in_ssa(node, ir) and isinstance(node.function, Function)
+        checked = frame.ssa and _in_ssa(node, ir) and isinstance(frame.function, Function)
         if checked and not self._reachable(node, ir):
             checked = False
         if checked:
@@ -142,7 +142,7 @@ class ValueOracle(Interpreter):
         if not contains(abstract, value):
             where = "after" if after else "before"
             detail = f"holds {value} {where} `{ir}` (node {node.node_id}), not in {abstract}"
-            self.report.add(Violation(node.function.canonical_name, _name(var), detail))
+            self.report.add(Violation(frame.function.canonical_name, _name(var), detail))
 
     def _reachable(self, node: Node, ir: Operation) -> bool:
         """False, and a violation, if the analysis finds the operation unreachable."""

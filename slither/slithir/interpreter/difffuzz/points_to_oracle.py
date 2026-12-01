@@ -148,7 +148,7 @@ class PointsToOracle(Interpreter):
     # region Memory
 
     def _check_memory(self, frame: Frame, ir: Operation, value: MemoryObject) -> None:
-        function = ir.node.function
+        function = frame.function
         _, defined = self._memory.setdefault(id(frame), (frame, []))
         for other, held in defined:
             if held is not value or other is ir.lvalue:
@@ -163,7 +163,7 @@ class PointsToOracle(Interpreter):
     # region Storage
 
     def _check_storage(self, frame: Frame, ir: Operation, ref: StorageRef) -> None:
-        function = ir.node.function
+        function = frame.function
         paths = points_to_paths(function, ir.lvalue)
         self.report.checked += 1
         location = _location(ref)
