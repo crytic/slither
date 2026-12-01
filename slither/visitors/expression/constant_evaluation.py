@@ -431,7 +431,7 @@ def _same_type_operation(
     return result
 
 
-def binary(operation: BinaryOperationType, left: Value, right: Value, checked: bool) -> Value:
+def _binary(operation: BinaryOperationType, left: Value, right: Value, checked: bool) -> Value:
     """The value of `left operation right`"""
     if operation in _SHIFTS:
         return _shift(operation, left, right)
@@ -461,7 +461,7 @@ def _bitwise_not(value: Value) -> Value:
     raise NotConstant(f"cannot invert {value}")
 
 
-def unary(operation: UnaryOperationType, value: Value, checked: bool) -> Value:
+def _unary(operation: UnaryOperationType, value: Value, checked: bool) -> Value:
     """The value of `operation value`"""
     if operation is UnaryOperationType.MINUS_PRE:
         return _negate(value, checked)
@@ -677,7 +677,7 @@ def _member_access(access: MemberAccess) -> Value:
     raise NotConstant(f"{access} is not a constant")
 
 
-def erc7201(namespace: bytes) -> int:
+def _erc7201(namespace: bytes) -> int:
     """keccak256(abi.encode(uint256(keccak256(id)) - 1)) & ~bytes32(uint256(0xff))"""
     inner = int.from_bytes(keccak256(namespace), "big")
     outer = keccak256(((inner - 1) % (1 << 256)).to_bytes(32, "big"))
@@ -691,7 +691,7 @@ def _builtin(name: str, arguments: list[Value]) -> Value:
     if name in _KECCAK:
         return FixedBytes(keccak256(data))
     if name == "erc7201(string)":
-        return Integer(erc7201(data), _UINT256)
+        return Integer(_erc7201(data), _UINT256)
     raise NotConstant(f"{name} is not a constant")
 
 
@@ -726,10 +726,10 @@ def _index(base: Value, index: Value) -> FixedBytes:
 
 def _operation(node: UnaryOperation | BinaryOperation, checked: bool) -> Value:
     if isinstance(node, UnaryOperation):
-        return unary(node.type, evaluate(node.expression, checked), checked)
+        return _unary(node.type, evaluate(node.expression, checked), checked)
     left = evaluate(node.expression_left, checked)
     right = evaluate(node.expression_right, checked)
-    return binary(node.type, left, right, checked)
+    return _binary(node.type, left, right, checked)
 
 
 def _wrapped(node: TupleExpression | TypeConversion, checked: bool) -> Value:
