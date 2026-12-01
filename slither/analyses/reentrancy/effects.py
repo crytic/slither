@@ -39,7 +39,8 @@ from slither.analyses.access_path import (
     state_path,
 )
 from slither.analyses.dataflow.interproc import CallContext, SummaryEngine
-from slither.analyses.reentrancy.copies import call_graph_components, representatives, targets
+from slither.analyses.binding_classes import BINDING_CLASSES, targets
+from slither.analyses.reentrancy.call_graph import call_graph_components
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
@@ -224,7 +225,6 @@ class EffectSummaries:
     def __init__(self) -> None:
         self.engine: SummaryEngine[EffectState] = SummaryEngine(self, k=0)
         self._relative: dict[Node, RelativeUpdates] = {}
-        self._representatives: dict[SlitherCompilationUnit, dict[Function, Function]] = {}
         self._components: dict[SlitherCompilationUnit, dict[Function, frozenset[Function]]] = {}
         self._trusted: dict[StateVariable, bool] = {}
         self._created: dict[StateVariable, Contract | None] = {}
@@ -295,13 +295,10 @@ class EffectSummaries:
         self._relative.clear()
 
     def representative(self, function: Function) -> Function:
-        """The copy of function summarized for every copy behaving like it (see copies)."""
-        unit = function.compilation_unit
-        mapping = self._representatives.get(unit)
-        if mapping is None:
-            mapping = representatives(unit)
-            self._representatives[unit] = mapping
-        return mapping.get(function, function)
+        """The function summarized for function's class of bindings: every binding with the
+        same declaration and dispatch resolutions has the same summary
+        (slither.analyses.binding_classes)."""
+        return function.compilation_unit.analyses.get(BINDING_CLASSES).body(function)
 
     def _cut(self, function: Function) -> bool:
         """Whether a call to function gets the conservative summary: a recursive call (the

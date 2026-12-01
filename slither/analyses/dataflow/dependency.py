@@ -34,6 +34,7 @@ from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.dataflow.markers import Formal
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.contract import Contract
+from slither.core.declarations.dispatch import bound_in
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.variable import Variable
@@ -79,7 +80,6 @@ class DependencyDriver:
         self.results: dict[Function, Replay] = {}
         self._formals: dict[Function, frozenset[Formal]] = {}
         self._returned: dict[Function, list[Variable]] = {}
-        self._copies: dict[Contract, dict[tuple[Contract, str], Function]] = {}
         self._taken: dict[SlitherCompilationUnit, list[Function]] = {}
         self._released = False
         self._interned: dict[Deps, Deps] = {}
@@ -200,16 +200,7 @@ class DependencyDriver:
         contract = caller.contract if isinstance(caller, FunctionContract) else None
         if contract is None or not isinstance(callee, FunctionContract):
             return callee
-        if callee.contract is contract:
-            return callee
-        copies = self._copies.get(contract)
-        if copies is None:
-            members = contract.functions + list(contract.modifiers)
-            copies: dict[tuple[Contract, str], Function] = {
-                (f.contract_declarer, f.full_name): f for f in members
-            }
-            self._copies[contract] = copies
-        return copies.get((callee.contract_declarer, callee.full_name), callee)
+        return bound_in(contract, callee)
 
     def _bind_result(
         self,
