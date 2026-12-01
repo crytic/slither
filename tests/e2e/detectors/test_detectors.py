@@ -948,6 +948,11 @@ ALL_TESTS = [
         "unicode_direction_override.sol",
         "0.8.0",
     ),
+    Test(
+        all_detectors.RightToLeftOverride,
+        "trojan_source.sol",
+        "0.8.28",
+    ),
     Test(all_detectors.VoidConstructor, "void-cst.sol", "0.4.25"),
     Test(all_detectors.VoidConstructor, "void-cst.sol", "0.5.16"),
     Test(all_detectors.VoidConstructor, "void-cst.sol", "0.6.11"),
