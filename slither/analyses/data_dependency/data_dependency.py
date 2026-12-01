@@ -26,7 +26,7 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.source_mapping.source_mapping import SourceMapping
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     Index,
     InternalCall,
@@ -185,7 +185,7 @@ def _contract_table(function: Function, through_calls: bool = True) -> "Contract
 
 def _with_non_ssa(sources: AbstractSet[object]) -> AbstractSet[object]:
     """An SSA version stands for its variable too."""
-    return {*sources, *(_non_ssa(s) for s in sources)}
+    return {*sources, *(non_ssa(s) for s in sources)}
 
 
 def _function_sources(
@@ -229,13 +229,6 @@ def _argument_sources(
 def _coarse_key(key: Key) -> Key:
     """Keys other than constants name values of the caller's frame: any key."""
     return key if isinstance(key, Const) else TOP
-
-
-def _non_ssa(value: object) -> object:
-    """The variable an SSA version stands for; any other value itself."""
-    if isinstance(value, SSA_VARIABLES):
-        return value.non_ssa_version
-    return value
 
 
 def _versions(function: Function, variable: Variable) -> list[Variable]:

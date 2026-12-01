@@ -32,7 +32,7 @@ from slither.core.declarations import (
     SolidityVariableComposed,
 )
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
     AbstractDetector,
@@ -196,7 +196,7 @@ def _depends_on_written_state(function: Function, digest: object) -> bool:
     if not isinstance(digest, Variable) or isinstance(digest, Constant):
         return False
     for dependency in get_dependencies_ssa(digest, function):
-        base = getattr(dependency, "non_ssa_version", None)
+        base = non_ssa(dependency)
         if isinstance(base, StateVariable) and base in written:
             return True
     return False
@@ -270,7 +270,7 @@ def _flow_sources(
             if source in found:
                 continue
             found.add(source)
-            work += arguments.get(getattr(source, "non_ssa_version", None), [])
+            work += arguments.get(non_ssa(source), [])
     return found
 
 
@@ -308,7 +308,7 @@ def _compared_with_signed(
 
 
 def _is_version_of(value: object, state: object) -> bool:
-    return getattr(value, "non_ssa_version", None) is state
+    return non_ssa(value) is state
 
 
 def _sources(value: object, contract: Contract) -> set[object]:
@@ -470,7 +470,7 @@ def _parameter_indices(function: Function, values: list[object]) -> set[int]:
         if not isinstance(value, Variable) or isinstance(value, Constant):
             continue
         for source in {value, *get_dependencies_ssa(value, function)}:
-            bases.add(getattr(source, "non_ssa_version", None) or source)
+            bases.add(non_ssa(source))
     return {i for i, parameter in enumerate(function.parameters) if parameter in bases}
 
 

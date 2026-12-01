@@ -23,7 +23,7 @@ from slither.analyses.access_path import AccessPath
 from slither.analyses.dataflow import def_use
 from slither.analyses.dataflow.dependency import DependencyDriver
 from slither.analyses.dataflow.dependency_transfer import FlowEdge
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.utils.ssa_form import SSAStep
 from slither.slithir.variables import (
     LocalIRVariable,
@@ -110,22 +110,6 @@ class DataFlowGraph:
                     yield edge, stack[:-1]
             else:
                 yield edge, stack
-
-
-def non_ssa(var: Variable) -> Variable:
-    if isinstance(
-        var,
-        (
-            LocalIRVariable,
-            StateIRVariable,
-            TemporaryVariableSSA,
-            ReferenceVariableSSA,
-            TupleVariableSSA,
-        ),
-    ):
-        base = var.non_ssa_version
-        return base if isinstance(base, Variable) else var
-    return var
 
 
 def matches(node: GraphNode, target: GraphNode) -> bool:

@@ -12,6 +12,7 @@ depend on the order in which invariants are asked for. Storage written another w
 inline assembly `sstore`, a `delegatecall`) defeats the invariant.
 """
 
+from slither.core.variables.variable import non_ssa
 from slither.analyses.dataflow.value_analysis import ValueDriver
 from slither.analyses.dataflow.values import TOP, AbstractValue
 from slither.core.cfg.node import Node, NodeType
@@ -40,7 +41,7 @@ def value_with_storage(
     read where the constructors have run; None if the point is unreachable."""
     value = driver.value_before(node, ir, var)
     function = node.function
-    base = getattr(var, "non_ssa_version", None)
+    base = non_ssa(var)
     if value is None or not isinstance(base, StateVariable):
         return value
     if not isinstance(function, FunctionContract) or _may_run_in_constructor(function):

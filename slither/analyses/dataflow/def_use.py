@@ -82,7 +82,7 @@ def _build(function: "Function") -> DefUse:
                     f"'{previous}' and by '{step}'; the SSA form is not well formed"
                 )
             base = lvalue.non_ssa_version
-            if base is not lvalue:
+            if lvalue.is_ssa:
                 index.versions.setdefault(base, []).append(lvalue)
     return index
 
@@ -108,7 +108,7 @@ def definitions(function: "Function", variable: Variable) -> list[SSAStep]:
     """The operations and results of function writing a version of variable: its SSA
     definition for an SSA value; for a non-SSA variable, the writes of every version, without
     the block parameters (which merge versions or receive them at entry)."""
-    if variable.non_ssa_version is not variable:
+    if variable.is_ssa:
         found = definition(function, variable)
         return [] if found is None else [found]
     index = _index(function)

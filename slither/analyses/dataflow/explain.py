@@ -38,7 +38,7 @@ from slither.core.source_mapping.source_mapping import Source
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     HighLevelCall,
     Index,
@@ -132,7 +132,7 @@ def explain(
         # decision
         written = [getattr(ir, "lvalue", None) for ir in at.irs_ssa]
         read = [v for ir in at.irs_ssa for v in ir.read]
-        here = [v for v in [*written, *read] if v is not None and _non_ssa(v) is sink]
+        here = [v for v in [*written, *read] if v is not None and non_ssa(v) is sink]
         versions = list(dict.fromkeys([*here, *versions]))
     for version in [sink, *versions]:
         found = witness.walk(function, version, 0)
@@ -140,7 +140,7 @@ def explain(
             path, source = found
             if call_sites and not witness.entered_through_site:
                 return None
-            return _flow(_non_ssa(source), _collapse(path), at)
+            return _flow(non_ssa(source), _collapse(path), at)
     return None
 
 
@@ -213,7 +213,7 @@ class _Witness:
         return deps
 
     def _is_source(self, value: object) -> bool:
-        return value in self.sources or _non_ssa(value) in self.sources
+        return value in self.sources or non_ssa(value) in self.sources
 
     def contains(self, function: Function, value: object) -> bool:
         """Whether value of function depends on a source under the rules.
@@ -373,7 +373,7 @@ class _Witness:
         if self._is_source(value):
             return [], value
         for index, parameter in enumerate(function.parameters):
-            if _non_ssa(value) is parameter:
+            if non_ssa(value) is parameter:
                 return self._walk_caller(Formal(function, index), depth)
         return self._walk_storage(function, value, depth)
 
@@ -519,15 +519,8 @@ def _coarse(path: AccessPath) -> AccessPath:
     return map_keys(path, lambda key: key if isinstance(key, Const) else TOP)
 
 
-def _non_ssa(value: object) -> object:
-    if isinstance(value, (*_SSA_VERSIONS, ReferenceVariable)):
-        base = getattr(value, "non_ssa_version", None)
-        return base if base is not None else value
-    return value
-
-
 def _with_non_ssa(values: Collection[object]) -> set[object]:
-    return {*values, *(_non_ssa(v) for v in values)}
+    return {*values, *(non_ssa(v) for v in values)}
 
 
 def _location(node: Node) -> tuple[str, int, int]:

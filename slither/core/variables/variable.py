@@ -2,7 +2,7 @@
 Variable module
 """
 
-from typing import Optional, TYPE_CHECKING, Union
+from typing import Optional, TYPE_CHECKING, Union, overload
 
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.solidity_types.type import Type
@@ -47,6 +47,11 @@ class Variable(SourceMapping):
     def non_ssa_version(self) -> "Variable":
         """The variable an SSA version is a version of: the variable itself outside SSA"""
         return self
+
+    @property
+    def is_ssa(self) -> bool:
+        """An SSA version of another variable"""
+        return self.non_ssa_version is not self
 
     @property
     def is_storage_pointer(self) -> bool:
@@ -215,3 +220,19 @@ class Variable(SourceMapping):
         if self._name is None:
             return ""
         return self._name
+
+
+@overload
+def non_ssa(value: Variable) -> Variable: ...
+
+
+@overload
+def non_ssa(value: object) -> object: ...
+
+
+def non_ssa(value: object) -> object:
+    """The variable an SSA version stands for; any other value (a non-SSA variable, a
+    Solidity variable, a constant) itself."""
+    if isinstance(value, Variable):
+        return value.non_ssa_version
+    return value

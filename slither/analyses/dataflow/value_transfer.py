@@ -30,7 +30,7 @@ from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.state_variable import StateVariable
-from slither.core.variables.variable import Variable
+from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -340,7 +340,7 @@ class FunctionValues:
         if isinstance(var, SolidityVariable):
             return NONZERO if var.name in NONZERO_SOURCES else TOP
         if isinstance(var, Variable):
-            constant = self.driver.state_constant(getattr(var, "non_ssa_version", None) or var)
+            constant = self.driver.state_constant(non_ssa(var))
             if constant is not None:
                 return constant
             known = values.get(var)
