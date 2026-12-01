@@ -30,7 +30,7 @@ class PrinterWhenNotPaused(AbstractPrinter):
         txt = ""
         txt += "Constructor and pure/view functions are not displayed\n"
         all_tables = []
-        for contract in self.slither.contracts:
+        for contract in self.contracts:
             txt += f"\n{contract.name}:\n"
             table = MyPrettyTable(["Name", "Use whenNotPaused"])
 
