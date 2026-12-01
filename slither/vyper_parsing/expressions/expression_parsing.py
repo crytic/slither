@@ -483,11 +483,17 @@ def _parse_compare(node: Compare, ctx: ExpressionContext) -> Expression:
 
 
 def _parse_if_exp(node: IfExp, ctx: ExpressionContext) -> Expression:
-    return ConditionalExpression(
+    conditional = ConditionalExpression(
         parse_expression(node.test, ctx),
         parse_expression(node.body, ctx),
         parse_expression(node.orelse, ctx),
     )
+    if isinstance(node.body, Tuple):
+        # A conditional of tuples is a tuple, which the lowering makes one variable per component
+        types = [value_type(element, ctx) for element in node.body.elements]
+        if all(t is not None for t in types):
+            conditional.type_string = type_string([t for t in types if t is not None])
+    return conditional
 
 
 # endregion
