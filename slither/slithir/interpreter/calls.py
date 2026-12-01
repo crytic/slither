@@ -8,6 +8,7 @@ from eth_utils.crypto import keccak
 from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.try_catch import TryCatchClauseKind
 from slither.core.declarations.event import Event
+from slither.core.declarations.binding import call_of
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types.elementary_type import ElementaryType
@@ -116,16 +117,14 @@ def _modifier_call(
                 interp.execute(frame, op)
         interp.run(frame, rest, node)
 
-    assert ir.function is not None
-    interp.call(ir.function, args, frame.instance, frame.message, run_body)
+    modifier = _internal_target(frame, ir)
+    interp.call(modifier, args, frame.instance, frame.message, run_body)
     frame.stopped = True
 
 
 def _internal_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, InternalCall)
-    function = ir.function
-    if function is None:
-        raise Unsupported(f"unresolved internal call {ir}")
+    function = _internal_target(frame, ir)
     args = _arguments(interp, frame, ir)
     if ir.is_modifier_call:
         _modifier_call(interp, frame, ir, args)
@@ -136,6 +135,15 @@ def _internal_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         return
     results = interp.call(function, args, frame.instance, frame.message)
     write_results(interp, frame, ir.lvalue, results)
+
+
+def _internal_target(frame: Frame, ir: InternalCall) -> Function:
+    """The function ir calls in the binding frame runs."""
+    call = call_of(frame.function, ir)
+    target = None if call is None else call.target
+    if not isinstance(target, Function):
+        raise Unsupported(f"unresolved internal call {ir}")
+    return target
 
 
 def _internal_dynamic_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:

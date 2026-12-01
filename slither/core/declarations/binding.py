@@ -127,6 +127,13 @@ def _resolve_in(caller: Function, site: DispatchSite) -> FunctionContract:
     return resolve_bound(site, caller.contract)
 
 
+def function_value(caller: Function, node: "Node", value: Function) -> Function:
+    """The function a function value of the body of caller (a binding) at node reaches in
+    caller: what its dispatch site resolves to, value itself without a site."""
+    site = node.dispatch_sites.get(value)
+    return value if site is None else _resolve_in(caller, site)
+
+
 def destination_contract(caller: Function, ir: HighLevelCall) -> Contract | None:
     """The contract a message call of caller reaches: the library of a library call, the
     caller's own contract for `this`, or the contract type of the destination. None when the

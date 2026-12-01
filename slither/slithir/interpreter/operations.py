@@ -7,6 +7,7 @@ from slither.core.cfg.node import Node, NodeType
 from slither.core.cfg.scope import Scope
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.enum import Enum
+from slither.core.declarations.binding import function_value
 from slither.core.declarations.function import Function
 from slither.core.declarations.solidity_variables import (
     SolidityVariable,
@@ -168,7 +169,12 @@ def read_variable(interp: "Interpreter", frame: Frame, var: object) -> Value:
         return ArrayValue(static_type(var[0], items[0]), items)
     if isinstance(var, Contract) and var.is_library:
         return _library_address(interp, var)
-    return FunctionValue(var) if isinstance(var, Function) else _read_local(interp, frame, var)
+    if isinstance(var, Function):
+        operation = frame.operation
+        if operation is None:
+            return FunctionValue(var)
+        return FunctionValue(function_value(frame.function, operation.node, var))
+    return _read_local(interp, frame, var)
 
 
 def _library_address(interp: "Interpreter", library: Contract) -> int:
