@@ -19,6 +19,8 @@ without side effects keeps the source order. Which of two operands reverts first
 modelled.
 """
 
+from typing import assert_never
+
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
@@ -28,10 +30,13 @@ from slither.core.expressions.assignment_operation import AssignmentOperation
 from slither.core.expressions.binary_operation import BinaryOperation, BinaryOperationType
 from slither.core.expressions.call_expression import CallExpression
 from slither.core.expressions.conditional_expression import ConditionalExpression
+from slither.core.expressions.elementary_type_name_expression import ElementaryTypeNameExpression
 from slither.core.expressions.expression import Expression
 from slither.core.expressions.identifier import Identifier
 from slither.core.expressions.index_access import IndexAccess
 from slither.core.expressions.index_range_access import IndexRangeAccess
+from slither.core.expressions.kinds import as_any_expression
+from slither.core.expressions.literal import Literal
 from slither.core.expressions.member_access import MemberAccess
 from slither.core.expressions.new_array import NewArray
 from slither.core.expressions.new_contract import NewContract
@@ -76,19 +81,33 @@ def _callee_has_effects(called: Expression) -> bool:
 
 def children(expression: Expression) -> list[Expression]:
     """The operands of an expression (a call's callee, arguments and options)."""
-    if isinstance(expression, CallExpression):
-        options = [expression.call_value, expression.call_gas, expression.call_salt]
-        parts = [expression.called, *expression.arguments, *options]
-        return [part for part in parts if part is not None]
-    if isinstance(expression, (BinaryOperation, IndexAccess)):
-        return list(expression.expressions)
-    if isinstance(expression, (IndexRangeAccess, TupleExpression)):
-        return [part for part in expression.expressions if part is not None]
-    if isinstance(expression, ConditionalExpression):
-        return [expression.if_expression, expression.then_expression, expression.else_expression]
-    if isinstance(expression, (MemberAccess, TypeConversion, UnaryOperation)):
-        return [expression.expression]
-    return []
+    node = as_any_expression(expression)
+    match node:
+        case CallExpression():
+            options = [node.call_value, node.call_gas, node.call_salt]
+            parts = [node.called, *node.arguments, *options]
+            return [part for part in parts if part is not None]
+        case BinaryOperation() | IndexAccess():
+            return list(node.expressions)
+        case IndexRangeAccess() | TupleExpression():
+            return [part for part in node.expressions if part is not None]
+        case ConditionalExpression():
+            return [node.if_expression, node.then_expression, node.else_expression]
+        case MemberAccess() | TypeConversion() | UnaryOperation():
+            return [node.expression]
+        # An assignment's operands are handled by the callers (it is a write, then a value)
+        case (
+            AssignmentOperation()
+            | ElementaryTypeNameExpression()
+            | Identifier()
+            | Literal()
+            | NewArray()
+            | NewContract()
+            | NewElementaryType()
+        ):
+            return []
+        case _:
+            assert_never(node)
 
 
 def has_side_effects(expression: Expression | None, cache: dict[int, bool] | None = None) -> bool:
