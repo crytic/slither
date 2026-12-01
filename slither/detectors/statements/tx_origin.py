@@ -3,8 +3,13 @@ Module detecting usage of `tx.origin` in a conditional node
 """
 
 from slither.core.cfg.node import Node
+from slither.core.declarations import Function, SolidityVariableComposed
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function_contract import FunctionContract
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import Assignment, Binary, BinaryType, TypeConversion
+from slither.slithir.operations.operation import Operation
+from slither.slithir.utils.ssa_form import BlockParameter
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
@@ -12,6 +17,35 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.utils.output import Output
+
+
+_TX_ORIGIN = SolidityVariableComposed("tx.origin")
+_MSG_SENDER = SolidityVariableComposed("msg.sender")
+
+
+def _copy_of(function: Function, value: object, source: object, seen: set[object]) -> bool:
+    """Whether the SSA value is source, or a copy or conversion of it, in function"""
+    if value == source:
+        return True
+    if not isinstance(value, Variable) or value in seen:
+        return False
+    seen.add(value)
+    step = function.ssa_definition(value)
+    if isinstance(step, Assignment):
+        return _copy_of(function, step.rvalue, source, seen)
+    if isinstance(step, TypeConversion):
+        return _copy_of(function, step.variable, source, seen)
+    if isinstance(step, BlockParameter) and not step.is_entry:
+        return any(_copy_of(function, incoming, source, seen) for incoming in step.read)
+    return False
+
+
+def _compared_with_sender(function: Function, ir: Operation, value: object) -> bool:
+    """Whether ir compares value with msg.sender (or a copy of it)"""
+    if not isinstance(ir, Binary) or ir.type not in (BinaryType.EQUAL, BinaryType.NOT_EQUAL):
+        return False
+    other = ir.variable_right if ir.variable_left is value else ir.variable_left
+    return _copy_of(function, other, _MSG_SENDER, set())
 
 
 class TxOrigin(AbstractDetector):
@@ -50,16 +84,16 @@ Bob is the owner of `TxOrigin`. Bob calls Eve's contract. Eve's contract calls `
     @staticmethod
     def _contains_incorrect_tx_origin_use(node: Node) -> bool:
         """
-             Check if the node reads tx.origin and doesn't read msg.sender
-             Avoid the FP due to (msg.sender == tx.origin)
-        Returns:
-            (bool)
+        Check if the node uses tx.origin, or a copy of it, other than to compare it with
+        msg.sender: `msg.sender == tx.origin` tells an externally owned account apart.
         """
-        solidity_var_read = node.solidity_variables_read
-        if solidity_var_read:
-            return any(v.name == "tx.origin" for v in solidity_var_read) and all(
-                v.name != "msg.sender" for v in solidity_var_read
-            )
+        function = node.function
+        for ir in node.irs_ssa:
+            for value in ir.read:
+                if not _copy_of(function, value, _TX_ORIGIN, set()):
+                    continue
+                if not _compared_with_sender(function, ir, value):
+                    return True
         return False
 
     def detect_tx_origin(self, contract: Contract) -> list[tuple[FunctionContract, list[Node]]]:
