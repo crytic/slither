@@ -2,3 +2,7 @@ ViewCallees._isExpired() (tests/e2e/detectors/test_data/incorrect-equality/0.8.2
 	- block.timestamp == deadline (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/view_callees.sol#19)
 		flow from block.timestamp
 
+Clock.isNow(uint256) (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/view_callees.sol#31-33) uses a dangerous strict equality:
+	- t == block.timestamp (tests/e2e/detectors/test_data/incorrect-equality/0.8.28/view_callees.sol#32)
+		flow from block.timestamp
+

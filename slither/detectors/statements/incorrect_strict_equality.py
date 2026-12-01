@@ -127,6 +127,8 @@ def _reached_by_state_changes(functions: list[Function]) -> set[Function]:
 
 
 class IncorrectStrictEquality(AbstractDetector):
+    _reached: set[Function] | None = None
+
     ANALYSES = (DATA_DEPENDENCY,)
     SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "incorrect-equality"
@@ -230,7 +232,11 @@ contract Crowdsale{
         results: dict[FunctionContract, list[Comparison]] = {}
         taints += self.sources_taint
 
-        reached = _reached_by_state_changes(funcs)
+        # The callers changing state may be in other contracts (a library's view function
+        # called by a pool): reachability is over the whole compilation unit
+        if self._reached is None:
+            self._reached = _reached_by_state_changes(list(self.compilation_unit.functions))
+        reached = self._reached
         for func in funcs:
             # Disable the detector on top level function until we have good taint on those
             # (functions are either top level functions or FunctionContract)

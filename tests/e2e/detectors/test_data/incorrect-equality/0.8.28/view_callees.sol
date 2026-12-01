@@ -25,3 +25,20 @@ contract ViewCallees {
         }
     }
 }
+
+// A library's view function called by a state-changing function of another contract
+library Clock {
+    function isNow(uint256 t) internal view returns (bool) {
+        return t == block.timestamp;
+    }
+}
+
+contract UsesClock {
+    uint256 public last;
+
+    function tick(uint256 t) external {
+        if (Clock.isNow(t)) {
+            last = t;
+        }
+    }
+}
