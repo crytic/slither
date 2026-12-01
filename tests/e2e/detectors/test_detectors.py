@@ -900,6 +900,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.MultipleCallsInLoop,
+        "call_before_and_in_loop.sol",
+        "0.8.28",
+    ),
+    Test(
         all_detectors.BuiltinSymbolShadowing,
         "shadowing_builtin_symbols.sol",
         "0.4.25",

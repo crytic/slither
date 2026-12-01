@@ -23,26 +23,28 @@ def operations_in_loops(
 ) -> LoopMatches:
     """The operations satisfying is_match that run inside a loop of an entry point of contract.
 
-    Each node is walked once per entry point, so a function reached twice through internal
-    calls is reported once, with the first call stack found.
+    Each node is walked at most twice per entry point, once outside any loop and once inside
+    one, so a function reached twice inside loops through internal calls is reported once, with
+    the first call stack found.
     """
     matches: LoopMatches = []
     for function in contract.functions_entry_points:
         if function.is_implemented and (function.payable or not payable_only):
-            _walk(function.entry_point, 0, [], [], (is_match, matches))
+            _walk(function.entry_point, 0, set(), [], (is_match, matches))
     return matches
 
 
 def _walk(
     node: Node | None,
     depth: int,
-    visited: list[Node],
+    visited: set[tuple[Node, bool]],
     calls_stack: list[str],
     search: tuple[Callable[[Operation], bool], LoopMatches],
 ) -> None:
-    if node is None or node in visited:
+    # A function called before a loop and inside it is walked again inside the loop
+    if node is None or (node, depth > 0) in visited:
         return
-    visited.append(node)
+    visited.add((node, depth > 0))
     is_match, matches = search
     depth += loop_depth_change(node)
 
