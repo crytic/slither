@@ -49,7 +49,7 @@ class CheatcodePrinter(AbstractPrinter):
                 function_info = f"\t{func}\n"
                 found_function: bool = False
                 for node in func.nodes:
-                    for op in node.all_slithir_operations():
+                    for op in func.operations_at(node):
                         # A cheatcode is an external function of the vm (a getter is public)
                         called = op.called_function if isinstance(op, HighLevelCall) else None
                         if (

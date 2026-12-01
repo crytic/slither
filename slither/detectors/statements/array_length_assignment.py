@@ -21,14 +21,14 @@ from slither.core.declarations.function_contract import FunctionContract
 from slither.utils.output import JsonDict, Output, SupportedOutput, add_flow
 
 
-def _length_flow(node: Node) -> Flow | None:
+def _length_flow(function: Function, node: Node) -> Flow | None:
     """How the value node assigns to an array length came to depend on user input, under the
     rules of the decision."""
     for ir in node.irs:
         if isinstance(ir, (Assignment, Binary)):
             for value in ir.read_variables:
                 if not isinstance(value, ReferenceVariable):
-                    flow = explain_tainted(value, node)
+                    flow = explain_tainted(value, function, node)
                     if flow is not None:
                         return flow
     return None
@@ -150,7 +150,7 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
                     "\n",
                 ]
                 flows: list[JsonDict] = []
-                add_flow(node_info, flows, _length_flow(node), node)
+                add_flow(node_info, flows, _length_flow(function, node), node)
                 res = self.generate_result(node_info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

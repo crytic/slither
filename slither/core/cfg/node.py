@@ -622,6 +622,9 @@ class Node(SourceMapping):
     def can_send_eth(self) -> bool:
         """
         Check if the node can send eth
+
+        Deprecated: what its internal calls reach depends on the binding the node runs in,
+        use `function.operations_at(node)`.
         :return bool:
         """
 
@@ -629,7 +632,15 @@ class Node(SourceMapping):
 
         if self._can_send_eth is None:
             self._can_send_eth = False
-            for ir in self.all_slithir_operations():
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                operations = self.all_slithir_operations()
+            warnings.warn(
+                "Node.can_send_eth is deprecated: use Function.operations_at",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            for ir in operations:
                 if isinstance(ir, Call) and ir.can_send_eth():
                     self._can_send_eth = True
                     return True
@@ -920,6 +931,16 @@ class Node(SourceMapping):
         self._find_read_write_call()
 
     def all_slithir_operations(self) -> list[Operation]:
+        """The operations of the node and of the functions its internal calls reach.
+
+        Deprecated: what the calls reach depends on the binding the node runs in, use
+        `function.operations_at(node)`.
+        """
+        warnings.warn(
+            "Node.all_slithir_operations is deprecated: use Function.operations_at",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if self._all_slithir_operations is None:
             irs = list(self.irs)
             for ir in self.irs_of(InternalCall):
