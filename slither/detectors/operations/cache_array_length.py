@@ -36,24 +36,36 @@ def _bound_operations(binding: Function, node: Node) -> list[tuple[Function, Ope
     return operations
 
 
-def _may_reference_length(binding: Function, op: Operation, array: StateVariable) -> bool:
-    if isinstance(op, Length) and _may_refer_to(binding, op.value, array):
-        # op accesses array.length, not necessarily modifying it
-        return True
-    if isinstance(op, Delete):
+def _may_modify_length(binding: Function, node: Node, array: StateVariable) -> bool:
+    """Whether node (or a function it calls internally) may change the length of array: a
+    write to its length (push and pop), a delete of the whole array, or an external call to a
+    function that is not view or pure."""
+    operations = _bound_operations(binding, node)
+    lengths = {
+        op.lvalue
+        for b, op in operations
+        if isinstance(op, Length) and _may_refer_to(b, op.value, array)
+    }
+    for b, op in operations:
+        if not isinstance(op, Length) and op.lvalue is not None and op.lvalue in lengths:
+            return True
         # take into account only delete entire array, since delete array[i] doesn't change `array.length`
-        deleted = op.variable
-        return (
-            op.origin is None
-            and not isinstance(deleted, (ReferenceVariable, TemporaryVariable))
-            and _may_refer_to(binding, deleted, array)
-        )
-    return (
-        isinstance(op, HighLevelCall)
-        and op.called_function is not None
-        and not op.called_function.view
-        and not op.called_function.pure
-    )
+        if isinstance(op, Delete):
+            deleted = op.variable
+            if (
+                op.origin is None
+                and not isinstance(deleted, (ReferenceVariable, TemporaryVariable))
+                and _may_refer_to(b, deleted, array)
+            ):
+                return True
+        if (
+            isinstance(op, HighLevelCall)
+            and op.called_function is not None
+            and not op.called_function.view
+            and not op.called_function.pure
+        ):
+            return True
+    return False
 
 
 def _length_array(node: Node, value: object) -> StateVariable | None:
@@ -149,11 +161,7 @@ contract C
         binding: Function, node: Node, visited: set[Node], array: StateVariable, depth: int
     ) -> bool:
         """
-        For a given loop, checks if it references `array.length` at some point.
-        Will also return True if `array.length` is referenced but not changed.
-        This may potentially generate false negatives in the detector, but it was done this way because:
-        - situations when array `length` is referenced but not modified in loop are rare
-        - checking if `array.length` is indeed modified would require much more work
+        For a given loop, checks if it may change `array.length` at some point.
         """
         visited.add(node)
         depth += loop_depth_change(node)
@@ -166,10 +174,8 @@ contract C
         # - when `delete` is called on the entire array
         # - when external function call is made (instructions from internal function calls are already in
         #   `_bound_operations`, so we don't need to handle internal calls separately)
-        if node.type == NodeType.EXPRESSION:
-            operations = _bound_operations(binding, node)
-            if any(_may_reference_length(b, op, array) for b, op in operations):
-                return True
+        if _may_modify_length(binding, node, array):
+            return True
 
         for son in node.sons:
             if son not in visited:

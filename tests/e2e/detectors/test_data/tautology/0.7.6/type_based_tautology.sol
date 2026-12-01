@@ -9,4 +9,16 @@ contract A {
 	function g(uint8 y) public returns (bool) {
         return (y < 512); // bad!
 	}
+
+	function h(uint8 y) public returns (bool) {
+        return (y == 300); // bad -- always false
+	}
+
+	function i(int8 y) public returns (bool) {
+        return (y != -200); // bad -- always true
+	}
+
+	function j(uint8 y) public returns (bool) {
+        return (y == 255); // ok
+	}
 }

@@ -2,6 +2,8 @@ EvaluationOrder.increments() (tests/e2e/detectors/test_data/evaluation-order/0.8
 
 EvaluationOrder.viewThenCall() (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#39-41) evaluates operands in an order that depends on the solc pipeline: getTotal() * bump() (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#40)
 
+OrderBase.stepThenRead() (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#121-123) evaluates operands in an order that depends on the solc pipeline: step() + counter (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#122)
+
 EvaluationOrder.attached() (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#56-58) evaluates operands in an order that depends on the solc pipeline: bump().plus(total) (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#57)
 
 EvaluationOrder.indexedEvent() (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#48-50) evaluates operands in an order that depends on the solc pipeline: Pair(bump(),total) (tests/e2e/detectors/test_data/evaluation-order/0.8.0/evaluation_order.sol#49)

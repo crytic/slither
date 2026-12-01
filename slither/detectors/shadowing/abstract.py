@@ -36,6 +36,8 @@ class ShadowingAbstractDetection(AbstractDetector):
 
     SCOPE = Scope.CONTRACTS
     ARGUMENT = "shadowing-abstract"
+    # Vyper namespaces the storage of modules (self.x, module.x)
+    LANGUAGE = "solidity"
     HELP = "State variables shadowing from abstract contracts"
     IMPACT = DetectorClassification.MEDIUM
     CONFIDENCE = DetectorClassification.HIGH

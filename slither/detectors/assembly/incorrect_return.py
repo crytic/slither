@@ -1,5 +1,4 @@
 from slither.core.declarations import SolidityFunction, Function
-from slither.core.declarations import Contract
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,

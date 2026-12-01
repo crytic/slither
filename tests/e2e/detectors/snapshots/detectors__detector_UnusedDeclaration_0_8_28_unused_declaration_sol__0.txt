@@ -1,0 +1,14 @@
+Base.E2() (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#11) is an error nothing uses
+
+Loc.f(uint256).unusedLocal (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#26) is a local variable nothing reads
+
+TopUnused() (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#3) is an error nothing uses
+
+Base.Unused() (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#8) is an event nothing uses
+
+L.LErr() (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#5) is an error nothing uses
+
+Loc.f(uint256).data_f_asm_0 (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#29) is a local variable nothing reads
+
+Base.unusedMod() (tests/e2e/detectors/test_data/unused-declaration/0.8.28/unused_declaration.sol#14) is a modifier nothing uses
+

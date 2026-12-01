@@ -1,65 +1,36 @@
-from slither.core.cfg.node import Node
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.core.declarations import Contract, Function
-from slither.core.declarations.binding import CallKind, call_of
-from slither.utils.call_path import CallPath, call_path_info
-from slither.utils.loops import step_into_loops
+from slither.core.cfg.node import Node
+from slither.core.declarations import Contract
+from slither.utils.call_path import call_path_info
+from slither.utils.loops import operations_in_loops
 from slither.utils.output import Output
+from slither.slithir.operations import Operation
 from slither.core.variables.state_variable import StateVariable
 
-# The binding and node of each costly operation, with the path from the entry point to it
-Result = list[tuple[Function, Node, CallPath]]
+
+def _writes_state(ir: Operation) -> bool:
+    # Ignore Array/Mapping/Struct types for now
+    return isinstance(ir.lvalue, StateVariable)
 
 
-def detect_costly_operations_in_loop(contract: Contract) -> Result:
-    ret: Result = []
-    for f in contract.functions_entry_points:
-        if f.is_implemented:
-            costly_operations_in_loop(f, f.entry_point, 0, CallPath(f), ([], ret))
-
-    return ret
-
-
-def costly_operations_in_loop(
-    binding: Function,
-    node: Node | None,
-    in_loop_counter: int,
-    path: CallPath,
-    walk: tuple[list[Node], Result],
-) -> None:
-    """Walk node of binding; walk is the nodes visited (shared) and the results"""
-    visited, ret = walk
-    if node is None:
-        return
-
-    if node in visited:
-        return
-    # shared visited
-    visited.append(node)
-
-    in_loop_counter, path = step_into_loops(node, in_loop_counter, path)
-
-    if in_loop_counter > 0:
-        for ir in node.irs:
-            # Ignore Array/Mapping/Struct types for now
-            if isinstance(ir.lvalue, StateVariable):
-                ret.append((binding, ir.node, path))
-                break
-            call = call_of(binding, ir)
-            internal = call is not None and call.kind is CallKind.INTERNAL
-            callee = call.inline_callee if call is not None and internal else None
-            if callee is not None:
-                costly_operations_in_loop(
-                    callee, callee.entry_point, in_loop_counter, path.call(node), walk
-                )
-
-    for son in node.sons:
-        costly_operations_in_loop(binding, son, in_loop_counter, path, walk)
+def _runs_again(node: Node) -> bool:
+    """Whether a path from node comes back to it: false for a write followed by a return or
+    a break out of every loop, which runs once (crytic/slither#1338)"""
+    seen: set[Node] = set()
+    worklist = list(node.sons)
+    while worklist:
+        current = worklist.pop()
+        if current is node:
+            return True
+        if current not in seen:
+            seen.add(current)
+            worklist += current.sons
+    return False
 
 
 class CostlyOperationsInLoop(AbstractDetector):
@@ -110,9 +81,15 @@ Incrementing `state_variable` in a loop incurs a lot of gas because of expensive
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        values = detect_costly_operations_in_loop(contract)
-        for func, node, path in values:
-            info: DETECTOR_INFO = [func, " has costly operations inside a loop:\n"]
+        # A write in a helper may run on each iteration of the caller's loop: only a node in
+        # the loop of its own function is known to run once
+        values = [
+            (binding, node, path)
+            for binding, node, path in operations_in_loops(contract, _writes_state)
+            if path.through_calls or _runs_again(node)
+        ]
+        for binding, node, path in values:
+            info: DETECTOR_INFO = [binding, " has costly operations inside a loop:\n"]
             info += ["\t- ", node, "\n"]
             lines, fields = call_path_info(path, node)
             results.append(self.generate_result(info + lines, fields))

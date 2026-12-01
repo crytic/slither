@@ -24,7 +24,7 @@ class VariableOrder(AbstractPrinter):
 
         all_tables = []
 
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             txt += f"\n{contract.name}:\n"
             table = MyPrettyTable(["Name", "Type", "Slot", "Offset", "State"])
             for variable in contract.storage_variables_ordered:

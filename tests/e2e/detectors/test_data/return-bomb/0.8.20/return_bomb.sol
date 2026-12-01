@@ -1,4 +1,15 @@
 contract BadGuy {
+    struct Blob {
+        uint256 id;
+        bytes data;
+    }
+
+    function fbad2() external payable returns (Blob memory){
+        assembly{
+            return(0, 1000000)
+        }
+    }
+
     function llbad() external pure returns (bytes memory) {
         assembly{
             revert(0, 1000000)
@@ -53,5 +64,9 @@ contract Mark {
         // Mark may OOG here, preventing local state changes
         //importantCleanup();
     }
-}
 
+    // A struct holding bytes is decoded with a dynamic size
+    function oops2(address badGuy) public{
+        BadGuy.Blob memory blob = BadGuy(badGuy).fbad2{gas:2000}();
+    }
+}

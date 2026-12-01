@@ -728,6 +728,8 @@ contract C {
         return deadline < block.timestamp;
     }
     function withNow() external view returns (bool) { return _isZero(block.timestamp); }
+    // A state change decided by _isZero: its strict equality matters (crytic/slither#3041)
+    function disableNow() external { if (_isZero(block.timestamp)) enabled = false; }
     function withInput(uint256 x) external view returns (bool) { return _isZero(x); }
     function check(uint256 d) external view returns (bool) { return _expired(d); }
 }
@@ -923,7 +925,8 @@ contract R {
         }
     }
     function payStamp() external { safeTransfer(address(token), block.timestamp); }
-    function direct() external view returns (bool) { return block.timestamp == 5; }
+    bool fired;
+    function direct() external { if (block.timestamp == 5) fired = true; }
 }
 """
 

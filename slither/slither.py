@@ -16,6 +16,7 @@ from slither.printers.abstract_printer import AbstractPrinter
 from slither.solc_parsing.slither_compilation_unit_solc import SolidityCompilationUnit
 from slither.vyper_parsing.compilation import vyper_platform_for
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
+from slither.utils.myprettytable import table_options
 from slither.utils.output import JsonDict
 from slither.pipeline import SOLIDITY_PIPELINE, VYPER_PIPELINE, run_pipeline
 
@@ -138,6 +139,9 @@ class Slither(SlitherCore):
 
         # Used in inheritance-graph printer
         self.include_interfaces = kwargs.get("include_interfaces", False)
+        # Table rows the printers keep (a regex any cell matches) and whether they are sorted
+        self.printer_filter: str | None = kwargs.get("printer_filter")
+        self.printer_sort: bool = kwargs.get("printer_sort", False)
 
         self._run_pipelines(kwargs)
 
@@ -286,11 +290,12 @@ class Slither(SlitherCore):
         else:
             target = self.filename or ""
         outputs: list[JsonDict] = []
-        for p in self._printers:
-            for analysis in p.ANALYSES:
-                p.compilation_unit.analyses.get(analysis)
-            with timer.phase(f"printer:{p.ARGUMENT}"):
-                outputs.append(p.output(target).data)
+        with table_options(self.printer_filter, self.printer_sort):
+            for p in self._printers:
+                for analysis in p.ANALYSES:
+                    p.compilation_unit.analyses.get(analysis)
+                with timer.phase(f"printer:{p.ARGUMENT}"):
+                    outputs.append(p.output(target).data)
         return outputs
 
     @property

@@ -1,7 +1,8 @@
 """
-Module detecting suicidal contract
+Module detecting writes to protected variables
 
-A suicidal contract is an unprotected function that calls selfdestruct
+A state variable annotated with `@custom:security write-protection="f()"` must only be written by
+functions that call f
 """
 
 from slither.core.declarations import Function, Contract
@@ -84,7 +85,7 @@ contract Buggy{
         return results
 
     def visit_contract(self, contract: Contract) -> list[Output]:
-        """Detect the suicidal functions"""
+        """Detect the writes of protected variables made without their guard"""
         results: list[Output] = []
         for function in contract.functions_entry_points:
             results += self._analyze_function(function, contract)

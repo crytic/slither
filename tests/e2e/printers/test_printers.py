@@ -6,9 +6,19 @@ from pathlib import Path
 import pytest
 
 from crytic_compile import CryticCompile
+from eth_utils.crypto import keccak
 from crytic_compile.platform.solc_standard_json import SolcStandardJson
 
 from slither import Slither
+from slither.printers.abstract_printer import AbstractPrinter
+from slither.printers.summary.declaration import Declaration
+from slither.printers.summary.contract import ContractSummary
+from slither.printers.summary.require_calls import RequireOrAssert
+from slither.printers.summary.constructor_calls import ConstructorPrinter
+from slither.printers.summary.variable_order import VariableOrder
+from slither.printers.summary.when_not_paused import PrinterWhenNotPaused
+from slither.printers.summary.modifier_calls import Modifiers
+from slither.printers.summary.function_ids import FunctionIds
 from slither.printers.call.call_graph import PrinterCallGraph
 from slither.printers.functions.cfg import CFG
 from slither.printers.functions.pdg import PDG
@@ -222,6 +232,11 @@ def test_c3_linearization_printer(solc_binary_path) -> None:
     d_constructors = linearizations["D"]["constructor_order"]
     assert d_constructors == ["A", "B", "C", "D"]
 
+    # A contract without a constructor of its own does not have one
+    e_order = linearizations["E"]["order"]
+    assert [entry["has_constructor"] for entry in e_order] == [False, True, True]
+    assert linearizations["E"]["constructor_order"] == ["A", "B"]
+
 
 def test_slithir_ssa_printer_top_level_functions(solc_binary_path) -> None:
     solc_path = solc_binary_path("0.8.0")
@@ -319,3 +334,113 @@ def test_pdg_printer(solc_binary_path, tmp_path, monkeypatch) -> None:
     control = {(label[e["from"]], label[e["to"]]) for e in graph["control"]}
     assert control == {("up", "y = x + 1")}
     assert f"{by_label['up']}->{by_label['y = x + 1']}[style=dashed];" in dot
+
+
+def test_echidna_printer_internal_library_calls(solc_binary_path) -> None:
+    """An internal library function runs in the caller: calling it is not an external call,
+    but the external calls it makes are."""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "library_calls.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    external = json.loads(output.data["description"])["have_external_calls"]
+    assert sorted(external["LibraryCalls"]) == ["delegated()", "inlinedCall()"]
+
+
+def test_echidna_printer_storage_parameters(solc_binary_path) -> None:
+    """Writes through a storage parameter are attributed to the caller: passing storage to a
+    helper that only reads it leaves the caller constant."""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "storage_parameters.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    constant = json.loads(output.data["description"])["constant_functions"]
+    assert "peek()" in constant["StorageParameters"]
+    assert "bump()" not in constant["StorageParameters"]
+
+
+# Printers whose output covers their compilation unit only: Slither runs one instance per unit
+PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [
+    FunctionIds,
+    Modifiers,
+    PrinterWhenNotPaused,
+    VariableOrder,
+    ConstructorPrinter,
+    RequireOrAssert,
+    ContractSummary,
+    Declaration,
+    CFG,
+    PDG,
+    PrinterSlithIR,
+    PrinterSlithIRSSA,
+]
+
+
+def _descriptions(slither: Slither, printer: type[AbstractPrinter]) -> str:
+    slither.register_printer(printer)
+    return "".join(output["description"] for output in slither.run_printers())
+
+
+@pytest.mark.parametrize("printer", PER_UNIT_PRINTERS, ids=lambda p: p.ARGUMENT)
+def test_printer_prints_each_unit_once(printer, solc_binary_path, tmp_path, monkeypatch) -> None:
+    """With two compilation units, the instance of each unit printed both units"""
+    solc_path = solc_binary_path("0.8.0")
+    for name in ("A.sol", "B.sol"):
+        shutil.copy(Path(TEST_DATA_DIR, "test_printer_units", name), tmp_path)
+    monkeypatch.chdir(tmp_path)
+    two_units = CryticCompile("A.sol", solc=solc_path)
+    second = CryticCompile("B.sol", solc=solc_path)
+    for name, unit in second.compilation_units.items():
+        two_units.compilation_units[f"{name}-B"] = unit
+    alone = _descriptions(Slither(second), printer)
+    together = _descriptions(Slither(two_units), printer)
+    assert alone.count("UnitB") > 0
+    assert together.count("UnitB") == alone.count("UnitB")
+
+
+def test_inheritance_graph_single_shown_base(solc_binary_path, tmp_path, monkeypatch) -> None:
+    """When interfaces are left out and one base remains, the edge goes to that base"""
+    solc_path = solc_binary_path("0.8.0")
+    monkeypatch.chdir(tmp_path)
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_inheritance_graph", "interface_first.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(PrinterInheritanceGraph)
+    output = slither._printers[0].output("test_printer.dot")
+    content = output.elements[0]["name"]["content"]
+
+    edges = re.findall(r"c\d+_(\w+) -> c\d+_(\w+)", content)
+    assert ("Derived", "Base") in edges
+    assert ("Derived", "IThing") not in edges
+
+
+def test_echidna_printer_constants(solc_binary_path) -> None:
+    """State variable initializers (crytic/slither#465), keccak256 of constants (#1512) and the
+    values the value-set analysis proves are constants for echidna"""
+    solc_path = solc_binary_path("0.8.0")
+    slither = Slither(
+        Path(TEST_DATA_DIR, "test_printer_echidna", "constants.sol").as_posix(),
+        solc=solc_path,
+    )
+    slither.register_printer(Echidna)
+    output = slither._printers[0].output("")
+
+    constants = json.loads(output.data["description"])["constants_used"]["C"]
+
+    def values(function: str) -> set[str]:
+        return {c["value"] for group in constants[function] for c in group}
+
+    assert "1" in values("slitherConstructorVariables()")
+    slot = "0x" + keccak(b"my.slot").hex()
+    assert slot in values("slitherConstructorConstantVariables()")
+    assert "0x" + keccak(b"something").hex() in values("f()")
+    assert "21" in values("g()")

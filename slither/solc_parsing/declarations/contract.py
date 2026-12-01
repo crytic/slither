@@ -5,6 +5,7 @@ import re
 from typing import TYPE_CHECKING, TypeVar
 from collections.abc import Callable, Sequence
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.declarations.visibility import ContractKind
 from slither.core.declarations import (
     Function,
@@ -194,6 +195,7 @@ class ContractSolc(CallerContextExpression):
         # Export info
         self._contract.name = self._data.name
         self._handle_comment(self._data.documentation)
+        self._contract.natspec = parse_natspec(self._data.documentation)
 
         if self._data.id is not None:
             self._contract.id = self._data.id

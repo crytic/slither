@@ -18,49 +18,47 @@ from slither.core.declarations import Function
 from slither.utils.output import Output
 
 
+# The Yul builtins ending the call: they neither return the default value nor run `_`
+_YUL_ENDS = (
+    "revert(uint256,uint256)",
+    "return(uint256,uint256)",
+    "stop()",
+    "invalid()",
+)
+
+
 def is_revert(node: Node) -> bool:
-    return node.type == NodeType.THROW or any(
+    return node.type is NodeType.THROW or any(
         ir.function is not None
         and (
             ir.function.name == "revert()"
             or ir.function.name == "revert(string)"
             or ir.function.name.startswith("revert ")  # SolidityCustomRevert
+            or (node.is_yul and ir.function.name in _YUL_ENDS)
         )
         for ir in node.solidity_calls
     )
 
 
-def _get_false_son(node: Node) -> Node | None:
-    """Select the son node corresponding to a false branch
-    Following this node stays on the outer scope of the function
-    """
-    if node.type == NodeType.IF:
-        return node.sons[1]
-
-    if node.type == NodeType.IFLOOP:
-        return next(s for s in node.sons if s.type == NodeType.ENDLOOP)
-
-    return None
-
-
 def _outer_scope_executes_or_reverts(modifier: Function) -> bool:
-    """True if a node in the outer scope of modifier executes _; or reverts"""
-    node = modifier.entry_point
-    node_seen: list[Node] = []
-    while node is not None:
-        node_seen.append(node)
-        if node.type == NodeType.PLACEHOLDER or is_revert(node):
-            return True
-        # Move down, staying on the outer scope in branches
+    """True if every path of modifier executes _; or reverts: no node ending the modifier is
+    reachable from its entry without passing a placeholder or a revert"""
+    entry = modifier.entry_point
+    if entry is None:
+        return False
+    seen = {entry}
+    worklist = [entry]
+    while worklist:
+        node = worklist.pop()
+        if node.type is NodeType.PLACEHOLDER or is_revert(node):
+            continue
         if not node.sons:
             return False
-        if node.contains_if():
-            node = _get_false_son(node)
-        elif node.sons[0] in node_seen:
-            node = node.sons[1]
-        else:
-            node = node.sons[0]
-    return False
+        for son in node.sons:
+            if son not in seen:
+                seen.add(son)
+                worklist.append(son)
+    return True
 
 
 class ModifierDefaultDetection(AbstractDetector):

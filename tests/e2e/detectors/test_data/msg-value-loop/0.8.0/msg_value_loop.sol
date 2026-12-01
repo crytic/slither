@@ -60,4 +60,20 @@ contract C{
     function _g() internal {
         require(msg.value == 0);
     }
+
+    uint256 constant ZERO = 0;
+
+    function good5(address[] memory receivers) public payable {
+        for (uint256 i = 0; i < receivers.length; i++) {
+            require(msg.value == ZERO);
+            balances[receivers[i]] += 1;
+        }
+    }
+
+    function bad4(address[] memory receivers, uint256 expected) public payable {
+        for (uint256 i = 0; i < receivers.length; i++) {
+            require(msg.value == expected);
+            balances[receivers[i]] += 1;
+        }
+    }
 }

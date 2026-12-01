@@ -1,6 +1,7 @@
 import logging
 import re
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.declarations.visibility import Visibility
 from slither.core.variables.variable import Variable
 from slither.solc_parsing.ast import nodes as n
@@ -71,6 +72,7 @@ class VariableDeclarationSolc:
             self._variable.is_immutable = True
 
         self._handle_comment(declaration.documentation)
+        self._variable.natspec = parse_natspec(declaration.documentation)
 
         self._analyze_variable_attributes(declaration)
 

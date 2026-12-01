@@ -1,4 +1,3 @@
-from .examples.backdoor import Backdoor
 from .variables.uninitialized_state_variables import UninitializedStateVarsDetection
 from .variables.uninitialized_storage_variables import UninitializedStorageVars
 from .variables.uninitialized_local_variables import UninitializedLocalVars
@@ -11,7 +10,6 @@ from .erc.erc20.arbitrary_send_erc20_no_permit import ArbitrarySendErc20NoPermit
 from .erc.erc20.arbitrary_send_erc20_permit import ArbitrarySendErc20Permit
 from .functions.suicidal import Suicidal
 
-# from .functions.complex_function import ComplexFunction
 from .reentrancy.reentrancy_benign import ReentrancyBenign
 from .reentrancy.reentrancy_read_before_write import ReentrancyReadBeforeWritten
 from .reentrancy.reentrancy_eth import ReentrancyEth
@@ -111,3 +109,7 @@ from .attributes.unindexed_event_address import UnindexedEventAddress
 from .statements.unused_import import UnusedImport
 from .statements.ecrecover import Ecrecover, EcrecoverMalleable
 from .statements.evaluation_order import EvaluationOrder
+from .statements.memory_safe_comment import MemorySafeComment
+from .operations.arithmetic_before_widening import ArithmeticBeforeWidening
+from .statements.loop_index_overflow import LoopIndexOverflow
+from .functions.unused_declaration import UnusedDeclaration

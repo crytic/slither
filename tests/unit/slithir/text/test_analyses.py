@@ -58,6 +58,8 @@ def test_analyses_match_on_rebuilt_ir(zip_name: str) -> None:
 # Detectors that read what the text does not keep: they cannot run on IR alone
 _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
     all_detectors.RightToLeftOverride: "source text",
+    all_detectors.MemorySafeComment: "comments",
+    all_detectors.UnusedDeclaration: "the name bindings of the resolver",
     all_detectors.ProtectedVariables: "NatSpec comments",
     all_detectors.CacheArrayLength: "AST expressions",
     all_detectors.CouldBeConstant: "AST expressions of state variable initializers",
@@ -74,8 +76,12 @@ _NOT_IN_TEXT: dict[type[AbstractDetector], str] = {
 # text does not keep
 _COMMENT_PROGRAMS = {"comment.sol", "reentrancy_filtered_comments.sol", "non_reentrant_array.sol"}
 
-# Findings that differ on rebuilt IR, with what the text loses (none at the moment)
-_DIVERGES: dict[str, str] = {}
+# Findings that differ on rebuilt IR, with what the text loses
+_DIVERGES: dict[str, str] = {
+    "UninitializedFunctionPtrsConstructor-0.5.7-uninitialized_function_ptr_constructor.sol": (
+        "the initializers of state variables (good8 initializes its function pointer there)"
+    ),
+}
 
 
 def _rebuilt_ir_cases() -> list[object]:

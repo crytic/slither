@@ -35,12 +35,7 @@ def detect_function_init_state_vars(contract: Contract) -> list[StateVariable]:
     """
     results = []
 
-    # Loop for each state variable explicitly defined in this contract.
-    for state_variable in contract.variables:
-        # Skip this variable if it is inherited and not explicitly defined in this contract definition.
-        if state_variable.contract != contract:
-            continue
-
+    for state_variable in contract.state_variables_declared:
         if any(_reads_state_or_calls(ir) for ir in state_variable.initializer_irs):
             results.append(state_variable)
 

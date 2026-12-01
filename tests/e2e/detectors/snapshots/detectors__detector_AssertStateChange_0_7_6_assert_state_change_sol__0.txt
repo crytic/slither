@@ -10,3 +10,7 @@ A.bad0() (tests/e2e/detectors/test_data/assert-state-change/0.7.6/assert_state_c
 	-assert(bool)((s_a += 1) > 10) (tests/e2e/detectors/test_data/assert-state-change/0.7.6/assert_state_change.sol#7)
 Consider using require() or change the invariant to not modify the state.
 
+A.bad3() (tests/e2e/detectors/test_data/assert-state-change/0.7.6/assert_state_change.sol#27-29) has an assert() call which possibly changes state.
+	-assert(bool)(bad3_callee()) (tests/e2e/detectors/test_data/assert-state-change/0.7.6/assert_state_change.sol#28)
+Consider using require() or change the invariant to not modify the state.
+

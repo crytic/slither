@@ -106,7 +106,7 @@ contract Token{
         """
 
         # Verify this is an ERC721 contract.
-        if not contract.is_possible_erc721() or not contract.is_possible_erc20():
+        if not contract.is_possible_erc721():
             return []
 
         funcs = contract.functions

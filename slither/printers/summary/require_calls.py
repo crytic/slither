@@ -5,7 +5,6 @@ Module printing summary of the contract
 from slither.core.declarations import SolidityFunction
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.utils.output import Output
-from slither.slithir.operations import SolidityCall
 from slither.utils.myprettytable import MyPrettyTable
 
 require_or_assert = [
@@ -35,17 +34,18 @@ class RequireOrAssert(AbstractPrinter):
 
         all_tables = []
         all_txt = ""
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             txt = f"\nContract {contract.name}"
             table = MyPrettyTable(["Function", "require or assert"])
             for function in contract.functions:
-                require = function.all_slithir_operations()
+                # The functions initializing state variables are no source functions (crytic/slither#865)
+                if function.is_constructor_variables:
+                    continue
                 require = [
-                    ir
-                    for ir in require
-                    if isinstance(ir, SolidityCall) and ir.function in require_or_assert
+                    ir.node
+                    for ir in function.all_solidity_calls()
+                    if ir.function in require_or_assert
                 ]
-                require = [ir.node for ir in require]
                 table.add_row(
                     [
                         function.name,

@@ -55,8 +55,10 @@ Bound = Variable | TopLevel | ContractLevel | Contract | SolidityVariable | Soli
 class DeclarationTable:
     """The slither object of each declaration, by AST id."""
 
-    def __init__(self) -> None:
+    def __init__(self, uses: dict[int, int] | None = None) -> None:
         self._objects: dict[int, object] = {}
+        # The number of names bound to each declaration, by id() of its object
+        self._uses: dict[int, int] = {} if uses is None else uses
 
     def register(self, ast_id: int | None, declaration: object) -> None:
         if ast_id is not None:
@@ -66,6 +68,13 @@ class DeclarationTable:
         if ast_id is None:
             return None
         return self._objects.get(ast_id)
+
+    def use(self, ast_id: int | None) -> object | None:
+        """get, counting a use of the declaration: a name of the source bound to it"""
+        declaration = self.get(ast_id)
+        if declaration is not None:
+            self._uses[id(declaration)] = self._uses.get(id(declaration), 0) + 1
+        return declaration
 
 
 def bind(reference: int | None, name: str | None, caller_context: CallerContextExpression) -> Bound:
@@ -84,7 +93,7 @@ def bind_with_site(
     local = _local_variable(reference, caller_context)
     if local is not None:
         return local, None
-    declaration = caller_context.slither_parser.declarations.get(reference)
+    declaration = caller_context.slither_parser.declarations.use(reference)
     if declaration is not None:
         return dispatch(declaration, caller_context), dispatch_site(declaration, caller_context)
     if name is not None:
@@ -101,7 +110,7 @@ def bind_function(path: n.IdentifierPath, caller_context: CallerContextExpressio
     """The free or library function a path of "using {f} for T" names."""
     from slither.core.declarations import Function
 
-    function = caller_context.slither_parser.declarations.get(path.referenced_declaration)
+    function = caller_context.slither_parser.declarations.use(path.referenced_declaration)
     if not isinstance(function, Function):
         raise VariableNotFound(
             f"{path.name} at {path.src} does not name a function (declaration "
@@ -200,6 +209,7 @@ def static_site(
 
 def bind_static(reference: int | None, caller_context: CallerContextExpression) -> Bound | None:
     """The function or modifier a qualified path such as `A.m` names, in the analyzed contract."""
+    caller_context.slither_parser.declarations.use(reference)
     site = static_site(reference, caller_context)
     if site is None:
         declaration = caller_context.slither_parser.declarations.get(reference)

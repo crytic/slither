@@ -1,0 +1,5 @@
+CallBeforeAndInLoop._notify() (tests/e2e/detectors/test_data/calls-loop/0.8.28/call_before_and_in_loop.sol#10-12) has external calls inside a loop: receiver.notify() (tests/e2e/detectors/test_data/calls-loop/0.8.28/call_before_and_in_loop.sol#11)
+	call path from CallBeforeAndInLoop.bad(uint256):
+		loop: i < n (tests/e2e/detectors/test_data/calls-loop/0.8.28/call_before_and_in_loop.sol#17)
+		call: _notify() (tests/e2e/detectors/test_data/calls-loop/0.8.28/call_before_and_in_loop.sol#18)
+

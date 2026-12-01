@@ -12,28 +12,6 @@ from slither.utils.output import Output
 from slither.core.declarations.binding import CallKind
 
 
-def _can_be_destroyed(contract: Contract) -> list[Function]:
-    targets = []
-    for f in contract.functions_entry_points:
-        found = False
-        for ir in f.all_low_level_calls():
-            if ir.function_name in ["delegatecall", "codecall"]:
-                targets.append(f)
-                found = True
-                break
-
-        if not found:
-            for ir in f.all_solidity_calls():
-                if ir.function in [
-                    SolidityFunction("suicide(address)"),
-                    SolidityFunction("selfdestruct(address)"),
-                ]:
-                    targets.append(f)
-                    break
-
-    return targets
-
-
 def _has_initializing_protection(functions: Sequence[Function]) -> bool:
     # Detects "initializer" constructor modifiers and "_disableInitializers()" constructor internal calls
     # https://docs.openzeppelin.com/upgrades-plugins/1.x/writing-upgradeable#initializing_the_implementation_contract
@@ -61,6 +39,30 @@ def _whitelisted_modifiers(f: Function) -> bool:
     # directly (the call must go through delegatecall via the proxy).
     #  https://github.com/OpenZeppelin/openzeppelin-contracts-upgradeable/blob/3dec82093ea4a490d63aab3e925fed4f692909e8/contracts/proxy/utils/UUPSUpgradeable.sol#L38-L42
     return not any(m.name in _WHITELISTED_MODIFIERS for m in f.modifiers)
+
+
+def _can_be_destroyed(contract: Contract) -> list[Function]:
+    """The entry points that can delegatecall or selfdestruct when the implementation is
+    called directly: onlyProxy / onlyDelegateCall functions cannot (crytic/slither#1646)"""
+    targets = []
+    for f in filter(_whitelisted_modifiers, contract.functions_entry_points):
+        found = False
+        for ir in f.all_low_level_calls():
+            if ir.function_name in ["delegatecall", "callcode"]:
+                targets.append(f)
+                found = True
+                break
+
+        if not found:
+            for ir in f.all_solidity_calls():
+                if ir.function in [
+                    SolidityFunction("suicide(address)"),
+                    SolidityFunction("selfdestruct(address)"),
+                ]:
+                    targets.append(f)
+                    break
+
+    return targets
 
 
 def _initialize_functions(contract: Contract) -> list[Function]:

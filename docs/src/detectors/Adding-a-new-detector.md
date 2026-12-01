@@ -65,4 +65,14 @@ See [CONTRIBUTING.md#development-environment](https://github.com/crytic/slither/
 
 ## Example
 
-[backdoor.py](https://github.com/crytic/slither/blob/ae7c410938b616d993e6c27678f6e48d9a4d7dd6/slither/detectors/examples/backdoor.py) will detect any function with `backdoor` in its name.
+[backdoor.py](https://github.com/crytic/slither/blob/master/slither/detectors/examples/backdoor.py) will detect any function with `backdoor` in its name. It is an example, not part of the
+default detectors: register it from the Python API to run it.
+
+```python
+from slither import Slither
+from slither.detectors.examples.backdoor import Backdoor
+
+slither = Slither("contract.sol")
+slither.register_detector(Backdoor)
+results = slither.run_detectors()
+```

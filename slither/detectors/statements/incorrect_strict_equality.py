@@ -24,8 +24,12 @@ from slither.slithir.operations import (
     Binary,
     BinaryType,
     HighLevelCall,
+    InternalCall,
+    Return,
     SolidityCall,
+    TypeConversion,
 )
+from slither.slithir.variables import Constant, ReferenceVariable, StateIRVariable
 
 from slither.core.solidity_types import MappingType, ElementaryType
 from slither.core.solidity_types.type import Type
@@ -72,7 +76,59 @@ def _reads_balance(ir: Operation) -> bool:
 Comparison = tuple[Node, tuple[Node, ...]]
 
 
+def _is_zero(value: object) -> bool:
+    return isinstance(value, Constant) and value.value == 0
+
+
+def _is_storage_value(function: Function, value: object, depth: int = 3) -> bool:
+    """Whether the SSA value is read from storage: a state variable or an element of one, a
+    copy or conversion of such a read, or what an internal call returning only such reads
+    returns (up to depth calls deep)."""
+    if isinstance(value, StateIRVariable):
+        return True
+    if isinstance(value, ReferenceVariable) and isinstance(value.points_to_origin, StateVariable):
+        return True
+    if not isinstance(value, Variable):
+        return False
+    step = function.ssa_definition(value)
+    if isinstance(step, Assignment):
+        return _is_storage_value(function, step.rvalue, depth)
+    if isinstance(step, TypeConversion):
+        return _is_storage_value(function, step.variable, depth)
+    if isinstance(step, InternalCall) and isinstance(step.function, Function) and depth > 0:
+        callee = step.function
+        returned = [v for node in callee.nodes for ir in node.irs_ssa_of(Return) for v in ir.values]
+        return bool(returned) and all(_is_storage_value(callee, v, depth - 1) for v in returned)
+    return False
+
+
+def _is_unset_check(function: Function, ir: Binary) -> bool:
+    """`x == 0` where x is read from storage: 0 is the default of storage, the marker of a
+    value never set (a deadline, an id), not a value an attacker steers the comparison
+    away from"""
+    left, right = ir.variable_left, ir.variable_right
+    if _is_zero(right):
+        return _is_storage_value(function, left)
+    if _is_zero(left):
+        return _is_storage_value(function, right)
+    return False
+
+
+def _reached_by_state_changes(functions: list[Function]) -> set[Function]:
+    """The functions that may run in a call changing the state: those that are not view or
+    pure, and the functions and modifiers they call, transitively."""
+    changing = [f for f in functions if not (f.view or f.pure)]
+    reached: set[Function] = set(changing)
+    for function in changing:
+        for ir in [*function.all_internal_calls(), *function.all_library_calls()]:
+            if isinstance(ir.function, Function):
+                reached.add(ir.function)
+    return reached
+
+
 class IncorrectStrictEquality(AbstractDetector):
+    _reached: set[Function] | None = None
+
     ANALYSES = (DATA_DEPENDENCY,)
     SCOPE = Scope.DERIVED_CONTRACTS
     ARGUMENT = "incorrect-equality"
@@ -176,10 +232,19 @@ contract Crowdsale{
         results: dict[FunctionContract, list[Comparison]] = {}
         taints += self.sources_taint
 
+        # The callers changing state may be in other contracts (a library's view function
+        # called by a pool): reachability is over the whole compilation unit
+        if self._reached is None:
+            self._reached = _reached_by_state_changes(list(self.compilation_unit.functions))
+        reached = self._reached
         for func in funcs:
             # Disable the detector on top level function until we have good taint on those
             # (functions are either top level functions or FunctionContract)
             if not isinstance(func, FunctionContract):
+                continue
+            # A comparison only an external call of a view function makes decides no state
+            # change (crytic/slither#3041)
+            if (func.view or func.pure) and func not in reached:
                 continue
             for node in func.nodes:
                 for ir in node.irs_ssa:
@@ -188,6 +253,7 @@ contract Crowdsale{
                         self.is_direct_comparison(ir)
                         # Filter out address comparisons which may occur due to lack of field sensitivity in data dependency
                         and self.is_not_comparing_addresses(ir)
+                        and not _is_unset_check(func, ir)
                     ):
                         continue
                     tainted = self.tainted_operands(ir.used, taints, func)
