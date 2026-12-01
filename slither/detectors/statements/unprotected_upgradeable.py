@@ -16,7 +16,7 @@ def _can_be_destroyed(contract: Contract) -> list[Function]:
     for f in contract.functions_entry_points:
         found = False
         for ir in f.all_low_level_calls():
-            if ir.function_name in ["delegatecall", "codecall"]:
+            if ir.function_name in ["delegatecall", "callcode"]:
                 targets.append(f)
                 found = True
                 break
