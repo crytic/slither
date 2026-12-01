@@ -32,8 +32,6 @@ Reentrancy in DAO.executeProposal(uint256,bytes) (tests/e2e/detectors/test_data/
 
 Reentrancy in DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#947-1020):
 	External calls:
-	- p.splitData[0].newDAO = createNewDAO(_newCurator) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#974)
-		- daoCreator.createDAO(_newCurator,0,0,now + splitExecutionPeriod) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1196)
 	- p.splitData[0].newDAO.createTokenProxy.value(fundsToBeMoved)(msg.sender) == false (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#991)
 	- withdrawRewardFor(msg.sender) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1015)
 		- ! rewardAccount.payOut(_account,reward) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1070)
@@ -88,16 +86,6 @@ Reentrancy in DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reent
 	- TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332)
 	- DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#947-1020)
 	- TokenInterface.totalSupply (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#45)
-	- DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1112-1121)
-	- DAO.transferWithoutReward(address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1091-1095)
-	State variables read before and after the call(s):
-	- p.splitData[0].newDAO.createTokenProxy.value(fundsToBeMoved)(msg.sender) == false (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#991)
-	TokenInterface.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#41) can be written in cross function reentrancies:
-	- TokenCreation.createTokenProxy(address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#299-316)
-	- TokenCreation.refund() (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#318-332)
-	- DAO.splitDAO(uint256,address) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#947-1020)
-	- DAO.transfer(address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1077-1088)
-	- DAO.transferFrom(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1098-1109)
 	- DAO.transferFromWithoutReward(address,address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1112-1121)
 	- DAO.transferWithoutReward(address,uint256) (tests/e2e/detectors/test_data/reentrancy-eth/0.4.25/DAO.sol#1091-1095)
 

@@ -210,6 +210,9 @@ contract Vault {
         require(ok);
         balances[msg.sender] = 0;
     }
+    function deposit() external payable {
+        balances[msg.sender] += msg.value;
+    }
 }
 """
 

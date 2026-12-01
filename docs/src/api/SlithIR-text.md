@@ -118,7 +118,7 @@ body        := "slithir.var" decl NL                -- a local listed by the fun
              | "slithir.ssa_signature" "(" VAR,* ")" "->" "(" VAR,* ")" NL
 block       := BLOCK ["(" param,* ")"] KIND [attrs] ":" NL operation* ["ssa:" NL operation*]
                terminator                           -- checked, unchecked, yul, dead, decl, asm, clause,
-                                                    -- entry_args (SSA, entry block)
+                                                    -- dispatch, entry_args (SSA, entry block)
 param       := VAR ":" type                         -- SSA block parameter
 terminator  := "slithir.br" successor,* NL | "slithir.cond_br" operand "," successor "," successor NL
              | "slithir.exit" NL | (a slithir.return operation)
@@ -182,9 +182,9 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 | Condition / Return | `slithir.condition v` (folded into `cond_br` when it ends an `if`), `slithir.return [v, ...]` |
 | EventCall | `slithir.emit "Name"(args)` |
 | InitArray | `LV = slithir.init_array [v, ...]` |
-| InternalCall | `[LV =] slithir.call funcref(args) [{nargs, names}]` |
+| InternalCall | `[LV =] slithir.call funcref(args) [{nargs, names, dispatch}]` |
 | InternalDynamicCall | `[LV =] slithir.call.indirect v(args) {ftype = T, value, gas}` |
-| HighLevelCall / LibraryCall | `[LV =] slithir.call.external dest, "name"(args) {target, value, gas, default, call_id, names, skip_contract_check}` (`default` and `skip_contract_check`: Vyper's `default_return_value` and `skip_contract_check`); `slithir.call.library contract @L, ...` |
+| HighLevelCall / LibraryCall | `[LV =] slithir.call.external dest, "name"(args) {target, value, gas, default, call_id, names, skip_contract_check, dispatch}` (`default` and `skip_contract_check`: Vyper's `default_return_value` and `skip_contract_check`); `slithir.call.library contract @L, ...` |
 | LowLevelCall | `LV = slithir.call.low_level dest, "call"(args) {value, gas}` |
 | SolidityCall | `[LV =] slithir.call.builtin "require(bool)"(args) [{returns = (T, ...)}]`; `slithir.revert_error @C.Err(uint256)(args)` reverts with a custom error; `LV = slithir.error_value @C.Err(uint256)(args)` is the ABI encoding of the error (the error of `require(bool, error)`), which does not revert |
 | Send / Transfer | `LV = slithir.send dest {value = v}`, `slithir.transfer dest {value = v}` |
@@ -193,6 +193,26 @@ compilation unit get a `$n` suffix in the text and keep their real name in the `
 | Placeholder | `slithir.placeholder`: SSA only, the `_` of a modifier (its state results are what the modified body may change) |
 | Catch | `[LV =] slithir.catch Error`, `Panic`, `any`: entry of a catch clause |
 | Nop | `slithir.nop` |
+
+### Dispatch
+
+A body declared in a contract runs in every contract inheriting it, and some references reach
+a different function in each (`slither.core.declarations.dispatch`). The text keeps the form
+that is the same in all of them, the dispatch site, next to the target it reaches in the
+printed contract:
+
+- a call: `dispatch = KIND funcref from @D`, KIND `virtual` (the most derived override),
+  `static` (a private function or a qualified `A.f`) or `super`; funcref is what the name binds
+  to seen from D, the contract declaring the body;
+- a block: `dispatch = [funcref -> KIND funcref from @D, ...]` for each function the block's IR
+  uses as a value, or `funcref -> several` when the block refers to it through different
+  sites.
+
+In `Derived`'s copy of a `Base` body calling `hook()`, which `Derived` overrides:
+
+```
+slithir.call @Derived.hook()() {dispatch = virtual @Base.hook() from @Base}
+```
 
 ## SSA
 

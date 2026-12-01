@@ -16,6 +16,7 @@ from slither.analyses.access_path import (
     Hashed,
     AccessPath,
     Const,
+    Element,
     GhostRoot,
     Key,
     Opaque,
@@ -27,7 +28,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
     SolidityVariableComposed,
 )
-from slither.analyses.constant_value import literal_initializer
+from slither.analyses.constant_value import folded_constant, literal_initializer
 from slither.core.solidity_types.elementary_type import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.slithir.operations.binary import BinaryType
@@ -107,7 +108,19 @@ class DerivedKey:
         return "f(" + ", ".join(sorted(str(r) for r in self.roots)) + ")"
 
 
-SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived
+@dataclass(frozen=True)
+class TokenMove:
+    """Call data moving tokens (`abi.encodeCall(IERC20.transferFrom, (..))`): the holders
+    whose balances a call sending it to a token writes, this contract standing for the
+    caller."""
+
+    holders: tuple["SymValue", ...]
+
+    def __str__(self) -> str:
+        return "move(" + ", ".join(str(h) for h in self.holders) + ")"
+
+
+SymValue = Const | Sym | Top | Hashed | CallSuccess | Stored | Unchanged | Derived | TokenMove
 
 # The length of a storage array read from storage: an index equal to it is FRESH
 STORED_LENGTH = Sym("<length>")
@@ -116,6 +129,13 @@ _FIXED = "fixed:"
 # The ether balance of the analyzed contract, as a slot: payable entry points and calls
 # sending ether change it (before the callee can reenter), address(this).balance loads it
 BALANCE = AccessPath(GhostRoot("<balance>"))
+# The balances of tokens whose code is unknown, keyed by token then holder: balanceOf loads
+# them, and the calls moving tokens (transfer, transferFrom, mint, burn) write them
+TOKEN_BALANCES = GhostRoot("<token balances>")
+
+
+def token_balance(token: SymValue, holder: SymValue) -> AccessPath:
+    return AccessPath(TOKEN_BALANCES, (Element(key_of(token)), Element(key_of(holder))))
 
 
 def loads(value: SymValue | None) -> frozenset[Stored]:
@@ -210,12 +230,18 @@ def solidity_variable_value(variable: SolidityVariable, principal: Sym) -> SymVa
 
 
 def literal_value(variable: StateVariable) -> SymValue:
-    """Value of a constant state variable initialized with a literal."""
+    """Value of a constant state variable: a literal, or an expression that folds to an
+    integer, as the storage-pointer analysis folds it (a keccak256 namespace, bytes32 read
+    as a number)."""
     literal = literal_initializer(variable)
+    if literal is not None and isinstance(literal.type, ElementaryType):
+        if literal.type.name == "bool":
+            return Const(literal.value == "true")
+    folded = folded_constant(variable)
+    if folded is not None:
+        return Const(folded)
     if literal is None:
         return TOP
-    if isinstance(literal.type, ElementaryType) and literal.type.name == "bool":
-        return Const(literal.value == "true")
     value = literal.converted_value
     if isinstance(value, bytes):
         return TOP

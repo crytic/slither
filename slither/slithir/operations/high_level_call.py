@@ -10,6 +10,7 @@ from slither.core.declarations.function import Function
 
 from slither.slithir.utils.utils import is_valid_lvalue
 from slither.slithir.variables.constant import Constant
+from slither.slithir.variables.reference import ReferenceVariable
 from typing import TYPE_CHECKING
 import warnings
 from weakref import WeakKeyDictionary
@@ -180,7 +181,7 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
     ###################################################################################
     def is_static_call(self) -> bool:
         # If solidity >0.5, STATICCALL is used
-        if self.compilation_unit.solc_version and self.compilation_unit.solc_version >= "0.5.0":
+        if self.compilation_unit.solc_version and self.compilation_unit.solc_at_least(0, 5):
             function = self.called_function
             if function is not None and (function.view or function.pure):
                 return True
@@ -200,10 +201,16 @@ class HighLevelCall(Call, OperationWithLValue[Variable | None]):
             return False
         if self.destination == SolidityVariable("this"):
             return self._this_call_can_reenter(callstack)
-        if isinstance(self.destination, Variable):
-            if not self.destination.is_reentrant:
+        destination = self.destination
+        if isinstance(destination, ReferenceVariable):
+            # An element or member of an annotated variable (`_tokens[i].f()`, #1800)
+            origin = destination.points_to_origin
+            if isinstance(origin, Variable) and not origin.is_reentrant:
                 return False
-            if _is_cheatcode_address(self.destination):
+        if isinstance(destination, Variable):
+            if not destination.is_reentrant:
+                return False
+            if _is_cheatcode_address(destination):
                 return False
 
         return True

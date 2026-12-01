@@ -8,10 +8,8 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import LowLevelCall
 from slither.core.cfg.node import Node
-from slither.core.declarations.contract import Contract
-from slither.core.declarations.function_contract import FunctionContract
+from slither.core.declarations.function import Function
 from slither.utils.output import Output
 
 
@@ -20,7 +18,7 @@ class LowLevelCalls(AbstractDetector):
     Detect usage of low level calls
     """
 
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "low-level-calls"
     HELP = "Low level calls"
     IMPACT = DetectorClassification.INFORMATIONAL
@@ -32,30 +30,17 @@ class LowLevelCalls(AbstractDetector):
     WIKI_DESCRIPTION = "The use of low-level calls is error-prone. Low-level calls do not check for [code existence](https://solidity.readthedocs.io/en/v0.4.25/control-structures.html#error-handling-assert-require-revert-and-exceptions) or call success."
     WIKI_RECOMMENDATION = "Avoid low-level calls. Check the call success. If the call is meant for a contract, check for code existence."
 
-    def detect_low_level_calls(
-        self, contract: Contract
-    ) -> list[tuple[FunctionContract, list[Node]]]:
-        ret = []
-        for f in [f for f in contract.functions if contract == f.contract_declarer]:
-            low_level_nodes = [ir.node for ir in f.low_level_calls]
-            if low_level_nodes:
-                ret.append((f, low_level_nodes))
-        return ret
-
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
         """Detect the functions that use low level calls"""
-        results: list[Output] = []
-        values = self.detect_low_level_calls(contract)
-        for func, nodes in values:
-            info: DETECTOR_INFO = ["Low level call in ", func, ":\n"]
+        nodes: list[Node] = [ir.node for ir in function.low_level_calls]
+        if not nodes:
+            return []
+        info: DETECTOR_INFO = ["Low level call in ", function, ":\n"]
 
-            # sort the nodes to get deterministic results
-            nodes.sort(key=lambda x: x.node_id)
+        # sort the nodes to get deterministic results
+        nodes.sort(key=lambda x: x.node_id)
 
-            for node in nodes:
-                info += ["\t- ", node, "\n"]
+        for node in nodes:
+            info += ["\t- ", node, "\n"]
 
-            res = self.generate_result(info)
-
-            results.append(res)
-        return results
+        return [self.generate_result(info)]

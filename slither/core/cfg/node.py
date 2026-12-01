@@ -1063,6 +1063,13 @@ class Node(SourceMapping):
             return _NO_DISPATCH_SITES
         return self._dispatch_sites
 
+    def set_dispatch_site(self, function: "Function", site: "DispatchSite | None") -> None:
+        """Record the site of a function value as it is (None: referred to by different
+        sites), as the IR text gives it."""
+        if self._dispatch_sites is None:
+            self._dispatch_sites = {}
+        self._dispatch_sites[function] = site
+
     def add_dispatch_site(self, function: "Function", site: "DispatchSite") -> None:
         if self._dispatch_sites is None:
             self._dispatch_sites = {}

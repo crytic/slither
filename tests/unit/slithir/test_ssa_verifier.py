@@ -1,12 +1,12 @@
 """Tests for the SlithIR SSA verifier: it accepts well-formed SSA and reports each violation"""
 
-from slither import Slither
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
 from slither.slithir.operations import Assignment, Return
 from slither.slithir.utils.ssa_verifier import verify_function_ssa
 from slither.slithir.utils.utils import RVALUE
 from slither.slithir.variables import LocalIRVariable, StateIRVariable, TupleVariable
+from tests.utils import find_function
 
 
 SOURCE = """
@@ -20,10 +20,6 @@ contract C {
     }
 }
 """
-
-
-def _function(slither: Slither) -> Function:
-    return slither.get_contract_from_name("C")[0].functions[0]
 
 
 def _node(function: Function, node_type: NodeType) -> Node:
@@ -56,19 +52,19 @@ def _initial_version(function: Function) -> LocalIRVariable:
 
 def test_well_formed_ssa_has_no_violation(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        assert verify_function_ssa(_function(slither)) == []
+        assert verify_function_ssa(find_function(slither, "f")) == []
 
 
 def test_stale_version_is_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         _replace_returned_value(f, _initial_version(f))
         assert _kinds(f) == {"stale-version", "reaching-definitions"}
 
 
 def test_undefined_version_is_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         [returned] = _return(f).values
         assert isinstance(returned, LocalIRVariable)
         missing = LocalIRVariable(returned)
@@ -79,7 +75,7 @@ def test_undefined_version_is_reported(slither_from_solidity_source) -> None:
 
 def test_multiple_definitions_are_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         node = _node(f, NodeType.VARIABLE)
         assignment = next(ir for ir in node.irs_ssa if isinstance(ir, Assignment))
         node.add_ssa_ir(assignment)
@@ -88,7 +84,7 @@ def test_multiple_definitions_are_reported(slither_from_solidity_source) -> None
 
 def test_wrong_block_arguments_are_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         header = _node(f, NodeType.IFLOOP)
         entry_side = next(father for father in header.fathers if father.type != NodeType.EXPRESSION)
         args = entry_side.ssa_jump_args(header)
@@ -99,7 +95,7 @@ def test_wrong_block_arguments_are_reported(slither_from_solidity_source) -> Non
 
 def test_missing_merge_is_reported(slither_from_solidity_source) -> None:
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         end_loop = _node(f, NodeType.ENDLOOP)
         header = _node(f, NodeType.IFLOOP)
         # Read s at the loop exit as if no merge existed at the loop header
@@ -114,7 +110,7 @@ def test_missing_merge_is_reported(slither_from_solidity_source) -> None:
 def test_swapped_block_arguments_are_reported(slither_from_solidity_source) -> None:
     """Each predecessor must pass the versions that reach its own end"""
     with slither_from_solidity_source(SOURCE) as slither:
-        f = _function(slither)
+        f = find_function(slither, "f")
         header = _node(f, NodeType.IFLOOP)
         entry_side, latch = header.fathers
         entry_args = entry_side.ssa_jump_args(header)

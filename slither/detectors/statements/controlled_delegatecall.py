@@ -12,7 +12,7 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import JsonDict, Output, add_flow
 
 
 def controlled_delegatecall(function: FunctionContract) -> list[Node]:
@@ -81,11 +81,8 @@ Bob calls `delegate` and delegates the execution to his malicious contract. As a
 
                 for node in nodes:
                     node_info: DETECTOR_INFO = func_info + ["\t- ", node, "\n"]
-                    flow = _destination_flow(node)
-                    additional_fields = None
-                    if flow is not None:
-                        node_info += [flow_description(flow)]
-                        additional_fields = {"flow": [flow_element(flow, node)]}
-                    res = self.generate_result(node_info, additional_fields)
+                    flows: list[JsonDict] = []
+                    add_flow(node_info, flows, _destination_flow(node), node)
+                    res = self.generate_result(node_info, {"flow": flows} if flows else None)
                     results.append(res)
         return results

@@ -2,6 +2,7 @@ from slither.core.cfg.node import Node
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.core.declarations import Contract
 from slither.core.declarations.function import Function
+from slither.core.declarations.function_contract import FunctionContract
 from slither.core.solidity_types import Type
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import (
@@ -14,7 +15,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LowLevelCall
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def _destination_flow(node: Node) -> Flow | None:
@@ -33,7 +34,7 @@ def _destination_flow(node: Node) -> Flow | None:
 
 class ReturnBomb(AbstractDetector):
     ANALYSES = (DATA_DEPENDENCY,)
-    SCOPE = Scope.CONTRACTS
+    SCOPE = Scope.FUNCTION_DECLARATIONS
     ARGUMENT = "return-bomb"
     HELP = "A low level callee may consume all callers gas unexpectedly."
     IMPACT = DetectorClassification.LOW
@@ -127,24 +128,22 @@ Callee unexpectedly makes the caller OOG.
 
         return nodes
 
-    def visit_contract(self, contract: Contract) -> list[Output]:
+    def visit_function(self, function: Function) -> list[Output]:
+        # FUNCTION_DECLARATIONS visits the declarations of contracts
+        assert isinstance(function, FunctionContract)
         results: list[Output] = []
-        for function in contract.functions_declared:
-            nodes = self.get_nodes_for_function(function, contract)
-            if nodes:
-                info: DETECTOR_INFO = [
-                    function,
-                    " tries to limit the gas of an external call that controls implicit decoding\n",
-                ]
+        nodes = self.get_nodes_for_function(function, function.contract_declarer)
+        if nodes:
+            info: DETECTOR_INFO = [
+                function,
+                " tries to limit the gas of an external call that controls implicit decoding\n",
+            ]
 
-                flows = []
-                for node in sorted(nodes, key=lambda x: x.node_id):
-                    info += ["\t", node, "\n"]
-                    flow = _destination_flow(node)
-                    if flow is not None:
-                        info += [flow_description(flow)]
-                        flows.append(flow_element(flow, node))
+            flows = []
+            for node in sorted(nodes, key=lambda x: x.node_id):
+                info += ["\t", node, "\n"]
+                add_flow(info, flows, _destination_flow(node), node)
 
-                res = self.generate_result(info, {"flow": flows} if flows else None)
-                results.append(res)
+            res = self.generate_result(info, {"flow": flows} if flows else None)
+            results.append(res)
         return results

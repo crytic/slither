@@ -34,6 +34,12 @@ if TYPE_CHECKING:
     from slither.core.slither_core import SlitherCore
 
 
+def parse_version(version: str) -> tuple[int, int, int]:
+    """A compiler version such as "0.8.19+commit.7dd6d404" as (0, 8, 19)"""
+    major, minor, patch = (int(part) for part in version.split("+")[0].split(".")[:3])
+    return major, minor, patch
+
+
 class Language(Enum):
     SOLIDITY = "solidity"
     VYPER = "vyper"
@@ -172,6 +178,15 @@ class SlitherCompilationUnit(Context):
         return version
 
     @property
+    def solc_version_tuple(self) -> tuple[int, int, int]:
+        """solc_version as (major, minor, patch)"""
+        return parse_version(self.solc_version)
+
+    def solc_at_least(self, major: int, minor: int, patch: int = 0) -> bool:
+        """Whether the compiler version is major.minor.patch or later"""
+        return self.solc_version_tuple >= (major, minor, patch)
+
+    @property
     def has_crytic_compile(self) -> bool:
         """False when the unit was built without compilation artifacts (e.g. from SlithIR text)."""
         return self._crytic_compile_compilation_unit is not None
@@ -256,11 +271,16 @@ class SlitherCompilationUnit(Context):
     def propagate_function_calls(self) -> None:
         """The internal call sites of each function, whose arguments Function.link_ssa binds
         to the function's entry parameters"""
+        from slither.core.declarations.binding import CallKind, call_of
+
         for f in self.functions_and_modifiers:
             for node in f.nodes:
                 for ir in node.irs_ssa_of(InternalCall):
-                    assert ir.function
-                    ir.function.add_reachable_from_node(node, ir)
+                    call = call_of(f, ir)
+                    assert call is not None and call.kind is CallKind.INTERNAL
+                    callee = call.inline_callee
+                    assert callee is not None, f"Unresolved internal call {ir}"
+                    callee.add_reachable_from_node(node, ir)
 
     # endregion
     ###################################################################################

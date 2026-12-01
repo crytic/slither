@@ -5,6 +5,7 @@ while a reentrant call can use it (see slither.analyses.reentrancy)
 
 from slither.detectors.abstract_detector import DetectorClassification
 from slither.detectors.reentrancy.stale_state import StaleStateReentrancy
+from slither.detectors.reentrancy.hazard_output import TRUSTED_CALLEES
 
 
 class ReentrancyReadBeforeWritten(StaleStateReentrancy):
@@ -20,7 +21,8 @@ class ReentrancyReadBeforeWritten(StaleStateReentrancy):
     WIKI_TITLE = "Reentrancy vulnerabilities"
 
     # region wiki_description
-    WIKI_DESCRIPTION = """
+    WIKI_DESCRIPTION = (
+        """
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
 Do not report reentrancies that involve Ether (see `reentrancy-eth`).
 
@@ -33,6 +35,8 @@ lock) is not a reentrancy target; locks are found by analysis, not by name. A sl
 before and after the call to compute a payment is reported by `reentrancy-eth`. Not reported: writes made only when the call failed, a balance only checked
 to be large enough before the call and decreased with checked arithmetic after it, and
 reentrant calls that only add to the balance."""
+        + TRUSTED_CALLEES
+    )
     # endregion wiki_description
 
     # region wiki_exploit_scenario

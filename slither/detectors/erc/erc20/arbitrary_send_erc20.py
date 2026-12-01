@@ -38,19 +38,20 @@ class ArbitrarySendErc20:
 
     def __init__(self, compilation_unit: SlitherCompilationUnit) -> None:
         self._compilation_unit = compilation_unit
-        self._no_permit_results: list[Node] = []
-        self._permit_results: list[Node] = []
+        # The binding and node of each transfer found
+        self._no_permit_results: list[tuple[FunctionContract, Node]] = []
+        self._permit_results: list[tuple[FunctionContract, Node]] = []
 
     @property
     def compilation_unit(self) -> SlitherCompilationUnit:
         return self._compilation_unit
 
     @property
-    def no_permit_results(self) -> list[Node]:
+    def no_permit_results(self) -> list[tuple[FunctionContract, Node]]:
         return self._no_permit_results
 
     @property
-    def permit_results(self) -> list[Node]:
+    def permit_results(self) -> list[tuple[FunctionContract, Node]]:
         return self._permit_results
 
     def _detect_arbitrary_from(self, contract: Contract) -> None:
@@ -78,7 +79,9 @@ class ArbitrarySendErc20:
                     ArbitrarySendErc20._arbitrary_from(f, self._no_permit_results)
 
     @staticmethod
-    def _arbitrary_from(function: FunctionContract, results: list[Node]) -> None:
+    def _arbitrary_from(
+        function: FunctionContract, results: list[tuple[FunctionContract, Node]]
+    ) -> None:
         """Finds instances of (safe)transferFrom that do not use msg.sender or address(this) as from parameter."""
         for call in function.calls:
             ir = call.operation
@@ -103,7 +106,7 @@ class ArbitrarySendErc20:
                     )
                 )
             ):
-                results.append(ir.node)
+                results.append((function, ir.node))
             elif (
                 ir.called_function is not None
                 and ir.called_function.solidity_signature == "transferFrom(address,address,uint256)"
@@ -121,7 +124,7 @@ class ArbitrarySendErc20:
                     )
                 )
             ):
-                results.append(ir.node)
+                results.append((function, ir.node))
 
     def detect(self) -> None:
         """Detect transfers that use arbitrary `from` parameter."""

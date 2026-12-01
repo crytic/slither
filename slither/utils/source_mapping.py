@@ -29,9 +29,10 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Sour
     file_content = crytic_compile.src_content_for_file(source.filename.absolute)
     if file_content is None:
         raise SlitherError(f"Source code of {source.filename.absolute} is not available")
-    txt = file_content[source.start : source.start + source.length]
+    # Source offsets are in bytes
+    txt = file_content.encode("utf8")[source.start : source.start + source.length]
 
-    start_offset = txt.find(pattern) + 1  # remove the space
+    start_offset = txt.find(pattern.encode("utf8")) + 1  # remove the space
 
     starting_line, starting_column = crytic_compile.get_line_from_offset(
         source.filename, source.start + start_offset

@@ -6,6 +6,7 @@ Reentrancy detection: writes and events after send, transfer or a call with a ga
 from slither.analyses.reentrancy.hazards import CallSiteHazards
 from slither.detectors.abstract_detector import DetectorClassification
 from slither.detectors.reentrancy.after_call import AfterCallReentrancy, Selection
+from slither.detectors.reentrancy.hazard_output import TRUSTED_CALLEES
 
 
 class ReentrancyNoGas(AfterCallReentrancy):
@@ -21,9 +22,12 @@ class ReentrancyNoGas(AfterCallReentrancy):
     WIKI_TITLE = "Reentrancy vulnerabilities"
 
     # region wiki_description
-    WIKI_DESCRIPTION = """
+    WIKI_DESCRIPTION = (
+        """
 Detection of the [reentrancy bug](https://github.com/trailofbits/not-so-smart-contracts/tree/master/reentrancy).
 Only report reentrancy that is based on `transfer` or `send`."""
+        + TRUSTED_CALLEES
+    )
     # endregion wiki_description
 
     # region wiki_exploit_scenario

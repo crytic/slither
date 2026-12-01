@@ -123,16 +123,16 @@ slithir.contract @ContractArgCustomError {
   slithir.func external @f() attributes {payable} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 expression:
-    slithir.call @ContractArgCustomError.g()()
+  ^bb1 expression {dispatch = [@ContractArgCustomError.g() -> static @ContractArgCustomError.g() from @ContractArgCustomError]}:
+    slithir.call @ContractArgCustomError.g()() {dispatch = static @ContractArgCustomError.g() from @ContractArgCustomError}
     slithir.exit
   }
   slithir.func private @g() {
     slithir.var %something: bool
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 variable {decl = %something}:
-    %15 = slithir.call @ContractArgCustomError.h()() : bool
+  ^bb1 variable {dispatch = [@ContractArgCustomError.h() -> static @ContractArgCustomError.h() from @ContractArgCustomError], decl = %something}:
+    %15 = slithir.call @ContractArgCustomError.h()() {dispatch = static @ContractArgCustomError.h() from @ContractArgCustomError} : bool
     %something = slithir.assign %15
     slithir.br ^bb2
   ^bb2 if:

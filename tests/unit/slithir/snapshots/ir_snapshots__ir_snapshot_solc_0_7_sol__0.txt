@@ -17,13 +17,13 @@ slithir.contract @VariableArgumentsKeepTheirType {
   ^bb0(%x#0: uint8) entry_point {entry_args = [[]]}:
   ssa:
     slithir.br ^bb1
-  ^bb1 return:
+  ^bb1 return {dispatch = [@VariableArgumentsKeepTheirType.g(int16) -> virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType]}:
     %1 = slithir.convert %x to int16 : int16
-    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) : int16
+    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) {dispatch = virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType} : int16
     slithir.return %0
   ssa:
     %1 = slithir.convert %x#0 to int16 : int16
-    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) : int16
+    %0 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(%1) {dispatch = virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType} : int16
     slithir.return %0
   }
   slithir.func external @h(%y: uint8) -> (int16) attributes {view, pure} {
@@ -51,16 +51,16 @@ slithir.contract @VariableArgumentsKeepTheirType {
   slithir.func external @k() -> (int16) attributes {view, pure} {
   ^bb0 entry_point:
     slithir.br ^bb1
-  ^bb1 return:
+  ^bb1 return {dispatch = [@VariableArgumentsKeepTheirType.g(int16) -> virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType]}:
     %4 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
     %ref.1 = slithir.member %4, "v":string {points_to = %4} : int16
-    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) {dispatch = virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType} : int16
     %6 = slithir.add %5, %ref.1 : int16
     slithir.return %6
   ssa:
     %4 = slithir.new_struct @VariableArgumentsKeepTheirType.S(2:int16) : VariableArgumentsKeepTheirType.S
     %ref.1 = slithir.member %4, "v":string {points_to = %4} : int16
-    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) : int16
+    %5 = slithir.call @VariableArgumentsKeepTheirType.g(int16)(1:int16) {dispatch = virtual @VariableArgumentsKeepTheirType.g(int16) from @VariableArgumentsKeepTheirType} : int16
     %6 = slithir.add %5, %ref.1 : int16
     slithir.return %6
   }

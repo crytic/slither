@@ -149,11 +149,6 @@ def with_call_stack[T](run: Callable[[], T]) -> T:
 _STACK_THREAD = "slithir-interpreter"
 
 
-def parse_version(version: str) -> tuple[int, int, int]:
-    parts = [int(p) for p in version.split("+")[0].split(".")[:3]]
-    return parts[0], parts[1], parts[2]
-
-
 class Interpreter:
     """A SlithIR interpreter for one compilation unit.
 
@@ -177,9 +172,7 @@ class Interpreter:
         # Constructors and modifiers follow solc's pipeline (see construct and restart_body)
         self.legacy = compilation_unit.legacy_codegen
         # Vyper checks arithmetic and shifts like Solidity >= 0.8 (but reverts without data)
-        self.version = (
-            VYPER_SEMANTICS if self.vyper else parse_version(compilation_unit.solc_version)
-        )
+        self.version = VYPER_SEMANTICS if self.vyper else compilation_unit.solc_version_tuple
         self.max_steps = max_steps
         self.steps = 0
         # Calls running, internal and external

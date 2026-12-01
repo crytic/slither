@@ -713,12 +713,12 @@ class Contract(SourceMapping):
     @property
     def functions_entry_points(self) -> list["FunctionContract"]:
         """
-        list(Functions): List of public and external functions
+        list(Functions): List of public and external functions, and the fallback function
         """
         return [
             f
             for f in self.functions
-            if (f.visibility in ["public", "external"] and not f.is_shadowed) or f.is_fallback
+            if not f.is_shadowed and (f.visibility in ["public", "external"] or f.is_fallback)
         ]
 
     @property
@@ -1063,8 +1063,13 @@ class Contract(SourceMapping):
 
         if self._all_functions_called is None:
             all_functions = [f for f in self.functions + self.modifiers if not f.is_shadowed]
+            from slither.core.declarations.binding import CallKind
+
             all_calls: list[Function | SolidityFunction | None] = [
-                ir.function for f in all_functions for ir in f.all_internal_calls()
+                call.inline_callee
+                for f in all_functions
+                for call in f.all_calls()
+                if call.kind is CallKind.INTERNAL
             ]
             all_calls += all_functions
             all_calls = list(set(all_calls))

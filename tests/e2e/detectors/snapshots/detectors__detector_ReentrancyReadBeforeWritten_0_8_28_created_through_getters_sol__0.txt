@@ -1,0 +1,8 @@
+Reentrancy in SetSetup.init(address[]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_through_getters.sol#65-73):
+	External calls:
+	- usdx.mint(users[i],1) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_through_getters.sol#70)
+	State variables written after the call(s):
+	- minted = before + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_through_getters.sol#71)
+	SetSetup.minted (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_through_getters.sol#63) can be used in cross function reentrancies:
+	- SetSetup.init(address[]) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/created_through_getters.sol#65-73)
+

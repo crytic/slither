@@ -119,18 +119,18 @@ As a result, Bob's usage of the contract is incorrect."""
     @staticmethod
     def detect_calls_passing_ref_to_function(
         contracts: list[Contract], array_modifying_funcs: set[FunctionContract]
-    ) -> list[tuple[Node, Variable, Function | Variable]]:
+    ) -> list[tuple[Function, Node, Variable, Function | Variable]]:
         """
         Obtains all calls passing storage arrays by value to a function which cannot write to them successfully.
         :param contracts: The collection of contracts to check for problematic calls in.
         :param array_modifying_funcs: The collection of functions which take non-storage arrays as input and writes to
         them.
-        :return: A list of tuples (calling_node, affected_argument, invoked_function) which denote all problematic
+        :return: A list of tuples (caller, calling_node, affected_argument, invoked_function) which denote all problematic
         nodes invoking a function with some storage array argument where the invoked function seemingly attempts to
         write to the array unsuccessfully.
         """
         # Define our resulting array.
-        results: list[tuple[Node, Variable, Function | Variable]] = []
+        results: list[tuple[Function, Node, Variable, Function | Variable]] = []
 
         # Verify we have functions in our list to check for.
         if not array_modifying_funcs:
@@ -152,7 +152,7 @@ As a result, Bob's usage of the contract is incorrect."""
                         continue
 
                     results.extend(
-                        (ir.node, arg, called)
+                        (function, ir.node, arg, called)
                         for arg in _storage_arrays_passed_by_value(called, ir.arguments)
                     )
         return results
@@ -170,9 +170,9 @@ As a result, Bob's usage of the contract is incorrect."""
         )
 
         if problematic_calls:
-            for calling_node, affected_argument, invoked_function in problematic_calls:
+            for caller, _, affected_argument, invoked_function in problematic_calls:
                 info: DETECTOR_INFO = [
-                    calling_node.function,
+                    caller,
                     " passes array ",
                     affected_argument,
                     " by reference to ",

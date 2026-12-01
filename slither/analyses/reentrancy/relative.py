@@ -109,9 +109,7 @@ def _arithmetic_helper(function: Function) -> BinaryType | None:
     if touches_state or len(parameters) != 2:
         return None
     operations: set[BinaryType] = set()
-    binaries = {
-        id(ir.lvalue): ir for node in function.nodes for ir in node.irs if isinstance(ir, Binary)
-    }
+    binaries = {id(ir.lvalue): ir for node in function.nodes for ir in node.irs_of(Binary)}
     for node in function.nodes:
         for ir in node.irs:
             if isinstance(ir, Assignment) and id(ir.rvalue) in binaries:
@@ -145,9 +143,38 @@ def _helper_update(ir: Operation) -> tuple[object, object, AccessKind] | None:
     return None
 
 
+def _overflow_guards(node: Node, keys: dict[int, SyntacticKey], result: RelativeUpdates) -> None:
+    """`require(x + a > x)` (or `x < x + a`) only checks that adding a to x does not
+    overflow: its reads of x serve the update of x, like those of `x += a`."""
+    sums = {
+        id(ir.lvalue): ir
+        for ir in node.irs
+        if isinstance(ir, Binary) and ir.type is BinaryType.ADDITION
+    }
+    for ir in node.irs:
+        if not isinstance(ir, Binary):
+            continue
+        if ir.type in (BinaryType.GREATER, BinaryType.GREATER_EQUAL):
+            total, slot = ir.variable_left, ir.variable_right
+        elif ir.type in (BinaryType.LESS, BinaryType.LESS_EQUAL):
+            total, slot = ir.variable_right, ir.variable_left
+        else:
+            continue
+        addition = sums.get(id(total))
+        if addition is None or _key(slot, keys) is None:
+            continue
+        operands = (addition.variable_left, addition.variable_right)
+        if any(_key(o, keys) == _key(slot, keys) for o in operands):
+            result.update_reads.add((id(ir), id(slot)))
+            for operand in operands:
+                if _key(operand, keys) == _key(slot, keys):
+                    result.update_reads.add((id(addition), id(operand)))
+
+
 def relative_updates(node: Node) -> RelativeUpdates:
     keys = _reference_keys(node)
     result = RelativeUpdates()
+    _overflow_guards(node, keys, result)
     candidates: dict[int, tuple[Operation, object, AccessKind]] = {}
     for ir in node.irs:
         helper = _helper_update(ir)
