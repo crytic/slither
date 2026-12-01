@@ -10,56 +10,57 @@ resolves to: its own sites, and those of the bindings its calls and modifiers re
 in the same contract. Two bindings with the same resolutions run the same code on the same
 targets.
 
-What the code accesses through storage pointers still depends on the contract
-(pointer_facts): a storage parameter refers to what the contract's callers pass, and an
-assembly pointer to an unknown slot may alias any state variable of the contract (the SSA
-gives it an alias result for each). Until the summaries take those facts as an input, they
-are part of the key too. Bindings with the same key
-(BindingKey) behave alike: an analysis summarizes their class once.
+Bindings with the same key (BindingKey) behave alike, but for what their code accesses
+through storage pointers: a storage parameter refers to what the contract's callers pass, and
+an assembly pointer to an unknown slot may alias any state variable of the contract. The
+first is not part of the code: a summary takes it from its entry
+(slither.analyses.reentrancy.pointer_accesses), and the members of a class share a body.
+The second is: the SSA gives a write through such a pointer an ALIAS result for each state
+variable it may alias, so the bindings of a class whose SSA differs there do not share a body
+(BindingClasses.body).
 
 The key does not name the copies: it stays the same when a binding is a pair (contract,
 declaration) instead of a copy. Recursion is handled by computing the keys of a recursive
 cycle of the call graph together: its members reach the same sites and nodes.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from slither.analyses.manager import Analysis
-from slither.analyses.storage_pointer import node_state_variables_written_through_parameters
 from slither.analyses.storage_pointer.solver import strongly_connected_components
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.dispatch import DispatchSite, declaration_of
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
-from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import HighLevelCall, InternalCall, Operation
+from slither.slithir.operations import HighLevelCall, InternalCall, ResultKind
+from slither.slithir.variables import StateIRVariable
 
 # A dispatch site, and the declaration it reaches in the binding's contract
 Resolution = tuple[DispatchSite, Function]
-# A node of a declaration, and the state variables it reads, writes, and writes only through
-# the storage parameters, through storage pointers resolved in the binding's contract (not
-# those its IR names, the same in every contract)
-PointerFact = tuple[
-    Function, int, frozenset[StateVariable], frozenset[StateVariable], frozenset[StateVariable]
-]
+# A node of a declaration, and the variables its writes through storage pointers to unknown
+# storage may alias in the binding's contract (the ALIAS results of its SSA, by name)
+AliasFact = tuple[Function, int, frozenset[str]]
 
 
 @dataclass(frozen=True)
 class BindingKey:
-    """What a binding runs: its declaration, what each dispatch site it may reach resolves
-    to, and what each node it may reach accesses through storage pointers."""
+    """What a binding runs: its declaration, and what each dispatch site it may reach
+    resolves to."""
 
     declaration: Function
     resolutions: frozenset[Resolution]
-    pointer_facts: frozenset[PointerFact]
 
 
 class BindingClasses:
-    """The key of each function of a compilation unit, and the functions of each key."""
+    """The key of each function of a compilation unit, the functions of each key, and the
+    ALIAS facts of each function, which decide which members share a body."""
 
-    def __init__(self, keys: dict[Function, BindingKey]) -> None:
+    def __init__(
+        self, keys: dict[Function, BindingKey], aliases: dict[Function, frozenset[AliasFact]]
+    ) -> None:
         self._keys = keys
+        self._aliases = aliases
         self._members: dict[BindingKey, list[Function]] = {}
         for function, key in keys.items():
             self._members.setdefault(key, []).append(function)
@@ -68,47 +69,63 @@ class BindingClasses:
         """The key of function (of its own, for a function outside the unit's call graph)."""
         key = self._keys.get(function)
         if key is None:
-            return BindingKey(
-                _declaration(function),
-                frozenset(_resolutions(function)),
-                frozenset(_pointer_facts(function)),
-            )
+            return BindingKey(_declaration(function), frozenset(_resolutions(function)))
         return key
 
     def members(self, key: BindingKey) -> list[Function]:
         """The functions with key, in the order of the unit's functions."""
         return self._members.get(key, [])
 
+    def shares_body(self, function: Function, other: Function) -> bool:
+        """Whether an analysis may summarize function by the body of other: the same key, and
+        the same SSA where writes through pointers to unknown storage alias the state of the
+        contract (whose variables differ between contracts)."""
+        if self.key(function) != self.key(other):
+            return False
+        return self._alias_facts(function) == self._alias_facts(other)
+
     def body(self, function: Function) -> Function:
-        """The function whose body an analysis summarizes for function's class: the first
-        member of the class (a copy), or function itself if it is not in the unit."""
-        members = self.members(self.key(function))
-        return members[0] if members else function
+        """The function whose body an analysis summarizes for function: the first member of
+        its class it shares a body with, or function itself if it is not in the unit."""
+        for member in self.members(self.key(function)):
+            if self.shares_body(function, member):
+                return member
+        return function
+
+    def _alias_facts(self, function: Function) -> frozenset[AliasFact]:
+        facts = self._aliases.get(function)
+        return frozenset(_own_alias_facts(function)) if facts is None else facts
 
 
 def binding_classes(compilation_unit: SlitherCompilationUnit) -> BindingClasses:
     functions = unit_functions(compilation_unit)
     callees = {f: targets(f) for f in functions}
-    resolutions: dict[Function, frozenset[Resolution]] = {}
-    facts: dict[Function, frozenset[PointerFact]] = {}
+    resolutions = _transitive(functions, callees, _resolutions)
+    aliases = _transitive(functions, callees, _own_alias_facts)
+    keys = {f: BindingKey(_declaration(f), resolutions[f]) for f in functions}
+    return BindingClasses(keys, aliases)
+
+
+def _transitive[T](
+    functions: list[Function],
+    callees: dict[Function, list[Function]],
+    own: Callable[[Function], Iterable[T]],
+) -> dict[Function, frozenset[T]]:
+    """own(f) of every function f and of every function it reaches."""
+    result: dict[Function, frozenset[T]] = {}
     # Tarjan's components come callees first: a component's callees outside it are done
     for component in strongly_connected_components(functions, callees):
         members = set(component)
-        reached: set[Resolution] = set()
-        accessed: set[PointerFact] = set()
+        reached: set[T] = set()
         for function in component:
-            reached.update(_resolutions(function))
-            accessed.update(_pointer_facts(function))
+            reached.update(own(function))
             for callee in callees[function]:
                 if callee not in members:
-                    reached.update(resolutions[callee])
-                    accessed.update(facts[callee])
-        frozen_reached, frozen_accessed = frozenset(reached), frozenset(accessed)
+                    reached.update(result[callee])
+        frozen = frozenset(reached)
         for function in component:
-            resolutions[function] = frozen_reached
-            facts[function] = frozen_accessed
-    keys = {f: BindingKey(_declaration(f), resolutions[f], facts[f]) for f in functions}
-    return BindingClasses(keys)
+            result[function] = frozen
+    return result
 
 
 def _declaration(function: Function) -> Function:
@@ -132,20 +149,24 @@ def _resolutions(function: Function) -> Iterable[Resolution]:
                 yield site, declaration_of(value)
 
 
-def _pointer_facts(function: Function) -> Iterable[PointerFact]:
-    """What function's nodes access through storage pointers, resolved in its contract."""
+def _own_alias_facts(function: Function) -> Iterable[AliasFact]:
+    """The ALIAS results of function's SSA, by node, as the names of the variables aliased."""
     declaration = _declaration(function)
     for node in function.nodes:
-        named = {v for ir in node.irs for v in _operands(ir) if isinstance(v, StateVariable)}
-        read = frozenset(node.state_variables_read) - named
-        written = frozenset(node.state_variables_written) - named
-        through = node_state_variables_written_through_parameters(function, node)
-        if read or written or through:
-            yield declaration, node.node_id, read, written, through
+        aliased = frozenset(
+            _alias_name(result.lvalue)
+            for ir in node.irs_ssa
+            for result in ir.ssa_results
+            if result.kind is ResultKind.ALIAS
+        )
+        if aliased:
+            yield declaration, node.node_id, aliased
 
 
-def _operands(ir: Operation) -> list[object]:
-    return [*ir.read, ir.lvalue]
+def _alias_name(variable: object) -> str:
+    if isinstance(variable, StateIRVariable):
+        return variable.canonical_name
+    return str(getattr(variable, "name", variable))
 
 
 def unit_functions(compilation_unit: SlitherCompilationUnit) -> list[Function]:

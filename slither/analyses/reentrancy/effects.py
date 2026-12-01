@@ -4,12 +4,13 @@ Every function is analyzed from an empty EffectState with its arguments bound
 to symbolic values; its exit state is its summary. Summaries are computed and
 memoized by the shared interprocedural engine (slither.analyses.dataflow.interproc),
 whose calling context carries an EffectEntry: who runs the function (Frame), the
-argument values, the storage pointers and the constant storage facts that hold at
-entry. Internal calls, library calls, calls to this and modifier bodies are
-appended to the caller's state, so the order of storage accesses and external
-calls inside callees is kept. Branches whose condition is constant under the
-storage facts are pruned, so a function reentered while a lock is held is seen to
-revert.
+argument values, the storage pointers, the constant storage facts that hold at
+entry, and what the binding's nodes access through the storage its callers pass
+(slither.analyses.reentrancy.pointer_accesses). Internal calls, library calls,
+calls to this and modifier bodies are appended to the caller's state, so the order
+of storage accesses and external calls inside callees is kept. Branches whose
+condition is constant under the storage facts are pruned, so a function reentered
+while a lock is held is seen to revert.
 """
 
 from collections.abc import Callable, Hashable, Sequence
@@ -43,6 +44,14 @@ from slither.analyses.binding_classes import BINDING_CLASSES, targets
 from slither.analyses.reentrancy.call_graph import call_graph_components
 from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.origins import Origins
+from slither.analyses.reentrancy.pointer_accesses import (
+    NO_POINTER_ACCESSES,
+    NodeKey,
+    PointerAccesses,
+    node_key,
+    pointer_accesses,
+    run_nodes,
+)
 from slither.analyses.reentrancy.relative import RelativeUpdates, relative_kind, relative_updates
 from slither.analyses.reentrancy.state import (
     Access,
@@ -80,9 +89,6 @@ from slither.analyses.reentrancy.values import (
     solidity_variable_value,
     storage_dependencies,
     token_balance,
-)
-from slither.analyses.storage_pointer import (
-    node_state_variables_written_through_parameters,
 )
 from slither.analyses.storage_pointer.propagation import is_storage_pointer
 from slither.core.cfg.node import Node, NodeType
@@ -196,7 +202,9 @@ class EffectEntry:
     refer to; facts are the constant storage facts that hold at entry. cut are the
     functions of the function's recursive cycle whose summaries are being computed when it
     is called: its calls to them get the conservative summary, so the summary is a function
-    of the entry alone, whichever caller asked for it first.
+    of the entry alone, whichever caller asked for it first. pointers are what the nodes the
+    binding runs access through storage pointers in its contract: the bindings sharing a
+    body differ there (slither.analyses.reentrancy.pointer_accesses).
     """
 
     frame: Frame
@@ -205,6 +213,7 @@ class EffectEntry:
     facts: frozenset[tuple[AccessPath, Fact]]
     stage: int = 0
     cut: frozenset[Function] = frozenset()
+    pointers: PointerAccesses = NO_POINTER_ACCESSES
 
     def context(self) -> CallContext:
         return CallContext(entry=self)
@@ -223,6 +232,11 @@ class _CodeFacts:
     restored: dict[StateVariable, bool] = field(default_factory=dict)
     fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
     applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
+    pointers: dict[Function, PointerAccesses] = field(default_factory=dict)
+    run_keys: dict[Function, frozenset[NodeKey]] = field(default_factory=dict)
+    restricted: dict[tuple[PointerAccesses, Function], PointerAccesses] = field(
+        default_factory=dict
+    )
 
 
 class EffectSummaries:
@@ -259,8 +273,9 @@ class EffectSummaries:
 
     def bottom_summary(self, function: Function, context: CallContext) -> EffectState:
         entry = context.entry
-        facts = dict(entry.facts) if isinstance(entry, EffectEntry) else {}
-        return conservative_summary(function, facts)
+        if not isinstance(entry, EffectEntry):
+            return conservative_summary(function, {}, NO_POINTER_ACCESSES)
+        return conservative_summary(function, dict(entry.facts), entry.pointers)
 
     def join_summaries(self, left: EffectState, right: EffectState, widen: bool) -> EffectState:
         joined = left.copy()
@@ -287,6 +302,7 @@ class EffectSummaries:
             symbol = Sym(f"{frame.prefix}{function.name}.{parameter.name}")
             values.append(None if storage else symbol)
             refs.append(frozenset({ANY_PATH}) if storage else None)
+        pointers = self.pointer_accesses(function)
         function = self.representative(function)
         entry = EffectEntry(
             frame,
@@ -294,21 +310,26 @@ class EffectSummaries:
             tuple(refs),
             frozenset(facts.items()),
             cut=self._active_in_cycle(function),
+            pointers=pointers,
         )
         return self.engine.summary(function, entry.context())
 
     def call_summary(self, function: Function, entry: EffectEntry) -> EffectState:
+        """The summary of a call to function from a binding whose accesses through storage
+        pointers are entry.pointers."""
         function = self.representative(function)
+        pointers = self._callee_accesses(entry.pointers, function)
         if self._cut(function):
-            return conservative_summary(function, dict(entry.facts))
-        entry = replace(entry, cut=self._active_in_cycle(function))
+            return conservative_summary(function, dict(entry.facts), pointers)
+        entry = replace(entry, cut=self._active_in_cycle(function), pointers=pointers)
         return self.engine.summary(function, entry.context())
 
     def remote_summary(self, function: Function) -> EffectState:
         """Effects of a function of another contract, called by this one."""
-        function = self.representative(function)
-        if self._cut(function):
-            return conservative_summary(function, {})
+        if self._cut(self.representative(function)):
+            return conservative_summary(
+                self.representative(function), {}, self.pointer_accesses(function)
+            )
         return self.entry_summary(function, {}, REMOTE)
 
     def release(self) -> None:
@@ -322,6 +343,27 @@ class EffectSummaries:
         same declaration and dispatch resolutions has the same summary
         (slither.analyses.binding_classes)."""
         return function.compilation_unit.analyses.get(BINDING_CLASSES).body(function)
+
+    def pointer_accesses(self, function: Function) -> PointerAccesses:
+        """What the nodes binding function runs (itself and the code it runs through calls
+        to this) access through storage pointers in its contract."""
+        accesses = self._code.pointers.get(function)
+        if accesses is None:
+            accesses = pointer_accesses(_self_call_closure(function))
+            self._code.pointers[function] = accesses
+        return accesses
+
+    def _callee_accesses(self, caller: PointerAccesses, callee: Function) -> PointerAccesses:
+        """The caller's accesses at the nodes callee runs."""
+        restricted = self._code.restricted.get((caller, callee))
+        if restricted is None:
+            keys = self._code.run_keys.get(callee)
+            if keys is None:
+                keys = frozenset(node_key(n) for _, n in run_nodes(_self_call_closure(callee)))
+                self._code.run_keys[callee] = keys
+            restricted = caller.restricted(keys)
+            self._code.restricted[(caller, callee)] = restricted
+        return restricted
 
     def _cut(self, function: Function) -> bool:
         """Whether a call to function gets the conservative summary: a recursive call (the
@@ -478,7 +520,7 @@ class EffectSummaries:
         }
         if entry.stage >= len(modifiers):
             start = EffectState(reachable=True, facts=facts, env=env, refs=pointers)
-            return self._run(function, function, entry.frame, start, None)
+            return self._run(function, function, entry.frame, start, None, entry.pointers)
         statement = modifiers[entry.stage]
         modifier = statement.modifier
         assert isinstance(modifier, Function)
@@ -489,7 +531,7 @@ class EffectSummaries:
             state.append(self.engine.summary(function, body_entry.context()), None)
 
         start = EffectState(reachable=True, facts=facts, env=modifier_env)
-        return self._run(modifier, function, entry.frame, start, placeholder)
+        return self._run(modifier, function, entry.frame, start, placeholder, entry.pointers)
 
     @staticmethod
     def _modifier_bindings(
@@ -516,10 +558,12 @@ class EffectSummaries:
         frame: Frame,
         start: EffectState,
         placeholder: Placeholder | None,
+        pointers: PointerAccesses,
     ) -> EffectState:
         if cfg.entry_point is None:
             return EffectState(reachable=True, facts=dict(start.facts))
-        post = solve(EffectAnalysis(self, cfg, owner, frame, placeholder), cfg, start)
+        analysis = EffectAnalysis(self, cfg, owner, frame, placeholder, pointers=pointers)
+        post = solve(analysis, cfg, start)
         exit_state = EffectState()
         for node, state in post.items():
             if not node.sons and node.type is not NodeType.THROW:
@@ -587,21 +631,22 @@ WRITTEN_CONSTANTS: Analysis[frozenset[StateVariable]] = Analysis(
 )
 
 
-def conservative_summary(function: Function, facts: Facts) -> EffectState:
+def conservative_summary(
+    function: Function, facts: Facts, pointers: PointerAccesses
+) -> EffectState:
     """Summary of a recursive callee: every access may happen before and after every call.
 
     The code run through calls to this is part of the callee: those calls are not external.
+    pointers are the accesses through storage pointers of the binding function stands for.
     """
     functions = _self_call_closure(function)
     nodes = [n for f in functions for n in f.all_nodes()]
     operations = [ir for f in functions for ir in f.all_slithir_operations()]
     reads = frozenset(
-        Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in n.state_variables_read
+        Access(state_path(v), (n,), AccessKind.READ) for n in nodes for v in pointers.read(n)
     )
     writes = frozenset(
-        Access(state_path(v), (n,), AccessKind.WRITE)
-        for n in nodes
-        for v in n.state_variables_written
+        Access(state_path(v), (n,), AccessKind.WRITE) for n in nodes for v in pointers.written(n)
     )
     state = EffectState(reachable=True, facts=dict(facts))
     for access in writes:
@@ -632,12 +677,20 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         owner: Function,
         frame: Frame,
         placeholder: Placeholder | None,
+        *,
+        pointers: PointerAccesses,
     ) -> None:
         self.summaries = summaries
         self.body = body
         self.owner = owner
         self.frame = frame
         self.placeholder = placeholder
+        self.pointers = pointers
+
+    def _transfer(self, node: Node, state: EffectState) -> "NodeTransfer":
+        return NodeTransfer(
+            self.summaries, self.frame, self.body, node, state, pointers=self.pointers
+        )
 
     def bottom(self) -> EffectState:
         return EffectState()
@@ -651,7 +704,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if node.type is NodeType.PLACEHOLDER and self.placeholder is not None:
             self.placeholder(state)
             return
-        NodeTransfer(self.summaries, self.frame, self.body, node, state).run()
+        self._transfer(node, state).run()
 
     def successors(self, node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
         if not post.reachable:
@@ -662,7 +715,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         conditions = node.irs_of(Condition)
         if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
-        transfer = NodeTransfer(self.summaries, self.frame, self.body, node, post)
+        transfer = self._transfer(node, post)
         value = transfer.value(conditions[-1].value)
         successors = _branch_successors(son_true, son_false, value, post)
         compared = transfer.compared_slot(conditions[-1].value)
@@ -712,12 +765,15 @@ class NodeTransfer:
         binding: Function,
         node: Node,
         state: EffectState,
+        *,
+        pointers: PointerAccesses,
     ) -> None:
         self.summaries = summaries
         self.frame = frame
         self.binding = binding
         self.node = node
         self.state = state
+        self.pointers = pointers
         self.feeds_call = any(classify_call(ir) is not None for ir in node.irs)
         self.written_roots: set[Root] = set()
 
@@ -869,14 +925,12 @@ class NodeTransfer:
 
         Variables written through a storage parameter are those bound at any call site of the
         function; once the write through the parameter resolved to this call's argument, the
-        other call sites' variables are not written here.
+        other call sites' variables are not written here. What the node writes through storage
+        pointers is the binding's (EffectEntry.pointers), not that of the body it runs.
         """
-        through_parameters = (
-            node_state_variables_written_through_parameters(self.binding, self.node)
-            if self.written_roots
-            else frozenset()
-        )
-        for variable in self.node.state_variables_written:
+        accesses = self.pointers.of(self.node)
+        through_parameters = accesses.through_parameters if self.written_roots else frozenset()
+        for variable in self.pointers.written(self.node):
             if not self.summaries.is_storage_backed(variable) or variable in through_parameters:
                 continue
             path = state_path(variable)
@@ -1275,7 +1329,7 @@ class NodeTransfer:
                 refs.append(None)
         self.reads(ir, tuple(pointers))
         facts = frozenset(self.state.facts.items())
-        entry = EffectEntry(frame, tuple(values), tuple(refs), facts)
+        entry = EffectEntry(frame, tuple(values), tuple(refs), facts, pointers=self.pointers)
         summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
         if self.state.reachable and ir.lvalue is not None:
