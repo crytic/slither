@@ -63,9 +63,9 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
     def visit_contract(self, contract: Contract) -> list[Output]:
         """"""
         results: list[Output] = []
-        for node, path in operations_in_loops(contract, _is_external_call):
+        for binding, node, path in operations_in_loops(contract, _is_external_call):
             info: DETECTOR_INFO = [
-                node.function,
+                binding,
                 " has external calls inside a loop: ",
                 node,
                 "\n",
