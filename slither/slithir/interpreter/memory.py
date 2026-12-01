@@ -50,6 +50,8 @@ WORD_MASK = WORD - 1
 FREE_POINTER = 0x40
 ZERO_SLOT = 0x60
 FREE_MEMORY_START = 0x80
+# solc panics with 0x41 when an allocation moves the free memory pointer past this
+MEMORY_POINTER_LIMIT = (1 << 64) - 1
 # Memory beyond this costs more gas than a transaction can have: the interpreter does not model it
 MEMORY_LIMIT = 1 << 24
 

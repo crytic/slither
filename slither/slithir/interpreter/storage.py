@@ -304,10 +304,22 @@ class Storage:
             raise Unsupported(f"cannot assign {value!r} to {t}")
         if fixed_length(t) is None:
             self.set_length(ref, len(value.items))
+        if is_value_type(t.type) and value_type_size(t.type) < 32:
+            self._zero_packed_slots(ref, t, len(value.items))
         for index, item in enumerate(value.items):
             self.assign(self.element(ref, index), item)
         for index in range(len(value.items), self.length(ref)):
             self.clear(self.element(ref, index))
+
+    def _zero_packed_slots(self, ref: StorageRef, t: ArrayType, length: int) -> None:
+        """solc writes the slots of packed elements whole: the bytes no element uses become
+        zero, even when assembly wrote them."""
+        base = ref.slot
+        if fixed_length(t) is None:
+            base = keccak_int(ref.slot.to_bytes(32, "big"))
+        per_slot = 32 // value_type_size(t.type)
+        for slot in range(base, base + -(-length // per_slot)):
+            self.store(slot, 0, ref.transient)
 
     def _assign_struct(self, ref: StorageRef, value: Value) -> None:
         if not isinstance(value, StructValue):
@@ -318,6 +330,8 @@ class Storage:
     def clear(self, ref: StorageRef) -> None:
         """`delete ref`: reset to the zero value (mappings are left untouched)."""
         t = unalias(ref.type)
+        if isinstance(t, MappingType):
+            return
         if is_value_type(t):
             self.write_value(ref, 0 if bytes_n(t) is None else bytes(bytes_n(t) or 0))
         elif is_dynamic_bytes(t):
