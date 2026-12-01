@@ -1640,6 +1640,9 @@ def convert_to_solidity_func(
     call = SolidityFunction(f"abi.{ir.function_name}()")
     lvalue = ir.lvalue
     assert lvalue is None or isinstance(lvalue, LVALUE)
+    if call == SolidityFunction("abi.decode()") and _decodes_nothing(ir.arguments):
+        # abi.decode(data, ()) checks nothing and returns nothing, as in solc
+        lvalue = None
     new_ir = SolidityCall(call, ir.nbr_arguments, lvalue, ir.type_call)
     new_ir.arguments = ir.arguments
     new_ir.inherit_source(ir)
@@ -1655,6 +1658,11 @@ def convert_to_solidity_func(
     else:
         lvalue.set_type(type_of_values(call.return_type))
     return new_ir
+
+
+def _decodes_nothing(arguments: list[CallArgument]) -> bool:
+    """abi.decode(data, ()): the type tuple is empty"""
+    return len(arguments) == 2 and _as_list(arguments[1]) == []
 
 
 def _abi_decoded_type(decode_types: CallArgument, into_tuple: bool) -> Type | None:
