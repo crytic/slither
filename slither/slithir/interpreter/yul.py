@@ -36,7 +36,14 @@ from slither.slithir.interpreter.memory import (
     is_memory_object,
     word_of,
 )
-from slither.slithir.interpreter.types import is_dynamic_bytes, is_value_type, struct_of, unalias
+from slither.slithir.interpreter.types import (
+    is_dynamic_bytes,
+    is_string,
+    is_value_type,
+    struct_of,
+    type_of,
+    unalias,
+)
 from slither.slithir.interpreter.values import (
     ArrayValue,
     BytesValue,
@@ -48,6 +55,7 @@ from slither.slithir.operations import (
     Assignment,
     Binary,
     InternalCall,
+    Length,
     Member,
     Operation,
     SolidityCall,
@@ -122,6 +130,11 @@ def enter_block(interp: "Interpreter", frame: Frame, node: Node) -> None:
 def leave_block(interp: "Interpreter", frame: Frame) -> None:
     """At the ENDASSEMBLY node: read back the memory values from what assembly wrote."""
     memory_of(interp).load()
+    for var, moved in frame.moved_calldata.items():
+        if not interp.legacy and _past_calldata(frame, moved, frame.calldata[var]):
+            # via-IR checks, in some of the uses of the calldata, that it ends in the calldata
+            raise Unsupported(f"calldata {var} moved past the end of the calldata")
+    frame.moved_calldata.clear()
 
 
 def _holds_memory_object(value: Value, t: Type) -> bool:
@@ -206,6 +219,10 @@ def _calldata_offset(frame: Frame, var: LocalVariable) -> int:
     if offset is None:
         raise Unsupported(f"calldata offset of {var.name} in assembly (not a parameter)")
     return offset
+
+
+# The longest calldata `bytes` assembly may make (a length beyond the calldata reads zeros)
+MAX_CALLDATA_LENGTH = 1 << 20
 
 
 def check_number(*words: int) -> None:
@@ -414,13 +431,107 @@ def _member(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
         ref = interp.state_ref(frame.instance, declared)
         frame.locations[ir.lvalue] = ValueLocation(ref.offset)
         return
-    is_calldata = isinstance(declared, LocalVariable) and declared.location == "calldata"
-    if is_calldata and str(ir.variable_right) == "offset":
-        frame.locations[ir.lvalue] = ValueLocation(_calldata_offset(frame, declared))
+    if _is_calldata(declared) and str(ir.variable_right) == "offset":
+        assert isinstance(declared, LocalVariable)
+        location = CalldataPartLocation(interp, frame, declared, "offset", ir.lvalue)
+        frame.locations[ir.lvalue] = location
         return
     from slither.slithir.interpreter.operations import member
 
     member(interp, frame, ir)
+
+
+def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+    assert isinstance(ir, Length)
+    declared = _declared(ir.value)
+    if _is_calldata(declared):
+        assert isinstance(declared, LocalVariable)
+        location = CalldataPartLocation(interp, frame, declared, "length", ir.lvalue)
+        frame.locations[ir.lvalue] = location
+        return
+    from slither.slithir.interpreter.operations import length
+
+    length(interp, frame, ir)
+
+
+def _is_calldata(declared: object) -> bool:
+    return isinstance(declared, LocalVariable) and declared.location == "calldata"
+
+
+class CalldataPartLocation:
+    """`x.offset` or `x.length` of a calldata array or `bytes` in assembly: assigning one makes
+    `x` the calldata at the new offset and length."""
+
+    def __init__(
+        self,
+        interp: "Interpreter",
+        frame: Frame,
+        var: LocalVariable,
+        part: str,
+        reference: object,
+    ) -> None:
+        self.interp = interp
+        self.frame = frame
+        self.var = var
+        self.part = part
+        self.reference = reference
+        # The SSA version the reference points to, which a write defines
+        self.target = getattr(reference, "points_to", None) if frame.ssa else None
+
+    def _value(self) -> Value:
+        return self.interp.read(self.frame, self.target if self.target is not None else self.var)
+
+    def _length(self) -> int:
+        value = self._value()
+        if isinstance(value, BytesValue):
+            return len(value.data)
+        if isinstance(value, ArrayValue):
+            return len(value.items)
+        raise Unsupported(f"length of calldata {value!r} in assembly")
+
+    def load(self) -> Value:
+        if self.part == "offset":
+            return _calldata_offset(self.frame, self.var)
+        return self._length()
+
+    def store(self, value: Value) -> None:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise Unsupported(f"calldata {self.part} assigned {value!r}")
+        offset = value if self.part == "offset" else _calldata_offset(self.frame, self.var)
+        length = value if self.part == "length" else self._length()
+        moved = _calldata_at(self.frame, type_of(self.var), offset, length)
+        self.frame.moved_calldata[self.var] = moved
+        self.frame.calldata[self.var] = offset
+        self.interp.write(self.frame, self.target if self.target is not None else self.var, moved)
+
+    def delete(self) -> None:
+        raise Unsupported(f"delete of the calldata {self.part} of {self.var.name}")
+
+
+def _past_calldata(frame: Frame, value: Value, offset: int) -> bool:
+    from slither.slithir.interpreter.abi import is_dynamic, static_size
+
+    if isinstance(value, BytesValue):
+        return offset + len(value.data) > len(frame.message.data)
+    assert isinstance(value, ArrayValue)
+    stride = 32 if is_dynamic(value.elem_type) else static_size(value.elem_type)
+    return offset + len(value.items) * stride > len(frame.message.data)
+
+
+def _calldata_at(frame: Frame, t: Type, offset: int, length: int) -> Value:
+    """The calldata `bytes` or dynamic array of type `t` whose items start at `offset` (in the
+    calldata, selector included); reading past the end of the calldata gives zeros."""
+    from slither.slithir.interpreter.calldata import CalldataItems
+
+    data = frame.message.data
+    t = unalias(t)
+    if is_dynamic_bytes(t):
+        if length > MAX_CALLDATA_LENGTH:
+            raise Unsupported(f"calldata of {length} bytes in assembly")
+        return BytesValue(data[offset : offset + length].ljust(length, b"\0"), is_string(t))
+    if not isinstance(t, ArrayType) or offset < 4:
+        raise Unsupported(f"calldata {t} at {offset} in assembly")
+    return ArrayValue(t.type, CalldataItems(data[4:], t.type, offset - 4, range(length)))
 
 
 def _internal_call(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
@@ -464,6 +575,7 @@ YUL_HANDLERS: dict[type, Handler] = {
     Unary: _unary,
     TypeConversion: _type_conversion,
     Member: _member,
+    Length: _length,
     InternalCall: _internal_call,
     SolidityCall: _solidity_call,
 }

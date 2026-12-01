@@ -602,7 +602,7 @@ def external_pointer(address: int, function: Function) -> FunctionValue:
     return FunctionValue(None, address, selector_of(function.name, types))
 
 
-def _length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
+def length(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
     assert isinstance(ir, Length)
     array_type = _var_type(ir.value)
     bound = array_type.max_length if isinstance(array_type, BoundedArrayType) else None
@@ -725,7 +725,7 @@ HANDLERS: dict[type, Handler] = {
     Index: _index,
     IndexRange: _index_range,
     Member: member,
-    Length: _length,
+    Length: length,
     Delete: _delete,
     NewArray: _new_array,
     NewElementaryType: _new_elementary_type,

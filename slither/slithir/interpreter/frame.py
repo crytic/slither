@@ -245,6 +245,8 @@ class Frame:
         self.arguments: dict[object, Value] = {}
         # The offsets in the calldata of the calldata parameters (for assembly)
         self.calldata: dict[object, int] = {}
+        # The calldata values assembly moved in the running block, by variable
+        self.moved_calldata: dict[object, Value] = {}
         # The operation running, and for the initializer of a constant, whether its arithmetic
         # is checked: the reader's (see Interpreter.read_constant)
         self.operation: Operation | None = None
