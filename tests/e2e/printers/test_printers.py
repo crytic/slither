@@ -348,7 +348,7 @@ def test_echidna_printer_storage_parameters(solc_binary_path) -> None:
 
 
 # Printers whose output covers their compilation unit only: Slither runs one instance per unit
-PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [FunctionIds, Modifiers, PrinterWhenNotPaused, VariableOrder, ConstructorPrinter, RequireOrAssert, ContractSummary, Declaration, CFG, PDG, PrinterSlithIR]
+PER_UNIT_PRINTERS: list[type[AbstractPrinter]] = [FunctionIds, Modifiers, PrinterWhenNotPaused, VariableOrder, ConstructorPrinter, RequireOrAssert, ContractSummary, Declaration, CFG, PDG, PrinterSlithIR, PrinterSlithIRSSA]
 
 
 def _descriptions(slither: Slither, printer: type[AbstractPrinter]) -> str:
