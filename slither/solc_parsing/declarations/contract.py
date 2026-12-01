@@ -34,7 +34,7 @@ from slither.solc_parsing.variables.state_variable import StateVariableSolc
 from slither.solc_parsing.expressions.expression_parsing import parse_expression
 from slither.core.declarations.using_for_contract import UsingForContract
 from slither.utils.using_for import USING_FOR_KEY
-from slither.analyses.constant_evaluation import NotConstant, evaluate, integer_value
+from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
 
 LOGGER = logging.getLogger("ContractSolcParsing")
 

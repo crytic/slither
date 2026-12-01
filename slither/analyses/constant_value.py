@@ -1,6 +1,6 @@
 """Constant values of initializers and operations, folded at compile time.
 
-Backed by the constant evaluator (slither.analyses.constant_evaluation) over the source
+Backed by the constant evaluator (slither.visitors.expression.constant_evaluation) over the source
 expressions: callers get plain values, not expressions.
 """
 
@@ -25,7 +25,7 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.variables.state_variable import StateIRVariable
-from slither.analyses.constant_evaluation import (
+from slither.visitors.expression.constant_evaluation import (
     ByteString,
     FixedBytes,
     Integer,

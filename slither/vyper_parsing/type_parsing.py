@@ -20,7 +20,7 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.solc_parsing.exceptions import ParsingError
-from slither.analyses.constant_evaluation import NotConstant, evaluate, integer_value
+from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
 from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,

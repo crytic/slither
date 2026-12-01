@@ -323,9 +323,18 @@ def _shift_amount(amount: Value) -> int:
     raise NotConstant(f"{amount} is not a shift amount")
 
 
+def _word(value: Rational) -> Integer:
+    """The type of a literal shifted or raised by a typed value (`1 << x`, `2 ** x`): uint256,
+    or int256 when it is negative (Solidity 0.7)"""
+    word = ElementaryType("int256" if value.value < 0 else "uint256")
+    return _to_integer(value, word, explicit=False)
+
+
 def _shift(operation: BinaryOperationType, value: Value, amount: Value) -> Value:
     if isinstance(value, Rational) and isinstance(amount, Rational):
         return _rational(_rational_shift(operation, value.value, amount.value))
+    if isinstance(value, Rational):
+        value = _word(value)
     if isinstance(value, Integer):
         return _integer_shift(operation, value, _shift_amount(amount))
     raise NotConstant(f"cannot shift {value} by {amount}")
@@ -336,6 +345,8 @@ def _power(base: Value, exponent: Value, checked: bool) -> Value:
         return _rational(_rational_power(base.value, exponent.value))
     if isinstance(exponent, Integer) and exponent.type.name in Int:
         raise NotConstant("the exponent cannot be of a signed type")
+    if isinstance(base, Rational):
+        base = _word(base)
     if isinstance(base, Integer):
         return _integer_power(base, _shift_amount(exponent), checked)
     raise NotConstant(f"cannot raise {base} to {exponent}")
@@ -576,28 +587,28 @@ class _Cached:
 _VARIABLE_VALUES: "WeakKeyDictionary[Variable, _Cached]" = WeakKeyDictionary()
 
 
-def _evaluate_variable(variable: Variable, expression: Expression) -> Value:
-    if not variable.is_constant:
-        raise NotConstant(f"{variable.name} is not a constant")
-    variable_type = variable.type
-    if not isinstance(variable_type, Type):
-        raise NotConstant(f"{variable.name} has no type")
-    return convert(evaluate(expression), variable_type, explicit=False)
+def _evaluate_variable(variable_type: Type, expression: Expression) -> _Cached:
+    try:
+        value = convert(evaluate(expression), variable_type, explicit=False)
+    except NotConstant as error:
+        return _Cached(expression, None, str(error))
+    return _Cached(expression, value, "")
 
 
 def variable_value(variable: Variable) -> Value:
-    """The value of a constant variable, of its declared type (computed once)"""
+    """The value of a constant variable, of its declared type (computed once). Untyped while
+    its declaration is parsed, as Vyper's `DynArray[uint256, MAX]` does."""
     expression = variable.expression
-    if expression is None:
-        raise NotConstant(f"{variable.name} has no value")
+    if not variable.is_constant or expression is None:
+        raise NotConstant(f"{variable.name} is not a constant")
+    variable_type = variable.type
+    if not isinstance(variable_type, Type):
+        return evaluate(expression)
     cached = _VARIABLE_VALUES.get(variable)
     if cached is None or cached.expression is not expression:
         # A cycle (solc rejects them) finds this entry
         _VARIABLE_VALUES[variable] = _Cached(expression, None, f"{variable.name} is cyclic")
-        try:
-            cached = _Cached(expression, _evaluate_variable(variable, expression), "")
-        except NotConstant as error:
-            cached = _Cached(expression, None, str(error))
+        cached = _evaluate_variable(variable_type, expression)
         _VARIABLE_VALUES[variable] = cached
     if cached.value is None:
         raise NotConstant(cached.error)

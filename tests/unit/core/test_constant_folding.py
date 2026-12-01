@@ -4,7 +4,7 @@ import pytest
 from Crypto.Hash import keccak
 
 from slither import Slither
-from slither.analyses.constant_evaluation import Integer, NotConstant, convert, evaluate
+from slither.visitors.expression.constant_evaluation import Integer, NotConstant, convert, evaluate
 from slither.core.expressions.expression import Expression
 from slither.core.solidity_types.elementary_type import ElementaryType
 

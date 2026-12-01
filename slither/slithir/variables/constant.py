@@ -1,7 +1,8 @@
 import re
 from functools import total_ordering
 
-from slither.analyses.constant_evaluation import keccak256
+from Crypto.Hash import keccak
+
 from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
 from slither.slithir.variables.variable import SlithIRVariable
 from slither.utils.arithmetic import convert_subdenomination
@@ -158,7 +159,10 @@ class Constant(SlithIRVariable):
         conversion = origin["conversion"]
         literal = origin["literal"] if conversion is None else origin["inner"]
         preimage = _literal_constant(literal, conversion or "string")
-        if preimage is None or "0x" + keccak256(preimage[1]).hex() != self._val:
+        if (
+            preimage is None
+            or "0x" + keccak.new(digest_bits=256, data=preimage[1]).hexdigest() != self._val
+        ):
             return None
         return preimage[0]
 

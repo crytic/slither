@@ -81,7 +81,7 @@ from slither.slithir.tmp_operations.tmp_call import TmpCall
 from slither.slithir.tmp_operations.tmp_new_array import TmpNewArray
 from slither.slithir.tmp_operations.tmp_new_contract import TmpNewContract
 from slither.slithir.tmp_operations.tmp_new_elementary_type import TmpNewElementaryType
-from slither.analyses.constant_evaluation import (
+from slither.visitors.expression.constant_evaluation import (
     ByteString,
     NotConstant,
     Rational,
@@ -203,9 +203,6 @@ _FOLDED_LITERAL_OPERATIONS = (
     BinaryOperationType.POWER,
     BinaryOperationType.LEFT_SHIFT,
     BinaryOperationType.RIGHT_SHIFT,
-    BinaryOperationType.AND,
-    BinaryOperationType.OR,
-    BinaryOperationType.CARET,
 )
 
 _HASHES = ("keccak256(bytes)", "keccak256()")
