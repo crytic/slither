@@ -3,8 +3,11 @@ Module detecting expressions whose result depends on the order solc evaluates th
 """
 
 from dataclasses import dataclass, field
+from logging import Logger
+from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.expressions.assignment_operation import (
@@ -33,6 +36,7 @@ from slither.slithir.operations import (
     NewContract as New,
 )
 from slither.slithir.operations.operation import Operation
+from slither.detectors.scope import Scope
 from slither.utils.output import Output
 from slither.visitors.slithir.evaluation_order import (
     WRITING_UNARY,
@@ -40,6 +44,10 @@ from slither.visitors.slithir.evaluation_order import (
     call_operands,
     children,
 )
+
+
+if TYPE_CHECKING:
+    from slither import Slither
 
 
 @dataclass
@@ -100,6 +108,9 @@ class EvaluationOrder(AbstractDetector):
     result depends on the order
     """
 
+    # Every declaration once, those of contracts only inherited from included
+    SCOPE = Scope.FUNCTION_DECLARATIONS
+    LANGUAGE = "solidity"
     ARGUMENT = "evaluation-order"
     HELP = "Result depends on the order solc evaluates operands in"
     IMPACT = DetectorClassification.LOW
@@ -148,6 +159,12 @@ the result."""
         "Evaluate operands with side effects in separate statements, storing their results in "
         "local variables, so the order is explicit."
     )
+
+    def __init__(
+        self, compilation_unit: SlitherCompilationUnit, slither: "Slither", logger: Logger
+    ) -> None:
+        super().__init__(compilation_unit, slither, logger)
+        self._function_effects: dict[Function, _Effects] = {}
 
     def _called_effects(self, function: Function) -> _Effects:
         cached = self._function_effects.get(function)
@@ -231,21 +248,16 @@ the result."""
             pending += children(expression)
         return None
 
-    def _detect(self) -> list[Output]:
-        self._function_effects: dict[Function, _Effects] = {}
-        results = []
-        for contract in self.compilation_unit.contracts_derived:
-            if self.compilation_unit.is_vyper:
-                break
-            for function in contract.functions_and_modifiers_declared:
-                for node in function.nodes:
-                    if self._node_dependence(node) is None:
-                        continue
-                    info: DETECTOR_INFO = [
-                        function,
-                        " evaluates operands in an order that depends on the solc pipeline: ",
-                        node,
-                        "\n",
-                    ]
-                    results.append(self.generate_result(info))
+    def visit_function(self, function: Function) -> list[Output]:
+        results: list[Output] = []
+        for node in function.nodes:
+            if self._node_dependence(node) is None:
+                continue
+            info: DETECTOR_INFO = [
+                function,
+                " evaluates operands in an order that depends on the solc pipeline: ",
+                node,
+                "\n",
+            ]
+            results.append(self.generate_result(info))
         return results
