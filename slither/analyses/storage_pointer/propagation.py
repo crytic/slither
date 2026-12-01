@@ -160,6 +160,19 @@ def allocation(site: object, label: str) -> PathSet:
     return frozenset({AccessPath(AllocRoot(site, label))})
 
 
+def _same_word(stored: AccessPath, loaded: AccessPath) -> bool:
+    """Whether a reference stored at `stored` may be what a load of `loaded` reads: the two
+    may denote the same location. A location above or below it holds another word (`a[i]`
+    holds the element's reference, `a[i].f` the field's), unless a truncated path stands
+    for everything below it, or a location is unknown."""
+    if not stored.may_alias(loaded):
+        return False
+    if ANY_ROOT in (stored.root, loaded.root) or len(stored.steps) == len(loaded.steps):
+        return True
+    shorter = stored if len(stored.steps) < len(loaded.steps) else loaded
+    return shorter.truncated
+
+
 def variables_at_slot(contract: Contract, slot: int) -> list[StateVariable]:
     """State variables of contract whose storage starts at, or spans, slot."""
     unit = contract.compilation_unit
@@ -494,7 +507,7 @@ class PointsToSolver:
         """Locations, and the memory references stored at them."""
         if not self._heap:
             return paths
-        stored = [self._heap[p] for p in self._heap if any(p.may_alias(q) for q in paths)]
+        stored = [self._heap[p] for p in self._heap if any(_same_word(p, q) for q in paths)]
         return normalize(paths.union(*stored))
 
     def _store(self, ir: Assignment) -> None:
